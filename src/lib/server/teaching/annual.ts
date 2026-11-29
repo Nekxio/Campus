@@ -111,6 +111,46 @@ async function snapshot(db: Store, academicYear: string, teacherId: string) {
 				...(contextIds.length ? [inArray(t.corrections.contextId, contextIds)] : [])
 			)
 		);
+	const selectedSchedules = db
+		.select({ id: t.oralSchedules.id })
+		.from(t.oralSchedules)
+		.where(inArray(t.oralSchedules.contextId, contextIds));
+	const selectedSessions = db
+		.select({ id: t.oralSessions.id })
+		.from(t.oralSessions)
+		.where(inArray(t.oralSessions.scheduleId, selectedSchedules));
+	const selectedSlots = db
+		.select({ id: t.oralSlots.id })
+		.from(t.oralSlots)
+		.where(inArray(t.oralSlots.sessionId, selectedSessions));
+	const [oralSchedules, oralSessions, oralSlots, oralMembers, oralObservations, oralReceipts] = await Promise.all([
+		db
+			.select()
+			.from(t.oralSchedules)
+			.where(inArray(t.oralSchedules.contextId, contextIds))
+			.orderBy(asc(t.oralSchedules.id)),
+		db
+			.select()
+			.from(t.oralSessions)
+			.where(inArray(t.oralSessions.scheduleId, selectedSchedules))
+			.orderBy(asc(t.oralSessions.id)),
+		db.select().from(t.oralSlots).where(inArray(t.oralSlots.sessionId, selectedSessions)).orderBy(asc(t.oralSlots.id)),
+		db
+			.select()
+			.from(t.oralSlotMembers)
+			.where(or(inArray(t.oralSlotMembers.slotId, selectedSlots), inArray(t.oralSlotMembers.studentId, ownedStudents)))
+			.orderBy(asc(t.oralSlotMembers.slotId), asc(t.oralSlotMembers.studentId)),
+		db
+			.select()
+			.from(t.oralObservations)
+			.where(inArray(t.oralObservations.correctionId, selectedCorrections))
+			.orderBy(asc(t.oralObservations.correctionId)),
+		db
+			.select()
+			.from(t.oralReceipts)
+			.where(inArray(t.oralReceipts.contextId, contextIds))
+			.orderBy(asc(t.oralReceipts.teacherId), asc(t.oralReceipts.requestId))
+	]);
 	const points = await db
 		.select()
 		.from(t.scores)
@@ -206,6 +246,14 @@ async function snapshot(db: Store, academicYear: string, teacherId: string) {
 		: [];
 	const source = {
 		calendar: await calendarSnapshot(db, teacherId),
+		oral: {
+			schedules: oralSchedules,
+			sessions: oralSessions,
+			slots: oralSlots,
+			members: oralMembers,
+			observations: oralObservations,
+			receipts: oralReceipts
+		},
 		state: state ?? null,
 		classRows,
 		contexts,
@@ -745,6 +793,8 @@ export async function decideAnnualYear(
 					.where(inArray(t.modules.id, changedCalendarModules));
 			// Explicitly remove context-owned private records, including malformed legacy roster links.
 			if (contextIds.length) {
+				await tx.delete(t.oralSchedules).where(inArray(t.oralSchedules.contextId, contextIds));
+				await tx.delete(t.oralReceipts).where(inArray(t.oralReceipts.contextId, contextIds));
 				await tx.delete(t.quizRuns).where(inArray(t.quizRuns.contextId, contextIds));
 				await tx.delete(t.quizGradeReports).where(inArray(t.quizGradeReports.contextId, contextIds));
 				await tx.delete(t.quizGradeReceipts).where(inArray(t.quizGradeReceipts.contextId, contextIds));

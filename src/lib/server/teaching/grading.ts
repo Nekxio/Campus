@@ -517,90 +517,108 @@ export async function getDetailedCorrection(db: Store, contextId: string, studen
 	const grid = await getGradeGrid(db, context.moduleId, contextId);
 	return { rubric: grid.rubric!, contextId, students: grid.students, studentId };
 }
-export async function saveCorrection(
+type CorrectionChanges = Pick<CorrectionWrite, 'status' | 'scores' | 'rubricRevision' | 'expectedRevision'> &
+	Partial<Pick<CorrectionWrite, 'submissionUrl' | 'submittedAt' | 'latenessDecision'>>;
+
+export const writeCorrection = async (
+	tx: Store,
+	contextId: string,
+	studentId: string,
+	assessmentId: string,
+	rubric: RubricData,
+	changes: CorrectionChanges
+) => {
+	const member = await requireRosterEntry(tx, contextId, studentId);
+	if (member.moduleId !== rubric.module.id) return unavailable();
+	if (rubric.module.revision !== changes.rubricRevision) conflict();
+	const assessment = rubric.assessments.find((item) => item.id === assessmentId);
+	if (!assessment) return unavailable();
+	const [existing] = await tx
+		.select()
+		.from(corrections)
+		.where(
+			and(
+				eq(corrections.contextId, contextId),
+				eq(corrections.studentId, studentId),
+				eq(corrections.assessmentId, assessmentId)
+			)
+		);
+	if ((existing?.revision ?? 0) !== changes.expectedRevision) conflict();
+	const input: CorrectionWrite = {
+		submissionUrl: existing?.submissionUrl ?? null,
+		submittedAt: existing?.submittedAt?.toISOString() ?? null,
+		latenessDecision: existing?.latenessDecision ?? 'automatic',
+		...changes
+	};
+	if (assessment.kind !== 'project' && input.latenessDecision !== 'automatic')
+		error(422, 'Les décisions de retard concernent uniquement les projets.');
+	const maxima = new Map(assessment.lines.map((line) => [line.id, line.maxPoints]));
+	if (input.scores.length !== maxima.size || input.scores.some((score) => !maxima.has(score.lineId)))
+		error(422, 'Les critères ne correspondent plus à ce barème.');
+	const absent = input.status.startsWith('absent_');
+	if (!absent && input.scores.some((score) => score.points !== null && score.points > maxima.get(score.lineId)!))
+		error(422, 'Des points dépassent le maximum du critère.');
+	if (input.status === 'graded') {
+		const deadline = rubric.contexts
+			.find((c) => c.id === contextId)
+			?.deadlines.find((d) => d.assessmentId === assessmentId);
+		const grade = calculateAssessment(
+			assessment,
+			{ ...input, assessmentId, revision: input.expectedRevision },
+			deadline?.dueAt
+		);
+		if (grade.state !== 'ready')
+			error(422, grade.issues[0] ?? 'Complétez cette correction avant de la marquer comme notée.');
+	}
+	const values = {
+		status: input.status,
+		needsReview: false,
+		submissionUrl: input.submissionUrl,
+		submittedAt: input.submittedAt ? new Date(input.submittedAt) : null,
+		latenessDecision: input.latenessDecision
+	};
+	const [claimed] = existing
+		? await tx
+				.update(corrections)
+				.set({ ...values, revision: sql`${corrections.revision} + 1` })
+				.where(and(eq(corrections.id, existing.id), eq(corrections.revision, input.expectedRevision)))
+				.returning({ id: corrections.id })
+		: await tx
+				.insert(corrections)
+				.values({ ...values, contextId, moduleId: rubric.module.id, studentId, assessmentId })
+				.onConflictDoNothing({ target: [corrections.contextId, corrections.studentId, corrections.assessmentId] })
+				.returning({ id: corrections.id });
+	if (!claimed) return conflict();
+	// Disabled absence fields retain the student's previously recorded raw points.
+	if (!absent)
+		for (const rows of batches(input.scores.map((score) => ({ ...score, assessmentId, correctionId: claimed.id }))))
+			await tx
+				.insert(scores)
+				.values(rows)
+				.onConflictDoUpdate({
+					target: [scores.correctionId, scores.lineId],
+					set: { points: sql`excluded.points` }
+				});
+	return { id: claimed.id, previous: existing && { status: existing.status, needsReview: existing.needsReview } };
+};
+
+export const saveCorrection = async (
 	db: Pick<Database, 'transaction'>,
 	contextId: string,
 	studentId: string,
 	assessmentId: string,
 	value: CorrectionWrite
-): Promise<StudentGrading> {
+): Promise<StudentGrading> => {
 	const input = validated(correctionWriteSchema, value);
 	return db.transaction(async (tx) => {
 		const context = await activeContext(tx, contextId);
-		await requireRosterEntry(tx, contextId, studentId);
 		const rubric = await getRubric(tx, context.moduleId);
-		if (rubric.module.revision !== input.rubricRevision) conflict();
-		const assessment = rubric.assessments.find((v) => v.id === assessmentId);
-		if (!assessment) unavailable();
-		if (assessment.kind !== 'project' && input.latenessDecision !== 'automatic')
-			error(422, 'Les décisions de retard concernent uniquement les projets.');
-		const activeLines = new Set(assessment.lines.map((v) => v.id));
-		if (input.scores.length !== activeLines.size || input.scores.some((v) => !activeLines.has(v.lineId)))
-			error(422, 'Les critères ne correspondent plus à ce barème.');
-		const absent = input.status.startsWith('absent_');
-		if (
-			!absent &&
-			input.scores.some(
-				(v) => v.points !== null && v.points > assessment.lines.find((l) => l.id === v.lineId)!.maxPoints
-			)
-		)
-			error(422, 'Des points dépassent le maximum du critère.');
-		const grade = calculateAssessment(
-			assessment,
-			{ ...input, assessmentId, revision: input.expectedRevision },
-			rubric.contexts.find((c) => c.id === contextId)?.deadlines.find((d) => d.assessmentId === assessmentId)?.dueAt
-		);
-		if (input.status === 'graded' && grade.state !== 'ready')
-			error(422, grade.issues[0] ?? 'Complétez cette correction avant de la marquer comme notée.');
-		const [existing] = await tx
-			.select()
-			.from(corrections)
-			.where(
-				and(
-					eq(corrections.contextId, contextId),
-					eq(corrections.studentId, studentId),
-					eq(corrections.assessmentId, assessmentId)
-				)
-			);
-		if ((existing?.revision ?? 0) !== input.expectedRevision) conflict();
-		const values = {
-			status: input.status,
-			needsReview: false,
-			submissionUrl: input.submissionUrl,
-			submittedAt: input.submittedAt ? new Date(input.submittedAt) : null,
-			latenessDecision: input.latenessDecision
-		};
-		let correctionId: string;
-		if (existing) {
-			const changed = await tx
-				.update(corrections)
-				.set({ ...values, revision: sql`${corrections.revision} + 1` })
-				.where(and(eq(corrections.id, existing.id), eq(corrections.revision, input.expectedRevision)))
-				.returning({ id: corrections.id });
-			if (!changed.length) conflict();
-			correctionId = existing.id;
-		} else {
-			const [created] = await tx
-				.insert(corrections)
-				.values({ ...values, contextId, moduleId: context.moduleId, studentId, assessmentId })
-				.returning({ id: corrections.id });
-			correctionId = created.id;
-		}
-		// Disabled absence inputs must not overwrite previously recorded raw scores.
-		if (!absent)
-			for (const rows of batches(input.scores.map((score) => ({ ...score, assessmentId, correctionId }))))
-				await tx
-					.insert(scores)
-					.values(rows)
-					.onConflictDoUpdate({
-						target: [scores.correctionId, scores.lineId],
-						set: { points: sql`excluded.points` }
-					});
+		await writeCorrection(tx, contextId, studentId, assessmentId, rubric, input);
 		const [saved] = await readStudents(tx, contextId, studentId);
 		for (const correction of saved.corrections) correction.rubricRevision = rubric.module.revision;
 		return saved;
 	});
-}
+};
 export async function saveSemesterComment(
 	db: Pick<Database, 'transaction'>,
 	contextId: string,
