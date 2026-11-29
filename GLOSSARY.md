@@ -33,6 +33,12 @@ A quiz, project, oral presentation or other assessed production with defined sco
 A formative assessment does not contribute to a calculated grade.
 _Avoid_: Result, criterion
 
+**Oral passage**
+A presentation and questions for one student or a group chosen by the teacher for an oral assessment. Each participant receives an individual correction.
+
+**Planned oral slot**
+An indicative place in the teacher's schedule for a passage or a break. The teacher may move or postpone it and can assess students in any order.
+
 **Rubric**:
 The groups and individual scoring lines defining an assessment's maximum points and
 expected work.

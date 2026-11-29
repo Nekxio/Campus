@@ -104,7 +104,7 @@ components or raw-point aggregation with independent /20 outputs and formative e
 exemptions/refusals; refusal resolves the project to zero. Manual saves, draft retention and revision conflicts protect private
 corrections and the separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
 
-### Oral defenses (approved, pending implementation)
+### Oral defenses
 
 From Notation, the teacher selects a class, module and oral assessment, then chooses any student
 or group from the roster. The optional private schedule organizes individual or group slots,

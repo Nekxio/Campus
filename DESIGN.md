@@ -184,7 +184,7 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   their surface; the outer surface owns background and padding. The expanded criterion editor
   provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
-- **Oral defenses (approved, pending implementation).** The Notation workspace opens a passage
+- **Oral defenses.** The Notation workspace opens a passage
   from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
   show one rubric criterion per row and one student per column. Use an individual sheet for a
   solo passage or a narrow screen. Keep the active names, criteria and individual observations
