@@ -194,9 +194,10 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise/session
   detail. ContentCard retains neutral/learning/practice roles; external links announce a new tab.
   Session and dossier cards share a height across their respective grids, with titles wrapping at
-  the top. Session numbers and dates sit at the bottom and stack on narrow cards. Dossier criteria
-  counts, totals and deadlines sit at the bottom as well. Keep the session icon in the section
-  heading. Filled cards expose hover, active and full-card keyboard focus.
+  the top. Session numbers and Paris dates and times sit at the bottom and stack on narrow cards.
+  Upcoming sessions show “Prévue” on the card and “Prévu en séance” above their notes. Dossier
+  criteria counts, totals and deadlines sit at the bottom as well. Keep the session icon in the
+  section heading. Filled cards expose hover, active and full-card keyboard focus.
   CodeBlock remains keyboard-scrollable; revealing a correction is an ordinary action.
   Course materials use a paginated catalogue of up to six rows with 48px minimum targets and shared
   dividers. Documents lead and open directly. Workshops follow semester and scheduled lesson
@@ -209,9 +210,11 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
   directly in reading mode.
-  Module, project and dossier instructions, exercise statements and corrections share a Markdown
-  reader with a 75ch reading measure, semantic headings and tables, HTTPS links, lists, bold text
-  and inline code. Blank rubric criteria use the same reader with compact spacing. Wider tables scroll within their own keyboard-accessible region. Fenced code retains
+  Instructions, exercise statements and corrections, session notes and submission instructions
+  share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
+  lists, bold text and inline code. Submission details use the same date and body in the dossier
+  and the deadline section. Blank rubric criteria use compact spacing. Wider tables scroll within
+  their own keyboard-accessible region. Fenced code retains
   its whitespace, language label and syntax colors; HTML remains literal text. Supplemental
   correction code uses the same labelled block with a separate 16px gap.
   Exercise code blocks place the language on the left and an always-visible, icon-only copy

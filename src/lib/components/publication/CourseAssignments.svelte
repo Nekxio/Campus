@@ -15,12 +15,14 @@
 		idPrefix,
 		rubricSection,
 		resourceLinks,
+		deadlineDetails,
 		children
 	}: {
 		snapshot: PublicationSnapshot;
 		idPrefix: string;
 		rubricSection: Snippet<[PublicationSnapshot['rubric'][number], boolean?]>;
 		resourceLinks: Snippet<[Resource[], boolean?, boolean?]>;
+		deadlineDetails: Snippet<[PublicationSnapshot['deadlines'][number], boolean?]>;
 		children: Snippet;
 	} = $props();
 	const dossiers = $derived(
@@ -89,11 +91,7 @@
 		</div>
 		{#if selected.deadline}
 			<section id={`${idPrefix}-dossier-due`} tabindex="-1" class="flex flex-col gap-2">
-				<h4 class="item-title">Échéance et remise</h4>
-				<time datetime={selected.deadline.dueAt} class="font-medium">{formatLessonDate(selected.deadline.dueAt)}</time>
-				{#if selected.deadline.submissionInstructions.trim()}
-					<CourseMarkdown text={selected.deadline.submissionInstructions} headingLevel={5} />
-				{/if}
+				{@render deadlineDetails(selected.deadline, true)}
 			</section>
 		{/if}
 		{#if selected.links.length}

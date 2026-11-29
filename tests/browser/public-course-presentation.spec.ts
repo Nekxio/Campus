@@ -77,11 +77,12 @@ const longInstructions = (
 )
 	.repeat(18)
 	.trim();
+const submissionHeading = 'Échéance et calcul';
 const deadlines = [
 	{
 		label: 'Projet · remise finale',
 		dueAt: '2026-10-27T22:59:00.000Z',
-		submissionInstructions: longInstructions
+		submissionInstructions: `## ${submissionHeading}\n\n${longInstructions}`
 	},
 	{
 		label: 'Avant le changement d’heure',
@@ -405,6 +406,7 @@ async function deadlinePresentation(root: Locator, section: Section, reminder = 
 		await expect(root.locator('.deadline-reminder')).toContainText(reminder.label);
 		await expect(root.getByRole('button', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(1);
 		await expect(root.locator('.deadline:visible')).toHaveCount(0);
+		await expect(root.getByRole('heading', { name: submissionHeading, exact: true })).toHaveCount(0);
 		for (const deadline of deadlines) {
 			if (deadline.submissionInstructions)
 				await expect(
@@ -422,12 +424,14 @@ async function deadlinePresentation(root: Locator, section: Section, reminder = 
 			const detail = root.locator('.deadline').filter({ hasText: deadline.label });
 			await expect(detail).toHaveCount(1);
 			await expect(detail.locator('time')).toHaveAttribute('datetime', deadline.dueAt);
+			const instructions = deadline === deadlines[0] ? longInstructions : deadline.submissionInstructions;
 			await expect(
-				detail.getByText(deadline.submissionInstructions || 'Les modalités de remise ne sont pas précisées.', {
+				detail.getByText(instructions || 'Les modalités de remise ne sont pas précisées.', {
 					exact: true
 				})
 			).toHaveCount(1);
 		}
+		await expect(root.getByRole('heading', { name: submissionHeading, exact: true })).toBeVisible();
 		await expect(root.locator('time[datetime="2026-10-25T01:30:00.000Z"]')).toHaveCount(2);
 		// Both sides of the Paris DST transition display 02:30, without merging their UTC instants.
 		for (const utc of ['2026-10-25T00:30:00.000Z', '2026-10-25T01:30:00.000Z']) {
@@ -951,6 +955,11 @@ test('a teacher links a dossier and a workshop to their files and the published 
 			await expect(assignments.getByText('document final', { exact: true })).toHaveJSProperty('tagName', 'STRONG');
 			const shortcuts = assignments.getByRole('navigation', { name: 'Dans ce dossier' });
 			await expect(shortcuts.getByRole('button')).toHaveCount(4);
+			await shortcuts.getByRole('button', { name: 'Remise', exact: true }).click();
+			await expect(assignments.getByRole('heading', { name: submissionHeading, exact: true })).toBeVisible();
+			const deadlineTime = assignments.locator(`time[datetime="${deadlines[0].dueAt}"]`);
+			await expect(deadlineTime).toBeVisible();
+			const dossierDate = await deadlineTime.innerText();
 			await shortcuts.getByRole('button', { name: 'Barème' }).click();
 			await expect(assignments.getByText('Qualité du livrable', { exact: true })).toBeVisible();
 			await shortcuts.getByRole('button', { name: 'Fichiers' }).click();
@@ -958,6 +967,10 @@ test('a teacher links a dossier and a workshop to their files and the published 
 			await expect(assignments.getByText('Échéance et remise', { exact: true })).toBeVisible();
 			await assignments.getByRole('button', { name: 'Retour aux dossiers' }).click();
 			await expect(card).toBeFocused();
+			const submissions = await select(sections[2]);
+			await expect(submissions.getByRole('heading', { name: submissionHeading, exact: true })).toBeVisible();
+			await expect(submissions.getByRole('heading', { name: deadlines[0].label, exact: true })).toBeVisible();
+			await expect(submissions.locator(`time[datetime="${deadlines[0].dueAt}"]`)).toHaveText(dossierDate);
 			const workshops = await select(sections[0]);
 			await workshops.getByLabel('Afficher', { exact: true }).selectOption('S2');
 			const exercise = workshops.getByRole('button', { name: 'Exercice libre · 013' });
@@ -969,6 +982,91 @@ test('a teacher links a dossier and a workshop to their files and the published 
 			await expect(exercise).toBeFocused();
 			const resources = await select(sections[3]);
 			await expect(resources.getByText('Consigne du projet · démo', { exact: true })).toHaveCount(1);
+		}
+	} finally {
+		await student.close();
+	}
+});
+
+test('session notes render Markdown and distinguish future lessons in both course readers', async ({
+	app,
+	page,
+	context
+}, info) => {
+	await activate(page, app);
+	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;
+	const endpoint = `${app.origin}/api/teaching/modules/${moduleId}`;
+	const saved = moduleDetailSchema.parse(await (await page.request.get(endpoint)).json());
+	const draft = editableModule(saved);
+	const teachingContext = draft.contexts.find((entry) => entry.id === contextId);
+	if (!teachingContext) throw new Error('Missing fictional publication context.');
+	teachingContext.lessons.push({
+		id: randomUUID(),
+		title: 'Démonstrations de projet',
+		startsAt: '2026-10-27T12:30:00Z',
+		endsAt: '2026-10-27T15:30:00Z',
+		recap: [
+			'## Déroulement des passages',
+			'',
+			'| Passage | Horaire | Travail attendu | Durée |',
+			'| --- | --- | --- | ---: |',
+			'| Premier groupe | 13 h 30 | Présenter le parcours principal | 20 min |'
+		].join('\n'),
+		toDo: '- **Préparer** le lien du projet.\n- Vérifier les droits de consultation.'
+	});
+	const updated = await page.request.patch(endpoint, {
+		headers: { Origin: app.origin },
+		data: { ...draft, expectedRevision: saved.revision }
+	});
+	expect(updated.status()).toBe(200);
+	const now = new Date('2026-10-25T00:00:00Z');
+	await page.clock.setFixedTime(now);
+	await page.goto(`${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`);
+	const publicPath = await publish(page, app, moduleId, contextId);
+	const student = await context.newPage();
+	try {
+		await student.clock.setFixedTime(now);
+		await student.goto(app.origin + publicPath);
+		for (const current of [page, student]) {
+			await current.bringToFront();
+			const width = current.viewportSize()!.width;
+			const followUp =
+				current === page
+					? await selectReview(page, contextId, sections[4], width, false)
+					: await selectPublic(student, contextId, sections[4], false);
+			const past = current.getByRole('button', { name: 'Du brief à la navigation', exact: true });
+			const future = current.getByRole('button', { name: 'Démonstrations de projet', exact: true });
+			const cards = followUp.locator('[data-content-card]');
+			const futureCard = cards.filter({ has: future });
+			const pastCard = cards.filter({ has: past });
+			await expect(futureCard).toContainText('Prévue');
+			await expect(futureCard.locator('time')).toHaveText('27 octobre 2026 · 13 h 30');
+			await expect(pastCard).not.toContainText('Prévue');
+			await expect(pastCard.locator('time')).toHaveText('12 octobre 2026 · 09 h 00');
+			await past.click();
+			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toBeVisible();
+			await followUp.getByRole('button', { name: 'Retour aux séances', exact: true }).click();
+			await expect(past).toBeFocused();
+			await future.click();
+			await expect(followUp.getByRole('heading', { name: 'Démonstrations de projet', exact: true })).toBeFocused();
+			await expect(followUp.getByRole('heading', { name: 'Prévu en séance', exact: true })).toBeVisible();
+			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toHaveCount(0);
+			await expect(followUp.getByRole('heading', { name: 'Déroulement des passages', exact: true })).toBeVisible();
+			await expect(followUp.getByRole('table').getByRole('columnheader')).toHaveText([
+				'Passage',
+				'Horaire',
+				'Travail attendu',
+				'Durée'
+			]);
+			await expect(followUp.getByRole('cell', { name: '13 h 30', exact: true })).toBeVisible();
+			await expect(followUp.getByRole('listitem').filter({ hasText: /^Préparer le lien du projet\.$/ })).toBeVisible();
+			expect(await current.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+			if (width === 390) {
+				const scroller = followUp.getByRole('region', { name: 'Défilement horizontal du tableau · Passage' });
+				await scroller.focus();
+				await expect(scroller).toBeFocused();
+				if (current === student) await followUp.screenshot({ path: info.outputPath('planned-lesson-markdown.png') });
+			}
 		}
 	} finally {
 		await student.close();
@@ -1093,7 +1191,15 @@ test('student reading preserves long text and opens each rubric independently wi
 		app,
 		instructions,
 		[],
-		'**Attendu** · Présenter les preuves.\n\n- Décrire le parcours.\n- Ouvrir [la référence](https://example.test/critere).'
+		[
+			'**Attendu** · Présenter les preuves.',
+			'',
+			'- 0 point · Aucun livrable vérifiable.',
+			'- 10 points · Décrire le parcours et expliquer les écarts constatés pendant les essais.',
+			'- 20 points · Démontrer le parcours et joindre les résultats des essais sur deux largeurs.',
+			'',
+			'Ouvrir [la référence](https://example.test/critere).'
+		].join('\n')
 	);
 	await page.goto(
 		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
@@ -1145,12 +1251,19 @@ test('student reading preserves long text and opens each rubric independently wi
 						await expect(rubric.locator('summary')).toBeFocused();
 						await expect(rubric.getByText('Qualité du livrable', { exact: true })).toBeVisible();
 						await expect(rubric.locator('strong')).toHaveText('Attendu');
-						await expect(rubric.getByRole('listitem').filter({ hasText: /^Décrire le parcours\.$/ })).toBeVisible();
+						await expect(rubric.getByRole('listitem').filter({ hasText: /^(0|10|20) points? ·/ })).toHaveText([
+							'0 point · Aucun livrable vérifiable.',
+							'10 points · Décrire le parcours et expliquer les écarts constatés pendant les essais.',
+							'20 points · Démontrer le parcours et joindre les résultats des essais sur deux largeurs.'
+						]);
 						await expect(rubric.getByRole('link', { name: /la référence/ })).toHaveAttribute(
 							'href',
 							'https://example.test/critere'
 						);
 					}
+					expect(await current.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(
+						1
+					);
 					await expect(first.getByText('Qualité du livrable', { exact: true })).toBeVisible();
 					await expect(rubrics.nth(2).getByText('Qualité du livrable', { exact: true })).toBeHidden();
 					await first.locator('summary').focus();

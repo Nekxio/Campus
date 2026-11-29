@@ -143,7 +143,13 @@
 			active={selectedSection.id === 'quiz'}
 		/>
 	{:else}
-		<ModuleCourseContent snapshot={data.snapshot} {idPrefix} onlySection={sectionId} showObjectives={false} />
+		<ModuleCourseContent
+			snapshot={data.snapshot}
+			{idPrefix}
+			{renderedAt}
+			onlySection={sectionId}
+			showObjectives={false}
+		/>
 	{/if}
 {/snippet}
 

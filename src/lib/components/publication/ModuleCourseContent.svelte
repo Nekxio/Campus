@@ -1,6 +1,6 @@
 <script lang="ts">
 	import CourseMarkdown from './CourseMarkdown.svelte';
-	import { formatLessonDate, formatTeachingDate } from '#lib/teaching/calendar.js';
+	import { formatLessonDate, formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
 	import { tick } from 'svelte';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import CourseAssignments from './CourseAssignments.svelte';
@@ -28,6 +28,7 @@
 	let {
 		snapshot,
 		idPrefix,
+		renderedAt,
 		compact = false,
 		onlySection = null,
 		onSectionChange,
@@ -35,6 +36,7 @@
 	}: {
 		snapshot: PublicationSnapshot;
 		idPrefix: string;
+		renderedAt: number;
 		compact?: boolean;
 		onlySection?: 'supports' | 'consignes' | 'remise' | 'ressources' | 'suivi' | null;
 		onSectionChange?: (sectionId: string) => void;
@@ -102,6 +104,7 @@
 		const selection = selectedLesson;
 		return selection?.kind === 'lesson' ? notes.find((note) => note.id === selection.id) : undefined;
 	});
+	const isFutureLesson = (startsAt: string) => Date.parse(startsAt) > renderedAt;
 	const openLesson = async (selection: { kind: 'lesson'; id: string } | { kind: 'general' }) => {
 		selectedLesson = selection;
 		await tick();
@@ -217,20 +220,34 @@
 	{#if onlySection && showSeparators && trailingSeparator}<Separator />{/if}
 {/snippet}
 
-{#snippet noteText(label: string, text: string)}
-	<p class="note-copy whitespace-pre-wrap text-muted-foreground">
-		<strong class="font-medium text-foreground">{label}<span aria-hidden="true"> :</span></strong>
-		{text}
-	</p>
+{#snippet lessonDateTime(value: string)}
+	<time class="tabular-nums" datetime={value}>{formatTeachingDate(value)} · {formatTeachingTime(value)}</time>
 {/snippet}
 
-{#snippet instructionText(text: string, title: string, showTitle = true)}
+{#snippet instructionText(text: string, title: string | null, headingLevel = compact ? 4 : 3)}
 	<div class="instruction-block">
-		{#if showTitle}<svelte:element this={compact ? 'h4' : 'h3'} class="item-title">{title}</svelte:element>{/if}
+		{#if title}<svelte:element this={`h${headingLevel}`} class="item-title">{title}</svelte:element>{/if}
 		<div class="instruction-copy">
-			<CourseMarkdown {text} headingLevel={(compact ? 4 : 3) + (showTitle ? 1 : 0)} />
+			<CourseMarkdown {text} headingLevel={headingLevel + (title ? 1 : 0)} />
 		</div>
 	</div>
+{/snippet}
+
+{#snippet deadlineDetails(deadline: PublicationSnapshot['deadlines'][number], inDossier = false)}
+	{@const headingLevel = inDossier || compact ? 4 : 3}
+	<div class="deadline-meta">
+		<svelte:element this={`h${headingLevel}`} class="item-title">
+			{inDossier ? 'Échéance et remise' : deadline.label}
+		</svelte:element>
+		<time class="tabular-nums" datetime={deadline.dueAt}>{formatLessonDate(deadline.dueAt)}</time>
+	</div>
+	{#if deadline.submissionInstructions.trim()}
+		<div class="instruction-copy">
+			<CourseMarkdown text={deadline.submissionInstructions} headingLevel={headingLevel + 1} />
+		</div>
+	{:else}
+		<p class="empty-copy">Les modalités de remise ne sont pas précisées.</p>
+	{/if}
 {/snippet}
 
 {#snippet rubricSection(assessment: PublicationSnapshot['rubric'][number], inDossier = false)}
@@ -395,7 +412,7 @@
 				><ListChecksIcon aria-hidden="true" />Consignes et barèmes</svelte:element
 			>
 			<div class="section-body">
-				<CourseAssignments {snapshot} {idPrefix} {rubricSection} {resourceLinks}>
+				<CourseAssignments {snapshot} {idPrefix} {rubricSection} {resourceLinks} {deadlineDetails}>
 					{#if assignmentLinks.length > 0}{@render resourceLinks(
 							assignmentLinks,
 							hasWrittenInstructions || snapshot.rubric.length === 0
@@ -404,8 +421,7 @@
 						</p>{/if}
 					{#if snapshot.studentContent.instructions.trim()}{@render instructionText(
 							snapshot.studentContent.instructions,
-							'Consignes du module',
-							Boolean(snapshot.studentContent.projectInstructions.trim())
+							snapshot.studentContent.projectInstructions.trim() ? 'Consignes du module' : null
 						)}{/if}
 					{#if snapshot.studentContent.projectInstructions.trim()}{@render instructionText(
 							snapshot.studentContent.projectInstructions,
@@ -434,15 +450,7 @@
 			<div class="section-body deadlines">
 				{#each snapshot.deadlines as deadline (deadline)}
 					<div class="deadline">
-						<div class="deadline-meta">
-							<p class="font-medium">{deadline.label}</p>
-							<p class="tabular-nums">
-								<time datetime={deadline.dueAt}>{formatLessonDate(deadline.dueAt)}</time>
-							</p>
-						</div>
-						{#if deadline.submissionInstructions.trim()}<p class="whitespace-pre-wrap text-muted-foreground">
-								{deadline.submissionInstructions}
-							</p>{:else}<p class="empty-copy">Les modalités de remise ne sont pas précisées.</p>{/if}
+						{@render deadlineDetails(deadline)}
 					</div>
 				{:else}<p class="empty-copy">Aucune échéance ni modalité de remise n’est indiquée pour le moment.</p>{/each}
 			</div>
@@ -482,10 +490,14 @@
 			>
 			<div class="section-body">
 				{#if selectedLesson && (selectedLessonNote || selectedLesson.kind === 'general')}
+					{@const recap = selectedLessonNote?.recap ?? snapshot.recap}
+					{@const toDo = selectedLessonNote?.toDo ?? snapshot.toDo}
+					{@const planned = selectedLessonNote && isFutureLesson(selectedLessonNote.startsAt)}
+					{@const headingLevel = compact ? 5 : 4}
 					<Button type="button" variant="ghost" class="w-fit px-0" onclick={closeLesson}
 						><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux séances</Button
 					>
-					<WorkSurface element="div" padding={false} class="course-detail flex flex-col gap-3">
+					<WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-3">
 						<svelte:element
 							this={compact ? 'h4' : 'h3'}
 							id={`${idPrefix}-lesson-detail-title`}
@@ -493,17 +505,17 @@
 							class="lesson-detail-title panel-title"
 							>{selectedLessonNote?.label ?? 'Récapitulatif général'}</svelte:element
 						>
-						{#if selectedLessonNote}<time class="text-sm text-muted-foreground" datetime={selectedLessonNote.startsAt}
-								>{formatTeachingDate(selectedLessonNote.startsAt)}</time
-							>{/if}
-						{#if (selectedLessonNote?.recap ?? snapshot.recap).trim()}{@render noteText(
-								'Vu en cours',
-								selectedLessonNote?.recap ?? snapshot.recap
+						{#if selectedLessonNote}
+							<p class="text-sm text-muted-foreground">
+								{planned ? 'Prévue le ' : ''}{@render lessonDateTime(selectedLessonNote.startsAt)}
+							</p>
+						{/if}
+						{#if recap.trim()}{@render instructionText(
+								recap,
+								planned ? 'Prévu en séance' : 'Vu en cours',
+								headingLevel
 							)}{/if}
-						{#if (selectedLessonNote?.toDo ?? snapshot.toDo).trim()}{@render noteText(
-								'À faire',
-								selectedLessonNote?.toDo ?? snapshot.toDo
-							)}{/if}
+						{#if toDo.trim()}{@render instructionText(toDo, 'À faire', headingLevel)}{/if}
 					</WorkSurface>
 				{:else if hasNotes}
 					<div class="lesson-grid">
@@ -519,8 +531,10 @@
 							>
 								{#snippet metadata()}
 									<span class="lesson-metadata">
-										<span class="tabular-nums">Séance {index + 1}</span>
-										<time datetime={note.startsAt}>{formatTeachingDate(note.startsAt)}</time>
+										<span class="tabular-nums"
+											>Séance {index + 1}{isFutureLesson(note.startsAt) ? ' · Prévue' : ''}</span
+										>
+										{@render lessonDateTime(note.startsAt)}
 									</span>
 								{/snippet}
 							</ContentCard>
@@ -695,9 +709,6 @@
 		flex-direction: column;
 		gap: 0.25rem;
 	}
-	.note-meta time {
-		font-size: 0.875rem;
-	}
 	.empty-copy {
 		color: var(--muted-foreground);
 	}
@@ -837,7 +848,6 @@
 		line-height: inherit;
 	}
 	.section-body > p,
-	.note-copy,
 	.deadline > p {
 		max-width: 70ch;
 	}
