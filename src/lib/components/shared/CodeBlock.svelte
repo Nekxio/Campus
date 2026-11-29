@@ -4,8 +4,13 @@
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import { Button } from '#lib/components/ui/button/index.js';
 
-	let { label, language, value, children }: { label: string; language?: string; value?: string; children: Snippet } =
-		$props();
+	let {
+		label,
+		language,
+		value,
+		copyLabel = 'Copier le code',
+		children
+	}: { label: string; language?: string; value?: string; copyLabel?: string; children: Snippet } = $props();
 	let feedback = $state<{ value: string; status: 'copied' | 'failed' }>();
 	let pending = $state(false);
 	const status = $derived(feedback?.value === value ? feedback?.status : undefined);
@@ -53,8 +58,8 @@
 				<Button
 					variant="ghost"
 					size="icon"
-					aria-label={status === 'copied' ? 'Code copié' : 'Copier le code'}
-					title={status === 'copied' ? 'Code copié' : 'Copier le code'}
+					aria-label={status === 'copied' ? 'Code copié' : copyLabel}
+					title={status === 'copied' ? 'Code copié' : copyLabel}
 					aria-busy={pending}
 					aria-disabled={pending}
 					onclick={copy}

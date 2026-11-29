@@ -1,12 +1,20 @@
 import { externalLinkSchema } from '#lib/domain/contracts.js';
+import { splitHtmlCode } from './html-code.js';
 
 type CodeToken = {
 	kind: 'plain' | 'tag' | 'keyword' | 'string' | 'comment' | 'number';
 	text: string;
 };
 
-type InstructionPart =
-	{ kind: 'text'; text: string } | { kind: 'code'; language: string; code: string; tokens: CodeToken[] };
+export type CourseCodePart = {
+	kind: 'code';
+	language: string;
+	filename?: string;
+	code: string;
+	tokens: CodeToken[];
+};
+export type CourseCodeGroup = { kind: 'code-group'; layout: 'html' | 'files'; panels: CourseCodePart[] };
+type InstructionPart = { kind: 'text'; text: string } | CourseCodePart;
 type InlinePart = { kind: 'text' | 'code' | 'strong'; text: string } | { kind: 'link'; text: string; href: string };
 export type CourseTable = {
 	kind: 'table';
@@ -18,7 +26,7 @@ type ProseBlock =
 	| { kind: 'heading'; level: number; text: string }
 	| { kind: 'list'; ordered: boolean; start: number; items: string[] }
 	| CourseTable;
-type CourseBlock = ProseBlock | Extract<InstructionPart, { kind: 'code' }> | { kind: 'spacing'; text: string };
+type CourseBlock = ProseBlock | CourseCodePart | CourseCodeGroup | { kind: 'spacing'; text: string };
 
 const tokenPattern =
 	/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|<\/?[a-zA-Z][\w.-]*|\/?>|\$(?:props|state|derived|effect|bindable|inspect)\b|\b(?:let|const|var|function|return|export|import|from|if|else|each|as|true|false|null|undefined|new|class|await|async)\b|\b\d+(?:\.\d+)?\b/g;
@@ -158,15 +166,33 @@ const highlightCode = (code: string, language: string): CodeToken[] => {
 	return tokens;
 };
 
+export const createCourseCodePart = (code: string, language: string, filename?: string): CourseCodePart => ({
+	kind: 'code',
+	language,
+	...(filename ? { filename } : {}),
+	code,
+	tokens: highlightCode(code, language)
+});
+
+export const getCourseCode = (part: CourseCodePart): CourseCodePart | CourseCodeGroup => {
+	if (part.filename || part.language.toLowerCase() !== 'html') return part;
+	const split = splitHtmlCode(part.code);
+	if (!split) return part;
+	const panels = [createCourseCodePart(split.html, 'html')];
+	if (split.css) panels.push(createCourseCodePart(split.css, 'css'));
+	if (split.javascript) panels.push(createCourseCodePart(split.javascript, 'javascript'));
+	panels.push(part);
+	return { kind: 'code-group', layout: 'html', panels };
+};
+
 export const parseExerciseInstructions = (instructions: string): InstructionPart[] => {
 	const parts: InstructionPart[] = [];
-	const fences = /^```([\w+-]*)[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/gm;
+	const fences = /^```([\w+-]*)(?:[ \t]+([\w.+-]+(?:\/[\w.+-]+)*))?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/gm;
 	let position = 0;
 	for (const match of instructions.matchAll(fences)) {
 		if (match.index > position) parts.push({ kind: 'text', text: instructions.slice(position, match.index) });
-		const language = match[1] ?? '';
-		const code = match[2] ?? '';
-		parts.push({ kind: 'code', language, code, tokens: highlightCode(code, language) });
+		const [, language, filename, code] = match;
+		parts.push(createCourseCodePart(code, language, filename));
 		position = match.index + match[0].length;
 	}
 	if (position < instructions.length || parts.length === 0) {
@@ -175,12 +201,38 @@ export const parseExerciseInstructions = (instructions: string): InstructionPart
 	return parts;
 };
 
-export const parseCourseMarkdown = (text: string): CourseBlock[] =>
-	parseExerciseInstructions(text).flatMap((part): CourseBlock[] => {
-		if (part.kind === 'code') return [part];
-		return part.text
-			.split(/(\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*)/)
-			.flatMap((chunk, index): CourseBlock[] =>
-				index % 2 === 0 ? parseExerciseProse(chunk) : [{ kind: 'spacing', text: chunk }]
+export const parseCourseMarkdown = (text: string): CourseBlock[] => {
+	const parts = parseExerciseInstructions(text);
+	const blocks: CourseBlock[] = [];
+	for (let index = 0; index < parts.length; index++) {
+		const part = parts[index];
+		if (part.kind === 'text') {
+			blocks.push(
+				...part.text
+					.split(/(\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*)/)
+					.flatMap((chunk, index): CourseBlock[] =>
+						index % 2 === 0 ? parseExerciseProse(chunk) : [{ kind: 'spacing', text: chunk }]
+					)
 			);
-	});
+			continue;
+		}
+		if (!part.filename) {
+			blocks.push(getCourseCode(part));
+			continue;
+		}
+		const panels = [part];
+		const filenames = new Set([part.filename]);
+		while (index + 1 < parts.length) {
+			const separator = parts[index + 1];
+			const separated = separator.kind === 'text' && !separator.text.trim();
+			const nextIndex = index + (separated ? 2 : 1);
+			const next = parts[nextIndex];
+			if (next?.kind !== 'code' || !next.filename || filenames.has(next.filename)) break;
+			panels.push(next);
+			filenames.add(next.filename);
+			index = nextIndex;
+		}
+		blocks.push(panels.length > 1 ? { kind: 'code-group', layout: 'files', panels } : part);
+	}
+	return blocks;
+};

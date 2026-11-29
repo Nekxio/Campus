@@ -8,7 +8,8 @@
 	import { publicRubricTotals, type CourseSupportSelection } from './course-presentation.js';
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	import ContentCard from '#lib/components/shared/ContentCard.svelte';
-	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
+	import CourseCode from './CourseCode.svelte';
+	import { createCourseCodePart, getCourseCode } from './exercise-instructions.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -337,13 +338,16 @@
 									{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
 									{#if selectedExercise.code.trim()}
 										<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
-											<CodeBlock
+											<CourseCode
 												label={`Code de l’exercice · ${selectedExercise.title}`}
-												language="Code complémentaire"
-												value={selectedExercise.code}
-											>
-												{selectedExercise.code}
-											</CodeBlock>
+												languageLabel="Code complémentaire"
+												block={getCourseCode(
+													createCourseCodePart(
+														selectedExercise.code,
+														/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
+													)
+												)}
+											/>
 										</div>
 									{/if}
 								</Tabs.Content>

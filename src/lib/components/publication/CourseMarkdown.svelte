@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
+	import CourseCode from './CourseCode.svelte';
 	import CourseMarkdownTable from './CourseMarkdownTable.svelte';
 	import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
 
@@ -37,16 +37,8 @@
 			</svelte:element>
 		{:else if block.kind === 'table'}
 			<CourseMarkdownTable table={block} {inline} />
-		{:else if block.kind === 'code'}
-			<CodeBlock
-				label="Exemple de code"
-				language={block.language ? `Code · ${block.language}` : 'Code'}
-				value={block.code}
-			>
-				{#each block.tokens as token, tokenIndex (tokenIndex)}<span
-						style:color={token.kind === 'plain' ? undefined : `var(--syntax-${token.kind})`}>{token.text}</span
-					>{/each}
-			</CodeBlock>
+		{:else if block.kind === 'code' || block.kind === 'code-group'}
+			<CourseCode {block} />
 		{:else}
 			<p class="whitespace-pre-wrap">{@render inline(block.text)}</p>
 		{/if}

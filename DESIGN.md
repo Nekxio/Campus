@@ -217,6 +217,11 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   button on the right, with a 44px target and an accessible French name. Copy preserves the raw
   source, including whitespace, without the language label. A check icon and polite announcement
   confirm success for two seconds; failure selects the code and explains how to copy it manually.
+  HTML that embeds CSS or JavaScript has language tabs for the available parts and a
+  Fichier complet tab that copies the original file. Adjacent fenced examples with explicit
+  paths (for example `svelte src/routes/+page.svelte` and `ts src/routes/+page.ts`) use one tab
+  per file. A named file stays intact even when it contains several languages. Unnamed,
+  standalone examples keep their existing labelled block.
   Partial text selection and horizontal keyboard scrolling remain available. Bash, sh and shell
   blocks highlight commands, strings, comments and variables; Svelte blocks also highlight runes.
 - **Access/applications:** compact passkey card and separate activation help. Preserve native

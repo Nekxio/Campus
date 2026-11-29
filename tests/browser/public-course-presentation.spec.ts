@@ -807,6 +807,81 @@ test('course Markdown and optional corrections work identically in the preview a
 	}
 });
 
+test('course code tabs show language views or whole files and copy the selected source', async ({
+	app,
+	page,
+	context
+}) => {
+	const fence = (info: string, code: string) => ['```' + info, code, '```'].join('\n');
+	const html =
+		'<html><head><style>p { color: red; }</style></head>\n<body><p>Ada</p><script>console.log("Ada");</script></body></html>';
+	const svelte = '<script lang="ts">let name = $state("Ada");</script>\n<p>{name}</p>';
+	const route = 'export const prerender = true;';
+	const path = 'src/lib/a-deliberately-long-configuration-folder/configuration-with-a-deliberately-long-name.ts';
+	const statement = [
+		fence('html', html),
+		'## Fichiers du projet',
+		fence('svelte src/routes/+page.svelte', svelte),
+		fence('ts src/routes/+page.ts', route),
+		fence('ts ' + path, 'export const limit = 3;')
+	].join('\n\n');
+	await activate(page, app);
+	await enrichSavedDraft(page, app, undefined, [
+		{ id: randomUUID(), title: 'Fichiers de départ', instructions: statement, solution: '', code: '' }
+	]);
+	const contextId = app.ids.publicationContext;
+	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${contextId}`);
+	const publicPath = await publish(page, app, app.ids.publicationModule, contextId);
+	const publicPage = await context.newPage();
+	try {
+		await publicPage.goto(app.origin + publicPath);
+		for (const current of [page, publicPage]) {
+			const panel =
+				current === page
+					? await selectReview(page, contextId, sections[0], page.viewportSize()!.width)
+					: await selectPublic(publicPage, contextId, sections[0]);
+			await panel.getByRole('button', { name: 'Fichiers de départ' }).click();
+			const views = panel.getByRole('tablist', { name: 'Vues du code' });
+			await expect(views.getByRole('tab')).toHaveText(['HTML', 'CSS', 'JavaScript', 'Fichier complet']);
+			const htmlTab = views.getByRole('tab', { name: 'HTML', exact: true });
+			const cssTab = views.getByRole('tab', { name: 'CSS', exact: true });
+			await htmlTab.focus();
+			await current.keyboard.press('ArrowRight');
+			await expect(cssTab).toBeFocused();
+			await expect(htmlTab).toHaveAttribute('aria-selected', 'true');
+			await current.keyboard.press('Enter');
+			await expect(panel.getByRole('tabpanel', { name: 'CSS' }).locator('code')).toHaveText('p { color: red; }');
+			await views.getByRole('tab', { name: 'Fichier complet' }).click();
+			const wholeFile = panel.getByRole('tabpanel', { name: 'Fichier complet' });
+			await expect(wholeFile.locator('code')).toHaveText(html);
+			await current.evaluate(() => {
+				Object.defineProperty(navigator, 'clipboard', {
+					configurable: true,
+					value: {
+						writeText: async (value: string) => {
+							document.body.dataset.copiedCode = value;
+						}
+					}
+				});
+			});
+			await wholeFile.getByRole('button', { name: 'Copier le fichier complet' }).click();
+			await expect.poll(() => current.evaluate(() => document.body.dataset.copiedCode)).toBe(html);
+
+			const files = panel.getByRole('tablist', { name: 'Fichiers de code' });
+			await expect(files.getByRole('tab')).toHaveText(['src/routes/+page.svelte', 'src/routes/+page.ts', path]);
+			await expect(panel.getByRole('tabpanel', { name: 'src/routes/+page.svelte' }).locator('code')).toHaveText(svelte);
+			await files.getByRole('tab', { name: 'src/routes/+page.ts', exact: true }).click();
+			const routeFile = panel.getByRole('tabpanel', { name: 'src/routes/+page.ts' });
+			await expect(routeFile.locator('code')).toHaveText(route);
+			await routeFile.getByRole('button', { name: 'Copier le code' }).click();
+			await expect.poll(() => current.evaluate(() => document.body.dataset.copiedCode)).toBe(route);
+			expect(await current.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+		}
+	} finally {
+		await publicPage.close();
+	}
+});
+
 test('a teacher links a dossier and a workshop to their files and the published views preserve the choices', async ({
 	app,
 	page,
