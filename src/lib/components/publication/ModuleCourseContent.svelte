@@ -251,13 +251,15 @@
 						<ul class="flex flex-col gap-3">
 							{#each group.lines as line, lineIndex (lineIndex)}<li class="flex flex-col gap-1">
 									<p class="rubric-line-heading">
-										<span>{line.label}</span><span class="rubric-maximum"
+										<span class="font-medium">{line.label}</span><span class="rubric-maximum"
 											>Max. {line.maxPoints} point{line.maxPoints > 1 ? 's' : ''}</span
 										>
 									</p>
-									{#if line.description}<p class="text-sm whitespace-pre-wrap text-muted-foreground">
-											{line.description}
-										</p>{/if}
+									{#if line.description?.trim()}
+										<div class="min-w-0 text-sm text-muted-foreground">
+											<CourseMarkdown text={line.description} headingLevel={inDossier ? 6 : 5} compact />
+										</div>
+									{/if}
 								</li>{/each}
 						</ul>
 					</div>
@@ -884,11 +886,11 @@
 		gap: 1rem;
 		padding-bottom: 0.5rem;
 	}
-	.rubric-section li {
+	.rubric-group > ul > li {
 		padding-bottom: 0.75rem;
 		border-bottom: 1px solid var(--border);
 	}
-	.rubric-section .rubric-group:last-child li:last-child {
+	.rubric-group:last-child > ul > li:last-child {
 		border-bottom: 0;
 	}
 	.rubric-group {

@@ -181,7 +181,8 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   and a labelled native section selector below. Index choices are 44px with a 20rem vertical scroll
   cap only for long lists; no horizontal overflow or clipped focus. Calculations and deadlines follow
   the entry surface, without the intermediate three-link navigation. Fieldset legends sit inside
-  their surface; the outer surface owns background and padding.
+  their surface; the outer surface owns background and padding. The expanded criterion editor
+  provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
 - **Publication:** preserve publish-sections, shared reviewed preview, scope/decision rail from
   64rem, internal desktop preview scrolling and mobile section sheet. Keep conflict drafts intact.
@@ -210,7 +211,7 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   directly in reading mode.
   Module, project and dossier instructions, exercise statements and corrections share a Markdown
   reader with a 75ch reading measure, semantic headings and tables, HTTPS links, lists, bold text
-  and inline code. Wider tables scroll within their own keyboard-accessible region. Fenced code retains
+  and inline code. Blank rubric criteria use the same reader with compact spacing. Wider tables scroll within their own keyboard-accessible region. Fenced code retains
   its whitespace, language label and syntax colors; HTML remains literal text. Supplemental
   correction code uses the same labelled block with a separate 16px gap.
   Exercise code blocks place the language on the left and an always-visible, icon-only copy

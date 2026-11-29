@@ -3,7 +3,11 @@
 	import CourseMarkdownTable from './CourseMarkdownTable.svelte';
 	import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
 
-	let { text, headingLevel = 4 }: { text: string; headingLevel?: number } = $props();
+	let {
+		text,
+		headingLevel = 4,
+		compact = false
+	}: { text: string; headingLevel?: number; compact?: boolean } = $props();
 	const blocks = $derived(parseCourseMarkdown(text));
 	const shallowestHeading = $derived(
 		blocks.reduce((level, block) => (block.kind === 'heading' ? Math.min(level, block.level) : level), 6)
@@ -19,7 +23,7 @@
 			>{:else}{part.text}{/if}{/each}
 {/snippet}
 
-<div class="course-markdown flex min-w-0 flex-col gap-4">
+<div class={['course-markdown flex min-w-0 flex-col', compact ? 'compact gap-2' : 'gap-4']}>
 	{#each blocks as block, index (index)}
 		{#if block.kind === 'spacing'}{block.text}{:else if block.kind === 'heading'}
 			<svelte:element this={`h${Math.min(6, headingLevel + block.level - shallowestHeading)}`} class="markdown-heading">
@@ -77,6 +81,13 @@
 	}
 	.markdown-list li + li {
 		margin-block-start: 0.5rem;
+	}
+	.compact .markdown-heading {
+		margin-block-end: 0;
+		font-size: inherit;
+	}
+	.compact .markdown-list li + li {
+		margin-block-start: 0.25rem;
 	}
 	a {
 		color: var(--primary);

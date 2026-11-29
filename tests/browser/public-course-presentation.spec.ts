@@ -105,7 +105,8 @@ async function enrichSavedDraft(
 	page: Page,
 	app: BrowserFixture,
 	instructions = 'Consigne publique du module · 013',
-	additionalExercises: StudentContent['exercises'] = []
+	additionalExercises: StudentContent['exercises'] = [],
+	criterionDescription = 'Parcours au clavier et contenu lisible.'
 ) {
 	const endpoint = `${app.origin}/api/teaching/modules/${app.ids.publicationModule}`;
 	const read = await page.request.get(endpoint);
@@ -150,7 +151,7 @@ async function enrichSavedDraft(
 					id: randomUUID(),
 					groupId,
 					label: 'Qualité du livrable',
-					description: 'Parcours au clavier et contenu lisible.',
+					description: criterionDescription,
 					maxPoints: 20
 				}
 			]
@@ -1087,7 +1088,13 @@ test('student reading preserves long text and opens each rubric independently wi
 		'Vérifiez tous les livrables et les droits de consultation avant la remise. '.repeat(12) +
 		`Référence : ${'ressource'.repeat(24)}. Fin de la consigne.`;
 	await activate(page, app);
-	await enrichSavedDraft(page, app, instructions);
+	await enrichSavedDraft(
+		page,
+		app,
+		instructions,
+		[],
+		'**Attendu** · Présenter les preuves.\n\n- Décrire le parcours.\n- Ouvrir [la référence](https://example.test/critere).'
+	);
 	await page.goto(
 		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
 	);
@@ -1137,6 +1144,12 @@ test('student reading preserves long text and opens each rubric independently wi
 						await current.keyboard.press('Enter');
 						await expect(rubric.locator('summary')).toBeFocused();
 						await expect(rubric.getByText('Qualité du livrable', { exact: true })).toBeVisible();
+						await expect(rubric.locator('strong')).toHaveText('Attendu');
+						await expect(rubric.getByRole('listitem').filter({ hasText: /^Décrire le parcours\.$/ })).toBeVisible();
+						await expect(rubric.getByRole('link', { name: /la référence/ })).toHaveAttribute(
+							'href',
+							'https://example.test/critere'
+						);
 					}
 					await expect(first.getByText('Qualité du livrable', { exact: true })).toBeVisible();
 					await expect(rubrics.nth(2).getByText('Qualité du livrable', { exact: true })).toBeHidden();
