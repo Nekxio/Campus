@@ -172,6 +172,7 @@ test('a new correction persists, exports both fictional students despite a filte
 			await expect(lastField).toHaveValue('16', { timeout: 1000 });
 		}).toPass({ timeout: 60000 });
 		await expect(lastField).toHaveValue('16');
+		await page.getByRole('button', { name: 'Détails du bilan', exact: true }).click();
 		const individualDownload = page.waitForEvent('download');
 		await page.getByRole('button', { name: `Télécharger le PDF individuel de ${names[0]}`, exact: true }).click();
 		const individualPath = info.outputPath('individual-final.pdf');
@@ -209,8 +210,13 @@ test('a new correction persists, exports both fictional students despite a filte
 		await page.goto(`${app.origin}/enseignant/modules/${module.id}/bareme`);
 		const presentation = page.getByRole('tab', { name: 'Présentation', exact: false });
 		await expect(async () => {
-			await presentation.click();
-			await expect(presentation).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
+			const section = page.getByLabel('Section du barème', { exact: true });
+			if (await section.isVisible()) await section.selectOption(rubric.assessments[1].id);
+			else await presentation.click();
+			await expect(page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true })).toHaveValue(
+				'Présentation',
+				{ timeout: 1000 }
+			);
 		}).toPass({ timeout: 60000 });
 		const panel = page.getByRole('tabpanel');
 		await panel.getByLabel('Maximum du critère 1 (pts)', { exact: true }).fill('19');
