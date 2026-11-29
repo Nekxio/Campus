@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import * as t from '../db/schema.js';
@@ -49,8 +49,10 @@ const publish = async () => {
 	});
 };
 
-const createQuiz = async (contextId: string) => {
-	const quizId = crypto.randomUUID();
+const createQuiz = async (
+	contextId: string,
+	{ assessmentId = ids.quiz, quizId = crypto.randomUUID() }: { assessmentId?: string; quizId?: string } = {}
+) => {
 	const lessonId = crypto.randomUUID();
 	const groupId = crypto.randomUUID();
 	const lineId = crypto.randomUUID();
@@ -58,14 +60,14 @@ const createQuiz = async (contextId: string) => {
 	await db
 		.insert(t.lessons)
 		.values({ id: lessonId, contextId, title: 'Lesson', startsAt: new Date(), endsAt: new Date() });
-	await db.insert(t.rubricGroups).values({ id: groupId, assessmentId: ids.quiz, title: 'Quizzes' });
-	await db.insert(t.rubricLines).values({ id: lineId, groupId, assessmentId: ids.quiz, label: 'Quiz', maxPoints: 1 });
+	await db.insert(t.rubricGroups).values({ id: groupId, assessmentId, title: 'Quizzes' });
+	await db.insert(t.rubricLines).values({ id: lineId, groupId, assessmentId, label: 'Quiz', maxPoints: 1 });
 	await db.insert(t.quizDrafts).values({
 		id: quizId,
 		moduleId: ids.module,
 		contextId,
 		lessonId,
-		assessmentId: ids.quiz,
+		assessmentId,
 		lineId,
 		content: {
 			version: 1,
@@ -164,6 +166,43 @@ describe('public quiz availability', () => {
 		expect((await listPublicQuizzes(db, ids.currentContext)).map((item) => item.id)).toEqual([
 			...first.map((quiz) => quiz.quizId),
 			afternoon.quizId
+		]);
+	});
+
+	it('keeps the authored assessment, group and scoring-line order for quizzes in the same lesson', async () => {
+		await publish();
+		const assessmentId = crypto.randomUUID();
+		await db
+			.insert(t.assessments)
+			.values({ id: assessmentId, moduleId: ids.module, title: 'Other quiz', kind: 'quiz', position: 3 });
+		const [first, second, otherGroup, otherAssessment] = await Promise.all([
+			createQuiz(ids.currentContext, { quizId: '00000000-0000-4000-8000-000000000004' }),
+			createQuiz(ids.currentContext, { quizId: '00000000-0000-4000-8000-000000000003' }),
+			createQuiz(ids.currentContext, { quizId: '00000000-0000-4000-8000-000000000002' }),
+			createQuiz(ids.currentContext, { quizId: '00000000-0000-4000-8000-000000000001', assessmentId })
+		]);
+		await db
+			.update(t.quizDrafts)
+			.set({ lessonId: first.lessonId })
+			.where(inArray(t.quizDrafts.id, [second.quizId, otherGroup.quizId, otherAssessment.quizId]));
+		await db.update(t.rubricLines).set({ label: 'First quiz' }).where(eq(t.rubricLines.id, first.lineId));
+		await db
+			.update(t.rubricLines)
+			.set({ groupId: first.groupId, label: 'Second quiz', position: 1 })
+			.where(eq(t.rubricLines.id, second.lineId));
+		await db.update(t.rubricGroups).set({ position: 1 }).where(eq(t.rubricGroups.id, otherGroup.groupId));
+
+		expect((await listPublicQuizzes(db, ids.currentContext)).map((quiz) => quiz.id)).toEqual([
+			first.quizId,
+			second.quizId,
+			otherGroup.quizId,
+			otherAssessment.quizId
+		]);
+		const review = (await getPublicationReview(db, ids.module, ids.currentContext)).selected!;
+		const quizRubric = review.draft!.rubric.find((assessment) => assessment.assessmentId === ids.quiz)!;
+		expect(quizRubric.groups.find((group) => group.lines.length === 2)?.lines.map((line) => line.label)).toEqual([
+			'First quiz',
+			'Second quiz'
 		]);
 	});
 

@@ -83,7 +83,8 @@ in the current teaching context. Only a workshop with a written correction or co
 offers the correction view. Existing publications remain readable without these associations.
 Archiving a native quiz retains its teacher history and grades and removes it from student room
 discovery. The next reviewed publication excludes its grading line. Available quizzes follow
-the chronological order of their scheduled lessons.
+the chronological order of their scheduled lessons. Within a lesson, they follow the authored
+assessment, group and scoring-line order.
 
 Modules and their preparation, materials, rubrics and calendar history are reusable and durable.
 Annual classes and student identities, corrections, submissions, proposals and comments can be

@@ -100,7 +100,7 @@ const readPublicationRubric = async (
 	const groups = new Map<string, PublicRubricGroup>();
 	const nativeQuizzes = new Map<
 		PublicRubricGroup,
-		{ index: number; line: PublicRubricGroup['lines'][number]; startsAt: number; lessonId: string; quizId: string }[]
+		{ index: number; line: PublicRubricGroup['lines'][number]; startsAt: number; lessonId: string }[]
 	>();
 	for (const row of rows) {
 		let assessment = evaluations.get(row.assessment.id);
@@ -129,17 +129,14 @@ const readPublicationRubric = async (
 				index,
 				line: row.line,
 				startsAt: row.lesson.startsAt.getTime(),
-				lessonId: row.lesson.id,
-				quizId: row.quizId
+				lessonId: row.lesson.id
 			});
 			nativeQuizzes.set(group, quizzes);
 		}
 	}
 	for (const [group, quizzes] of nativeQuizzes) {
-		// External quiz lines keep their authored positions among the ordered native quizzes.
-		const sorted = quizzes.toSorted(
-			(a, b) => a.startsAt - b.startsAt || a.lessonId.localeCompare(b.lessonId) || a.quizId.localeCompare(b.quizId)
-		);
+		// A stable sort keeps the authored order within a lesson and leaves external quiz lines in place.
+		const sorted = quizzes.toSorted((a, b) => a.startsAt - b.startsAt || a.lessonId.localeCompare(b.lessonId));
 		quizzes.forEach(({ index }, order) => {
 			group.lines[index] = sorted[order].line;
 		});
