@@ -155,26 +155,21 @@ export const rubricSaveReviewSchema = z.object({
 	reviewRequiredCorrections: z.int().nonnegative()
 });
 
-export const correctionWriteSchema = z
-	.strictObject({
-		expectedRevision: z.int().nonnegative(),
-		rubricRevision: revisionSchema,
-		status: assessmentStatusSchema,
-		submissionUrl: externalLinkSchema.nullable(),
-		submittedAt: z.iso.datetime({ offset: true }).nullable(),
-		latenessDecision: z.enum(['automatic', 'exempt', 'refused']),
-		scores: z
-			.array(z.strictObject({ lineId: idSchema, points: z.int().nonnegative().max(1000000).nullable() }))
-			.max(1000)
-	})
-	.superRefine((value, ctx) => {
-		if (new Set(value.scores.map((v) => v.lineId)).size !== value.scores.length)
-			ctx.addIssue({
-				code: 'custom',
-				path: ['scores'],
-				message: 'Chaque critère ne doit apparaître qu’une fois.'
-			});
-	});
+export const correctionWriteSchema = z.strictObject({
+	expectedRevision: z.int().nonnegative(),
+	rubricRevision: revisionSchema,
+	status: assessmentStatusSchema,
+	submissionUrl: externalLinkSchema.nullable(),
+	submittedAt: z.iso.datetime({ offset: true }).nullable(),
+	latenessDecision: z.enum(['automatic', 'exempt', 'refused']),
+	scores: z
+		.array(z.strictObject({ lineId: idSchema, points: z.int().nonnegative().max(1000000).nullable() }))
+		.max(1000)
+		.refine(
+			(rows) => new Set(rows.map((row) => row.lineId)).size === rows.length,
+			'Chaque critère ne doit apparaître qu’une fois.'
+		)
+});
 export type CorrectionWrite = z.infer<typeof correctionWriteSchema>;
 export type CorrectionRecord = Omit<CorrectionWrite, 'expectedRevision'> & {
 	assessmentId: string;
