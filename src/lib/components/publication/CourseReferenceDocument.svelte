@@ -4,13 +4,15 @@
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import CourseMarkdown from './CourseMarkdown.svelte';
-	import { courseReferenceRowId, type CourseHref, type CourseLinkClick } from './course-navigation.js';
+	import type { CourseHref, CourseLinkClick } from './course-navigation.js';
 	import type { CourseReferenceDocumentData } from './course-presentation.js';
 	import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
 
 	let {
 		reference,
 		idPrefix,
+		documentOrigin,
+		returnLink,
 		href,
 		onCourseLink,
 		anchorId,
@@ -18,6 +20,8 @@
 	}: {
 		reference: CourseReferenceDocumentData;
 		idPrefix: string;
+		documentOrigin?: string;
+		returnLink: { url: string; label: string };
 		href: CourseHref;
 		onCourseLink: CourseLinkClick;
 		anchorId: (anchor: string) => string;
@@ -39,13 +43,9 @@
 	);
 </script>
 
-<Button
-	variant="ghost"
-	class="min-h-11 w-fit px-0"
-	href={href({ tab: 'supports', anchor: courseReferenceRowId(idPrefix, reference.id) })}
-	onclick={onCourseLink}
->
-	<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
+<Button variant="ghost" class="min-h-11 w-fit px-0" href={returnLink.url} onclick={onCourseLink}>
+	<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+	{returnLink.label}
 </Button>
 
 <WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-6">
@@ -55,7 +55,7 @@
 			{#each sections as section (section.id)}
 				<Button
 					variant="link"
-					href={href({ tab: 'supports', document: reference.id, anchor: section.id })}
+					href={href({ tab: 'supports', document: reference.id, anchor: section.id }, { documentOrigin })}
 					onclick={onCourseLink}
 					class="min-h-11 max-w-full px-0 text-left wrap-anywhere whitespace-normal underline underline-offset-4"
 					>{section.title}</Button

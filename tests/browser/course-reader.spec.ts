@@ -275,6 +275,13 @@ test('dossiers and case documents keep stable links and the filtered workshop li
 			),
 			referenceDocuments: [
 				{
+					id: randomUUID(),
+					title: 'Cas Pixel',
+					semester: 'S2',
+					status: 'published',
+					sections: [{ id: 'pixel', markdown: '## Données Pixel' }]
+				},
+				{
 					id: documentId,
 					title: 'Cas du festival · Dossier S2',
 					semester: 'S2',
@@ -336,8 +343,45 @@ test('dossiers and case documents keep stable links and the filtered workshop li
 		'href',
 		'https://teams.microsoft.com/l/task/123'
 	);
+	await chooseTab(page, 'Supports du cours');
+	await page.getByLabel('Afficher', { exact: true }).selectOption('S2');
+	await page.getByRole('searchbox').fill('Pixel');
+	await expect(page.getByRole('link', { name: 'Cas du festival · Dossier S2', exact: true })).toBeHidden();
+	await chooseTab(page, 'Dossiers et remises');
+	await page.getByRole('link', { name: 'Ouvrir le dossier S2', exact: true }).first().click();
 	await page.getByRole('link', { name: 'Ouvrir le cas du festival' }).click();
 	await expect(page.getByRole('heading', { name: 'Demande du festival', exact: true })).toBeFocused();
+	await expect(page.getByRole('link', { name: 'Retour au dossier S2', exact: true })).toBeVisible();
+	await page
+		.getByRole('navigation', { name: 'Dans ce document' })
+		.getByRole('link', { name: 'Changement de salle' })
+		.click();
+	await expect(page).toHaveURL(/#festival-changement-de-salle$/);
+	await expect(page.getByText('Trois séances sont déplacées.')).toBeVisible();
+	await page.reload();
+	await expect(page.getByText('Trois séances sont déplacées.')).toBeVisible();
+	await page.getByRole('link', { name: 'Retour au dossier S2', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
+	await expect(page.getByRole('link', { name: 'Ouvrir le cas du festival' })).toBeVisible();
+	await expect(page).toHaveURL(new RegExp(`dossier=${s2}&section=consignes`));
+
+	await page.goto(`${url}?tab=supports&q=Pixel&scope=S2&page=2`);
+	const pixelCase = page.getByRole('link', { name: 'Cas Pixel', exact: true });
+	await pixelCase.click();
+	await expect(page.getByRole('heading', { name: 'Cas Pixel', exact: true })).toBeVisible();
+	await page.reload();
+	await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
+	await expect(page.getByRole('searchbox')).toHaveValue('Pixel');
+	await expect(page.getByLabel('Afficher', { exact: true })).toHaveValue('S2');
+	await expect(page).toHaveURL(/page=2/);
+	await expect(pixelCase).toBeFocused();
+
+	for (const origin of ['', '&origine=unknown', '&origine=supports']) {
+		await page.goto(`${url}?tab=supports&doc=${documentId}&q=Pixel&scope=S2${origin}`);
+		await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
+		await expect(page.getByRole('link', { name: 'Cas du festival · Dossier S2', exact: true })).toBeFocused();
+	}
+
 	await page.goto(`${url}?tab=supports&atelier=${filterWorkshop}`);
 	const related = page.getByRole('link', { name: 'Consulter le cas', exact: true });
 	await expect(related).toHaveCount(2);

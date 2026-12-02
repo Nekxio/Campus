@@ -106,18 +106,23 @@ const matchesScope = (support: CourseSupport, scope: CourseSupportScope) => {
 	return scope === 'workshops' || (support.lesson && scope === `lesson:${support.lesson.id}`);
 };
 
+const matchesSupport = (support: CourseSupport, scope: CourseSupportScope, search: string) =>
+	matchesScope(support, scope) &&
+	(!search ||
+		normalizeSearch(support.title).includes(search) ||
+		(support.kind === 'workshop' && support.lesson && normalizeSearch(support.lesson.label).includes(search)));
+
+export const referenceInSupportSelection = (
+	reference: CourseReferenceDocumentData,
+	{ query, scope }: CourseSupportSelection
+) => matchesSupport({ ...reference, kind: 'reference' }, scope, normalizeSearch(query.trim()));
+
 export const pageCourseSupports = (
 	supports: readonly CourseSupport[],
 	{ query, scope, page }: CourseSupportSelection
 ) => {
 	const search = normalizeSearch(query.trim());
-	const matches = supports.filter(
-		(support) =>
-			matchesScope(support, scope) &&
-			(!search ||
-				normalizeSearch(support.title).includes(search) ||
-				(support.kind === 'workshop' && support.lesson && normalizeSearch(support.lesson.label).includes(search)))
-	);
+	const matches = supports.filter((support) => matchesSupport(support, scope, search));
 	const workshops = matches.filter((support) => support.kind === 'workshop');
 	const total = workshops.length;
 	const pageCount = Math.max(1, Math.ceil(total / supportsPerPage));

@@ -113,7 +113,7 @@
 	const railDossier = $derived(course.dossiers.find((dossier) => dossier.id === railDeadline?.assessmentId));
 	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= renderedAt);
 	const anchorId = (anchor: string) => (preview ? `${idPrefix}-${anchor}` : anchor);
-	const href: CourseHref = (destination) => courseUrl(currentUrl, destination, previewPrefix);
+	const href: CourseHref = (destination, options) => courseUrl(currentUrl, destination, previewPrefix, options);
 	const navigate = async (path: string, replace = false) => {
 		if (path === coursePath(currentUrl)) return;
 		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });

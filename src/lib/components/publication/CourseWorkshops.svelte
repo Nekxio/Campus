@@ -247,7 +247,7 @@
 											id={courseReferenceRowId(idPrefix, reference.id)}
 											variant="ghost"
 											class={rowClass}
-											href={href({ tab: 'supports', document: reference.id })}
+											href={href({ tab: 'supports', document: reference.id }, { documentOrigin: 'supports' })}
 											onclick={onCourseLink}
 										>
 											<FileTextIcon data-icon="inline-start" class="text-primary" aria-hidden="true" />

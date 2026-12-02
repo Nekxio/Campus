@@ -10,9 +10,17 @@
 		formatCourseDeadline,
 		isUpcomingLesson,
 		publicRubricTotals,
+		referenceInSupportSelection,
+		type CourseReferenceDocumentData,
 		type CourseSupportSelection
 	} from './course-presentation.js';
-	import { courseLocation, type CourseHref, type CourseLinkClick, type CourseLocation } from './course-navigation.js';
+	import {
+		courseLocation,
+		courseReferenceRowId,
+		type CourseHref,
+		type CourseLinkClick,
+		type CourseLocation
+	} from './course-navigation.js';
 	import {
 		courseLessonRecap,
 		gradingRulesAnchor,
@@ -117,6 +125,33 @@
 		})
 	);
 
+	const referenceLink = (reference: CourseReferenceDocumentData) => {
+		const dossier = course.dossiers.find(({ id }) => id === location.documentOrigin);
+		if (dossier)
+			return {
+				url: href({ tab: 'dossiers', dossier: dossier.id, section: 'consignes' }),
+				label: `Retour au ${dossier.shortTitle}`
+			};
+		const preserveSupports =
+			location.documentOrigin === 'supports' && referenceInSupportSelection(reference, location.supports);
+		return {
+			url: href(
+				{ tab: 'supports', anchor: courseReferenceRowId(idPrefix, reference.id) },
+				{ clearSupports: !preserveSupports }
+			),
+			label: 'Retour aux supports'
+		};
+	};
+	const contentHref = (destination: CourseDestination) =>
+		href(destination, {
+			documentOrigin:
+				onlySection === 'dossiers'
+					? selectedDossier?.id
+					: destination.document === selectedReference?.id
+						? location.documentOrigin
+						: undefined
+		});
+
 	const resolveLink = (link: string) => {
 		let target: CourseDestination;
 		if (link.startsWith('#')) {
@@ -141,7 +176,7 @@
 			target = { tab, dossier, exercise, document, lesson, section, anchor };
 		}
 		const destination = resolveCourseReference(target, course, snapshot);
-		return destination ? href(destination) : undefined;
+		return destination ? contentHref(destination) : undefined;
 	};
 	const downloadForSection = (dossier: CourseDossier, anchor: string) => {
 		const download = dossier.reference?.sectionDownloads?.[anchor];
@@ -173,7 +208,7 @@
 		(links ?? []).flatMap(({ label, target }) => {
 			const destination = resolveCourseReference(target, course, snapshot);
 			if (!destination) return [];
-			const url = href(destination);
+			const url = contentHref(destination);
 			return [[JSON.stringify([label, url]), { url, label }]] as const;
 		})
 	)}
@@ -517,6 +552,8 @@
 					<CourseReferenceDocument
 						reference={selectedReference}
 						{idPrefix}
+						documentOrigin={location.documentOrigin}
+						returnLink={referenceLink(selectedReference)}
 						{href}
 						{onCourseLink}
 						{anchorId}
