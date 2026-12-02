@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { teachingId } from '#lib/server/teaching/http.js';
 import { withPublicDatabase } from '#lib/server/teaching/public-database.js';
-import { getPublicModule, getPublicRecoveryClassId } from '#lib/server/teaching/publications.js';
+import { getPublicModulePage } from '#lib/server/teaching/publications.js';
 import { requirePublicQuizRun } from '#lib/server/teaching/quiz-public.js';
 
 export const load: PageServerLoad = async ({ params, setHeaders, locals }) => {
@@ -10,9 +10,8 @@ export const load: PageServerLoad = async ({ params, setHeaders, locals }) => {
 	const runId = teachingId(params.runId);
 	const result = await withPublicDatabase((db) =>
 		db.transaction(async (tx) => {
-			const published = await getPublicModule(tx, contextId);
+			const { published, classId } = await getPublicModulePage(tx, contextId);
 			await requirePublicQuizRun(tx, contextId, runId);
-			const classId = await getPublicRecoveryClassId(tx, published);
 			return {
 				classId,
 				className: published.snapshot.className,

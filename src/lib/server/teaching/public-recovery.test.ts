@@ -11,9 +11,9 @@ import {
 	getPublicationReview,
 	getPublicModule,
 	getPublicClass,
-	getPublicRecoveryClassId
+	getPublicModulePage
 } from './publications.js';
-import { publicClassPath, type PublicationSnapshot } from '../../domain/publication.js';
+import type { PublicationSnapshot } from '../../domain/publication.js';
 
 let client: Client;
 let db: Database;
@@ -45,11 +45,7 @@ async function decide(
 		confirm: true
 	});
 }
-const recover = (contextId: string = ids.currentContext) =>
-	db.transaction(async (tx) => {
-		const published = await getPublicModule(tx, contextId);
-		return getPublicRecoveryClassId(tx, published);
-	});
+const recover = async (contextId: string = ids.currentContext) => (await getPublicModulePage(db, contextId)).classId;
 
 describe('Recovery requires current public module and directory evidence', () => {
 	it('proves only the exact public directory containing the public module', async () => {
@@ -109,14 +105,12 @@ describe('Recovery requires current public module and directory evidence', () =>
 	});
 	it('does not use a retained unpublished snapshot or a directory identity without visible modules', async () => {
 		await decide();
-		const published = await getPublicModule(db, ids.currentContext);
 		await decide('unpublish');
 		expect((await getPublicationReview(db, ids.module, ids.currentContext)).selected?.published).not.toBeNull();
 		const directory = await getPublicClass(db, ids.currentClass);
 		expect(directory.className).toBe('B2 Demo');
 		expect(directory.modules).toEqual([]);
 		await expect(recover()).rejects.toMatchObject({ status: 404 });
-		expect(await getPublicRecoveryClassId(db, published)).toBeNull();
 	});
 	it.each(['paused', 'disabled'] as const)('does not acquire evidence for a %s module', async (state) => {
 		await decide();
@@ -146,12 +140,6 @@ describe('Recovery requires current public module and directory evidence', () =>
 				.set({ snapshot: snapshot as PublicationSnapshot })
 				.where(eq(t.modulePublications.contextId, ids.currentContext));
 			await expect(recover()).rejects.toMatchObject({ status: 404 });
-			expect(
-				await getPublicRecoveryClassId(db, {
-					...published,
-					snapshot: snapshot as PublicationSnapshot
-				})
-			).toBeNull();
 		}
 	);
 	it.each(['detached', 'deleted'] as const)(
@@ -165,32 +153,29 @@ describe('Recovery requires current public module and directory evidence', () =>
 			expect(await recover()).toBeNull();
 		}
 	);
-	it.each([
-		null,
-		'/',
-		'/classes/not-a-uuid',
-		'/classes/00000000-0000-4000-8000-000000000000?class=B3',
-		'https://campus.example/classes/00000000-0000-4000-8000-000000000000'
-	])('rejects a noncanonical classPath %s without any further reads', async (classPath) => {
+	it('keeps a published snapshot readable when its archived current context is absent from the directory', async () => {
 		await decide();
-		const published = await getPublicModule(db, ids.currentContext);
-		const select = vi.spyOn(db, 'select');
-		expect(await getPublicRecoveryClassId(db, { ...published, classPath })).toBeNull();
-		expect(select).not.toHaveBeenCalled();
+		await db
+			.update(t.teachingContexts)
+			.set({ archivedAt: new Date() })
+			.where(eq(t.teachingContexts.id, ids.currentContext));
+		expect((await getPublicClass(db, ids.currentClass)).modules).toEqual([]);
+		expect(await recover()).toBeNull();
 	});
-	it('treats an absent directory as no proof, but propagates a database failure', async () => {
+	it.each(['another class', 'a tombstone'] as const)('rejects a fallback class ID reserved by %s', async (kind) => {
 		await decide();
-		const published = await getPublicModule(db, ids.currentContext);
-		expect(
-			await getPublicRecoveryClassId(db, {
-				...published,
-				classPath: publicClassPath(crypto.randomUUID())
-			})
-		).toBeNull();
+		const otherClass = crypto.randomUUID();
+		await db.insert(t.classes).values({ id: otherClass, name: 'Other class', academicYear: '2026-2027' });
+		await db
+			.insert(t.publicClassLinks)
+			.values({ id: ids.currentClass, classId: kind === 'another class' ? otherClass : null });
+		expect(await recover()).toBeNull();
+	});
+	it('propagates a database failure', async () => {
 		const failure = new Error('Fictional database failure');
 		vi.spyOn(db, 'select').mockImplementation(() => {
 			throw failure;
 		});
-		await expect(getPublicRecoveryClassId(db, published)).rejects.toBe(failure);
+		await expect(recover()).rejects.toBe(failure);
 	});
 });

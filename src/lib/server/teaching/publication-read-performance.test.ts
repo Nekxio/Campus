@@ -7,7 +7,7 @@ import { createDatabase, type Database } from '../db/index.js';
 import { instrumentDatabaseClient } from '../db/timing.js';
 import { createServerTiming } from '../server-timing.js';
 import { seedPublicationFixtures } from '../db/testing/publication-fixtures.js';
-import { getPublicationReview, getPublicClass, getPublicModule, getPublicRecoveryClassId } from './publications.js';
+import { getPublicationReview, getPublicClass, getPublicModule, getPublicModulePage } from './publications.js';
 import { listPublishedClasses } from './student-views.js';
 
 let client: Client;
@@ -30,12 +30,8 @@ const journeys = [
 	},
 	{
 		name: 'public course with validated directory recovery',
-		budget: 8,
-		read: (db: Database) =>
-			db.transaction(async (tx) => {
-				const published = await getPublicModule(tx, ids.publicationContext);
-				return { published, classId: await getPublicRecoveryClassId(tx, published) };
-			}),
+		budget: 1,
+		read: (db: Database) => getPublicModulePage(db, ids.publicationContext),
 		check: (value: unknown) =>
 			expect(value).toMatchObject({ classId: ids.currentClass, published: { contextId: ids.publicationContext } })
 	},
