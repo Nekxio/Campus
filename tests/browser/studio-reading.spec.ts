@@ -21,7 +21,7 @@ test('annual history can be consulted without choosing an annual mutation', asyn
 	expect(writes).toEqual([]);
 	await page.screenshot({ path: info.outputPath('annual-reading.png'), fullPage: true });
 	await page.goto(app.origin + '/enseignant/vue-etudiante');
-	await expect(page.getByRole('heading', { name: 'Préparer ou mettre à jour un module' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Pages publiées', exact: true })).toBeVisible();
 	await page.screenshot({ path: info.outputPath('publication-directory.png'), fullPage: true });
 	await page.goto(app.origin + '/enseignant/compte');
 	await expect(page.getByRole('navigation', { name: 'Sections du compte' })).toBeVisible();
