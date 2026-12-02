@@ -181,7 +181,8 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   and a labelled native section selector below. Index choices are 44px with a 20rem vertical scroll
   cap only for long lists; no horizontal overflow or clipped focus. Calculations and deadlines follow
   the entry surface, without the intermediate three-link navigation. Fieldset legends sit inside
-  their surface; the outer surface owns background and padding.
+  their surface; the outer surface owns background and padding. The expanded criterion editor
+  provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
 - **Publication:** preserve publish-sections, shared reviewed preview, scope/decision rail from
   64rem, internal desktop preview scrolling and mobile section sheet. Keep conflict drafts intact.
@@ -193,30 +194,49 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise/session
   detail. ContentCard retains neutral/learning/practice roles; external links announce a new tab.
   Session and dossier cards share a height across their respective grids, with titles wrapping at
-  the top. Session numbers and dates sit at the bottom and stack on narrow cards. Dossier criteria
-  counts, totals and deadlines sit at the bottom as well. Keep the session icon in the section
-  heading. Filled cards expose hover, active and full-card keyboard focus.
+  the top. Session numbers and Paris dates and times sit at the bottom and stack on narrow cards.
+  Upcoming sessions show “Prévue” on the card and “Programme” above their notes. Keep the date,
+  session content, to-do notes and titles of related workshops distinct in the detail view. Dossier
+  criteria counts, totals and deadlines sit at the bottom as well. Keep the session icon in the
+  section heading. Filled cards expose hover, active and full-card keyboard focus.
   CodeBlock remains keyboard-scrollable; revealing a correction is an ordinary action.
-  Course materials use a paginated catalogue of up to six rows with 48px minimum targets and shared
-  dividers. Documents lead and open directly. Workshops follow semester and scheduled lesson
-  order, with the lesson title and date under each title when linked. Search matches titles and
-  lesson names regardless of case or accents, and combines with a native scope for available
-  types, semesters and lessons. Search and scope reset pagination. Returning from a workshop
-  restores the query, scope, page and focus. The assignment index opens each dossier at its
-  heading and restores focus to its card on return. A dossier links to its instructions, blank
-  rubric, deadline and files whenever they are available. The complementary resource index also
+  Course materials keep case documents beside the workshop catalogue where the reading surface
+  fits two columns. At narrow widths the two blocks stack. They share search and filters. Only
+  workshops count toward the six-row page size and page counter. Rows have 48px minimum targets and
+  shared dividers. Workshops follow scheduled lesson time and the order within each lesson, with the
+  lesson title and date under each title when linked. Unscheduled workshops remain available.
+  Search matches titles and lesson names regardless of case or accents and combines with a native
+  scope for available types, semesters and lessons. Search and scope reset pagination. Course links
+  address the tab, persistent detail ID and section in the URL. Returning from a workshop or case
+  restores the query, scope, page and focus. Following a detail link focuses its target heading.
+  The introduction preserves paragraph breaks and links to the available dossiers. The Dossiers
+  et remises tab lists the dossier cards in semester order and restores focus to the card on return.
+  Each dossier puts its section shortcuts immediately after the title, then shows Sujet, À rendre
+  et notation and Remise in sequence. Group names, summaries and totals stay visible in a single
+  column. Each group has its own initially closed disclosure with a distinct accessible name.
+  The complementary resource index also
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
   directly in reading mode.
-  Module, project and dossier instructions, exercise statements and corrections share a Markdown
-  reader with a 75ch reading measure, semantic headings and tables, HTTPS links, lists, bold text
-  and inline code. Wider tables scroll within their own keyboard-accessible region. Fenced code retains
+  Instructions, exercise statements and corrections, session notes and submission instructions
+  share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
+  lists, bold text and inline code. The dossier shows its Paris deadline and submission instructions.
+  The deadline reminder links to the matching dossier’s submission section. Put common grading
+  and PDF formatting, with the template download, in individual keyboard-accessible disclosures.
+  Reference-document complements use the same disclosure behavior.
+  Blank rubric criteria use compact spacing. Wider tables scroll within
+  their own keyboard-accessible region. Fenced code retains
   its whitespace, language label and syntax colors; HTML remains literal text. Supplemental
   correction code uses the same labelled block with a separate 16px gap.
   Exercise code blocks place the language on the left and an always-visible, icon-only copy
   button on the right, with a 44px target and an accessible French name. Copy preserves the raw
   source, including whitespace, without the language label. A check icon and polite announcement
   confirm success for two seconds; failure selects the code and explains how to copy it manually.
+  HTML that embeds CSS or JavaScript has language tabs for the available parts and a
+  Fichier complet tab that copies the original file. Adjacent fenced examples with explicit
+  paths (for example `svelte src/routes/+page.svelte` and `ts src/routes/+page.ts`) use one tab
+  per file. A named file stays intact even when it contains several languages. Unnamed,
+  standalone examples keep their existing labelled block.
   Partial text selection and horizontal keyboard scrolling remain available. Bash, sh and shell
   blocks highlight commands, strings, comments and variables; Svelte blocks also highlight runes.
 - **Access/applications:** compact passkey card and separate activation help. Preserve native

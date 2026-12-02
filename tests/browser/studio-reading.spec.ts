@@ -74,8 +74,10 @@ test('students can navigate a published course', async ({ app, page }, info) => 
 		await expect(supports).toHaveAttribute('aria-controls', /^\S+$/);
 		await supports.focus();
 		await page.keyboard.press('ArrowDown');
-		await expect(tabs.getByRole('tab', { name: 'Consignes et barèmes', exact: true })).toBeFocused();
-		await tabs.getByRole('tab', { name: 'Échéances et remise', exact: true }).click();
+		await expect(tabs.getByRole('tab', { name: 'Quiz', exact: true })).toBeFocused();
+		await page.keyboard.press('ArrowDown');
+		await expect(tabs.getByRole('tab', { name: 'Dossiers et remises', exact: true })).toBeFocused();
+		await page.keyboard.press('Enter');
 	} else {
 		const trigger = page.getByRole('button', { name: /^Changer de rubrique :/ });
 		const dialog = page.getByRole('dialog', { name: 'Contenu du cours', exact: true });
@@ -83,10 +85,12 @@ test('students can navigate a published course', async ({ app, page }, info) => 
 			await trigger.click();
 			await expect(dialog).toBeVisible({ timeout: 1000 });
 		}).toPass();
-		await dialog.getByRole('button', { name: 'Échéances et remise', exact: true }).click();
+		await dialog.getByRole('button', { name: 'Dossiers et remises', exact: true }).click();
 		await expect(dialog).toHaveCount(0);
 	}
-	await expect(page.getByRole('region', { name: 'Échéances et remise', exact: true })).toBeVisible();
+	const dossiers = page.getByRole('region', { name: 'Dossiers et remises', exact: true });
+	await expect(dossiers).toBeVisible();
+	await expect(dossiers.getByRole('heading', { name: 'Autres échéances', exact: true })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 	await page.screenshot({
 		path: info.outputPath('public-course-dark-reduced.png'),
@@ -94,7 +98,7 @@ test('students can navigate a published course', async ({ app, page }, info) => 
 	});
 });
 
-test('student course navigation stays compact on mobile and retains all six sections', async ({ app, page }) => {
+test('student course navigation stays compact on mobile and retains all five sections', async ({ app, page }) => {
 	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
 	const trigger = page.getByRole('button', { name: /^Changer de rubrique :/ });
 	const dialog = page.getByRole('dialog', { name: 'Contenu du cours', exact: true });
@@ -113,7 +117,13 @@ test('student course navigation stays compact on mobile and retains all six sect
 		}).toPass();
 		const choices = dialog.getByRole('navigation', { name: 'Rubriques du cours', exact: true });
 		const buttons = choices.getByRole('button');
-		await expect(buttons).toHaveCount(6);
+		await expect(buttons).toHaveText([
+			'Supports du cours',
+			'Quiz',
+			'Dossiers et remises',
+			'Ressources complémentaires',
+			'Vu en cours / à faire'
+		]);
 		const bounds = await choices.boundingBox();
 		if (!bounds) throw new Error('The course section list is missing.');
 		for (const button of await buttons.all()) {
@@ -149,7 +159,7 @@ test('student course navigation stays compact on mobile and retains all six sect
 		await expect(trigger).toBeHidden();
 		const tabs = page.getByRole('tablist', { name: 'Contenu du module', exact: true });
 		await expect(tabs).toHaveAttribute('aria-orientation', 'vertical');
-		await expect(tabs.getByRole('tab')).toHaveCount(6);
+		await expect(tabs.getByRole('tab')).toHaveCount(5);
 		await expect(tabs.getByRole('tab', { name: 'Vu en cours / à faire', exact: true })).toHaveAttribute(
 			'aria-selected',
 			'true'

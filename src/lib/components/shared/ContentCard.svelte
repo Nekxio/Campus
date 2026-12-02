@@ -5,7 +5,7 @@
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 
 	type Action =
-		| { kind: 'link'; href: string; external?: boolean; onclick?: never; actions?: never }
+		| { kind: 'link'; href: string; external?: boolean; onclick?: (event: MouseEvent) => void; actions?: never }
 		| { kind: 'button'; onclick: () => void; href?: never; external?: never; actions?: never }
 		| { kind: 'static'; actions?: Snippet; href?: never; external?: never; onclick?: never };
 	let {
@@ -55,6 +55,7 @@
 					<a
 						{id}
 						href={action.href}
+						onclick={action.onclick}
 						target={action.external ? '_blank' : undefined}
 						rel={action.external ? 'noopener noreferrer' : undefined}
 						class="content-link"

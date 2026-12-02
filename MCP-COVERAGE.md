@@ -14,7 +14,7 @@ Remote OAuth permissions do not widen local agent keys.
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Home and lists        | Teaching home, class workspace, module list and import context                                                           |
 | Classes and students  | Create/read/rename classes, append/rename/delete selected students, attach/recover/independently copy modules            |
-| Module content        | Create, update and patch drafts, resources, lessons, exercises and rubrics, with explicit removals                       |
+| Module content        | Create, update and patch drafts, resources, lessons, exercises, reference documents, dossiers and rubrics                |
 | Grading and proposals | Selected correction context, private proposals, complete grid, saved corrections/comments, proposal review and decisions |
 | Final PDF exports     | Validated class and individual document data; rendering stays in the browser                                             |
 | Publication           | Private review, explicit publish/unpublish, public class/module reads and quiz summaries                                 |
@@ -39,6 +39,8 @@ There is no independent class, module or quiz DELETE operation in the applicatio
 - `calendar:read` and `calendar:write` use the teacher-bound app workflow. The stored private feed URL is never returned.
 - `quizzes:review` permits saving a reviewed quiz. Ordinary draft imports keep their review marker. There is no room-control scope or room command in MCP. Annual purge still cleans up associated private room data through the existing confirmed annual lifecycle.
 - Receipt-backed operations retain stable retry identities. Non-receipted writes advertise `idempotentHint=false`: reread after a conflict or lost response rather than blindly repeating a copy, rename or delete.
+
+The local and remote `patch_module_draft` tools accept editorial fields under `patch.studentContent`. Reference documents, sections, dossiers, dossier group summaries and resource groups merge by their existing identities. Use `remove.referenceDocuments`, `remove.resourceGroups` and a document's `removeSectionIds` for explicit removal. A supplied workshop `links` array replaces that workshop's previous links. Optional dossier fields and guidance marked nullable in the tool schema use `null` to clear the value. Read exact UUIDs and current revisions with `get_import_context` before editing. The practice-session relationship and order still use the lesson's ordered `exerciseIds`. A document marked `published` is eligible for the next explicit module publication decision, and the public snapshot omits draft documents and references to them.
 
 Granted rights can be revoked through the connected-applications UI. Connecting a client does not
 migrate or rewrite teaching records. Deployment rollback and migration decisions remain operator

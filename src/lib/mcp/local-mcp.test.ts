@@ -416,10 +416,20 @@ describe('Local folder import workflow', () => {
 		expect(updated.isError, JSON.stringify(updated.content)).not.toBe(true);
 		expect((await getModule(db, receipt.moduleId)).title).toBe('Updated through stdio');
 		const beforePatch = await operations.context(folder);
+		const referenceDocument = {
+			id: crypto.randomUUID(),
+			title: 'Stdio case',
+			semester: 'S2',
+			status: 'draft',
+			sections: [{ id: 'brief', markdown: '## Brief\n\nStdio content' }]
+		};
 		const patchArguments = {
 			folder,
 			expectedRevision: beforePatch.module!.revision,
-			patch: { preparation: { nextSteps: 'Targeted stdio edit' } }
+			patch: {
+				preparation: { nextSteps: 'Targeted stdio edit' },
+				studentContent: { referenceDocuments: [referenceDocument] }
+			}
 		};
 		const patched = await client.callTool({
 			name: 'patch_module_draft',
@@ -432,6 +442,9 @@ describe('Local folder import workflow', () => {
 		expect(
 			(await client.callTool({ name: 'patch_module_draft', arguments: patchArguments })).structuredContent
 		).toEqual(patched.structuredContent);
+		expect(
+			(await client.callTool({ name: 'get_import_context', arguments: { folder } })).structuredContent
+		).toMatchObject({ module: { studentContent: { referenceDocuments: [referenceDocument] } } });
 		const contextId = remote.module!.contexts[0].id;
 		const read = await client.callTool({
 			name: 'get_correction_context',

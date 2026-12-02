@@ -19,6 +19,8 @@ import {
 } from '../db/schema.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import { idSchema } from '../../domain/contracts.js';
+import { studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
+import { visibleCourseSnapshot } from '../../domain/course-reader-config.js';
 import {
 	publicationDecisionSchema,
 	publicationSnapshotSchema,
@@ -57,7 +59,8 @@ type PublicRubricGroup = PublicationSnapshot['rubric'][number]['groups'][number]
 const readPublicationRubric = async (
 	db: Store,
 	moduleId: string,
-	contextId: string
+	contextId: string,
+	dossiers: StudentContent['dossiers']
 ): Promise<PublicationSnapshot['rubric']> => {
 	const rows = await db
 		.select({
@@ -98,9 +101,10 @@ const readPublicationRubric = async (
 	const rubric: PublicationSnapshot['rubric'] = [];
 	const evaluations = new Map<string, PublicationSnapshot['rubric'][number]>();
 	const groups = new Map<string, PublicRubricGroup>();
+	const groupCopy = new Map(dossiers?.flatMap(({ groups }) => (groups ?? []).map((group) => [group.groupId, group])));
 	const nativeQuizzes = new Map<
 		PublicRubricGroup,
-		{ index: number; line: PublicRubricGroup['lines'][number]; startsAt: number; lessonId: string; quizId: string }[]
+		{ index: number; line: PublicRubricGroup['lines'][number]; startsAt: number; lessonId: string }[]
 	>();
 	for (const row of rows) {
 		let assessment = evaluations.get(row.assessment.id);
@@ -117,7 +121,12 @@ const readPublicationRubric = async (
 		if (!row.group) continue;
 		let group = groups.get(row.group.id);
 		if (!group) {
-			group = { title: row.group.title, lines: [] };
+			const copy = groupCopy.get(row.group.id);
+			group = {
+				title: copy?.publicTitle ?? row.group.title,
+				...(copy?.summary ? { summary: copy.summary } : {}),
+				lines: []
+			};
 			groups.set(row.group.id, group);
 			assessment.groups.push(group);
 		}
@@ -129,17 +138,14 @@ const readPublicationRubric = async (
 				index,
 				line: row.line,
 				startsAt: row.lesson.startsAt.getTime(),
-				lessonId: row.lesson.id,
-				quizId: row.quizId
+				lessonId: row.lesson.id
 			});
 			nativeQuizzes.set(group, quizzes);
 		}
 	}
 	for (const [group, quizzes] of nativeQuizzes) {
-		// External quiz lines keep their authored positions among the ordered native quizzes.
-		const sorted = quizzes.toSorted(
-			(a, b) => a.startsAt - b.startsAt || a.lessonId.localeCompare(b.lessonId) || a.quizId.localeCompare(b.quizId)
-		);
+		// A stable sort keeps the authored order within a lesson and leaves external quiz lines in place.
+		const sorted = quizzes.toSorted((a, b) => a.startsAt - b.startsAt || a.lessonId.localeCompare(b.lessonId));
 		quizzes.forEach(({ index }, order) => {
 			group.lines[index] = sorted[order].line;
 		});
@@ -147,13 +153,59 @@ const readPublicationRubric = async (
 	return rubric;
 };
 
+const projectCourseContent = (content: StudentContent): PublicationSnapshot['studentContent'] => {
+	const draftIds = new Set(content.referenceDocuments?.filter(({ status }) => status === 'draft').map(({ id }) => id));
+	return {
+		instructions: content.instructions,
+		projectInstructions: content.projectInstructions,
+		dossiers: content.dossiers?.map(
+			({
+				assessmentId,
+				instructions,
+				resourceIds,
+				semester,
+				subject,
+				subjectReference,
+				instructionsSupplement,
+				submission
+			}) => ({
+				assessmentId,
+				instructions,
+				resourceIds,
+				semester,
+				subject,
+				subjectReference: subjectReference && !draftIds.has(subjectReference.documentId) ? subjectReference : undefined,
+				instructionsSupplement,
+				submission
+			})
+		),
+		exercises: content.exercises.map(({ id, title, instructions, solution, code, semester, resourceIds, links }) => ({
+			id,
+			title,
+			instructions,
+			solution,
+			code,
+			semester,
+			resourceIds,
+			links: links?.filter(({ target }) => target.kind !== 'reference' || !draftIds.has(target.documentId))
+		})),
+		referenceDocuments: content.referenceDocuments?.filter(({ status }) => status === 'published'),
+		dossierGuidance: content.dossierGuidance,
+		resourceGroups: content.resourceGroups
+	};
+};
+
 // Construct a fresh allowlist; never spread a private record into a publication.
 async function projectDraft(
 	db: Store,
 	module: typeof modules.$inferSelect,
 	context: typeof teachingContexts.$inferSelect,
-	annualClass: typeof classes.$inferSelect
+	annualClass: typeof classes.$inferSelect,
+	publicId: string
 ): Promise<PublicationSnapshot> {
+	const authored = studentContentSchema.safeParse(module.studentContent);
+	if (!authored.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
+	const content = authored.data;
 	const [links, dates, notes, rubric] = await Promise.all([
 		db
 			.select({
@@ -188,6 +240,7 @@ async function projectDraft(
 				id: lessons.id,
 				label: lessons.title,
 				startsAt: lessons.startsAt,
+				endsAt: lessons.endsAt,
 				recap: lessons.recap,
 				toDo: lessons.toDo,
 				exerciseIds: lessons.exerciseIds
@@ -195,7 +248,7 @@ async function projectDraft(
 			.from(lessons)
 			.where(and(eq(lessons.contextId, context.id), activeLessonFilter))
 			.orderBy(asc(lessons.startsAt), asc(lessons.id)),
-		readPublicationRubric(db, module.id, context.id)
+		readPublicationRubric(db, module.id, context.id, content.dossiers)
 	]);
 	const visibleAssessments = new Set(rubric.map((assessment) => assessment.assessmentId));
 	const parsed = publicationSnapshotSchema.safeParse({
@@ -203,7 +256,7 @@ async function projectDraft(
 		title: module.title,
 		description: module.description,
 		objectives: module.objectives,
-		studentContent: module.studentContent,
+		studentContent: projectCourseContent(content),
 		rubric,
 		className: annualClass.name,
 		academicYear: annualClass.academicYear,
@@ -224,13 +277,22 @@ async function projectDraft(
 				id: v.id,
 				label: v.label,
 				startsAt: v.startsAt.toISOString(),
+				endsAt: v.endsAt.toISOString(),
 				recap: v.recap,
 				toDo: v.toDo,
+				...(content.lessonSemesters?.[v.id] ? { semester: content.lessonSemesters[v.id] } : {}),
 				...(v.exerciseIds.length ? { exerciseIds: v.exerciseIds } : {})
 			}))
 	});
 	if (!parsed.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
-	return parsed.data;
+	const visible = visibleCourseSnapshot(parsed.data, publicId);
+	if (visible !== parsed.data && visible.studentContent.resourceGroups) {
+		const resourceIds = new Set(visible.resources.map(({ id }) => id));
+		visible.studentContent.resourceGroups = visible.studentContent.resourceGroups
+			.map((group) => ({ ...group, resourceIds: group.resourceIds.filter((id) => resourceIds.has(id)) }))
+			.filter((group) => group.resourceIds.length);
+	}
+	return visible;
 }
 
 async function sourceContext(db: Store, moduleId: string, contextId: string) {
@@ -283,9 +345,11 @@ export async function getPublicationReview(
 			? (await db.select().from(modulePublications).where(eq(modulePublications.contextId, link.publishedContextId)))[0]
 			: undefined;
 	const displayed = publication ?? retained;
-	const draft = !context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class) : null;
+	const publicId = link?.id ?? id;
+	const draft =
+		!context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class, publicId) : null;
 	const saved = publicationSnapshotSchema.safeParse(displayed?.snapshot);
-	const published = saved.success ? saved.data : null;
+	const published = saved.success ? visibleCourseSnapshot(saved.data, publicId) : null;
 	return {
 		module: { id: module.id, title: module.title },
 		contexts,
@@ -307,7 +371,7 @@ export async function getPublicationReview(
 			publishedAt: displayed?.publishedAt.toISOString() ?? null,
 			unpublishedAt: displayed?.unpublishedAt?.toISOString() ?? null,
 			changed: !!draft && (!published || (await importFingerprint(draft)) !== (await importFingerprint(published))),
-			publicPath: publicModulePath(link?.id ?? id),
+			publicPath: publicModulePath(publicId),
 			classPath: !context.archived && context.classId ? publicClassPath(classLink?.id ?? context.classId) : null
 		}
 	};
@@ -344,8 +408,8 @@ export async function decidePublication(
 				annualClass.revision !== input.classRevision
 			)
 				conflict();
-			const snapshot = await projectDraft(tx, module, context, annualClass);
 			const [link] = await tx.select().from(publicModuleLinks).where(eq(publicModuleLinks.contextId, context.id));
+			const snapshot = await projectDraft(tx, module, context, annualClass, link?.id ?? context.id);
 			if (link)
 				await tx
 					.update(publicModuleLinks)
@@ -475,7 +539,7 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 			const classLinkId = candidate.current.classLinkId;
 			result.set(candidate.id, {
 				contextId: candidate.id,
-				snapshot: parsed.data,
+				snapshot: visibleCourseSnapshot(parsed.data, candidate.id),
 				publishedAt: row.publishedAt.toISOString(),
 				classPath: currentClassId ? publicClassPath(classLinkId ?? currentClassId) : null
 			});

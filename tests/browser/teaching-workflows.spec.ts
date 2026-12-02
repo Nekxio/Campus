@@ -79,11 +79,15 @@ test('individual PDF and public exercises use the real private and public workfl
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('La page du module est publiée.', { exact: true })).toBeVisible();
 	await page.goto(`${app.origin}/modules/${app.ids.currentContext}`);
-	const exercise = page.getByRole('button', { name: '01 Exercice libre fictif', exact: true });
-	await expect(page.getByRole('tab', { name: 'Supports du cours', exact: true })).toHaveAttribute(
-		'aria-controls',
-		/^\S+$/
-	);
+	const exercise = page.getByRole('link', { name: 'Exercice libre fictif', exact: true });
+	const compact = info.project.name === 'mobile';
+	const navigation = page.getByRole('button', { name: /^Changer de rubrique :/ });
+	if (compact) await expect(navigation).toHaveText('Supports du cours');
+	else
+		await expect(page.getByRole('tab', { name: 'Supports du cours', exact: true })).toHaveAttribute(
+			'aria-controls',
+			/^\S+$/
+		);
 	await exercise.focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('heading', { name: 'Exercice libre fictif', exact: true })).toBeFocused();
@@ -95,21 +99,34 @@ test('individual PDF and public exercises use the real private and public workfl
 	await correctionConfirmation.getByRole('button', { name: 'Voir le corrigé', exact: true }).click();
 	await expect(correctionConfirmation).toBeHidden();
 	await expect(page.getByText('Corrigé sans verrou', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Retour aux supports', exact: true }).click();
+	await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 	await expect(exercise).toBeFocused();
-	const publicTab = page.getByRole('tab', { name: 'Consignes et barèmes', exact: true });
-	await expect(async () => {
-		await publicTab.focus();
+	if (compact) {
+		const dialog = page.getByRole('dialog', { name: 'Contenu du cours', exact: true });
+		await expect(async () => {
+			await navigation.click();
+			await expect(dialog).toBeVisible({ timeout: 1000 });
+		}).toPass({ timeout: 60000 });
+		await dialog.getByRole('button', { name: 'Dossiers et remises', exact: true }).focus();
 		await page.keyboard.press('Enter');
-		await expect(publicTab).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
-	}).toPass({ timeout: 60000 });
-	await expect(page.getByText('Consigne publique fictive', { exact: true })).toBeVisible();
-	await expect(page.getByText('Projet · grille vierge', { exact: true })).toBeVisible();
+		await expect(dialog).toBeHidden();
+		await expect(navigation).toHaveText('Dossiers et remises');
+	} else {
+		const publicTab = page.getByRole('tab', { name: 'Dossiers et remises', exact: true });
+		await expect(async () => {
+			await publicTab.focus();
+			await page.keyboard.press('Enter');
+			await expect(publicTab).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
+		}).toPass({ timeout: 60000 });
+	}
+	const dossiers = page.getByRole('region', { name: 'Dossiers et remises', exact: true });
+	await expect(dossiers.getByText('Consigne publique fictive', { exact: true })).toBeVisible();
+	await expect(dossiers.getByText('Projet · grille vierge', { exact: true })).toBeVisible();
 	await expect(
-		page.getByText('Aucune consigne ni aucun barème n’est indiqué pour le moment.', { exact: true })
+		dossiers.getByText('Aucune consigne ni aucun barème n’est indiqué pour le moment.', { exact: true })
 	).toHaveCount(0);
 	await page.screenshot({
-		path: info.outputPath('public-instructions-rubric.png'),
+		path: info.outputPath('public-dossiers-rubric.png'),
 		fullPage: true
 	});
 	const publicResponse = await request.get(`${app.origin}/modules/${app.ids.currentContext}/__data.json`);

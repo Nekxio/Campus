@@ -8,6 +8,7 @@
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import XIcon from '@lucide/svelte/icons/x';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import CourseMarkdown from '#lib/components/publication/CourseMarkdown.svelte';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -275,7 +276,17 @@
 										label={`Description · ${line.label || `${assessment.kind === 'quiz' ? 'Quiz' : 'Critère'} ${lineIndex + 1}`}`}
 										multiline
 										maxlength={2000}
-									/></Table.Cell
+									/>
+									<details class="mt-3 min-w-0 border-t">
+										<summary class="min-h-11 cursor-pointer py-3 text-sm font-medium">Aperçu de la description</summary>
+										<div class="min-w-0 pb-3 text-sm text-muted-foreground">
+											{#if line.description?.trim()}
+												<CourseMarkdown text={line.description} headingLevel={5} compact />
+											{:else}
+												<p>La description est vide.</p>
+											{/if}
+										</div>
+									</details></Table.Cell
 								></Table.Row
 							>{/if}
 					{/each}

@@ -31,7 +31,7 @@ import { getRubric } from './grading.js';
 import { batches } from '../db/batches.js';
 import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
-import { emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
+import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
 import type { RubricAssessment } from '../../domain/grading.js';
 import { moduleDraftSchema, moduleUpdateSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
@@ -51,6 +51,14 @@ const conflict = () =>
 		409,
 		'Une autre modification a été enregistrée. Vos saisies sont conservées ; rechargez les données avant de réessayer.'
 	);
+const scopeLessonSemesters = (content: StudentContent, lessonIds: string[]): StudentContent => {
+	if (!content.lessonSemesters) return content;
+	const available = new Set(lessonIds);
+	const lessonSemesters = Object.fromEntries(
+		Object.entries(content.lessonSemesters).filter(([id]) => available.has(id))
+	);
+	return { ...content, lessonSemesters: Object.keys(lessonSemesters).length ? lessonSemesters : undefined };
+};
 async function claimClass(db: Store, id: string, revision: number) {
 	const [current] = await db.select().from(classes).where(eq(classes.id, id));
 	if (!current) missing();
@@ -365,7 +373,10 @@ export async function getModule(db: Store, id: string): Promise<ModuleDetail> {
 		objectives: record.objectives,
 		sourcePath: record.sourcePath,
 		preparation: record.preparation,
-		studentContent: record.studentContent,
+		studentContent: scopeLessonSemesters(
+			record.studentContent,
+			schedule.map(({ id }) => id)
+		),
 		resources: links.map(({ id, label, url, kind }) => ({ id, label, url, kind })),
 		contexts: contexts.map(({ teaching_context: context, class: annualClass }) => ({
 			id: context.id,
@@ -395,7 +406,12 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 			if (!ids.has(old)) ids.set(old, crypto.randomUUID());
 			return ids.get(old)!;
 		};
-		const content = source.studentContent ?? emptyStudentContent();
+		const content = scopeLessonSemesters(source.studentContent ?? emptyStudentContent(), []);
+		const copiedAssessments = rubric.assessments.map(({ id, kind, groups }) => ({
+			id: identify(id),
+			kind,
+			groups: groups.map((group) => ({ id: identify(group.id) }))
+		}));
 		const copied = await createModule(
 			tx,
 			{
@@ -407,17 +423,37 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 					dossiers: content.dossiers?.map((item) => ({
 						...item,
 						assessmentId: identify(item.assessmentId),
-						resourceIds: item.resourceIds.map(identify)
+						resourceIds: item.resourceIds.map(identify),
+						groups: item.groups?.map((group) => ({ ...group, groupId: identify(group.groupId) })),
+						subjectReference: item.subjectReference && {
+							...item.subjectReference,
+							documentId: identify(item.subjectReference.documentId)
+						}
 					})),
 					exercises: content.exercises.map((exercise) => ({
 						...exercise,
 						id: identify(exercise.id),
-						resourceIds: exercise.resourceIds?.map(identify)
+						resourceIds: exercise.resourceIds?.map(identify),
+						links: exercise.links?.map(({ label, target }) => ({
+							label,
+							target:
+								target.kind === 'reference'
+									? { ...target, documentId: identify(target.documentId) }
+									: { ...target, assessmentId: identify(target.assessmentId) }
+						}))
+					})),
+					referenceDocuments: content.referenceDocuments?.map((document) => ({
+						...document,
+						id: identify(document.id)
+					})),
+					resourceGroups: content.resourceGroups?.map((group) => ({
+						...group,
+						resourceIds: group.resourceIds.map(identify)
 					}))
 				}
 			},
 			crypto.randomUUID(),
-			rubric.assessments.map((item) => ({ id: identify(item.id), kind: item.kind }))
+			copiedAssessments
 		);
 		for (const rows of batches(
 			rubric.assessments.map((assessment, position) => ({
@@ -624,12 +660,16 @@ function creationFingerprint(draft: ModuleDraft) {
 			}))
 	});
 }
-type PendingAssessment = { id: string; kind?: RubricAssessment['kind'] };
+type PendingAssessment = { id: string; kind?: RubricAssessment['kind']; groups?: { id: string }[] };
 
 const retainMaterialLinks = (content: StudentContent, previous?: StudentContent): StudentContent => {
 	const oldExercises = new Map(previous?.exercises.map((item) => [item.id, item]));
-	const dossiers = content.dossiers ?? previous?.dossiers;
+	const oldDossiers = new Map(previous?.dossiers?.map((item) => [item.assessmentId, item]));
+	const dossiers =
+		content.dossiers?.map((dossier) => ({ ...oldDossiers.get(dossier.assessmentId), ...dossier })) ??
+		previous?.dossiers;
 	return {
+		...previous,
 		...content,
 		...(dossiers ? { dossiers } : {}),
 		exercises: content.exercises.map(({ semester, resourceIds, ...exercise }) => {
@@ -637,6 +677,7 @@ const retainMaterialLinks = (content: StudentContent, previous?: StudentContent)
 			const selectedSemester = semester === undefined ? saved?.semester : semester;
 			const links = resourceIds ?? saved?.resourceIds;
 			return {
+				links: saved?.links,
 				...exercise,
 				...(selectedSemester ? { semester: selectedSemester } : {}),
 				...(links ? { resourceIds: links } : {})
@@ -661,6 +702,24 @@ const checkDossierAssessments = async (
 	if (content.dossiers.some(({ assessmentId }) => !available.has(assessmentId))) {
 		error(422, 'Rattachez chaque dossier à une évaluation active hors quiz de ce module.');
 	}
+	if (!content.dossiers.some(({ groups }) => groups?.length)) return;
+	const existingGroups = await db
+		.select({ id: rubricGroups.id, assessmentId: rubricGroups.assessmentId })
+		.from(rubricGroups)
+		.innerJoin(assessments, eq(assessments.id, rubricGroups.assessmentId))
+		.where(and(eq(assessments.moduleId, moduleId), isNull(rubricGroups.retiredAt), isNull(assessments.retiredAt)));
+	const authoredGroups = new Map(pending.map(({ id, groups }) => [id, groups ?? []]));
+	for (const { id, assessmentId } of existingGroups) {
+		const groups = authoredGroups.get(assessmentId) ?? [];
+		authoredGroups.set(assessmentId, [...groups, { id }]);
+	}
+	if (
+		!dossierGroupsMatch(
+			content,
+			[...authoredGroups].map(([id, groups]) => ({ id, groups }))
+		)
+	)
+		error(422, 'Choisissez des groupes actifs du barème de ce dossier.');
 };
 export async function createModule(
 	db: Pick<Database, 'transaction'>,
@@ -699,14 +758,31 @@ export async function updateModule(
 	db: Pick<Database, 'transaction'>,
 	id: string,
 	rawDraft: ModuleDraft & { expectedRevision: number },
-	pendingAssessments: PendingAssessment[] = []
+	pendingAssessments: PendingAssessment[] = [],
+	mode: 'form' | 'patch' = 'form'
 ) {
 	return db.transaction(async (tx) => {
 		const parsed = moduleUpdateSchema.safeParse(rawDraft);
 		if (!parsed.success) error(422, 'Vérifiez les informations et identités du module.');
 		const { expectedRevision, ...draft } = parsed.data;
 		const saved = await claimModule(tx, id, expectedRevision);
-		draft.studentContent = retainMaterialLinks(draft.studentContent ?? saved.studentContent, saved.studentContent);
+		if (mode === 'form') {
+			const supplied = draft.studentContent;
+			const currentLessonIds = draft.contexts.flatMap(({ lessons }) => lessons.map(({ id }) => id));
+			const availableLessons = new Set(currentLessonIds);
+			const previous = scopeLessonSemesters(saved.studentContent, currentLessonIds);
+			draft.studentContent = retainMaterialLinks(supplied ?? previous, previous);
+			if (supplied?.lessonSemesters) {
+				const semesterEntries = Object.entries(draft.studentContent.lessonSemesters ?? {});
+				const lessonSemesters = Object.fromEntries(
+					semesterEntries.filter(
+						([id, semester]) => availableLessons.has(id) || saved.studentContent.lessonSemesters?.[id] !== semester
+					)
+				);
+				draft.studentContent.lessonSemesters = Object.keys(lessonSemesters).length ? lessonSemesters : undefined;
+			}
+		}
+		draft.studentContent ??= saved.studentContent;
 		await checkDossierAssessments(tx, id, draft.studentContent, pendingAssessments);
 		const { title, description, objectives, sourcePath, preparation } = draft;
 		await tx

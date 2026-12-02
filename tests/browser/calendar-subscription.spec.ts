@@ -367,7 +367,7 @@ test('imported lesson planning protects school times and saves preparation throu
 			await expect(
 				publicPage.getByRole('heading', { name: 'Application web · publication démo', exact: true })
 			).toBeVisible();
-			const openInstructions = async () => {
+			const openDossiers = async () => {
 				await expect(async () => {
 					const compactTrigger = publicPage.getByRole('button', { name: /^Changer de rubrique :/ });
 					if (await compactTrigger.isVisible()) {
@@ -377,23 +377,23 @@ test('imported lesson planning protects school times and saves preparation throu
 						});
 						if (!(await sections.isVisible())) await compactTrigger.click();
 						await expect(sections).toBeVisible({ timeout: 1000 });
-						await sections.getByRole('button', { name: 'Consignes et barèmes', exact: true }).click();
-						await expect(publicPage.getByRole('heading', { name: 'Consignes et barèmes', exact: true })).toBeVisible({
+						await sections.getByRole('button', { name: 'Dossiers et remises', exact: true }).click();
+						await expect(publicPage.getByRole('heading', { name: 'Dossiers et remises', exact: true })).toBeVisible({
 							timeout: 1000
 						});
 					} else {
-						const instructions = publicPage.getByRole('tab', {
-							name: 'Consignes et barèmes',
+						const dossiers = publicPage.getByRole('tab', {
+							name: 'Dossiers et remises',
 							exact: true
 						});
-						await instructions.click();
-						await expect(instructions).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
+						await dossiers.click();
+						await expect(dossiers).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
 					}
 				}).toPass({ timeout: 60000 });
 			};
-			await openInstructions();
+			await openDossiers();
 			await publicPage.reload();
-			await openInstructions();
+			await openDossiers();
 			expect(publicCalendarRequests).toEqual([]);
 		} finally {
 			await publicPage.close();

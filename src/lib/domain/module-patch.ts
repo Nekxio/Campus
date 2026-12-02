@@ -2,9 +2,62 @@ import { z } from 'zod';
 import { idSchema, preparationSchema, resourceSchema, revisionSchema } from './contracts.js';
 import { moduleDraftSchema } from './teaching.js';
 import { rubricDraftSchema, rubricAssessmentSchema } from './grading.js';
-import { dossierSchema, exerciseSchema, studentContentSchema } from './pedagogy.js';
+import {
+	courseAnchorSchema,
+	dossierGroupSchema,
+	dossierSchema,
+	exerciseSchema,
+	referenceDocumentSchema,
+	referenceSectionSchema,
+	resourceGroupSchema,
+	semesterSchema,
+	studentContentSchema
+} from './pedagogy.js';
 
 const lesson = moduleDraftSchema.shape.contexts.element.shape.lessons.element;
+const dossierPatchSchema = dossierSchema
+	.partial()
+	.required({ assessmentId: true })
+	.extend({
+		semester: dossierSchema.shape.semester.nullable(),
+		subject: dossierSchema.shape.subject.nullable(),
+		subjectReference: dossierSchema.shape.subjectReference.nullable(),
+		instructionsSupplement: dossierSchema.shape.instructionsSupplement.nullable(),
+		groups: z
+			.array(
+				dossierGroupSchema.extend({
+					publicTitle: dossierGroupSchema.shape.publicTitle.nullable(),
+					summary: dossierGroupSchema.shape.summary.nullable()
+				})
+			)
+			.max(100)
+			.refine((groups) => new Set(groups.map(({ groupId }) => groupId)).size === groups.length)
+			.nullish(),
+		submission: dossierSchema.shape.submission
+			.unwrap()
+			.partial()
+			.extend({
+				platform: dossierSchema.shape.submission.unwrap().shape.platform.nullable(),
+				assignmentLabel: dossierSchema.shape.submission.unwrap().shape.assignmentLabel.nullable(),
+				assignmentUrl: dossierSchema.shape.submission.unwrap().shape.assignmentUrl.nullable()
+			})
+			.nullish()
+	});
+const referenceDocumentPatchSchema = referenceDocumentSchema
+	.partial()
+	.required({ id: true })
+	.extend({
+		sections: z
+			.array(referenceSectionSchema.partial().required({ id: true }))
+			.max(50)
+			.optional(),
+		removeSectionIds: z
+			.array(courseAnchorSchema)
+			.max(50)
+			.refine((ids) => new Set(ids).size === ids.length)
+			.optional()
+	});
+const dossierGuidance = studentContentSchema.shape.dossierGuidance.unwrap();
 export const modulePatchSchema = z.strictObject({
 	title: moduleDraftSchema.shape.title.optional(),
 	description: moduleDraftSchema.shape.description.optional(),
@@ -22,7 +75,7 @@ export const modulePatchSchema = z.strictObject({
 			instructions: studentContentSchema.shape.instructions.removeDefault().optional(),
 			projectInstructions: studentContentSchema.shape.projectInstructions.removeDefault().optional(),
 			dossiers: z
-				.array(dossierSchema.partial().required({ assessmentId: true }))
+				.array(dossierPatchSchema)
 				.max(100)
 				.refine(
 					(items) => new Set(items.map((item) => item.assessmentId)).size === items.length,
@@ -34,6 +87,16 @@ export const modulePatchSchema = z.strictObject({
 					exerciseSchema.extend({ code: exerciseSchema.shape.code.removeDefault() }).partial().required({ id: true })
 				)
 				.max(100)
+				.optional(),
+			referenceDocuments: z.array(referenceDocumentPatchSchema).max(100).optional(),
+			dossierGuidance: dossierGuidance
+				.partial()
+				.extend({ templateUrl: dossierGuidance.shape.templateUrl.nullable() })
+				.nullish(),
+			lessonSemesters: z.record(idSchema, semesterSchema.nullable()).optional(),
+			resourceGroups: z
+				.array(resourceGroupSchema.partial().required({ id: true }))
+				.max(200)
 				.optional()
 		})
 		.optional(),
@@ -93,6 +156,8 @@ export const explicitRemovalSchema = z.strictObject({
 	lessons: z.array(idSchema).optional(),
 	exercises: z.array(idSchema).optional(),
 	dossiers: z.array(idSchema).optional(),
+	referenceDocuments: z.array(idSchema).optional(),
+	resourceGroups: z.array(courseAnchorSchema).optional(),
 	assessments: z.array(idSchema).optional(),
 	groups: z.array(idSchema).optional(),
 	lines: z.array(idSchema).optional(),

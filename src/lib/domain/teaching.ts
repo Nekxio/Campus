@@ -4,7 +4,9 @@ import {
 	emptyStudentContent,
 	exerciseIdsSchema,
 	checkResourceReferences,
-	checkLessonExercises
+	checkLessonExercises,
+	checkLessonSemesters,
+	checkCourseReferences
 } from './pedagogy.js';
 import { academicYearSchema, idSchema, revisionSchema, preparationSchema, resourceSchema } from './contracts.js';
 
@@ -92,6 +94,12 @@ const checkModuleIdentities = (
 export const moduleFieldsSchema = moduleFields.superRefine(checkModuleIdentities);
 export const moduleDraftSchema = moduleFieldsSchema.superRefine((value, ctx) => {
 	checkResourceReferences(value.studentContent, value.resources, ctx);
+	checkCourseReferences(value.studentContent, ctx);
+	checkLessonSemesters(
+		value.studentContent,
+		value.contexts.flatMap(({ lessons }) => lessons.map(({ id }) => id)),
+		ctx
+	);
 	for (const [index, context] of value.contexts.entries()) {
 		checkLessonExercises(value.studentContent, context.lessons, ['contexts', index, 'lessons'], ctx);
 	}

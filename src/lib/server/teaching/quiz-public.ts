@@ -2,7 +2,16 @@ import { error } from '@sveltejs/kit';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { idSchema } from '../../domain/contracts.js';
-import { lessons, publicModuleLinks, quizDrafts, quizRuns, teachingContexts } from '../db/schema.js';
+import {
+	assessments,
+	lessons,
+	publicModuleLinks,
+	quizDrafts,
+	quizRuns,
+	rubricGroups,
+	rubricLines,
+	teachingContexts
+} from '../db/schema.js';
 import { getPublicModule } from './publications.js';
 import { requireQuizRun } from './quiz-rooms.js';
 
@@ -34,8 +43,18 @@ export const listPublicQuizzes = async (db: Store, publicId: string) => {
 		})
 		.from(quizDrafts)
 		.innerJoin(lessons, and(eq(quizDrafts.lessonId, lessons.id), eq(lessons.contextId, quizDrafts.contextId)))
+		.innerJoin(assessments, eq(quizDrafts.assessmentId, assessments.id))
+		.innerJoin(rubricLines, eq(quizDrafts.lineId, rubricLines.id))
+		.innerJoin(rubricGroups, eq(rubricLines.groupId, rubricGroups.id))
 		.where(and(eq(quizDrafts.contextId, context.id), eq(quizDrafts.archived, false), eq(quizDrafts.needsReview, false)))
-		.orderBy(asc(lessons.startsAt), asc(lessons.id), asc(quizDrafts.id));
+		.orderBy(
+			asc(lessons.startsAt),
+			asc(lessons.id),
+			asc(assessments.position),
+			asc(rubricGroups.position),
+			asc(rubricLines.position),
+			asc(rubricLines.id)
+		);
 	const runs = await db
 		.select({ id: quizRuns.id, quizId: quizRuns.quizId, status: quizRuns.status })
 		.from(quizRuns)

@@ -71,6 +71,32 @@ test('rubric navigation retains draft fields and header save synchronizes both c
 	await page.screenshot({ path: info.outputPath('rubric-expanded-entry.png'), fullPage: true });
 });
 
+test('rubric description preview renders the current unsaved Markdown', async ({ page, app }) => {
+	await activate(page, app);
+	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/bareme?retour=module`);
+	await chooseSection(page, 'Projet');
+	const panel = page.getByRole('tabpanel');
+	await panel
+		.locator('tbody')
+		.getByRole('button', { name: /^Actions pour / })
+		.first()
+		.click();
+	await page.getByRole('menuitem', { name: 'Modifier la description' }).click();
+	const description = panel.getByRole('textbox', { name: /^Description · / });
+	const preview = panel.getByText('Aperçu de la description', { exact: true });
+	await expect(description).toBeFocused();
+	await description.fill('**Critère**\n\n- Donner un exemple.');
+	await preview.click();
+	const details = preview.locator('..');
+	await expect(details.locator('strong')).toHaveText('Critère');
+	await expect(details.getByRole('listitem')).toHaveText('Donner un exemple.');
+	await description.fill('**Critère révisé**');
+	await expect(details.locator('strong')).toHaveText('Critère révisé');
+	await expect(details.getByRole('listitem')).toHaveCount(0);
+	await expect(description).toHaveValue('**Critère révisé**');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+});
+
 test('lesson fields use available width and keep the removal action with their heading', async ({
 	page,
 	app

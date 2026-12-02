@@ -44,11 +44,12 @@ describe('published course supports', () => {
 		solution: '',
 		code: ''
 	});
-	const lesson = (id: string, startsAt: string, exerciseIds: string[], label = id) => ({
+	const lesson = (id: string, startsAt: string, exerciseIds: string[], label = id, semester?: 'S1' | 'S2') => ({
 		id,
 		label,
 		startsAt,
 		exerciseIds,
+		semester,
 		recap: '',
 		toDo: ''
 	});
@@ -68,15 +69,56 @@ describe('published course supports', () => {
 		lesson('am', '2026-12-03T09:00:00Z', ['trial', 'plan'])
 	];
 
-	it('leads with the document, then orders workshops by semester and lesson with author order within a lesson', () => {
+	it('orders workshops by lesson time and follows the explicit order within a lesson', () => {
 		const supports = buildCourseSupports(documents, exercises, lessons);
-		expect(supports.map((item) => item.id)).toEqual(['slides', 'plan', 'trial', 'afternoon', 'practice', 'legacy']);
+		expect(supports.map((item) => item.id)).toEqual(['slides', 'trial', 'plan', 'afternoon', 'practice', 'legacy']);
 		expect(supports[1]).toMatchObject({ kind: 'workshop', semester: 'S1', lesson: lessons[2] });
 		expect(courseSupportFilters(supports)).toEqual({
 			hasTypes: true,
 			semesters: ['S1', 'S2'],
 			lessons: [...lessons].reverse()
 		});
+	});
+
+	it('prefers the workshop semester, falls back to the lesson semester and keeps undated workshops at the end', () => {
+		const supports = buildCourseSupports(
+			[],
+			[
+				exercise('loose', 'S1'),
+				exercise('later', 'S1'),
+				exercise('legacy'),
+				exercise('inherited'),
+				exercise('override', 'S2')
+			],
+			[
+				lesson('pm', '2026-12-03T13:00:00Z', ['later'], 'Later lesson', 'S2'),
+				lesson('am', '2026-12-03T09:00:00Z', ['override', 'inherited'], 'Earlier lesson', 'S1')
+			]
+		);
+		const idsFor = (scope: 'all' | 'S1' | 'S2') =>
+			pageCourseSupports(supports, { query: '', scope, page: 1 }).items.map(({ id }) => id);
+		expect(idsFor('all')).toEqual(['override', 'inherited', 'later', 'loose', 'legacy']);
+		expect(idsFor('S1')).toEqual(['inherited', 'later', 'loose']);
+		expect(idsFor('S2')).toEqual(['override']);
+	});
+
+	it('shows semester choices only when they narrow the published workshops or cases', () => {
+		const s1 = [exercise('first', 'S1'), exercise('second', 'S1')];
+		const caseDraft = {
+			id: 'case',
+			title: 'Case',
+			status: 'draft' as const,
+			semester: 'S2' as const,
+			sections: [{ id: 'brief', markdown: '## Brief' }]
+		};
+		expect(courseSupportFilters(buildCourseSupports(documents, s1, lessons, [caseDraft])).semesters).toEqual([]);
+		expect(
+			courseSupportFilters(buildCourseSupports(documents, s1, lessons, [{ ...caseDraft, status: 'published' }]))
+				.semesters
+		).toEqual(['S1', 'S2']);
+		expect(courseSupportFilters(buildCourseSupports(documents, [...s1, exercise('legacy')], [])).semesters).toEqual([
+			'S1'
+		]);
 	});
 
 	it('paginates 14 legacy workshops in author order without inferring semesters or lessons from their titles', () => {
@@ -94,8 +136,9 @@ describe('published course supports', () => {
 			pageCount: 3,
 			first: 7,
 			last: 12,
-			total: 15,
-			items: supports.slice(6, 12)
+			total: 14,
+			items: supports.slice(7, 13),
+			documents: [{ id: 'slides' }]
 		});
 		expect(
 			pageCourseSupports(supports, { query: 'a06', scope: 'workshops', page: 1 }).items.map((item) => item.id)
@@ -103,15 +146,15 @@ describe('published course supports', () => {
 		expect(pageCourseSupports(supports, { query: '', scope: 'S1', page: 1 }).total).toBe(0);
 	});
 
-	it('keeps six items per page across 60 supports and combines accent-insensitive search with scope', () => {
+	it('paginates only workshops and combines accent-insensitive search with scope', () => {
 		const workshops = Array.from({ length: 59 }, (_, index) =>
 			exercise(`A${index + 1}`, index < 29 ? 'S1' : 'S2', index === 29 ? 'Équipe projet' : `Atelier ${index + 1}`)
 		);
 		const firstLesson = lesson('team', '2026-12-03T09:00:00Z', ['A1', 'A2'], 'Travail en équipe');
 		const supports = buildCourseSupports(documents, workshops, [firstLesson]);
 		const lastPage = pageCourseSupports(supports, { query: '', scope: 'all', page: 11 });
-		expect(lastPage).toMatchObject({ page: 10, pageCount: 10, first: 55, last: 60, total: 60 });
-		expect(lastPage.items.map((item) => item.id)).toEqual(['A54', 'A55', 'A56', 'A57', 'A58', 'A59']);
+		expect(lastPage).toMatchObject({ page: 10, pageCount: 10, first: 55, last: 59, total: 59 });
+		expect(lastPage.items.map((item) => item.id)).toEqual(['A55', 'A56', 'A57', 'A58', 'A59']);
 		expect(
 			pageCourseSupports(supports, { query: '  EQUIPE  ', scope: 'all', page: 1 }).items.map((item) => item.id)
 		).toEqual(['A1', 'A2', 'A30']);
@@ -122,7 +165,7 @@ describe('published course supports', () => {
 			pageCourseSupports(supports, { query: 'atelier 2', scope: 'lesson:team', page: 1 }).items.map((item) => item.id)
 		).toEqual(['A2']);
 		expect(
-			pageCourseSupports(supports, { query: '', scope: 'documents', page: 1 }).items.map((item) => item.id)
+			pageCourseSupports(supports, { query: '', scope: 'documents', page: 1 }).documents.map((item) => item.id)
 		).toEqual(['slides']);
 		expect(pageCourseSupports(supports, { query: 'equipe', scope: 'documents', page: 1 })).toMatchObject({
 			items: [],
@@ -131,6 +174,36 @@ describe('published course supports', () => {
 			last: 0,
 			total: 0
 		});
+	});
+
+	it('finds published references by title and semester independently of the workshop page', () => {
+		const reference = (id: string, title: string, status: 'draft' | 'published') => ({
+			id,
+			title,
+			status,
+			semester: 'S2' as const,
+			sections: [{ id: 'brief', markdown: '## Brief\n\nRead the case.' }]
+		});
+		const pixel = reference('pixel', 'Pixel & Manette · Brief et données', 'published');
+		const festival = reference('festival', 'Cas du festival · Dossier S2', 'published');
+		const draft = reference('draft', 'Pixel · Brouillon', 'draft');
+		const workshops = Array.from({ length: 7 }, (_, index) => exercise(`atelier-${index}`, 'S2', `Pixel ${index}`));
+		const supports = buildCourseSupports(documents, workshops, [], [pixel, festival, draft]);
+		const all = pageCourseSupports(supports, { query: '', scope: 'all', page: 1 });
+		const filtered = pageCourseSupports(supports, { query: '  PIXEL  ', scope: 'S2', page: 2 });
+		expect(all.references.map(({ id }) => id)).toEqual(['pixel', 'festival']);
+		expect(all.documents.map(({ id }) => id)).toEqual(['slides']);
+		expect(filtered).toMatchObject({ page: 2, total: 7, first: 7, last: 7, items: [{ id: 'atelier-6' }] });
+		expect(filtered.references.map(({ id }) => id)).toEqual(['pixel']);
+		expect(filtered.documents).toEqual([]);
+		expect(pageCourseSupports(supports, { query: 'donnees', scope: 'documents', page: 2 })).toMatchObject({
+			page: 1,
+			total: 0,
+			items: [],
+			references: [{ id: 'pixel' }]
+		});
+		expect(pageCourseSupports(supports, { query: '', scope: 'S1', page: 1 }).references).toEqual([]);
+		expect(courseSupportFilters(buildCourseSupports([], [], [], [pixel])).semesters).toEqual([]);
 	});
 });
 

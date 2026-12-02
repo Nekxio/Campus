@@ -24,7 +24,9 @@ const localStudentContentSchema = studentContentSchema.extend({
 		.array(
 			z.union([
 				dossierSchema,
-				z.strictObject({ assessmentKey: localKeySchema, instructions: dossierSchema.shape.instructions, resourceKeys })
+				dossierSchema
+					.omit({ assessmentId: true, resourceIds: true })
+					.extend({ assessmentKey: localKeySchema, resourceKeys })
 			])
 		)
 		.max(100)
@@ -247,10 +249,11 @@ export function resolveLocalModule(
 			...content,
 			dossiers: content.dossiers?.map((item) => {
 				if ('assessmentId' in item) return item;
+				const { assessmentKey, resourceKeys, ...dossier } = item;
 				return {
-					assessmentId: reference('assessments', item.assessmentKey),
-					instructions: item.instructions,
-					resourceIds: item.resourceKeys.map((key) => reference('resources', key))
+					...dossier,
+					assessmentId: reference('assessments', assessmentKey),
+					resourceIds: resourceKeys.map((key) => reference('resources', key))
 				};
 			}),
 			exercises: content.exercises.map(({ resourceKeys, ...exercise }) => ({
