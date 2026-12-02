@@ -305,7 +305,7 @@ test('a single semester keeps its workshop filters and shows the individual quiz
 	const rules = page.getByText('Règles de notation et de retard', { exact: true });
 	await rules.click();
 	await expect(page.getByText('Chaque score est ramené sur 20, puis les trois notes ont le même poids.')).toBeVisible();
-	const quiz = page.getByRole('heading', { name: 'Barèmes des trois quiz · /10, /9 et /8', exact: true });
+	const quiz = page.getByRole('heading', { name: 'Barèmes des quiz', exact: true });
 	await expect(quiz).toBeVisible();
 	await expect(page.getByText('Max. 27 points', { exact: true })).toHaveCount(0);
 	await quiz.click();

@@ -367,12 +367,12 @@
 {/snippet}
 
 {#snippet rubricSection(assessment: PublicationSnapshot['rubric'][number])}
-	{@const quizMaxima =
-		assessment.kind === 'quiz' && quizRubrics.length === 1
-			? assessment.groups.flatMap(({ lines }) => lines.map(({ maxPoints }) => `/${maxPoints}`))
-			: []}
 	{@const quizLabel =
-		quizMaxima.length === 3 ? `Barèmes des trois quiz · ${new Intl.ListFormat('fr').format(quizMaxima)}` : undefined}
+		assessment.kind === 'quiz' &&
+		quizRubrics.length === 1 &&
+		assessment.groups.flatMap(({ lines }) => lines).length === 3
+			? 'Barèmes des quiz'
+			: undefined}
 	<section class="rubric-section" aria-label={quizLabel ?? `Grille vierge · ${assessment.title}`}>
 		<details class="rubric-disclosure">
 			<summary>
