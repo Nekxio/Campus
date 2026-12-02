@@ -365,11 +365,21 @@ async function selectPublic(page: Page, contextId: string, section: Section, has
 async function pedagogicalContent(section: Locator) {
 	return section.evaluate((node) => {
 		const text = (value: string | null) => (value ?? '').replace(/\s+/g, ' ').trim();
+		const destination = (link: HTMLAnchorElement) => {
+			if (link.origin !== window.location.origin) return link.getAttribute('href');
+			const url = new URL(link.href);
+			const tab = url.searchParams.get('tab') ?? url.hash.match(/^#review-[0-9a-f-]{36}-(\w+)$/)?.[1];
+			if (!tab) return link.getAttribute('href');
+			url.searchParams.set('tab', tab);
+			url.searchParams.delete('contexte');
+			url.searchParams.sort();
+			return url.search;
+		};
 		return {
 			text: text(node.textContent),
 			links: [...node.querySelectorAll('a')].map((link) => ({
 				text: text(link.textContent),
-				href: link.getAttribute('href'),
+				href: destination(link),
 				target: link.getAttribute('target'),
 				rel: link.getAttribute('rel')
 			})),
@@ -404,7 +414,7 @@ async function deadlinePresentation(root: Locator, section: Section, reminder = 
 			await expect(root.locator(`time[datetime="${dueAt}"]:visible`)).toHaveCount(dueAt === reminder.dueAt ? 1 : 0);
 		}
 		await expect(root.locator('.deadline-reminder')).toContainText(reminder.label);
-		await expect(root.getByRole('button', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(1);
+		await expect(root.getByRole('link', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(1);
 		await expect(root.locator('.deadline:visible')).toHaveCount(0);
 		await expect(root.getByRole('heading', { name: submissionHeading, exact: true })).toHaveCount(0);
 		for (const deadline of deadlines) {
@@ -415,7 +425,7 @@ async function deadlinePresentation(root: Locator, section: Section, reminder = 
 		}
 	} else {
 		await expect(root.locator('.deadline-reminder')).toHaveCount(0);
-		await expect(root.getByRole('button', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(0);
+		await expect(root.getByRole('link', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(0);
 		await expect(root.locator('.deadline')).toHaveCount(deadlines.length);
 		await expect(root.locator('.deadline time')).toHaveCount(deadlines.length);
 		await expect(root.locator('.deadline').first()).toHaveCSS('border-bottom-width', '1px');
@@ -436,7 +446,7 @@ async function deadlinePresentation(root: Locator, section: Section, reminder = 
 		// Both sides of the Paris DST transition display 02:30, without merging their UTC instants.
 		for (const utc of ['2026-10-25T00:30:00.000Z', '2026-10-25T01:30:00.000Z']) {
 			for (const time of await root.locator(`time[datetime="${utc}"]`).all())
-				await expect(time).toContainText(/25 oct\. 2026.*02:30/);
+				await expect(time).toContainText(/25 octobre 2026, 02 h 30/);
 		}
 	}
 }
@@ -524,7 +534,11 @@ async function capture(page: Page, app: BrowserFixture, info: TestInfo, name: st
 	await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
 }
 
-test('the public course initially opens its first available section', async ({ app, page, context }) => {
+test('the public course opens its first available section and restores an explicit section on reload', async ({
+	app,
+	page,
+	context
+}) => {
 	await activate(page, app);
 	const publicPage = await context.newPage();
 	const publicPath = `/modules/${app.ids.publicationContext}`;
@@ -550,7 +564,8 @@ test('the public course initially opens its first available section', async ({ a
 		await expectFirstSection('Objectifs du module');
 		await selectPublic(publicPage, app.ids.publicationContext, sections[0]);
 		await publicPage.reload();
-		await expectFirstSection('Objectifs du module');
+		await expect(publicPage.getByRole('heading', { name: 'Supports du cours', exact: true })).toBeVisible();
+		await expect(publicPage).toHaveURL(/\?tab=supports$/);
 	} finally {
 		await publicPage.close();
 	}
@@ -629,7 +644,7 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			await selectPublic(publicPage, app.ids.publicationContext, sections[0])
 		];
 		for (const panel of panels) {
-			const card = panel.getByRole('button', { name: /Exercice libre · 013/ });
+			const card = panel.getByRole('link', { name: /Exercice libre · 013/ });
 			await expect(card).toHaveAccessibleName('Exercice libre · 013');
 			await card.focus();
 			await panel.page().keyboard.press('Enter');
@@ -701,17 +716,13 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 					path: info.outputPath(`exercise-solution-${panel === panels[0] ? 'preview' : 'public'}-${theme}.png`)
 				});
 			}
-			await panel.getByRole('button', { name: 'Retour aux supports', exact: true }).click();
+			await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 			await expect(card).toBeFocused();
 			await expect(panel.locator('button button, a button, button a, a a')).toHaveCount(0);
 		}
 		await expect(publicPage.getByRole('link', { name: 'Retour à la classe', exact: true })).toBeVisible();
 		if (info.project.name === 'mobile') {
-			await expect(
-				publicPage
-					.getByRole('button', { name: 'Voir les modalités de remise', exact: true })
-					.getByText('Modalités de remise')
-			).toBeVisible();
+			await expect(publicPage.getByRole('link', { name: 'Voir les modalités de remise', exact: true })).toBeVisible();
 		}
 		await publicPage.evaluate(() => {
 			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -789,12 +800,12 @@ test('course Markdown and optional corrections work identically in the preview a
 					: selectPublic(publicPage, contextId, section);
 			await assertMarkdown(await selectSection(sections[1]));
 			const supports = await selectSection(sections[0]);
-			await supports.getByRole('button', { name: /Données seules/ }).click();
+			await supports.getByRole('link', { name: /Données seules/ }).click();
 			await assertMarkdown(supports);
 			await expect(supports.getByRole('tab', { name: 'Corrigé', exact: true })).toHaveCount(0);
-			await supports.getByRole('button', { name: 'Retour aux supports' }).click();
+			await supports.getByRole('link', { name: 'Retour aux supports' }).click();
 			for (const name of ['Solution expliquée', 'Code seul']) {
-				await supports.getByRole('button', { name: new RegExp(name) }).click();
+				await supports.getByRole('link', { name: new RegExp(name) }).click();
 				const correction = supports.getByRole('tab', { name: 'Corrigé', exact: true });
 				await correction.focus();
 				await current.keyboard.press('Enter');
@@ -804,7 +815,7 @@ test('course Markdown and optional corrections work identically in the preview a
 				} else {
 					await assertMarkdown(supports);
 				}
-				await supports.getByRole('button', { name: 'Retour aux supports' }).click();
+				await supports.getByRole('link', { name: 'Retour aux supports' }).click();
 			}
 		}
 	} finally {
@@ -845,7 +856,7 @@ test('course code tabs show language views or whole files and copy the selected 
 				current === page
 					? await selectReview(page, contextId, sections[0], page.viewportSize()!.width)
 					: await selectPublic(publicPage, contextId, sections[0]);
-			await panel.getByRole('button', { name: 'Fichiers de départ' }).click();
+			await panel.getByRole('link', { name: 'Fichiers de départ' }).click();
 			const views = panel.getByRole('tablist', { name: 'Vues du code' });
 			await expect(views.getByRole('tab')).toHaveText(['HTML', 'CSS', 'JavaScript', 'Fichier complet']);
 			const htmlTab = views.getByRole('tab', { name: 'HTML', exact: true });
@@ -947,25 +958,25 @@ test('a teacher links a dossier and a workshop to their files and the published 
 					? selectReview(page, contextId, section, page.viewportSize()!.width)
 					: selectPublic(student, contextId, section);
 			const assignments = await select(sections[1]);
-			const card = assignments.getByRole('button', { name: assessments[0].title, exact: true });
+			const card = assignments.getByRole('link', { name: assessments[0].title, exact: true });
 			await card.focus();
 			await reader.keyboard.press('Enter');
 			await expect(assignments.getByRole('heading', { name: assessments[0].title, exact: true })).toBeFocused();
 			await expect(assignments.getByRole('heading', { name: 'Pièces à remettre' })).toBeVisible();
 			await expect(assignments.getByText('document final', { exact: true })).toHaveJSProperty('tagName', 'STRONG');
 			const shortcuts = assignments.getByRole('navigation', { name: 'Dans ce dossier' });
-			await expect(shortcuts.getByRole('button')).toHaveCount(4);
-			await shortcuts.getByRole('button', { name: 'Remise', exact: true }).click();
+			await expect(shortcuts.getByRole('link')).toHaveCount(4);
+			await shortcuts.getByRole('link', { name: 'Remise', exact: true }).click();
 			await expect(assignments.getByRole('heading', { name: submissionHeading, exact: true })).toBeVisible();
 			const deadlineTime = assignments.locator(`time[datetime="${deadlines[0].dueAt}"]`);
 			await expect(deadlineTime).toBeVisible();
 			const dossierDate = await deadlineTime.innerText();
-			await shortcuts.getByRole('button', { name: 'Barème' }).click();
+			await shortcuts.getByRole('link', { name: 'Barème' }).click();
 			await expect(assignments.getByText('Qualité du livrable', { exact: true })).toBeVisible();
-			await shortcuts.getByRole('button', { name: 'Fichiers' }).click();
+			await shortcuts.getByRole('link', { name: 'Fichiers' }).click();
 			await expect(assignments.getByText('Consigne du projet · démo').first()).toBeInViewport();
 			await expect(assignments.getByText('Échéance et remise', { exact: true })).toBeVisible();
-			await assignments.getByRole('button', { name: 'Retour aux dossiers' }).click();
+			await assignments.getByRole('link', { name: 'Retour aux dossiers' }).click();
 			await expect(card).toBeFocused();
 			const submissions = await select(sections[2]);
 			await expect(submissions.getByRole('heading', { name: submissionHeading, exact: true })).toBeVisible();
@@ -973,12 +984,12 @@ test('a teacher links a dossier and a workshop to their files and the published 
 			await expect(submissions.locator(`time[datetime="${deadlines[0].dueAt}"]`)).toHaveText(dossierDate);
 			const workshops = await select(sections[0]);
 			await workshops.getByLabel('Afficher', { exact: true }).selectOption('S2');
-			const exercise = workshops.getByRole('button', { name: 'Exercice libre · 013' });
+			const exercise = workshops.getByRole('link', { name: 'Exercice libre · 013' });
 			await expect(workshops.getByText('Lire un tableau', { exact: true })).toHaveCount(0);
 			await exercise.click();
 			await expect(workshops.getByRole('heading', { name: 'Ressources de l’atelier' })).toBeVisible();
 			await expect(workshops.getByText('Consigne du projet · démo').first()).toBeVisible();
-			await workshops.getByRole('button', { name: 'Retour aux supports' }).click();
+			await workshops.getByRole('link', { name: 'Retour aux supports' }).click();
 			await expect(exercise).toBeFocused();
 			const resources = await select(sections[3]);
 			await expect(resources.getByText('Consigne du projet · démo', { exact: true })).toHaveCount(1);
@@ -1034,8 +1045,8 @@ test('session notes render Markdown and distinguish future lessons in both cours
 				current === page
 					? await selectReview(page, contextId, sections[4], width, false)
 					: await selectPublic(student, contextId, sections[4], false);
-			const past = current.getByRole('button', { name: 'Du brief à la navigation', exact: true });
-			const future = current.getByRole('button', { name: 'Démonstrations de projet', exact: true });
+			const past = current.getByRole('link', { name: 'Du brief à la navigation', exact: true });
+			const future = current.getByRole('link', { name: 'Démonstrations de projet', exact: true });
 			const cards = followUp.locator('[data-content-card]');
 			const futureCard = cards.filter({ has: future });
 			const pastCard = cards.filter({ has: past });
@@ -1045,11 +1056,11 @@ test('session notes render Markdown and distinguish future lessons in both cours
 			await expect(pastCard.locator('time')).toHaveText('12 octobre 2026 · 09 h 00');
 			await past.click();
 			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toBeVisible();
-			await followUp.getByRole('button', { name: 'Retour aux séances', exact: true }).click();
+			await followUp.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
 			await expect(past).toBeFocused();
 			await future.click();
 			await expect(followUp.getByRole('heading', { name: 'Démonstrations de projet', exact: true })).toBeFocused();
-			await expect(followUp.getByRole('heading', { name: 'Prévu en séance', exact: true })).toBeVisible();
+			await expect(followUp.getByRole('heading', { name: 'Programme', exact: true })).toBeVisible();
 			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toHaveCount(0);
 			await expect(followUp.getByRole('heading', { name: 'Déroulement des passages', exact: true })).toBeVisible();
 			await expect(followUp.getByRole('table').getByRole('columnheader')).toHaveText([
@@ -1062,7 +1073,9 @@ test('session notes render Markdown and distinguish future lessons in both cours
 			await expect(followUp.getByRole('listitem').filter({ hasText: /^Préparer le lien du projet\.$/ })).toBeVisible();
 			expect(await current.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 			if (width === 390) {
-				const scroller = followUp.getByRole('region', { name: 'Défilement horizontal du tableau · Passage' });
+				const scroller = followUp.getByRole('region', {
+					name: 'Défilement horizontal du tableau · Déroulement des passages'
+				});
 				await scroller.focus();
 				await expect(scroller).toBeFocused();
 				if (current === student) await followUp.screenshot({ path: info.outputPath('planned-lesson-markdown.png') });
@@ -1137,7 +1150,7 @@ test('the support catalogue combines filters and restores the selected page and 
 			await next.focus();
 			await browserPage.keyboard.press('Enter');
 			await expect(range).toHaveText('7–12 sur 12');
-			await expect(rows.first().getByRole('button', { name: /^A07 ·/ })).toBeFocused();
+			await expect(rows.first().getByRole('link', { name: /^A07 ·/ })).toBeFocused();
 			await expect(next).toBeDisabled();
 			await scope.selectOption(`lesson:${lesson.id}`);
 			await expect(range).toHaveText('1–6 sur 12');
@@ -1145,11 +1158,11 @@ test('the support catalogue combines filters and restores the selected page and 
 				await panel.screenshot({ path: info.outputPath('support-catalogue-preview.png') });
 			}
 			await next.click();
-			const workshop = rows.getByRole('button', { name: exercises[7].title, exact: true });
+			const workshop = rows.getByRole('link', { name: exercises[7].title, exact: true });
 			await workshop.focus();
 			await browserPage.keyboard.press('Enter');
 			await expect(panel.getByRole('heading', { name: exercises[7].title, exact: true })).toBeFocused();
-			await panel.getByRole('button', { name: 'Retour aux supports', exact: true }).click();
+			await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 			await expect(search).toHaveValue('equipe');
 			await expect(scope).toHaveValue(`lesson:${lesson.id}`);
 			await expect(range).toHaveText('7–12 sur 12');
@@ -1166,7 +1179,7 @@ test('the support catalogue combines filters and restores the selected page and 
 			await expect(range).toHaveText('1–6 sur 60');
 			await scope.selectOption('S2');
 			await expect(range).toHaveText('1–6 sur 30');
-			await expect(rows.first().getByRole('button', { name: exercises[29].title, exact: true })).toBeVisible();
+			await expect(rows.first().getByRole('link', { name: exercises[29].title, exact: true })).toBeVisible();
 			await scope.selectOption('documents');
 			await expect(rows).toHaveCount(1);
 			await expect(slides).toBeVisible();
@@ -1224,9 +1237,8 @@ test('student reading preserves long text and opens each rubric independently wi
 					await current.bringToFront();
 					const prose = panel.getByText(instructions, { exact: true });
 					await expect(prose).toBeVisible();
-					expect(await prose.textContent(), 'Authored line and paragraph breaks are preserved').toBe(instructions);
-					await expect(prose.getByRole('paragraph')).toHaveCount(2);
-					await expect(prose.getByRole('paragraph').first()).toHaveText('Voici le début\net la suite.');
+					const paragraphs = await prose.getByRole('paragraph').allTextContents();
+					expect(paragraphs.map((paragraph) => paragraph.trim()).join('\n\n')).toBe(instructions);
 					const proseBounds = await prose.boundingBox();
 					expect(proseBounds!.x).toBeGreaterThanOrEqual(0);
 					expect(proseBounds!.x + proseBounds!.width).toBeLessThanOrEqual(width + 1);
@@ -1397,7 +1409,7 @@ test('five shared panels retain their content, deadlines and project documents a
 								panel.getByText('Construire une navigation accessible sans attendre une date de déverrouillage.')
 							).toHaveCount(0);
 							await expect(panel.getByText('Corrigé librement accessible · 013', { exact: true })).toHaveCount(0);
-							const exerciseCard = panel.getByRole('button', { name: /Exercice libre · 013/ });
+							const exerciseCard = panel.getByRole('link', { name: /Exercice libre · 013/ });
 							await expect(exerciseCard).not.toContainText('Exercice non noté');
 							await exerciseCard.click();
 							await expect(
@@ -1463,13 +1475,13 @@ test('five shared panels retain their content, deadlines and project documents a
 						await expect(code).toBeFocused();
 						for (const panel of [privatePanel, publicPanel]) {
 							await panel.page().bringToFront();
-							await panel.getByRole('button', { name: 'Retour aux supports', exact: true }).click();
-							await expect(panel.getByRole('button', { name: /Exercice libre · 013/ })).toBeFocused();
+							await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
+							await expect(panel.getByRole('link', { name: /Exercice libre · 013/ })).toBeFocused();
 						}
 					} else if (section.id === 'suivi') {
 						for (const panel of [privatePanel, publicPanel]) {
 							await panel.page().bringToFront();
-							const card = panel.getByRole('button', { name: /Du brief à la navigation/ });
+							const card = panel.getByRole('link', { name: /Du brief à la navigation/ });
 							await expect(card).toBeVisible();
 							await expect(card).not.toContainText('Vu en cours');
 							await expect(
@@ -1484,7 +1496,7 @@ test('five shared panels retain their content, deadlines and project documents a
 							await expect(
 								panel.getByText('Vérifier les parcours au clavier et préparer une première version fonctionnelle.')
 							).toBeVisible();
-							await panel.getByRole('button', { name: 'Retour aux séances', exact: true }).click();
+							await panel.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
 							await expect(card).toBeFocused();
 						}
 					} else if (section.id === 'consignes') {
@@ -1512,23 +1524,15 @@ test('five shared panels retain their content, deadlines and project documents a
 					[publicPage, publicRoot, 'cours']
 				] as const) {
 					await current.bringToFront();
-					const jump = root.getByRole('button', {
-						name: 'Voir les modalités de remise',
-						exact: true
-					});
-					await expect(jump).toHaveAttribute('type', 'button');
-					const supportsHover = await current.evaluate(() => matchMedia('(hover: hover)').matches);
-					if (supportsHover) {
-						await jump.hover();
-						await expect(current.getByRole('tooltip')).toHaveText('Voir les modalités de remise');
-					} else {
-						await expect(jump.getByText('Modalités de remise')).toBeVisible();
-					}
+					const jump = root.getByRole('link', { name: 'Voir les modalités de remise', exact: true });
+					await expect(jump).toBeVisible();
+					await expect(jump).toHaveAttribute('href', /(?:[?&]tab=|-)remise$/);
 					await jump.focus();
 					await current.keyboard.press('Enter');
 					const target = current.locator(`#${prefix}-${app.ids.publicationContext}-remise`);
-					await expect(target).toBeFocused();
-					await expect(target.getByRole('heading', { name: 'Échéances et remise', exact: true })).toBeInViewport();
+					const heading = target.getByRole('heading', { name: 'Échéances et remise', exact: true });
+					await expect(heading).toBeFocused();
+					await expect(heading).toBeInViewport();
 					await deadlinePresentation(root, sections[2]);
 				}
 				if (width >= 1024) {
@@ -1555,7 +1559,10 @@ test('five shared panels retain their content, deadlines and project documents a
 		// Latest past deadline, not the first historical entry, remains the single compact reminder.
 		for (const current of [page, publicPage]) {
 			await current.clock.setFixedTime(new Date('2026-10-28T12:00:00Z'));
-			await current.reload();
+			const home = new URL(current.url());
+			home.searchParams.delete('tab');
+			home.hash = '';
+			await current.goto(home.href);
 			const root = current === page ? previewRoot : publicRoot;
 			await expect(root.getByRole('region', { name: 'Dernière échéance', exact: true })).toContainText(
 				deadlines[0].label
@@ -1613,7 +1620,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	for (const section of sections) {
 		await selectPublic(page, app.ids.secondContext, section, false);
 		await expect(page.locator('.deadline-reminder')).toHaveCount(0);
-		await expect(page.getByRole('button', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(0);
+		await expect(page.getByRole('link', { name: 'Voir les modalités de remise', exact: true })).toHaveCount(0);
 	}
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.currentContext}`);
 	await expect(page.locator('.publication-state')).toContainText(

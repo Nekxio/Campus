@@ -195,7 +195,8 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   detail. ContentCard retains neutral/learning/practice roles; external links announce a new tab.
   Session and dossier cards share a height across their respective grids, with titles wrapping at
   the top. Session numbers and Paris dates and times sit at the bottom and stack on narrow cards.
-  Upcoming sessions show “Prévue” on the card and “Prévu en séance” above their notes. Dossier
+  Upcoming sessions show “Prévue” on the card and “Programme” above their notes. Keep the date,
+  session content, to-do notes and titles of related workshops distinct in the detail view. Dossier
   criteria counts, totals and deadlines sit at the bottom as well. Keep the session icon in the
   section heading. Filled cards expose hover, active and full-card keyboard focus.
   CodeBlock remains keyboard-scrollable; revealing a correction is an ordinary action.
@@ -203,17 +204,23 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   dividers. Documents lead and open directly. Workshops follow semester and scheduled lesson
   order, with the lesson title and date under each title when linked. Search matches titles and
   lesson names regardless of case or accents, and combines with a native scope for available
-  types, semesters and lessons. Search and scope reset pagination. Returning from a workshop
-  restores the query, scope, page and focus. The assignment index opens each dossier at its
-  heading and restores focus to its card on return. A dossier links to its instructions, blank
-  rubric, deadline and files whenever they are available. The complementary resource index also
+  types, semesters and lessons. Search and scope reset pagination. Course links address the tab,
+  persistent detail ID and section in the URL. Returning from a workshop restores the query,
+  scope, page and focus. Following a detail link focuses its target heading. The introduction
+  preserves paragraph breaks and links to the available dossiers. The assignment index restores
+  focus to the card on return. A dossier links to its instructions, single rubric, deadline and
+  files whenever they are available. Keep the expected pieces before reference data and present
+  piece tables as labelled items. The complementary resource index also
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
   directly in reading mode.
   Instructions, exercise statements and corrections, session notes and submission instructions
   share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
-  lists, bold text and inline code. Submission details use the same date and body in the dossier
-  and the deadline section. Blank rubric criteria use compact spacing. Wider tables scroll within
+  lists, bold text and inline code. The dossier and the deadline card share the Paris date, PDF
+  filename, expected length and Teams instructions. The deadline reminder links to the matching
+  dossier’s submission section. Put PDF formatting and its download in a keyboard-accessible
+  disclosure within the common instructions. Dossier rubric groups show their point totals.
+  Blank rubric criteria use compact spacing. Wider tables scroll within
   their own keyboard-accessible region. Fenced code retains
   its whitespace, language label and syntax colors; HTML remains literal text. Supplemental
   correction code uses the same labelled block with a separate 16px gap.

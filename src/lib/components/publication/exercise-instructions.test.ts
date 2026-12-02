@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	anchorCourseMarkdown,
 	parseCourseMarkdown,
 	parseExerciseInstructions,
 	parseExerciseProse,
@@ -108,7 +109,13 @@ describe('exercise instructions', () => {
 		]);
 	});
 
-	it.each(['../documents/trame.md', '/consignes', '#debut', 'http://example.org/doc', 'https://lecteur@example.org'])(
+	it('marks an internal anchor for the current course to resolve', () => {
+		expect(parseInlineExerciseText('[le document](#debut)')).toEqual([
+			{ kind: 'reference', href: '#debut', text: 'le document' }
+		]);
+	});
+
+	it.each(['../documents/trame.md', '/consignes', 'http://example.org/doc', 'https://lecteur@example.org'])(
 		'keeps only the label for a destination outside the external link contract (%s)',
 		(href) => {
 			expect(parseInlineExerciseText(`[le document](${href})`)).toEqual([{ kind: 'text', text: 'le document' }]);
@@ -246,4 +253,17 @@ describe('course code tabs', () => {
 			{ kind: 'code', filename: 'config.ts' }
 		]);
 	});
+});
+
+it('assigns unique heading anchors across Markdown blocks while reserving authored IDs', () => {
+	const documents = anchorCourseMarkdown(
+		'## Détails\n\n## Préparation',
+		'## Consigne {#details}\n\n## **Préparation**'
+	);
+	expect(
+		documents.map((document) => document.flatMap((block) => (block.kind === 'heading' ? [block.anchor] : [])))
+	).toEqual([
+		['details-1', 'preparation'],
+		['details', 'preparation-1']
+	]);
 });

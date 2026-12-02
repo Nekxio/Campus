@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import type { ResolvedPathname } from '$app/types';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -11,13 +13,22 @@
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { selectRailDeadline } from '#lib/components/publication/course-presentation.js';
+	import { formatCourseDeadline, selectRailDeadline, type CourseSupportSelection } from './course-presentation.js';
+	import {
+		courseLocation,
+		coursePath,
+		courseSupportsUrl,
+		courseUrl,
+		type CourseHref,
+		type CourseLinkClick
+	} from './course-navigation.js';
+	import { buildCourseReader, resolveCourseReference } from './course-reader.js';
+	import { courseReaderReferences, type CourseTab } from '#lib/domain/course-reader-config.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
-	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
 	import LegalFooter from '#lib/components/legal/LegalFooter.svelte';
 	import ModuleCourseContent from '#lib/components/publication/ModuleCourseContent.svelte';
@@ -25,11 +36,13 @@
 	import { publicationSections, type PublicModuleData } from '#lib/domain/publication.js';
 	let {
 		data,
+		publicId,
 		preview = false,
 		navigation = 'tabs',
 		activeSection = $bindable()
 	}: {
 		data: PublicModuleData;
+		publicId?: string;
 		preview?: boolean;
 		navigation?: 'tabs' | 'external';
 		activeSection?: string;
@@ -66,43 +79,142 @@
 	const renderedAt = Date.now();
 	const idPrefix = $derived(`${preview ? 'review' : 'cours'}-${data.contextId}`);
 	const externalNavigation = $derived(preview && navigation === 'external');
-	const selectedSection = $derived(courseSections.find((section) => section.id === activeSection) ?? courseSections[0]);
-	const railDeadline = $derived(selectRailDeadline(data.snapshot.deadlines, renderedAt));
+	const currentUrl = $derived(page.shallow?.url ?? page.url);
+	const previewPrefix = $derived(externalNavigation ? idPrefix : undefined);
+	const location = $derived.by(() => {
+		const target = courseLocation(currentUrl, previewPrefix);
+		return target.anchor === idPrefix ? { ...target, anchor: undefined } : target;
+	});
+	const selectedSection = $derived(
+		courseSections.find((section) => section.id === (location.tab ?? activeSection)) ?? courseSections[0]
+	);
+	const references = $derived(courseReaderReferences(publicId ?? data.contextId));
+	const course = $derived(buildCourseReader(data.snapshot, references));
+	const description = $derived(
+		data.snapshot.description
+			.trim()
+			.split(/\n[\t ]*\n/)
+			.filter(Boolean)
+	);
+	const railDeadline = $derived(selectRailDeadline(course.deadlines, renderedAt));
+	const railDossier = $derived(course.dossiers.find((dossier) => dossier.id === railDeadline?.assessmentId));
 	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= renderedAt);
-	const focusSection = async (id: string) => {
+	const anchorId = (anchor: string) => (preview ? `${idPrefix}-${anchor}` : anchor);
+	const href: CourseHref = (destination) => courseUrl(currentUrl, destination, previewPrefix);
+	const navigate = async (path: string, replace = false) => {
+		if (path === coursePath(currentUrl)) return;
+		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });
+	};
+	const focusTarget = async (...ids: (string | undefined)[]) => {
 		await tick();
-		const section = document.getElementById(`${idPrefix}-${id}`);
-		if (!section) return;
-		section.focus({ preventScroll: true });
-		const scrollRoot = section.closest<HTMLElement>('[data-course-scroll]');
-		if (scrollRoot && scrollRoot.scrollHeight > scrollRoot.clientHeight) {
-			scrollRoot.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-			scrollRoot.scrollTo({
-				top:
-					scrollRoot.scrollTop +
-					section.getBoundingClientRect().top -
-					scrollRoot.getBoundingClientRect().top -
-					scrollRoot.clientTop -
-					24,
-				behavior: 'instant'
-			});
-		} else {
-			section.scrollIntoView({ block: 'start', behavior: 'instant' });
+		for (const id of ids) {
+			const target = id && document.getElementById(id);
+			if (!target) continue;
+			if (target.tagName === 'SUMMARY' && target.parentElement instanceof HTMLDetailsElement) {
+				target.parentElement.open = true;
+			}
+			target.focus({ preventScroll: true });
+			target.scrollIntoView({ block: 'start', behavior: 'instant' });
+			return;
 		}
 	};
-	const changeSection = (id: string) => {
-		if (id !== selectedSection.id) hasNavigated = true;
-		activeSection = id;
+	const focusSection = (tab: string) => focusTarget(`${idPrefix}-${tab}`);
+	const view = $derived({
+		tab: selectedSection.id,
+		exercise: selectedSection.id === 'supports' ? location.exercise : undefined,
+		lesson: selectedSection.id === 'suivi' ? location.lesson : undefined,
+		dossier: selectedSection.id === 'consignes' ? location.dossier : undefined,
+		section: selectedSection.id === 'consignes' ? location.section : undefined,
+		anchor: location.anchor
+	});
+	type View = typeof view;
+	const exactTarget = ({ exercise, lesson, dossier, section, anchor }: View): string | undefined => {
+		if (anchor) return anchorId(anchor);
+		if (exercise) return `${idPrefix}-exercise-title`;
+		if (lesson) return `${idPrefix}-lesson-detail-title`;
+		return dossier ? `${idPrefix}-dossier-${section ?? 'title'}` : undefined;
 	};
-	const showSubmission = async () => {
-		changeSection('remise');
-		await focusSection('remise');
+	const returnTarget = (previous?: View): string | undefined => {
+		if (previous?.exercise) return `${idPrefix}-exercise-${previous.exercise}`;
+		if (previous?.lesson) return `${idPrefix}-lesson-card-${previous.lesson}`;
+		return previous?.dossier ? `${idPrefix}-dossier-${previous.dossier}` : undefined;
 	};
-	const selectSection = (id: string) => {
-		changeSection(id);
+	let previousView: View | undefined;
+	let focusPath: string | undefined;
+	let tabPath: string | undefined;
+	$effect(() => {
+		const next = view;
+		const path = coursePath(currentUrl);
+		untrack(() => {
+			const previous = previousView;
+			previousView = next;
+			const focusRequested = focusPath === path;
+			const tabChanged = tabPath === path;
+			focusPath = tabPath = undefined;
+			if (
+				tabChanged ||
+				(!focusRequested &&
+					previous &&
+					Object.keys(next).every((key) => next[key as keyof View] === previous[key as keyof View]))
+			)
+				return;
+			// A native fragment can change while SvelteKit loads the initial reader.
+			const initialAnchor =
+				!previous && !preview && window.location.hash !== currentUrl.hash
+					? courseLocation(new URL(window.location.href)).anchor
+					: undefined;
+			const target = exactTarget(
+				initialAnchor && initialAnchor !== idPrefix ? { ...next, anchor: initialAnchor } : next
+			);
+			if (target || focusRequested || (previous && exactTarget(previous))) {
+				const returning = previous?.tab === next.tab && !target ? returnTarget(previous) : undefined;
+				void focusTarget(target, returning, `${idPrefix}-${next.tab}-title`, `${idPrefix}-${next.tab}`);
+			}
+		});
+	});
+	const onCourseLink: CourseLinkClick = (event) => {
+		if (
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey ||
+			event.defaultPrevented
+		)
+			return;
+		const link = event.currentTarget as HTMLAnchorElement;
+		const destination = new URL(link.href);
+		const path = coursePath(destination);
+		event.preventDefault();
+		if (path === coursePath(currentUrl)) {
+			void focusTarget(exactTarget(view), `${idPrefix}-${selectedSection.id}-title`);
+			return;
+		}
+		if (courseLocation(destination, previewPrefix).tab !== selectedSection.id) hasNavigated = true;
+		focusPath = path;
+		void navigate(path);
+	};
+	const updateSupports = (selection: CourseSupportSelection, replace: boolean) =>
+		navigate(courseSupportsUrl(currentUrl, selection), replace);
+	const changeSection = async (id: string) => {
+		const tab = courseSections.find((section) => section.id === id)?.id;
+		if (!tab || tab === selectedSection.id) return;
+		hasNavigated = true;
+		if (externalNavigation) activeSection = tab;
+		else {
+			tabPath = href({ tab });
+			await navigate(tabPath);
+		}
+	};
+	const selectSection = async (id: CourseTab) => {
+		await changeSection(id);
 		sectionFocus = id;
 		sectionsOpen = false;
 	};
+	const invalidDestination = $derived(
+		(location.dossier || location.exercise || location.lesson || location.anchor) &&
+			!resolveCourseReference({ ...location, tab: selectedSection.id }, course, data.snapshot)
+	);
 	const closeSectionsFocus = (event: Event) => {
 		const id = sectionFocus;
 		sectionFocus = null;
@@ -127,7 +239,7 @@
 {#snippet sectionContent(sectionId: (typeof publicSections)[number]['id'] | 'objectives')}
 	{#if sectionId === 'objectives'}
 		<section class="objectives-view" id={`${idPrefix}-objectives`} tabindex="-1">
-			<h2><TargetIcon aria-hidden="true" />Objectifs du module</h2>
+			<h2 id={`${idPrefix}-objectives-title`} tabindex="-1"><TargetIcon aria-hidden="true" />Objectifs du module</h2>
 
 			<ul class="objective-rows">
 				{#each data.snapshot.objectives as objective, index (`${index}-${objective}`)}<li>
@@ -148,7 +260,13 @@
 			{idPrefix}
 			{renderedAt}
 			onlySection={sectionId}
-			showObjectives={false}
+			{course}
+			{references}
+			{location}
+			{href}
+			{anchorId}
+			{onCourseLink}
+			{updateSupports}
 		/>
 	{/if}
 {/snippet}
@@ -196,9 +314,22 @@
 						{data.snapshot.className} · {data.snapshot.academicYear}
 					</p>
 				{/if}
-				{#if data.snapshot.description.trim()}<p class="course-description whitespace-pre-wrap text-muted-foreground">
-						{data.snapshot.description}
-					</p>{/if}
+				{#each description as paragraph, index (index)}
+					<p class="course-description whitespace-pre-line text-muted-foreground">{paragraph}</p>
+				{/each}
+				{#if course.dossiers.length}
+					<div class="flex flex-wrap gap-x-5">
+						{#each course.dossiers as dossier (dossier.id)}
+							<Button
+								href={href({ tab: 'consignes', dossier: dossier.id, section: 'consignes' })}
+								onclick={onCourseLink}
+								variant="link"
+								class="min-h-11 px-0 underline underline-offset-4"
+								>Ouvrir {dossier.reference?.semester ? `le ${dossier.shortTitle}` : dossier.title}</Button
+							>
+						{/each}
+					</div>
+				{/if}
 			</div>
 		</header>
 		{#if railDeadline && selectedSection.id !== 'remise'}
@@ -207,8 +338,7 @@
 					<p class="deadline-date">
 						<CalendarDaysIcon aria-hidden="true" />
 						<time datetime={railDeadline.dueAt}>
-							{formatTeachingDate(railDeadline.dueAt)}
-							<span class="deadline-time">· {formatTeachingTime(railDeadline.dueAt)}</span>
+							{formatCourseDeadline(railDeadline.dueAt)}
 						</time>
 					</p>
 					<p class="deadline-detail">
@@ -217,27 +347,29 @@
 							: ''}
 					</p>
 				</div>
-				<Tooltip.Provider>
-					<Tooltip.Root>
-						<Tooltip.Trigger>
-							{#snippet child({ props })}
-								<Button
-									{...props}
-									type="button"
-									variant="ghost"
-									class="min-h-11 min-w-11"
-									onclick={showSubmission}
-									aria-label="Voir les modalités de remise"
-								>
-									<FileTextIcon aria-hidden="true" />
-									<span class="deadline-touch-label">Modalités de remise</span>
-								</Button>
-							{/snippet}
-						</Tooltip.Trigger>
-						<Tooltip.Content role="tooltip" sideOffset={8}>Voir les modalités de remise</Tooltip.Content>
-					</Tooltip.Root>
-				</Tooltip.Provider>
+				<Button
+					href={href(
+						railDossier ? { tab: 'consignes', dossier: railDossier.id, section: 'remise' } : { tab: 'remise' }
+					)}
+					onclick={onCourseLink}
+					variant="ghost"
+					class="min-h-11"
+				>
+					<FileTextIcon aria-hidden="true" />
+					Voir les modalités de remise
+				</Button>
 			</section>
+		{/if}
+		{#if invalidDestination}
+			<div class="mb-3 text-sm text-muted-foreground">
+				<p>Ce lien ne mène plus à une fiche du module.</p>
+				<Button
+					href={href({ tab: courseSections[0].id })}
+					onclick={onCourseLink}
+					variant="link"
+					class="min-h-11 px-0 underline underline-offset-4">Retour à l’accueil du module</Button
+				>
+			</div>
 		{/if}
 		{#if externalNavigation}
 			{@render courseLayout()}
@@ -390,17 +522,6 @@
 		margin-top: 0.5rem;
 		font-size: 0.875rem;
 		overflow-wrap: anywhere;
-	}
-	.deadline-time {
-		white-space: nowrap;
-	}
-	.deadline-touch-label {
-		display: none;
-	}
-	@media (hover: none), (max-width: 47.99rem) {
-		.deadline-touch-label {
-			display: inline;
-		}
 	}
 	.course-columns {
 		display: grid;

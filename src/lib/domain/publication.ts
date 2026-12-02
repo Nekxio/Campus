@@ -47,6 +47,7 @@ export const publicationSnapshotSchema = z
 					id: idSchema,
 					label,
 					startsAt: z.iso.datetime({ offset: true }),
+					endsAt: z.iso.datetime({ offset: true }).optional(),
 					recap: z.string().max(10000),
 					toDo: z.string().max(10000),
 					exerciseIds: exerciseIdsSchema.optional()

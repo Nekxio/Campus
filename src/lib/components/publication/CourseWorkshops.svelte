@@ -13,6 +13,7 @@
 	import type { PublicationSnapshot } from '#lib/domain/publication.js';
 	import type { Resource } from '#lib/domain/contracts.js';
 	import { formatLessonDate } from '#lib/teaching/calendar.js';
+	import type { CourseHref, CourseLinkClick } from './course-navigation.js';
 	import {
 		buildCourseSupports,
 		courseSupportFilters,
@@ -25,14 +26,18 @@
 		snapshot,
 		courseLinks,
 		idPrefix,
-		selection = $bindable(),
-		onOpen
+		selection,
+		onSelectionChange,
+		href,
+		onCourseLink
 	}: {
 		snapshot: PublicationSnapshot;
 		courseLinks: Resource[];
 		idPrefix: string;
 		selection: CourseSupportSelection;
-		onOpen: (id: string) => void;
+		onSelectionChange: (selection: CourseSupportSelection, replace: boolean) => Promise<void>;
+		href: CourseHref;
+		onCourseLink: CourseLinkClick;
 	} = $props();
 	const supports = $derived(buildCourseSupports(courseLinks, snapshot.studentContent.exercises, snapshot.lessonNotes));
 	const filters = $derived(courseSupportFilters(supports));
@@ -74,20 +79,18 @@
 	let searchInput = $state<HTMLInputElement | null>(null);
 
 	const firstSupportAction = () => document.getElementById(listId)?.querySelector<HTMLElement>('a, button');
-	const applyFilters = (query: string, scope: CourseSupportScope) => {
-		selection = { query, scope, page: 1 };
-	};
+	const applyFilters = (query: string, scope: CourseSupportScope) => onSelectionChange({ query, scope, page: 1 }, true);
 	const chooseScope = (value: string) => {
 		const option = options.find((option) => option.value === value);
-		applyFilters(selection.query, option?.value ?? 'all');
+		void applyFilters(selection.query, option?.value ?? 'all');
 	};
 	const clearFilters = async () => {
-		applyFilters('', 'all');
+		await applyFilters('', 'all');
 		await tick();
 		(searchInput ?? firstSupportAction())?.focus();
 	};
 	const changePage = async (page: number) => {
-		selection = { ...selection, page };
+		await onSelectionChange({ ...selection, page }, false);
 		await tick();
 		firstSupportAction()?.focus();
 	};
@@ -167,7 +170,8 @@
 							class={rowClass}
 							aria-labelledby={`${rowId}-title`}
 							aria-describedby={support.lesson ? `${rowId}-lesson` : undefined}
-							onclick={() => onOpen(support.id)}
+							href={href({ tab: 'supports', exercise: support.id })}
+							onclick={onCourseLink}
 						>
 							<PencilLineIcon class="size-4 text-practice-foreground" aria-hidden="true" />
 							<span class="min-w-0 flex-1 wrap-anywhere">

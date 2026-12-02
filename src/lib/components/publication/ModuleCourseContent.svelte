@@ -1,17 +1,35 @@
 <script lang="ts">
 	import CourseMarkdown from './CourseMarkdown.svelte';
-	import { formatLessonDate, formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
-	import { tick } from 'svelte';
+	import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import CourseAssignments from './CourseAssignments.svelte';
 	import CourseWorkshops from './CourseWorkshops.svelte';
-	import { publicRubricTotals, type CourseSupportSelection } from './course-presentation.js';
+	import {
+		formatCourseDeadline,
+		isUpcomingLesson,
+		publicRubricTotals,
+		type CourseSupportSelection
+	} from './course-presentation.js';
+	import { courseLocation, type CourseHref, type CourseLinkClick, type CourseLocation } from './course-navigation.js';
+	import {
+		courseLessonRecap,
+		documentHasAnchor,
+		pdfLayoutAnchor,
+		resolveCourseReference,
+		type CourseDeadline,
+		type CourseDossier,
+		type CourseReader
+	} from './course-reader.js';
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	import ContentCard from '#lib/components/shared/ContentCard.svelte';
 	import CourseCode from './CourseCode.svelte';
-	import { createCourseCodePart, getCourseCode } from './exercise-instructions.js';
+	import {
+		anchorCourseMarkdown,
+		createCourseCodePart,
+		getCourseCode,
+		type CourseBlock
+	} from './exercise-instructions.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
-	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
@@ -21,30 +39,36 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Separator } from '#lib/components/ui/separator/index.js';
-	import { cn } from '#lib/utils.js';
-	import { complementaryResources, type PublicationSnapshot } from '#lib/domain/publication.js';
+	import type { PublicationSnapshot } from '#lib/domain/publication.js';
+	import type { CourseDestination, CourseReaderReferences, CourseReference } from '#lib/domain/course-reader-config.js';
 	import type { Resource } from '#lib/domain/contracts.js';
+
 	let {
 		snapshot,
 		idPrefix,
 		renderedAt,
-		compact = false,
-		onlySection = null,
-		onSectionChange,
-		showObjectives = true
+		onlySection,
+		course,
+		references,
+		location,
+		href,
+		anchorId,
+		onCourseLink,
+		updateSupports
 	}: {
 		snapshot: PublicationSnapshot;
 		idPrefix: string;
 		renderedAt: number;
-		compact?: boolean;
-		onlySection?: 'supports' | 'consignes' | 'remise' | 'ressources' | 'suivi' | null;
-		onSectionChange?: (sectionId: string) => void;
-		showObjectives?: boolean;
+		onlySection: 'supports' | 'consignes' | 'remise' | 'ressources' | 'suivi';
+		course: CourseReader;
+		references: CourseReaderReferences;
+		location: CourseLocation;
+		href: CourseHref;
+		anchorId: (anchor: string) => string;
+		onCourseLink: CourseLinkClick;
+		updateSupports: (selection: CourseSupportSelection, replace: boolean) => Promise<void>;
 	} = $props();
-	let selectedLesson = $state<{ kind: 'lesson'; id: string } | { kind: 'general' } | null>(null);
-	let selectedExerciseId = $state<string | null>(null);
-	let supportSelection = $state<CourseSupportSelection>({ query: '', scope: 'all', page: 1 });
+
 	let exerciseTab = $state('instructions');
 	let correctionConfirmationOpen = $state(false);
 	const selectExerciseTab = (value: string) => {
@@ -52,40 +76,26 @@
 		else exerciseTab = value;
 	};
 	const selectedExercise = $derived(
-		snapshot.studentContent.exercises.find((exercise) => exercise.id === selectedExerciseId)
+		snapshot.studentContent.exercises.find((exercise) => exercise.id === location.exercise)
 	);
+	const exerciseDocument = $derived(anchorCourseMarkdown(selectedExercise?.instructions ?? '')[0]);
 	const hasCorrection = $derived(Boolean(selectedExercise?.solution.trim() || selectedExercise?.code.trim()));
-	const openExercise = async (exerciseId: string) => {
-		exerciseTab = 'instructions';
-		correctionConfirmationOpen = false;
-		selectedExerciseId = exerciseId;
-		await tick();
-		document.getElementById(`${idPrefix}-exercise-title`)?.focus();
-	};
-	const closeExercise = async () => {
-		const exerciseId = selectedExerciseId;
-		selectedExerciseId = null;
-		await tick();
-		const returnTarget =
-			document.getElementById(`${idPrefix}-exercise-${exerciseId}`) ?? document.getElementById(`${idPrefix}-supports`);
-		returnTarget?.focus();
-	};
-	const objectiveEntries = $derived.by(() => {
-		const occurrences: Record<string, number> = Object.create(null);
-		return snapshot.objectives.map((label) => {
-			const occurrence = occurrences[label] ?? 0;
-			occurrences[label] = occurrence + 1;
-			return { label, key: `${label}:${occurrence}` };
-		});
-	});
-	const dossiers = $derived(snapshot.studentContent.dossiers ?? []);
-	const dossierAssessmentIds = $derived(new Set(dossiers.map((dossier) => dossier.assessmentId)));
-	const dossierResourceIds = $derived(new Set(dossiers.flatMap((dossier) => dossier.resourceIds)));
-	const standaloneRubrics = $derived(
-		snapshot.rubric.filter((rubric) => !rubric.assessmentId || !dossierAssessmentIds.has(rubric.assessmentId))
-	);
 	const exerciseLinks = $derived(
 		snapshot.resources.filter((resource) => selectedExercise?.resourceIds?.includes(resource.id))
+	);
+	$effect(() => {
+		if (selectedExercise?.id) {
+			exerciseTab = 'instructions';
+			correctionConfirmationOpen = false;
+		}
+	});
+	const selectedDossier = $derived(course.dossiers.find((dossier) => dossier.id === location.dossier));
+	const dossierAssessmentIds = $derived(new Set(course.dossiers.map((dossier) => dossier.id)));
+	const dossierResourceIds = $derived(
+		new Set(course.dossiers.flatMap((dossier) => dossier.resources.map(({ id }) => id)))
+	);
+	const standaloneRubrics = $derived(
+		snapshot.rubric.filter((rubric) => !rubric.assessmentId || !dossierAssessmentIds.has(rubric.assessmentId))
 	);
 	const courseLinks = $derived(snapshot.resources.filter((link) => link.kind === 'course'));
 	const assignmentLinks = $derived(
@@ -93,86 +103,82 @@
 			(link) => !dossierResourceIds.has(link.id) && (link.kind === 'instructions' || link.kind === 'rubric')
 		)
 	);
-	const complementaryLinks = $derived(complementaryResources(snapshot));
-	const hasWrittenInstructions = $derived(
-		Boolean(snapshot.studentContent.instructions.trim() || snapshot.studentContent.projectInstructions.trim())
+	const hasGeneralNotes = $derived(Boolean(snapshot.recap.trim() || snapshot.toDo.trim()));
+	const selectedLesson = $derived(course.lessons.find((note) => note.id === location.lesson));
+	const lessonExercises = $derived(
+		(selectedLesson?.exerciseIds ?? []).flatMap((id) => {
+			const exercise = snapshot.studentContent.exercises.find((item) => item.id === id);
+			return exercise ? [exercise] : [];
+		})
 	);
-	const hasInlineInstructions = $derived(hasWrittenInstructions || snapshot.rubric.length > 0);
-	const notes = $derived(snapshot.lessonNotes.filter((note) => note.recap.trim() || note.toDo.trim()));
-	const hasNotes = $derived(notes.length > 0 || !!snapshot.recap.trim() || !!snapshot.toDo.trim());
-	const selectedLessonNote = $derived.by(() => {
-		const selection = selectedLesson;
-		return selection?.kind === 'lesson' ? notes.find((note) => note.id === selection.id) : undefined;
-	});
-	const isFutureLesson = (startsAt: string) => Date.parse(startsAt) > renderedAt;
-	const openLesson = async (selection: { kind: 'lesson'; id: string } | { kind: 'general' }) => {
-		selectedLesson = selection;
-		await tick();
-		document.getElementById(`${idPrefix}-lesson-detail-title`)?.focus();
-	};
-	const closeLesson = async () => {
-		const selection = selectedLesson;
-		selectedLesson = null;
-		await tick();
-		const target = selection?.kind === 'lesson' ? selection.id : 'general';
-		document.getElementById(`${idPrefix}-lesson-card-${target}`)?.focus();
-	};
 
-	function isPdf(link: Resource) {
-		return /\.pdf$/i.test(new URL(link.url).pathname);
-	}
-	function resourceAction(link: Resource) {
+	const resolveLink = (link: string) => {
+		let target: CourseDestination;
+		if (link.startsWith('#')) {
+			// A bare anchor belongs to the current document, except for the common PDF layout.
+			const anchor = link.slice(1);
+			target =
+				anchor === pdfLayoutAnchor
+					? { tab: 'consignes', anchor }
+					: {
+							tab: onlySection,
+							dossier: onlySection === 'consignes' ? selectedDossier?.id : undefined,
+							exercise: onlySection === 'supports' ? selectedExercise?.id : undefined,
+							lesson: onlySection === 'suivi' ? location.lesson : undefined,
+							anchor
+						};
+		} else {
+			const { tab, dossier, exercise, lesson, section, anchor } = courseLocation(
+				new URL(link, 'https://course.invalid')
+			);
+			if (!tab) return;
+			target = { tab, dossier, exercise, lesson, section, anchor };
+		}
+		const destination = resolveCourseReference(target, course, snapshot);
+		return destination ? href(destination) : undefined;
+	};
+	const downloadForSection = (dossier: CourseDossier, anchor: string) => {
+		const download = dossier.reference?.sectionDownloads?.[anchor];
+		if (!download) return;
+		const file = snapshot.resources.find(
+			({ url, label }) =>
+				label.trim() === download.filename || new URL(url).pathname.split('/').at(-1) === download.filename
+		);
+		return file ? { label: download.label, url: file.url } : undefined;
+	};
+	const resourceAction = (link: Resource) => {
 		if (link.kind === 'instructions') return 'Lire la consigne';
 		if (link.kind === 'rubric') return 'Lire le barème';
-		return isPdf(link) ? 'Ouvrir le PDF' : 'Ouvrir le support';
-	}
-	function trackSections(element: HTMLElement) {
-		// Follow the rendered document's scroll, without changing its reviewed snapshot.
-		const prefix = `${idPrefix}-`;
-		const notify = onSectionChange;
-		const sectionIds = ['supports', 'consignes', 'remise', 'ressources', ...(hasNotes ? ['suivi'] : [])];
-		const sections = sectionIds
-			.map((id) => document.getElementById(`${prefix}${id}`))
-			.filter((section): section is HTMLElement => !!section && element.contains(section));
-		const scrollRoot = element.closest<HTMLElement>('[data-course-scroll]');
-		function updateCurrent() {
-			const internalScroll = scrollRoot && scrollRoot.scrollHeight > scrollRoot.clientHeight;
-			const top = internalScroll ? scrollRoot.getBoundingClientRect().top + 24 : 80;
-			let current: HTMLElement | undefined = sections[0];
-			for (const section of sections) {
-				if (section.getBoundingClientRect().top <= top) current = section;
-			}
-			const atEnd = internalScroll
-				? scrollRoot.scrollTop > 0 && scrollRoot.scrollTop + scrollRoot.clientHeight >= scrollRoot.scrollHeight - 1
-				: window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
-			if (atEnd) current = sections.at(-1);
-			if (current) notify?.(current.id.slice(prefix.length));
-		}
-		function updateFromHash() {
-			const current = sections.find((section) => `#${section.id}` === window.location.hash);
-			if (current) notify?.(current.id.slice(prefix.length));
-		}
-		scrollRoot?.addEventListener('scroll', updateCurrent, { passive: true });
-		window.addEventListener('scroll', updateCurrent, { passive: true });
-		window.addEventListener('resize', updateCurrent);
-		window.addEventListener('hashchange', updateFromHash);
-		updateCurrent();
-		updateFromHash();
-		return () => {
-			scrollRoot?.removeEventListener('scroll', updateCurrent);
-			window.removeEventListener('scroll', updateCurrent);
-			window.removeEventListener('resize', updateCurrent);
-			window.removeEventListener('hashchange', updateFromHash);
-		};
-	}
+		return /\.pdf$/i.test(new URL(link.url).pathname) ? 'Ouvrir le PDF' : 'Ouvrir le support';
+	};
 </script>
 
-{#snippet resourceLinks(links: Resource[], trailingSeparator = true, showSeparators = true)}
-	{#if onlySection && showSeparators}<Separator />{/if}
+{#snippet crossLinks(links?: CourseReference[])}
+	{@const destinations = (links ?? []).flatMap(({ label, target }) => {
+		const destination = resolveCourseReference(target, course, snapshot);
+		return destination ? [{ destination, label }] : [];
+	})}
+	{#if destinations.length}
+		<div class="course-links">
+			{#each destinations as { destination, label } (label)}
+				<Button
+					href={href(destination)}
+					onclick={onCourseLink}
+					variant="link"
+					class="min-h-11 px-0 underline underline-offset-4"
+				>
+					{label}
+				</Button>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet resourceLinks(links: (Resource & { description?: string })[])}
 	<ul class="resource-list">
 		{#each links as link (link.id)}
 			<li class="resource-row">
-				{#if compact || link.kind === 'resource'}
+				{#if link.kind === 'resource' || onlySection === 'ressources'}
 					<!-- The public projection supplies validated external HTTPS links. -->
 					<!-- eslint-disable svelte/no-navigation-without-resolve -->
 					<a
@@ -181,156 +187,269 @@
 						rel="noreferrer"
 						class="inline-resource focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 					>
-						{#if link.kind === 'resource'}<ExternalLinkIcon
-								class="size-4 shrink-0"
-								aria-hidden="true"
-							/>{:else}<FileTextIcon class="size-4 shrink-0" aria-hidden="true" />{/if}
+						<ExternalLinkIcon class="size-4 shrink-0" aria-hidden="true" />
 						<span>{link.label}</span><span class="sr-only"> · lien externe, nouvel onglet</span>
 					</a>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
+					{#if link.description}<p class="text-sm text-muted-foreground">{link.description}</p>{/if}
 				{:else}
-					<div class="resource-label">
-						<span>{link.label}</span>{#if isPdf(link)}<span class="text-xs font-normal text-muted-foreground">PDF</span
-							>{/if}
-					</div>
-					{#if onlySection}
+					<div class="flex w-full flex-wrap items-center justify-between gap-x-4">
+						<span class="font-medium">{link.label}</span>
 						<Button href={link.url} target="_blank" rel="noreferrer" variant="outline" class="min-h-11">
-							{resourceAction(link)}<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" /><span class="sr-only">
-								· {link.label} · lien externe, nouvel onglet</span
-							>
+							{resourceAction(link)}<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
+							<span class="sr-only"> · {link.label} · lien externe, nouvel onglet</span>
 						</Button>
-					{:else}
-						<!-- eslint-disable svelte/no-navigation-without-resolve -->
-						<a
-							href={link.url}
-							target="_blank"
-							rel="noreferrer"
-							class="resource-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-						>
-							{resourceAction(link)}<ExternalLinkIcon class="size-4 shrink-0" aria-hidden="true" /><span
-								class="sr-only"
-							>
-								· {link.label} · lien externe, nouvel onglet</span
-							>
-						</a>
-					{/if}
+					</div>
 				{/if}
 			</li>
 		{/each}
 	</ul>
-	{#if onlySection && showSeparators && trailingSeparator}<Separator />{/if}
 {/snippet}
 
 {#snippet lessonDateTime(value: string)}
 	<time class="tabular-nums" datetime={value}>{formatTeachingDate(value)} · {formatTeachingTime(value)}</time>
 {/snippet}
 
-{#snippet instructionText(text: string, title: string | null, headingLevel = compact ? 4 : 3)}
+{#snippet instructionText(document: CourseBlock[], title: string)}
 	<div class="instruction-block">
-		{#if title}<svelte:element this={`h${headingLevel}`} class="item-title">{title}</svelte:element>{/if}
+		<h4 class="item-title">{title}</h4>
 		<div class="instruction-copy">
-			<CourseMarkdown {text} headingLevel={headingLevel + (title ? 1 : 0)} />
+			<CourseMarkdown {document} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
 		</div>
 	</div>
 {/snippet}
 
-{#snippet deadlineDetails(deadline: PublicationSnapshot['deadlines'][number], inDossier = false)}
-	{@const headingLevel = inDossier || compact ? 4 : 3}
+{#snippet deadlineDetails(deadline: CourseDeadline, inDossier = false)}
+	{@const showStandaloneDetails = !deadline.dossier && deadline.submission.details.length > 0}
+	{@const showDetails = showStandaloneDetails || inDossier || (!deadline.submission.file && !deadline.submission.pages)}
 	<div class="deadline-meta">
-		<svelte:element this={`h${headingLevel}`} class="item-title">
-			{inDossier ? 'Échéance et remise' : deadline.label}
-		</svelte:element>
-		<time class="tabular-nums" datetime={deadline.dueAt}>{formatLessonDate(deadline.dueAt)}</time>
+		{#if !inDossier}<h3 class="item-title">{deadline.label}</h3>{/if}
+		<time class="font-medium tabular-nums" datetime={deadline.dueAt}>{formatCourseDeadline(deadline.dueAt)}</time>
 	</div>
-	{#if deadline.submissionInstructions.trim()}
-		<div class="instruction-copy">
-			<CourseMarkdown text={deadline.submissionInstructions} headingLevel={headingLevel + 1} />
-		</div>
-	{:else}
-		<p class="empty-copy">Les modalités de remise ne sont pas précisées.</p>
+	{#if !showStandaloneDetails}
+		{#if deadline.submission.file}<p>
+				Nom du fichier <code class="rounded-sm bg-muted px-1 text-sm">{deadline.submission.file}</code>
+			</p>{/if}
+		{#if deadline.submission.pages}<p>Longueur du corps · {deadline.submission.pages}</p>{/if}
+		{#if deadline.submission.teamsName}
+			<p>Déposer le PDF dans le devoir Teams « {deadline.submission.teamsName} ».</p>
+		{:else if deadline.submission.teamsInstruction && !showDetails}
+			<p>{deadline.submission.teamsInstruction}</p>
+		{:else if deadline.submission.teams && !deadline.submission.teamsInstruction}
+			<p>Déposer un seul PDF dans le devoir créé à cet effet sur Teams.</p>
+		{/if}
+	{/if}
+	{#if deadline.submission.teamsUrl}
+		<Button
+			href={deadline.submission.teamsUrl}
+			target="_blank"
+			rel="noreferrer"
+			variant="link"
+			class="w-fit px-0 underline underline-offset-4"
+		>
+			Ouvrir le devoir dans Teams<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
+			<span class="sr-only"> · lien externe, nouvel onglet</span>
+		</Button>
+	{/if}
+	{#if showDetails}
+		{#if deadline.submission.details.length}
+			<div class="instruction-copy">
+				<CourseMarkdown
+					document={deadline.submission.details}
+					headingLevel={inDossier ? 5 : 4}
+					{resolveLink}
+					{onCourseLink}
+				/>
+			</div>
+		{:else if !deadline.submission.file && !deadline.submission.pages && !deadline.submission.teamsName && !deadline.submission.teamsUrl}
+			<p class="empty-copy">Les modalités de remise ne sont pas précisées.</p>
+		{/if}
+	{/if}
+	{#if !inDossier && deadline.dossier}
+		<Button
+			href={href({ tab: 'consignes', dossier: deadline.dossier.id, section: 'consignes' })}
+			onclick={onCourseLink}
+			variant="link"
+			class="w-fit px-0 underline underline-offset-4"
+		>
+			{deadline.dossier.reference?.semester ? `Voir le ${deadline.dossier.shortTitle}` : 'Voir le dossier'}
+		</Button>
 	{/if}
 {/snippet}
 
-{#snippet rubricSection(assessment: PublicationSnapshot['rubric'][number], inDossier = false)}
+{#snippet rubricGroups(assessment: PublicationSnapshot['rubric'][number], inDossier = false)}
+	<div class="rubric-groups">
+		{#each assessment.groups as group, groupIndex (groupIndex)}
+			<div class="rubric-group">
+				<svelte:element this={inDossier ? 'h5' : 'h4'} class="rubric-line-heading font-medium">
+					{group.title}
+					{#if inDossier}<span class="rubric-maximum"
+							>{group.lines.reduce((sum, line) => sum + line.maxPoints, 0)} points</span
+						>{/if}
+				</svelte:element>
+				<ul class="flex flex-col gap-3">
+					{#each group.lines as line, lineIndex (lineIndex)}
+						<li class="flex flex-col gap-1">
+							<p class="rubric-line-heading">
+								<span class="font-medium">{line.label}</span>
+								<span class="rubric-maximum">Max. {line.maxPoints} point{line.maxPoints !== 1 ? 's' : ''}</span>
+							</p>
+							{#if line.description?.trim()}
+								<div class="min-w-0 text-sm text-muted-foreground">
+									<CourseMarkdown text={line.description} headingLevel={inDossier ? 6 : 5} compact />
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/each}
+	</div>
+{/snippet}
+
+{#snippet rubricSection(assessment: PublicationSnapshot['rubric'][number])}
 	{@const { points } = publicRubricTotals(assessment)}
 	<section class="rubric-section" aria-label={`Grille vierge · ${assessment.title}`}>
 		<details class="rubric-disclosure">
 			<summary>
-				<svelte:element this={inDossier ? 'h4' : 'h3'} class="rubric-summary-title"
-					>{inDossier ? 'Barème du dossier' : `${assessment.title} · grille vierge`}</svelte:element
-				>
-				<span class="rubric-maximum">Max. {points} point{points > 1 ? 's' : ''}</span>
+				<h3 class="rubric-summary-title">{assessment.title} · grille vierge</h3>
+				<span class="rubric-maximum">Max. {points} point{points !== 1 ? 's' : ''}</span>
 				<ChevronDownIcon class="rubric-chevron size-4 shrink-0" aria-hidden="true" />
 			</summary>
-			<div class="rubric-groups">
-				{#each assessment.groups as group, groupIndex (groupIndex)}
-					<div class="rubric-group">
-						<svelte:element this={inDossier ? 'h5' : 'h4'} class="font-medium">{group.title}</svelte:element>
-						<ul class="flex flex-col gap-3">
-							{#each group.lines as line, lineIndex (lineIndex)}<li class="flex flex-col gap-1">
-									<p class="rubric-line-heading">
-										<span class="font-medium">{line.label}</span><span class="rubric-maximum"
-											>Max. {line.maxPoints} point{line.maxPoints > 1 ? 's' : ''}</span
-										>
-									</p>
-									{#if line.description?.trim()}
-										<div class="min-w-0 text-sm text-muted-foreground">
-											<CourseMarkdown text={line.description} headingLevel={inDossier ? 6 : 5} compact />
-										</div>
-									{/if}
-								</li>{/each}
-						</ul>
-					</div>
-				{/each}
-			</div>
+			{@render rubricGroups(assessment)}
 		</details>
 	</section>
 {/snippet}
 
-{#snippet moduleObjectives()}
-	<div class="course-objectives">
-		<svelte:element this={compact || onlySection ? 'h3' : 'h2'} class="objectives-title font-semibold"
-			>Objectifs du module</svelte:element
-		>
-		<ul class="objective-list text-muted-foreground">
-			{#each objectiveEntries as objective (objective.key)}<li>{objective.label}</li>{/each}
-		</ul>
-	</div>
+{#snippet dossierInstructions(dossier: CourseDossier)}
+	{@render crossLinks(dossier.reference?.introLinks)}
+	<CourseMarkdown document={dossier.instructions} headingLevel={5} {anchorId} {resolveLink} {onCourseLink}>
+		{#snippet afterSection(anchor)}
+			{@const download = downloadForSection(dossier, anchor)}
+			{#if download}
+				<Button
+					href={download.url}
+					target="_blank"
+					rel="noreferrer"
+					variant="link"
+					class="w-fit px-0 underline underline-offset-4"
+				>
+					{download.label}<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
+					<span class="sr-only"> · lien externe, nouvel onglet</span>
+				</Button>
+			{/if}
+			{@render crossLinks(dossier.reference?.sectionLinks?.[anchor])}
+		{/snippet}
+	</CourseMarkdown>
 {/snippet}
 
-<div
-	class={cn('course-document', compact && 'compact', onlySection && 'section-panel')}
-	{@attach !onlySection && onSectionChange && trackSections}
->
-	{#if !onlySection}
-		<header class="course-introduction">
-			<svelte:element this={compact ? 'h2' : 'h1'} class="course-title font-semibold tracking-tight"
-				>{snapshot.title}</svelte:element
-			>
-			{#if compact}<p class="course-meta text-muted-foreground">
-					{snapshot.className} · {snapshot.academicYear}
-				</p>{/if}
-			{#if snapshot.description.trim()}<p class="course-description whitespace-pre-wrap text-muted-foreground">
-					{snapshot.description}
-				</p>{/if}
-			{#if snapshot.objectives.length > 0}{@render moduleObjectives()}{/if}
-		</header>
+{#snippet dossierRubric(dossier: CourseDossier)}
+	{#if dossier.rubric}<p class="text-sm font-medium">
+			{dossier.totals.criteria} critères · {dossier.totals.points} points
+		</p>{/if}
+	{#if dossier.rubricNotes.length}
+		<CourseMarkdown document={dossier.rubricNotes} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
 	{/if}
-	{#if !onlySection || onlySection === 'supports'}
-		<section
-			id={`${idPrefix}-supports`}
-			aria-labelledby={`${idPrefix}-supports-title`}
-			tabindex="-1"
-			class="course-section"
-		>
-			<svelte:element
-				this={compact ? 'h3' : 'h2'}
-				id={`${idPrefix}-supports-title`}
-				class={selectedExercise ? 'sr-only' : 'course-section-heading section-title'}
-				><BookOpenIcon aria-hidden="true" />Supports du cours</svelte:element
-			>
+	{#if dossier.rubric}{@render rubricGroups(dossier.rubric, true)}{/if}
+{/snippet}
+
+{#snippet dossierSubmission(dossier: CourseDossier)}
+	{@const deadline = course.deadlines.find((entry) => entry.dossier?.id === dossier.id)}
+	{#if deadline}{@render deadlineDetails(deadline, true)}{/if}
+{/snippet}
+
+{#snippet dossierFiles(dossier: CourseDossier)}
+	{@render resourceLinks(dossier.resources)}
+{/snippet}
+
+{#snippet moduleInstructions()}
+	{#if assignmentLinks.length}{@render resourceLinks(assignmentLinks)}{/if}
+	{#if course.instructions.length}
+		<div class="instruction-block instruction-copy">
+			{#if course.layout}
+				<CourseMarkdown
+					document={course.instructions.slice(0, course.layout.start)}
+					headingLevel={3}
+					{anchorId}
+					{resolveLink}
+					{onCourseLink}
+				/>
+				{#key location.anchor}
+					<details
+						open={location.anchor === pdfLayoutAnchor ||
+							!!(location.anchor && documentHasAnchor(course.layout.body, location.anchor))}
+						class="pdf-layout min-w-0 rounded-lg border px-4 pb-2"
+					>
+						<summary
+							id={anchorId(pdfLayoutAnchor)}
+							class="layout-summary min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring"
+						>
+							Mise en page du PDF
+						</summary>
+						<div class="flex min-w-0 flex-col gap-3 pb-3">
+							<CourseMarkdown document={course.layout.body} headingLevel={4} {anchorId} {resolveLink} {onCourseLink} />
+							{#if references.pdfTemplate}
+								<Button
+									href={references.pdfTemplate}
+									download={references.pdfTemplate.split('/').at(-1)}
+									variant="link"
+									class="min-h-11 w-fit px-0 underline underline-offset-4"
+								>
+									Télécharger le gabarit de dossier (.docx)
+								</Button>
+							{/if}
+						</div>
+					</details>
+				{/key}
+				<CourseMarkdown
+					document={course.instructions.slice(course.layout.end)}
+					headingLevel={3}
+					{anchorId}
+					{resolveLink}
+					{onCourseLink}
+				/>
+			{:else}
+				<CourseMarkdown document={course.instructions} headingLevel={3} {anchorId} {resolveLink} {onCourseLink} />
+			{/if}
+		</div>
+	{/if}
+	{#if course.projectInstructions.length}
+		<div class="instruction-block">
+			<h3 class="item-title">Consignes du projet</h3>
+			<CourseMarkdown document={course.projectInstructions} {anchorId} {resolveLink} {onCourseLink} />
+		</div>
+	{/if}
+	{#each standaloneRubrics as assessment, index (assessment.assessmentId ?? index)}
+		{@render rubricSection(assessment)}
+	{/each}
+	{#if !assignmentLinks.length && !course.instructions.length && !course.projectInstructions.length && !snapshot.rubric.length && !course.dossiers.length}
+		<p class="empty-copy">Aucune consigne ni aucun barème n’est indiqué pour le moment.</p>
+	{/if}
+{/snippet}
+
+{#snippet sectionHeading(icon: typeof BookOpenIcon, title: string, hidden = false)}
+	{@const Icon = icon}
+	<h2
+		id={`${idPrefix}-${onlySection}-title`}
+		tabindex="-1"
+		class={hidden ? 'sr-only' : 'course-section-heading section-title'}
+	>
+		<Icon aria-hidden="true" />{title}
+	</h2>
+{/snippet}
+
+<div class="course-document">
+	<section
+		id={`${idPrefix}-${onlySection}`}
+		aria-labelledby={`${idPrefix}-${onlySection}-title`}
+		tabindex="-1"
+		class="course-section"
+	>
+		{#if onlySection === 'supports'}
+			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !!selectedExercise)}
 			<div class="section-body">
 				{#if selectedExercise}
-					<Button type="button" variant="ghost" class="w-fit px-0" onclick={closeExercise}>
+					<Button variant="ghost" class="w-fit px-0" href={href({ tab: 'supports' })} onclick={onCourseLink}>
 						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
 					</Button>
 					<WorkSurface element="div" padding={false} class="course-detail">
@@ -342,6 +461,7 @@
 							{selectedExercise.title}
 						</h3>
 						<p class="mt-2 text-sm text-muted-foreground">Exercice non noté</p>
+						{@render crossLinks(references.exerciseLinks?.[selectedExercise.id])}
 						{#if hasCorrection}
 							<Tabs.Root bind:value={() => exerciseTab, selectExerciseTab} activationMode="manual" class="mt-6">
 								<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
@@ -351,7 +471,7 @@
 									<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold">Corrigé</Tabs.Trigger>
 								</Tabs.List>
 								<Tabs.Content value="instructions" class="pt-3 text-base leading-relaxed">
-									<CourseMarkdown text={selectedExercise.instructions} />
+									<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
 								</Tabs.Content>
 								<Tabs.Content value="solution" class="pt-3 text-base leading-relaxed">
 									{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
@@ -372,12 +492,14 @@
 								</Tabs.Content>
 							</Tabs.Root>
 						{:else}
-							<div class="mt-6"><CourseMarkdown text={selectedExercise.instructions} /></div>
+							<div class="mt-6">
+								<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
+							</div>
 						{/if}
 						{#if exerciseLinks.length}
 							<section class="mt-6 flex flex-col gap-2" aria-label="Ressources de l’atelier">
 								<h4 class="item-title">Ressources de l’atelier</h4>
-								{@render resourceLinks(exerciseLinks, false, false)}
+								{@render resourceLinks(exerciseLinks)}
 							</section>
 						{/if}
 					</WorkSurface>
@@ -386,167 +508,133 @@
 						{snapshot}
 						{courseLinks}
 						{idPrefix}
-						bind:selection={supportSelection}
-						onOpen={openExercise}
+						selection={location.supports}
+						onSelectionChange={updateSupports}
+						{href}
+						{onCourseLink}
 					/>
 				{:else}
 					<p class="empty-copy">Aucun support de cours n’est indiqué pour le moment.</p>
 				{/if}
 			</div>
-			{#if onlySection && showObjectives && snapshot.objectives.length > 0}<div class="reading-objectives">
-					{@render moduleObjectives()}
-				</div>{/if}
-		</section>
-	{/if}
-	{#if !onlySection || onlySection === 'consignes'}
-		<section
-			id={`${idPrefix}-consignes`}
-			aria-labelledby={`${idPrefix}-consignes-title`}
-			tabindex="-1"
-			class="course-section"
-		>
-			<svelte:element
-				this={compact ? 'h3' : 'h2'}
-				id={`${idPrefix}-consignes-title`}
-				class="course-section-heading section-title"
-				><ListChecksIcon aria-hidden="true" />Consignes et barèmes</svelte:element
-			>
+		{:else if onlySection === 'consignes'}
+			{@render sectionHeading(ListChecksIcon, 'Consignes et barèmes')}
 			<div class="section-body">
-				<CourseAssignments {snapshot} {idPrefix} {rubricSection} {resourceLinks} {deadlineDetails}>
-					{#if assignmentLinks.length > 0}{@render resourceLinks(
-							assignmentLinks,
-							hasWrittenInstructions || snapshot.rubric.length === 0
-						)}{:else if !hasInlineInstructions}<p class="empty-copy">
-							Aucune consigne ni aucun barème n’est indiqué pour le moment.
-						</p>{/if}
-					{#if snapshot.studentContent.instructions.trim()}{@render instructionText(
-							snapshot.studentContent.instructions,
-							snapshot.studentContent.projectInstructions.trim() ? 'Consignes du module' : null
-						)}{/if}
-					{#if snapshot.studentContent.projectInstructions.trim()}{@render instructionText(
-							snapshot.studentContent.projectInstructions,
-							'Consignes du projet'
-						)}{/if}
-					{#each standaloneRubrics as assessment, index (assessment.assessmentId ?? index)}
-						{@render rubricSection(assessment)}
-					{/each}
+				<CourseAssignments
+					dossiers={course.dossiers}
+					selected={selectedDossier}
+					part={location.section}
+					{idPrefix}
+					{href}
+					{onCourseLink}
+					instructions={dossierInstructions}
+					rubric={dossierRubric}
+					submission={dossierSubmission}
+					files={dossierFiles}
+				>
+					{@render moduleInstructions()}
 				</CourseAssignments>
 			</div>
-		</section>
-	{/if}
-	{#if !onlySection || onlySection === 'remise'}
-		<section
-			id={`${idPrefix}-remise`}
-			aria-labelledby={`${idPrefix}-remise-title`}
-			tabindex="-1"
-			class="course-section rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-		>
-			<svelte:element
-				this={compact ? 'h3' : 'h2'}
-				id={`${idPrefix}-remise-title`}
-				class="course-section-heading section-title"
-				><CalendarDaysIcon aria-hidden="true" />Échéances et remise</svelte:element
-			>
+		{:else if onlySection === 'remise'}
+			{@render sectionHeading(CalendarDaysIcon, 'Échéances et remise')}
 			<div class="section-body deadlines">
-				{#each snapshot.deadlines as deadline (deadline)}
-					<div class="deadline">
+				{#each course.deadlines as deadline (deadline)}
+					<article class="deadline">
 						{@render deadlineDetails(deadline)}
-					</div>
-				{:else}<p class="empty-copy">Aucune échéance ni modalité de remise n’est indiquée pour le moment.</p>{/each}
-			</div>
-		</section>
-	{/if}
-	{#if !onlySection || onlySection === 'ressources'}
-		<section
-			id={`${idPrefix}-ressources`}
-			aria-labelledby={`${idPrefix}-ressources-title`}
-			tabindex="-1"
-			class="course-section complementary-resources"
-		>
-			<svelte:element
-				this={compact ? 'h3' : 'h2'}
-				id={`${idPrefix}-ressources-title`}
-				class="course-section-heading section-title"
-				><LinkIcon aria-hidden="true" />Ressources complémentaires</svelte:element
-			>
-			<div class="section-body">
-				{#if complementaryLinks.length > 0}
-					{@render resourceLinks(complementaryLinks, false, false)}
+					</article>
 				{:else}
+					<p class="empty-copy">Aucune échéance ni modalité de remise n’est indiquée pour le moment.</p>
+				{/each}
+			</div>
+		{:else if onlySection === 'ressources'}
+			{@render sectionHeading(LinkIcon, 'Ressources complémentaires')}
+			<div class="section-body">
+				{#if course.watch}
+					<div>
+						<h3 id={anchorId(course.watch.anchor)} tabindex="-1" class="scroll-mt-6 item-title">
+							{course.watch.title}
+						</h3>
+						{@render resourceLinks(course.watch.resources)}
+					</div>
+				{/if}
+				{#if course.resources.length}
+					{@render resourceLinks(course.resources)}
+				{:else if !course.watch}
 					<p class="empty-copy">Aucune ressource complémentaire n’est indiquée pour le moment.</p>
 				{/if}
 			</div>
-		</section>
-	{/if}
-	{#if (!onlySection && hasNotes) || onlySection === 'suivi'}
-		<section id={`${idPrefix}-suivi`} aria-labelledby={`${idPrefix}-suivi-title`} tabindex="-1" class="course-section">
-			<svelte:element
-				this={compact ? 'h3' : 'h2'}
-				id={`${idPrefix}-suivi-title`}
-				class={selectedLesson && (selectedLessonNote || selectedLesson.kind === 'general')
-					? 'sr-only'
-					: 'course-section-heading section-title'}
-				><NotebookPenIcon aria-hidden="true" />Vu en cours / à faire</svelte:element
-			>
+		{:else}
+			{@const showLesson = selectedLesson || (location.lesson === 'general' && hasGeneralNotes)}
+			{@render sectionHeading(NotebookPenIcon, 'Vu en cours / à faire', !!showLesson)}
 			<div class="section-body">
-				{#if selectedLesson && (selectedLessonNote || selectedLesson.kind === 'general')}
-					{@const recap = selectedLessonNote?.recap ?? snapshot.recap}
-					{@const toDo = selectedLessonNote?.toDo ?? snapshot.toDo}
-					{@const planned = selectedLessonNote && isFutureLesson(selectedLessonNote.startsAt)}
-					{@const headingLevel = compact ? 5 : 4}
-					<Button type="button" variant="ghost" class="w-fit px-0" onclick={closeLesson}
-						><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux séances</Button
-					>
-					<WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-3">
-						<svelte:element
-							this={compact ? 'h4' : 'h3'}
-							id={`${idPrefix}-lesson-detail-title`}
-							tabindex="-1"
-							class="lesson-detail-title panel-title"
-							>{selectedLessonNote?.label ?? 'Récapitulatif général'}</svelte:element
-						>
-						{#if selectedLessonNote}
+				{#if showLesson}
+					{@const recap = selectedLesson ? courseLessonRecap(selectedLesson) : snapshot.recap}
+					{@const toDo = selectedLesson?.toDo ?? snapshot.toDo}
+					{@const [recapDocument, toDoDocument] = anchorCourseMarkdown(recap, toDo)}
+					{@const planned = selectedLesson && isUpcomingLesson(selectedLesson, renderedAt)}
+					<Button href={href({ tab: 'suivi' })} onclick={onCourseLink} variant="ghost" class="w-fit px-0">
+						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux séances
+					</Button>
+					<WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-4">
+						<h3 id={`${idPrefix}-lesson-detail-title`} tabindex="-1" class="lesson-detail-title panel-title">
+							{selectedLesson?.label ?? 'Récapitulatif général'}
+						</h3>
+						{#if selectedLesson?.startsAt}
 							<p class="text-sm text-muted-foreground">
-								{planned ? 'Prévue le ' : ''}{@render lessonDateTime(selectedLessonNote.startsAt)}
+								{planned ? 'Prévue le ' : ''}{@render lessonDateTime(selectedLesson.startsAt)}
 							</p>
 						{/if}
-						{#if recap.trim()}{@render instructionText(
-								recap,
-								planned ? 'Prévu en séance' : 'Vu en cours',
-								headingLevel
-							)}{/if}
-						{#if toDo.trim()}{@render instructionText(toDo, 'À faire', headingLevel)}{/if}
+						{#if recap.trim()}{@render instructionText(recapDocument, planned ? 'Programme' : 'Vu en cours')}{/if}
+						{#if toDo.trim()}{@render instructionText(toDoDocument, 'À faire')}{/if}
+						{#if selectedLesson}{@render crossLinks(references.lessonLinks?.[selectedLesson.id])}{/if}
+						{#if lessonExercises.length}
+							<section class="flex flex-col gap-2">
+								<h4 class="item-title">Ateliers de cette séance</h4>
+								<ul class="flex flex-col gap-1">
+									{#each lessonExercises as exercise (exercise.id)}
+										<li>
+											<Button
+												href={href({ tab: 'supports', exercise: exercise.id })}
+												onclick={onCourseLink}
+												variant="link"
+												class="min-h-11 px-0 text-left underline underline-offset-4">{exercise.title}</Button
+											>
+										</li>
+									{/each}
+								</ul>
+							</section>
+						{/if}
 					</WorkSurface>
-				{:else if hasNotes}
+				{:else if course.lessons.length || hasGeneralNotes}
 					<div class="lesson-grid">
-						{#each notes as note, index (note.id)}
+						{#each course.lessons as note, index (note.id)}
 							<ContentCard
-								kind="button"
+								kind="link"
 								id={`${idPrefix}-lesson-card-${note.id}`}
 								title={note.label}
 								tone="practice"
-								heading={compact ? 'h4' : 'h3'}
 								metadataAtBottom
-								onclick={() => openLesson({ kind: 'lesson', id: note.id })}
+								href={href({ tab: 'suivi', lesson: note.id })}
+								onclick={onCourseLink}
 							>
 								{#snippet metadata()}
 									<span class="lesson-metadata">
 										<span class="tabular-nums"
-											>Séance {index + 1}{isFutureLesson(note.startsAt) ? ' · Prévue' : ''}</span
+											>Séance {index + 1}{isUpcomingLesson(note, renderedAt) ? ' · Prévue' : ''}</span
 										>
-										{@render lessonDateTime(note.startsAt)}
+										{#if note.startsAt}{@render lessonDateTime(note.startsAt)}{/if}
 									</span>
 								{/snippet}
 							</ContentCard>
 						{/each}
-						{#if snapshot.recap.trim() || snapshot.toDo.trim()}
+						{#if hasGeneralNotes}
 							<ContentCard
-								kind="button"
+								kind="link"
 								id={`${idPrefix}-lesson-card-general`}
 								title="Récapitulatif général"
 								tone="practice"
-								heading={compact ? 'h4' : 'h3'}
-								onclick={() => openLesson({ kind: 'general' })}
+								href={href({ tab: 'suivi', lesson: 'general' })}
+								onclick={onCourseLink}
 							/>
 						{/if}
 					</div>
@@ -554,8 +642,8 @@
 					<p class="empty-copy">Aucun récapitulatif ni travail à faire n’est indiqué pour le moment.</p>
 				{/if}
 			</div>
-		</section>
-	{/if}
+		{/if}
+	</section>
 </div>
 
 {#if hasCorrection}
@@ -582,45 +670,19 @@
 {/if}
 
 <style>
+	/* Anchor navigation focuses headings as soon as the PDF layout opens. */
+	.pdf-layout[open]::details-content {
+		transition: none;
+	}
+
 	.course-document {
 		min-width: 0;
 		font-size: 1rem;
 		line-height: 1.625;
 		overflow-wrap: anywhere;
 	}
-	.course-title {
-		font-size: 2.25rem;
-		line-height: 1.15;
-		text-wrap: balance;
-	}
-	.course-introduction {
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-	}
-	.course-objectives {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-	.objectives-title {
-		font-size: 1rem;
-	}
-	.objective-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-		list-style: disc;
-		padding-left: 1.25rem;
-	}
 	.course-section {
-		margin-top: 1.75rem;
-		padding-top: 1.75rem;
-		border-top: 1px solid var(--border);
 		scroll-margin-top: 1.5rem;
-	}
-	.section-title {
-		margin-bottom: 1rem;
 	}
 	.resource-list {
 		display: flex;
@@ -636,15 +698,6 @@
 		gap: 1.5rem;
 		padding: 1rem 0;
 	}
-	.resource-label {
-		display: flex;
-		min-width: 0;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.75rem;
-		font-weight: 500;
-	}
-	.resource-action,
 	.inline-resource {
 		display: inline-flex;
 		min-width: 0;
@@ -655,15 +708,6 @@
 		font-size: 0.875rem;
 		text-decoration: underline;
 		text-underline-offset: 4px;
-	}
-	.resource-action {
-		flex-shrink: 0;
-	}
-	@media (hover: hover) and (pointer: fine) {
-		.resource-action:hover,
-		.inline-resource:hover {
-			text-decoration-thickness: 2px;
-		}
 	}
 	.lesson-grid {
 		display: grid;
@@ -712,102 +756,10 @@
 	.empty-copy {
 		color: var(--muted-foreground);
 	}
-	.compact {
-		font-size: 0.875rem;
-		line-height: 1.45;
-	}
-	.compact .course-title {
-		font-size: 1.5rem;
-		line-height: 1.25;
-	}
-	.compact .course-introduction {
-		gap: 0.25rem;
-		padding-bottom: 0.75rem;
-	}
-	.compact .course-meta {
-		font-size: 0.75rem;
-	}
-	.compact .course-description,
-	.compact .course-objectives {
-		margin-top: 0.25rem;
-	}
-	.compact .course-objectives {
-		display: block;
-	}
-	.compact .objectives-title {
-		display: inline;
-		font-size: inherit;
-	}
-	.compact .objective-list {
-		display: inline;
-		padding-left: 0.5rem;
-		list-style: none;
-	}
-	.compact .objective-list li {
-		display: inline;
-	}
-	.compact .objective-list li + li::before {
-		content: ' · ';
-	}
-	.compact .course-section {
-		min-height: 3.875rem;
-		margin-top: 0;
-		padding: 0.5rem 0;
-	}
-	.compact .section-title {
-		margin-bottom: 0.25rem;
-		font-size: 0.875rem;
-		line-height: 1.45;
-		letter-spacing: 0;
-	}
-	.compact .resource-list {
-		flex-direction: row;
-		flex-wrap: wrap;
-		gap: 0 1rem;
-	}
-	.compact .resource-row {
-		min-height: 2.75rem;
-		padding: 0;
-	}
-	.compact .inline-resource {
-		font-size: 0.75rem;
-	}
-	.compact .deadlines {
-		gap: 0.75rem;
-	}
-	.compact .deadline {
-		gap: 0.25rem;
-	}
-	.compact .deadline-meta {
-		flex-direction: row;
-		flex-wrap: wrap;
-		gap: 0.25rem 0.5rem;
-	}
-	.section-panel .course-section {
-		margin-top: 0;
-		padding-top: 0;
-		border-top: 0;
-	}
-	.section-panel .section-title {
+	.section-title {
 		margin-bottom: 1.25rem;
 		font-size: 1.25rem;
 		line-height: 1.333;
-	}
-	.section-panel .resource-list {
-		margin-top: 0;
-	}
-	.section-panel .resource-row {
-		padding: 1rem 0;
-	}
-	.section-panel .complementary-resources .resource-list {
-		gap: 0.5rem;
-	}
-	.section-panel .complementary-resources .resource-row {
-		min-height: 2.75rem;
-		padding: 0;
-	}
-	.section-panel .inline-resource {
-		font-size: 1rem;
 	}
 	.section-body {
 		display: flex;
@@ -842,10 +794,6 @@
 		min-width: 0;
 		font-weight: 400;
 		text-wrap: pretty;
-	}
-	.compact .instruction-copy {
-		font-size: inherit;
-		line-height: inherit;
 	}
 	.section-body > p,
 	.deadline > p {
@@ -943,48 +891,42 @@
 		font-size: 0.875rem;
 		font-variant-numeric: tabular-nums;
 	}
-	.course-document pre {
+	.course-document :global(pre) {
 		max-width: 100%;
 		overscroll-behavior-inline: contain;
 		background: var(--muted);
 	}
-	.compact .section-body {
-		gap: 0.5rem;
+
+	.course-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin-block-start: 0.25rem;
 	}
-	.compact .deadline {
-		padding-bottom: 0.75rem;
+	.course-section h2,
+	.lesson-detail-title,
+	.layout-summary {
+		scroll-margin-block-start: 1.5rem;
 	}
-	.reading-objectives {
-		max-width: 70ch;
-		margin-top: 2rem;
+	.resource-row + .resource-row {
+		border-top: 1px solid var(--border);
 	}
-	@container (min-width: 35rem) {
-		.compact .course-section {
-			display: grid;
-			grid-template-columns: 11.5rem minmax(0, 1fr);
-			gap: 0.75rem;
-		}
-		.compact .section-title {
-			margin-bottom: 0;
-			padding-top: 0.75rem;
-		}
-		.compact .deadlines {
-			padding-top: 0.25rem;
-		}
+	.resource-row {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0;
+		padding: 0.5rem 0;
 	}
-	@media (max-width: 40rem) {
-		.course-title {
-			font-size: 1.875rem;
-		}
-		.compact .course-title {
-			font-size: 1.5rem;
-		}
-		.resource-row {
-			flex-wrap: wrap;
-			gap: 0.25rem 1rem;
-		}
-		.resource-action {
-			margin-left: auto;
+	.inline-resource {
+		color: var(--primary);
+		font-size: 1rem;
+	}
+	.layout-summary {
+		color: var(--primary);
+	}
+	@media (hover: hover) {
+		.inline-resource:hover {
+			text-decoration-thickness: 2px;
 		}
 	}
 </style>

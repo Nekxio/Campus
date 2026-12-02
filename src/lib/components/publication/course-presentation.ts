@@ -1,5 +1,6 @@
 import type { PublicationSnapshot } from '#lib/domain/publication.js';
 import type { Resource } from '#lib/domain/contracts.js';
+import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
 
 type Deadline = PublicationSnapshot['deadlines'][number];
 type Exercise = PublicationSnapshot['studentContent']['exercises'][number];
@@ -11,6 +12,14 @@ type CourseSupport = { kind: 'document'; id: string; title: string; url: string 
 export type CourseSupportScope = 'all' | 'documents' | 'workshops' | Semester | `lesson:${string}`;
 export type CourseSupportSelection = { query: string; scope: CourseSupportScope; page: number };
 const supportsPerPage = 6;
+
+export const formatCourseDeadline = (value: string) =>
+	`${formatTeachingDate(value).replace(/^1 /, '1er ')}, ${formatTeachingTime(value)}`;
+
+export const isUpcomingLesson = (lesson: { startsAt?: string; endsAt?: string }, now: number) => {
+	const time = lesson.endsAt ?? lesson.startsAt;
+	return Boolean(time && Date.parse(time) > now);
+};
 
 export const publicRubricTotals = (assessment: PublicationSnapshot['rubric'][number]) => {
 	const lines = assessment.groups.flatMap((group) => group.lines);

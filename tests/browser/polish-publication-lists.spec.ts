@@ -122,7 +122,7 @@ test('session cards lead with the title and preserve keyboard return focus', asy
 		await expect(tab).toHaveAttribute('aria-controls', /^\S+$/);
 		await tab.click();
 	}
-	const lesson = page.getByRole('button', { name: 'Du brief à la navigation', exact: true });
+	const lesson = page.getByRole('link', { name: 'Du brief à la navigation', exact: true });
 	await expect(lesson).toBeVisible();
 	await expect(page.getByText('Séance 1', { exact: true })).toBeVisible();
 	await lesson.focus();
@@ -131,7 +131,7 @@ test('session cards lead with the title and preserve keyboard return focus', asy
 	await expect(
 		page.getByText('Nous avons travaillé le brief, les parcours et la structure de l’application.')
 	).toBeVisible();
-	await page.getByRole('button', { name: 'Retour aux séances', exact: true }).click();
+	await page.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
 	await expect(lesson).toBeFocused();
 	await page.screenshot({ path: info.outputPath('session-cards.png'), fullPage: true });
 	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });

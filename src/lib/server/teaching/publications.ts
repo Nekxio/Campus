@@ -19,6 +19,7 @@ import {
 } from '../db/schema.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import { idSchema } from '../../domain/contracts.js';
+import { visibleCourseSnapshot } from '../../domain/course-reader-config.js';
 import {
 	publicationDecisionSchema,
 	publicationSnapshotSchema,
@@ -149,7 +150,8 @@ async function projectDraft(
 	db: Store,
 	module: typeof modules.$inferSelect,
 	context: typeof teachingContexts.$inferSelect,
-	annualClass: typeof classes.$inferSelect
+	annualClass: typeof classes.$inferSelect,
+	publicId: string
 ): Promise<PublicationSnapshot> {
 	const [links, dates, notes, rubric] = await Promise.all([
 		db
@@ -185,6 +187,7 @@ async function projectDraft(
 				id: lessons.id,
 				label: lessons.title,
 				startsAt: lessons.startsAt,
+				endsAt: lessons.endsAt,
 				recap: lessons.recap,
 				toDo: lessons.toDo,
 				exerciseIds: lessons.exerciseIds
@@ -221,13 +224,14 @@ async function projectDraft(
 				id: v.id,
 				label: v.label,
 				startsAt: v.startsAt.toISOString(),
+				endsAt: v.endsAt.toISOString(),
 				recap: v.recap,
 				toDo: v.toDo,
 				...(v.exerciseIds.length ? { exerciseIds: v.exerciseIds } : {})
 			}))
 	});
 	if (!parsed.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
-	return parsed.data;
+	return visibleCourseSnapshot(parsed.data, publicId);
 }
 
 async function sourceContext(db: Store, moduleId: string, contextId: string) {
@@ -280,9 +284,11 @@ export async function getPublicationReview(
 			? (await db.select().from(modulePublications).where(eq(modulePublications.contextId, link.publishedContextId)))[0]
 			: undefined;
 	const displayed = publication ?? retained;
-	const draft = !context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class) : null;
+	const publicId = link?.id ?? id;
+	const draft =
+		!context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class, publicId) : null;
 	const saved = publicationSnapshotSchema.safeParse(displayed?.snapshot);
-	const published = saved.success ? saved.data : null;
+	const published = saved.success ? visibleCourseSnapshot(saved.data, publicId) : null;
 	return {
 		module: { id: module.id, title: module.title },
 		contexts,
@@ -304,7 +310,7 @@ export async function getPublicationReview(
 			publishedAt: displayed?.publishedAt.toISOString() ?? null,
 			unpublishedAt: displayed?.unpublishedAt?.toISOString() ?? null,
 			changed: !!draft && (!published || (await importFingerprint(draft)) !== (await importFingerprint(published))),
-			publicPath: publicModulePath(link?.id ?? id),
+			publicPath: publicModulePath(publicId),
 			classPath: !context.archived && context.classId ? publicClassPath(classLink?.id ?? context.classId) : null
 		}
 	};
@@ -341,8 +347,8 @@ export async function decidePublication(
 				annualClass.revision !== input.classRevision
 			)
 				conflict();
-			const snapshot = await projectDraft(tx, module, context, annualClass);
 			const [link] = await tx.select().from(publicModuleLinks).where(eq(publicModuleLinks.contextId, context.id));
+			const snapshot = await projectDraft(tx, module, context, annualClass, link?.id ?? context.id);
 			if (link)
 				await tx
 					.update(publicModuleLinks)
@@ -472,7 +478,7 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 			const classLinkId = candidate.current.classLinkId;
 			result.set(candidate.id, {
 				contextId: candidate.id,
-				snapshot: parsed.data,
+				snapshot: visibleCourseSnapshot(parsed.data, candidate.id),
 				publishedAt: row.publishedAt.toISOString(),
 				classPath: currentClassId ? publicClassPath(classLinkId ?? currentClassId) : null
 			});
