@@ -28,7 +28,7 @@ describe('course links', () => {
 		);
 		const path = courseUrl(
 			origin,
-			{ tab: 'consignes', dossier: 'dossier-id', section: 'remise', anchor: 'releves' },
+			{ tab: 'dossiers', dossier: 'dossier-id', section: 'remise', anchor: 'releves' },
 			'review-test'
 		);
 		const result = new URL(path, origin);
@@ -36,10 +36,22 @@ describe('course links', () => {
 		expect(result.searchParams.get('section')).toBe('planning');
 		expect(result.searchParams.has('atelier')).toBe(false);
 		expect(courseLocation(result, 'review-test')).toEqual({
-			tab: 'consignes',
+			tab: 'dossiers',
 			dossier: 'dossier-id',
 			section: 'remise',
 			anchor: 'releves',
+			supports: { query: 'projet', scope: 'S2', page: 2 }
+		});
+	});
+
+	it('opens legacy dossier links and preserves document anchors and support filters', () => {
+		const origin = new URL('https://campus.test/modules/test?tab=remise&dossier=old&q=projet&scope=S2&page=2');
+		expect(courseLocation(origin)).toMatchObject({ tab: 'dossiers', dossier: 'old', section: 'remise' });
+		const path = courseUrl(origin, { tab: 'supports', document: 'case-id', anchor: 'tables' });
+		expect(courseLocation(new URL(path, origin))).toEqual({
+			tab: 'supports',
+			document: 'case-id',
+			anchor: 'tables',
 			supports: { query: 'projet', scope: 'S2', page: 2 }
 		});
 	});

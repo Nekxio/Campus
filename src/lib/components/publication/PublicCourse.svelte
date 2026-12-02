@@ -20,12 +20,13 @@
 	import {
 		courseLocation,
 		coursePath,
+		courseReferenceRowId,
 		courseSupportsUrl,
 		courseUrl,
 		type CourseHref,
 		type CourseLinkClick
 	} from './course-navigation.js';
-	import { buildCourseReader, resolveCourseReference } from './course-reader.js';
+	import { buildCourseReader, otherDeadlinesAnchor, resolveCourseReference } from './course-reader.js';
 	import { courseReaderReferences, type CourseTab } from '#lib/domain/course-reader-config.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -67,8 +68,7 @@
 		objectives: TargetIcon,
 		supports: BookOpenIcon,
 		quiz: CircleHelpIcon,
-		consignes: ListChecksIcon,
-		remise: CalendarDaysIcon,
+		dossiers: ListChecksIcon,
 		ressources: LinkIcon,
 		suivi: NotebookPenIcon
 	};
@@ -81,15 +81,28 @@
 	const externalNavigation = $derived(preview && navigation === 'external');
 	const currentUrl = $derived(page.shallow?.url ?? page.url);
 	const previewPrefix = $derived(externalNavigation ? idPrefix : undefined);
+	const references = $derived(courseReaderReferences(publicId ?? data.contextId));
+	const course = $derived(buildCourseReader(data.snapshot, references));
 	const location = $derived.by(() => {
 		const target = courseLocation(currentUrl, previewPrefix);
-		return target.anchor === idPrefix ? { ...target, anchor: undefined } : target;
+		if (target.anchor === idPrefix) return { ...target, anchor: undefined };
+		if (target.anchor && !target.document && !target.exercise && !target.dossier) {
+			const resolved = resolveCourseReference({ ...target, tab: target.tab ?? 'dossiers' }, course, data.snapshot);
+			if (resolved && (resolved.document || !target.tab)) return { ...target, ...resolved };
+		}
+		return target;
 	});
 	const selectedSection = $derived(
 		courseSections.find((section) => section.id === (location.tab ?? activeSection)) ?? courseSections[0]
 	);
-	const references = $derived(courseReaderReferences(publicId ?? data.contextId));
-	const course = $derived(buildCourseReader(data.snapshot, references));
+	const referenceReturnAnchor = $derived(
+		selectedSection.id === 'supports' &&
+			!location.document &&
+			!location.exercise &&
+			course.referenceDocuments.some(({ id }) => courseReferenceRowId(idPrefix, id) === location.anchor)
+			? location.anchor
+			: undefined
+	);
 	const description = $derived(
 		data.snapshot.description
 			.trim()
@@ -110,9 +123,12 @@
 		for (const id of ids) {
 			const target = id && document.getElementById(id);
 			if (!target) continue;
-			if (target.tagName === 'SUMMARY' && target.parentElement instanceof HTMLDetailsElement) {
-				target.parentElement.open = true;
-			}
+			for (
+				let disclosure = target.closest('details');
+				disclosure;
+				disclosure = disclosure.parentElement?.closest('details') ?? null
+			)
+				disclosure.open = true;
 			target.focus({ preventScroll: true });
 			target.scrollIntoView({ block: 'start', behavior: 'instant' });
 			return;
@@ -122,20 +138,23 @@
 	const view = $derived({
 		tab: selectedSection.id,
 		exercise: selectedSection.id === 'supports' ? location.exercise : undefined,
+		document: selectedSection.id === 'supports' ? location.document : undefined,
 		lesson: selectedSection.id === 'suivi' ? location.lesson : undefined,
-		dossier: selectedSection.id === 'consignes' ? location.dossier : undefined,
-		section: selectedSection.id === 'consignes' ? location.section : undefined,
+		dossier: selectedSection.id === 'dossiers' ? location.dossier : undefined,
+		section: selectedSection.id === 'dossiers' ? location.section : undefined,
 		anchor: location.anchor
 	});
 	type View = typeof view;
-	const exactTarget = ({ exercise, lesson, dossier, section, anchor }: View): string | undefined => {
-		if (anchor) return anchorId(anchor);
+	const exactTarget = ({ exercise, document, lesson, dossier, section, anchor }: View): string | undefined => {
+		if (anchor) return anchor === referenceReturnAnchor ? anchor : anchorId(anchor);
 		if (exercise) return `${idPrefix}-exercise-title`;
+		if (document) return `${idPrefix}-reference-title`;
 		if (lesson) return `${idPrefix}-lesson-detail-title`;
 		return dossier ? `${idPrefix}-dossier-${section ?? 'title'}` : undefined;
 	};
 	const returnTarget = (previous?: View): string | undefined => {
 		if (previous?.exercise) return `${idPrefix}-exercise-${previous.exercise}`;
+		if (previous?.document) return courseReferenceRowId(idPrefix, previous.document);
 		if (previous?.lesson) return `${idPrefix}-lesson-card-${previous.lesson}`;
 		return previous?.dossier ? `${idPrefix}-dossier-${previous.dossier}` : undefined;
 	};
@@ -212,7 +231,8 @@
 		sectionsOpen = false;
 	};
 	const invalidDestination = $derived(
-		(location.dossier || location.exercise || location.lesson || location.anchor) &&
+		!referenceReturnAnchor &&
+			(location.dossier || location.exercise || location.document || location.lesson || location.anchor) &&
 			!resolveCourseReference({ ...location, tab: selectedSection.id }, course, data.snapshot)
 	);
 	const closeSectionsFocus = (event: Event) => {
@@ -321,18 +341,18 @@
 					<div class="flex flex-wrap gap-x-5">
 						{#each course.dossiers as dossier (dossier.id)}
 							<Button
-								href={href({ tab: 'consignes', dossier: dossier.id, section: 'consignes' })}
+								href={href({ tab: 'dossiers', dossier: dossier.id, section: 'consignes' })}
 								onclick={onCourseLink}
 								variant="link"
 								class="min-h-11 px-0 underline underline-offset-4"
-								>Ouvrir {dossier.reference?.semester ? `le ${dossier.shortTitle}` : dossier.title}</Button
+								>Ouvrir {dossier.semester ? `le ${dossier.shortTitle}` : dossier.title}</Button
 							>
 						{/each}
 					</div>
 				{/if}
 			</div>
 		</header>
-		{#if railDeadline && selectedSection.id !== 'remise'}
+		{#if railDeadline && !(location.dossier === railDossier?.id && location.section === 'remise')}
 			<section class="deadline-reminder" aria-label={upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'}>
 				<div class="deadline-copy">
 					<p class="deadline-date">
@@ -349,7 +369,9 @@
 				</div>
 				<Button
 					href={href(
-						railDossier ? { tab: 'consignes', dossier: railDossier.id, section: 'remise' } : { tab: 'remise' }
+						railDossier
+							? { tab: 'dossiers', dossier: railDossier.id, section: 'remise' }
+							: { tab: 'dossiers', anchor: otherDeadlinesAnchor }
 					)}
 					onclick={onCourseLink}
 					variant="ghost"

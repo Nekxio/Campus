@@ -13,7 +13,7 @@
 	import type { PublicationSnapshot } from '#lib/domain/publication.js';
 	import type { Resource } from '#lib/domain/contracts.js';
 	import { formatLessonDate } from '#lib/teaching/calendar.js';
-	import type { CourseHref, CourseLinkClick } from './course-navigation.js';
+	import { courseReferenceRowId, type CourseHref, type CourseLinkClick } from './course-navigation.js';
 	import {
 		buildCourseSupports,
 		courseSupportFilters,
@@ -39,7 +39,14 @@
 		href: CourseHref;
 		onCourseLink: CourseLinkClick;
 	} = $props();
-	const supports = $derived(buildCourseSupports(courseLinks, snapshot.studentContent.exercises, snapshot.lessonNotes));
+	const supports = $derived(
+		buildCourseSupports(
+			courseLinks,
+			snapshot.studentContent.exercises,
+			snapshot.lessonNotes,
+			snapshot.studentContent.referenceDocuments
+		)
+	);
 	const filters = $derived(courseSupportFilters(supports));
 	const typeOptions = [
 		{ value: 'documents', label: 'Documents' },
@@ -74,11 +81,13 @@
 		activeScope.startsWith('lesson:') ? options.find((option) => option.value === activeScope)?.label : undefined
 	);
 	const results = $derived(pageCourseSupports(supports, { ...selection, scope: activeScope }));
+	const hasDocuments = $derived(results.references.length > 0 || results.documents.length > 0);
 	const visibleRange = $derived(results.first === results.last ? results.first : `${results.first}–${results.last}`);
 	const listId = $derived(`${idPrefix}-support-list`);
+	const resultsId = $derived(`${idPrefix}-support-results`);
 	let searchInput = $state<HTMLInputElement | null>(null);
 
-	const firstSupportAction = () => document.getElementById(listId)?.querySelector<HTMLElement>('a, button');
+	const firstSupportAction = () => document.getElementById(resultsId)?.querySelector<HTMLElement>('a, button');
 	const applyFilters = (query: string, scope: CourseSupportScope) => onSelectionChange({ query, scope, page: 1 }, true);
 	const chooseScope = (value: string) => {
 		const option = options.find((option) => option.value === value);
@@ -98,9 +107,9 @@
 		'min-h-12 w-full justify-start gap-3 rounded-none px-3 text-left text-base leading-5 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 </script>
 
-<div class="flex min-w-0 flex-col gap-4">
+<div class="support-catalogue flex min-w-0 flex-col gap-5">
 	{#if showSearch}
-		<div
+		<Field.FieldGroup
 			class={[
 				'grid gap-3',
 				{
@@ -119,7 +128,7 @@
 					<Input
 						id={`${idPrefix}-support-search`}
 						type="search"
-						placeholder="Titre, code ou séance…"
+						placeholder="Titre ou séance…"
 						class="min-h-11 border-border pl-9 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 						bind:ref={searchInput}
 						value={selection.query}
@@ -148,84 +157,158 @@
 					</NativeSelect.Root>
 				</Field.Field>
 			{/if}
-		</div>
+		</Field.FieldGroup>
 	{/if}
 
-	{#if results.total}
-		<ul id={listId} aria-label="Supports disponibles" class="min-w-0 divide-y divide-border border-y border-border">
-			{#each results.items as support (`${support.kind}:${support.id}`)}
-				<li class="min-w-0">
-					{#if support.kind === 'document'}
-						<Button variant="ghost" class={rowClass} href={support.url} target="_blank" rel="noopener noreferrer">
-							<FileTextIcon class="size-4 text-primary" aria-hidden="true" />
-							<span class="min-w-0 flex-1 wrap-anywhere text-primary">{support.title}</span>
-							<ArrowUpRightIcon class="size-4 text-primary" aria-hidden="true" />
-							<span class="sr-only">· lien externe, nouvel onglet</span>
-						</Button>
-					{:else}
-						{@const rowId = `${idPrefix}-exercise-${support.id}`}
-						<Button
-							id={rowId}
-							variant="ghost"
-							class={rowClass}
-							aria-labelledby={`${rowId}-title`}
-							aria-describedby={support.lesson ? `${rowId}-lesson` : undefined}
-							href={href({ tab: 'supports', exercise: support.id })}
-							onclick={onCourseLink}
-						>
-							<PencilLineIcon class="size-4 text-practice-foreground" aria-hidden="true" />
-							<span class="min-w-0 flex-1 wrap-anywhere">
-								<span id={`${rowId}-title`}>{support.title}</span>
-								{#if support.lesson}
-									<span id={`${rowId}-lesson`} class="mt-1 block text-sm font-normal text-muted-foreground">
-										{support.lesson.label} ·
-										<time datetime={support.lesson.startsAt}>{formatLessonDate(support.lesson.startsAt)}</time>
+	{#if results.total || hasDocuments}
+		<div
+			id={resultsId}
+			class={['support-results grid min-w-0 items-start gap-6', { 'with-documents': results.total && hasDocuments }]}
+		>
+			{#if results.total}
+				<section class="flex min-w-0 flex-col gap-3" aria-labelledby={`${listId}-title`}>
+					<h3 id={`${listId}-title`} class="text-base font-semibold">Ateliers</h3>
+					<ul id={listId} aria-label="Ateliers disponibles" class="divide-y divide-border border-y border-border">
+						{#each results.items as support, index (support.id)}
+							{@const rowId = `${idPrefix}-exercise-${support.id}`}
+							{#if results.hasScheduledWorkshops && !support.lesson && (index === 0 || results.items[index - 1].lesson)}
+								<li role="presentation" class="px-3 py-2 text-sm font-medium text-muted-foreground">
+									Sans séance associée
+								</li>
+							{/if}
+							<li class="min-w-0">
+								<Button
+									id={rowId}
+									variant="ghost"
+									class={rowClass}
+									aria-labelledby={`${rowId}-title`}
+									aria-describedby={support.lesson ? `${rowId}-lesson` : undefined}
+									href={href({ tab: 'supports', exercise: support.id })}
+									onclick={onCourseLink}
+								>
+									<PencilLineIcon class="size-4 text-practice-foreground" aria-hidden="true" />
+									<span class="min-w-0 flex-1 wrap-anywhere">
+										<span id={`${rowId}-title`}>{support.title}</span>
+										{#if support.lesson}
+											<span id={`${rowId}-lesson`} class="mt-1 block text-sm font-normal text-muted-foreground">
+												{support.lesson.label} ·
+												<time datetime={support.lesson.startsAt}>{formatLessonDate(support.lesson.startsAt)}</time>
+											</span>
+										{/if}
 									</span>
-								{/if}
-							</span>
-							<ChevronRightIcon class="size-4 text-muted-foreground" aria-hidden="true" />
-						</Button>
+									<ChevronRightIcon class="size-4 text-muted-foreground" aria-hidden="true" />
+								</Button>
+							</li>
+						{/each}
+					</ul>
+					{#if showSearch}
+						<div class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+							<p role="status" aria-label="Résultats des ateliers" class="text-sm text-muted-foreground tabular-nums">
+								{results.total === 1 ? '1 atelier' : `${visibleRange} sur ${results.total}`}
+							</p>
+							{#if results.pageCount > 1}
+								<nav aria-label="Pages des ateliers" class="ml-auto flex flex-wrap gap-2">
+									<Button
+										variant="outline"
+										size="sm"
+										class="min-h-11"
+										aria-controls={listId}
+										disabled={results.page === 1}
+										onclick={() => changePage(results.page - 1)}
+									>
+										<ChevronLeftIcon data-icon="inline-start" aria-hidden="true" /> Précédent
+									</Button>
+									<Button
+										variant="outline"
+										size="sm"
+										class="min-h-11"
+										aria-controls={listId}
+										disabled={results.page === results.pageCount}
+										onclick={() => changePage(results.page + 1)}
+									>
+										Suivant <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+									</Button>
+								</nav>
+							{/if}
+						</div>
 					{/if}
-				</li>
-			{/each}
-		</ul>
-	{/if}
+				</section>
+			{/if}
 
-	{#if showSearch}
-		<div class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-			<p role="status" aria-label="Résultats des supports" class="text-sm text-muted-foreground tabular-nums">
-				{#if results.total === 0}
+			{#if hasDocuments}
+				<div class="flex min-w-0 flex-col gap-5">
+					{#if results.references.length}
+						<section class="flex min-w-0 flex-col gap-3" aria-labelledby={`${listId}-references-title`}>
+							<h3 id={`${listId}-references-title`} class="text-base font-semibold">Cas et données</h3>
+							<ul class="divide-y divide-border border-y border-border">
+								{#each results.references as reference (reference.id)}
+									<li class="min-w-0">
+										<Button
+											id={courseReferenceRowId(idPrefix, reference.id)}
+											variant="ghost"
+											class={rowClass}
+											href={href({ tab: 'supports', document: reference.id })}
+											onclick={onCourseLink}
+										>
+											<FileTextIcon data-icon="inline-start" class="text-primary" aria-hidden="true" />
+											<span class="min-w-0 flex-1 wrap-anywhere">{reference.title}</span>
+											<ChevronRightIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
+										</Button>
+									</li>
+								{/each}
+							</ul>
+						</section>
+					{/if}
+					{#if results.documents.length}
+						<section class="flex min-w-0 flex-col gap-3" aria-labelledby={`${listId}-documents-title`}>
+							<h3 id={`${listId}-documents-title`} class="text-base font-semibold">Documents</h3>
+							<ul class="divide-y divide-border border-y border-border">
+								{#each results.documents as resource (resource.id)}
+									<li class="min-w-0">
+										<Button
+											variant="ghost"
+											class={rowClass}
+											href={resource.url}
+											target="_blank"
+											rel="noopener noreferrer"
+										>
+											<FileTextIcon data-icon="inline-start" class="text-primary" aria-hidden="true" />
+											<span class="min-w-0 flex-1 wrap-anywhere">{resource.title}</span>
+											<ArrowUpRightIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
+											<span class="sr-only">· lien externe, nouvel onglet</span>
+										</Button>
+									</li>
+								{/each}
+							</ul>
+						</section>
+					{/if}
+				</div>
+			{/if}
+		</div>
+	{:else}
+		<div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+			<p role="status" class="text-sm text-muted-foreground">
+				{#if supports.length}
 					Aucun support trouvé.
-				{:else if results.total === 1}
-					1 support
 				{:else}
-					{visibleRange} sur {results.total}
+					Aucun support de cours n’est indiqué pour le moment.
 				{/if}
 			</p>
-			{#if results.total === 0}
-				<Button variant="outline" size="sm" onclick={clearFilters}>Effacer les filtres</Button>
-			{:else if results.pageCount > 1}
-				<nav aria-label="Pages des supports" class="ml-auto flex flex-wrap gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						aria-controls={listId}
-						disabled={results.page === 1}
-						onclick={() => changePage(results.page - 1)}
-					>
-						<ChevronLeftIcon data-icon="inline-start" aria-hidden="true" /> Précédent
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						aria-controls={listId}
-						disabled={results.page === results.pageCount}
-						onclick={() => changePage(results.page + 1)}
-					>
-						Suivant <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
-					</Button>
-				</nav>
-			{/if}
+			{#if supports.length}<Button variant="outline" size="sm" class="min-h-11" onclick={clearFilters}
+					>Effacer les filtres</Button
+				>{/if}
 		</div>
 	{/if}
 </div>
+
+<style>
+	.support-catalogue {
+		container: support-catalogue / inline-size;
+	}
+
+	@container support-catalogue (min-width: 44rem) {
+		.support-results.with-documents {
+			grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.65fr);
+		}
+	}
+</style>

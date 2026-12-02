@@ -221,6 +221,391 @@ const chooseTab = async (page: Page, name: string) => {
 	}
 };
 
+test('dossiers and case documents keep stable links and the filtered workshop list', async ({ app, page }, info) => {
+	if (info.project.name === 'mobile') await page.setViewportSize({ width: 375, height: 812 });
+	await page.clock.setFixedTime(new Date('2026-12-02T12:00:00Z'));
+	const snapshot = completeSnapshot();
+	const documentId = randomUUID();
+	const readme = '# Camille Martin\n\n## Portfolio\n\n[Consulter mon portfolio](URL_DU_PORTFOLIO)';
+	const dossiers = snapshot.studentContent.dossiers!;
+	const url = await publishFixture(app, {
+		...snapshot,
+		deadlines: snapshot.deadlines.filter((deadline) => deadline.assessmentId !== s2),
+		studentContent: {
+			...snapshot.studentContent,
+			instructions: '',
+			dossierGuidance: {
+				gradingRules: 'Les retards sont comptés en jours calendaires.',
+				pdfLayout: 'Arial 12 pt.',
+				templateUrl: '/documents/gabarit-dossier.docx'
+			},
+			dossiers: [
+				{
+					...dossiers[1],
+					semester: 'S2',
+					instructions: '',
+					subject: 'Étudie le festival ou un projet réel validé.',
+					subjectReference: { label: 'Ouvrir le cas du festival', documentId, sectionId: 'festival-brief' },
+					submission: {
+						body: 'Consulte « Mise en page du PDF ». ',
+						platform: 'Teams',
+						assignmentLabel: 'Étude du festival',
+						assignmentUrl: 'https://teams.microsoft.com/l/task/123'
+					}
+				},
+				{
+					...dossiers[0],
+					semester: 'S1',
+					instructions: '',
+					subject: 'Présente ton parcours.',
+					instructionsSupplement: 'Portfolio obligatoire hors barème.\n\n```markdown\n' + readme + '\n```',
+					submission: { body: `- Nomme ton fichier ${firstFile}.\n- Rédige 4 à 6 pages.\n\nVérifie ton PDF.` }
+				}
+			],
+			exercises: snapshot.studentContent.exercises.map((workshop) =>
+				workshop.id === filterWorkshop
+					? {
+							...workshop,
+							links: ['festival-brief', 'festival-changement-de-salle'].map((sectionId) => ({
+								label: 'Consulter le cas',
+								target: { kind: 'reference' as const, documentId, sectionId }
+							}))
+						}
+					: workshop
+			),
+			referenceDocuments: [
+				{
+					id: documentId,
+					title: 'Cas du festival · Dossier S2',
+					semester: 'S2',
+					status: 'published',
+					sections: [
+						{
+							id: 'festival-brief',
+							markdown: [
+								'## Demande du festival',
+								'Le programme doit rester à jour.',
+								'[Voir le détail des séances](#festival-seances)',
+								'[Ancien titre](#festival-ancien-titre)'
+							].join('\n\n'),
+							legacyAnchors: ['pixel-manette']
+						},
+						{
+							id: 'festival-changement-de-salle',
+							markdown:
+								'## Changement de salle {#festival-ancien-titre}\n\n### Séances déplacées {#festival-seances}\n\nTrois séances sont déplacées.',
+							collapsed: true
+						}
+					]
+				}
+			]
+		}
+	});
+
+	await page.goto(url);
+	await page.getByRole('region', { name: 'Prochaine échéance' }).getByRole('link').click();
+	await expect(page.getByRole('heading', { name: 'Remise', exact: true })).toBeFocused();
+	await expect(page).toHaveURL(new RegExp(`tab=dossiers&dossier=${s1}&section=remise`));
+	await expect(page.getByText(`Nomme ton fichier ${firstFile}.`, { exact: true })).toHaveJSProperty('tagName', 'LI');
+	await expect(page.getByText('Vérifie ton PDF.', { exact: true })).toHaveJSProperty('tagName', 'P');
+	await expect(page.getByRole('link', { name: /Ouvrir le devoir dans Teams/ })).toHaveCount(0);
+	await expect(page.getByText('Règles de notation et de retard', { exact: true })).toHaveCount(1);
+	await expect(page.locator('pre code').filter({ hasText: 'URL_DU_PORTFOLIO' })).toHaveJSProperty(
+		'textContent',
+		readme
+	);
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
+	await page.getByRole('button', { name: 'Copier le code', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Code copié', exact: true })).toBeVisible();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(readme);
+
+	await page.goto(`${url}?tab=remise&dossier=${s2}&section=consignes`);
+	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
+	const group = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /Famille 1/ }) });
+	await expect(group.getByRole('heading', { name: /Famille 1/ })).toBeVisible();
+	const partial = group.getByText('Maîtrise partielle.', { exact: true }).first();
+	await expect(partial).toBeHidden();
+	const criteria = group.locator('summary');
+	await criteria.focus();
+	await expect(criteria).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(partial).toBeVisible();
+	await page.getByRole('navigation', { name: 'Dans ce dossier' }).getByRole('link', { name: 'Remise' }).click();
+	await expect(page.getByText('L’échéance n’est pas encore indiquée.')).toBeVisible();
+	await expect(page.getByRole('link', { name: /Ouvrir le devoir dans Teams/ })).toHaveAttribute(
+		'href',
+		'https://teams.microsoft.com/l/task/123'
+	);
+	await page.getByRole('link', { name: 'Ouvrir le cas du festival' }).click();
+	await expect(page.getByRole('heading', { name: 'Demande du festival', exact: true })).toBeFocused();
+	await page.goto(`${url}?tab=supports&atelier=${filterWorkshop}`);
+	const related = page.getByRole('link', { name: 'Consulter le cas', exact: true });
+	await expect(related).toHaveCount(2);
+	await expect(related.nth(1)).toHaveAttribute('href', /#festival-changement-de-salle$/);
+	await expect(page.getByText('Trois séances sont déplacées.')).toBeHidden();
+	await page.goto(`${url}?tab=supports&doc=${documentId}#festival-changement-de-salle`);
+	await expect(page.getByText('Trois séances sont déplacées.')).toBeVisible();
+	await page.goto(`${url}?tab=consignes#pixel-manette`);
+	await expect(page.getByRole('heading', { name: 'Demande du festival', exact: true })).toBeFocused();
+
+	await page.goto(`${url}?tab=supports&q=festival&scope=S2`);
+	await expect(page.getByRole('heading', { name: 'Cas et données', exact: true })).toBeVisible();
+	const referenceLink = page.getByRole('link', { name: 'Cas du festival · Dossier S2', exact: true });
+	await referenceLink.click();
+	await expect(page.getByRole('heading', { name: 'Cas du festival · Dossier S2', exact: true })).toBeFocused();
+	const detailsLink = page.getByRole('link', { name: 'Voir le détail des séances', exact: true });
+	const detailsHeading = page.getByRole('heading', { name: 'Séances déplacées', exact: true });
+	await expect(page.getByText('Ancien titre', { exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Ancien titre', exact: true })).toHaveCount(0);
+	await expect(detailsHeading).toBeHidden();
+	await expect(detailsLink).toHaveAttribute('href', /#festival-seances$/);
+	await detailsLink.press('Enter');
+	await expect(page).toHaveURL(/#festival-seances$/);
+	await expect(detailsHeading).toBeFocused();
+	await page.reload();
+	await expect(detailsHeading).toBeFocused();
+	await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
+	await expect(page.getByRole('searchbox')).toHaveValue('festival');
+	await expect(page.getByLabel('Afficher', { exact: true })).toHaveValue('S2');
+	await expect(referenceLink).toBeFocused();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+		page.viewportSize()!.width
+	);
+});
+
+test('dossier Markdown links focus rendered instruction and supplement headings after reload', async ({
+	app,
+	page
+}) => {
+	const snapshot = completeSnapshot();
+	snapshot.studentContent.dossiers = snapshot.studentContent.dossiers!.map((dossier) =>
+		dossier.assessmentId === s1
+			? {
+					...dossier,
+					subject: '### Présentation du sujet {#titre-sujet}',
+					instructions: [
+						'[Voir les pièces complémentaires](#pieces-complementaires)',
+						'## Consigne principale {#consigne-principale}',
+						'Lire le dossier.',
+						'## Barème {#titre-bareme}',
+						'### Note de notation {#note-notation}',
+						'Précisions sur la notation.',
+						'### Famille 1 {#titre-famille}'
+					].join('\n\n'),
+					instructionsSupplement: [
+						'### Pièces complémentaires {#pieces-complementaires}',
+						'[Revenir à la consigne principale](#consigne-principale)',
+						'[Lire la note de notation](#note-notation)',
+						'[Revenir à la présentation du sujet](#titre-sujet)',
+						'[Cible du barème](#titre-bareme)',
+						'[Cible du groupe](#titre-famille)'
+					].join('\n\n')
+				}
+			: dossier
+	);
+	const url = await publishFixture(app, snapshot);
+	await page.goto(`${url}?tab=dossiers&dossier=${s1}&section=consignes`);
+	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
+	await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
+	const supplementHeading = page.getByRole('heading', { name: 'Pièces complémentaires', exact: true });
+	await expect(supplementHeading).toHaveAttribute('id', 'pieces-complementaires');
+
+	const mainLink = page.getByRole('link', { name: 'Revenir à la consigne principale', exact: true });
+	await expect(mainLink).toHaveAttribute('href', /#consigne-principale$/);
+	const supplementLink = page.getByRole('link', { name: 'Voir les pièces complémentaires', exact: true });
+	await expect(supplementLink).toHaveAttribute('href', /#pieces-complementaires$/);
+	await supplementLink.press('Enter');
+	await expect(page).toHaveURL(
+		(location) => location.searchParams.get('dossier') === s1 && location.hash === '#pieces-complementaires'
+	);
+	await expect(supplementHeading).toBeFocused();
+
+	await page.reload();
+	await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
+	await expect(supplementHeading).toBeFocused();
+	await expect(page.getByText('Ce lien ne mène plus à une fiche du module.')).toHaveCount(0);
+	await mainLink.press('Enter');
+	await expect(page.getByRole('heading', { name: 'Consigne principale', exact: true })).toBeFocused();
+	await page.getByRole('link', { name: 'Lire la note de notation', exact: true }).press('Enter');
+	await expect(page.getByRole('heading', { name: 'Note de notation', exact: true })).toBeFocused();
+
+	await page.getByRole('link', { name: 'Revenir à la présentation du sujet', exact: true }).press('Enter');
+	await expect(page.getByRole('heading', { name: 'Présentation du sujet', exact: true })).toBeFocused();
+
+	await expect(page.locator('#titre-bareme, #titre-famille')).toHaveCount(0);
+	for (const text of ['Cible du barème', 'Cible du groupe']) {
+		await expect(page.getByText(text, { exact: true })).toBeVisible();
+		await expect(page.getByRole('link', { name: text, exact: true })).toHaveCount(0);
+	}
+});
+
+test('dossier subjects link to explicit headings within and across dossiers', async ({ app, page }) => {
+	const snapshot = completeSnapshot();
+	snapshot.studentContent.dossiers = snapshot.studentContent.dossiers!.map((dossier) => ({
+		...dossier,
+		subject:
+			dossier.assessmentId === s1
+				? [
+						'[Lire les exigences](#exigences-sujet)',
+						`[Ouvrir le sujet du dossier S2](?tab=dossiers&dossier=${s2}#livrables-sujet)`,
+						'[Ancre sans ID](#titre-sans-ancre)',
+						'[Ancre réservée au dossier S2](#livrables-sujet)',
+						'### Exigences du sujet {#exigences-sujet}',
+						'### Titre sans ancre'
+					].join('\n\n')
+				: '### Livrables du sujet {#livrables-sujet}'
+	}));
+	const url = await publishFixture(app, snapshot);
+	await page.goto(`${url}?tab=dossiers&dossier=${s1}&section=consignes`);
+	const invalidDestination = page.getByText('Ce lien ne mène plus à une fiche du module.');
+	const subjectHeading = page.getByRole('heading', { name: 'Exigences du sujet', exact: true });
+	const localLink = page.getByRole('link', { name: 'Lire les exigences', exact: true });
+	await expect(localLink).toHaveAttribute('href', /#exigences-sujet$/);
+	await expect(subjectHeading).toHaveAttribute('id', 'exigences-sujet');
+	await localLink.press('Enter');
+	await expect(page).toHaveURL(
+		(location) => location.searchParams.get('dossier') === s1 && location.hash === '#exigences-sujet'
+	);
+	await expect(subjectHeading).toBeFocused();
+	await page.reload();
+	await expect(subjectHeading).toBeFocused();
+	await expect(invalidDestination).toHaveCount(0);
+
+	await expect(page.getByRole('heading', { name: 'Titre sans ancre', exact: true })).toBeVisible();
+	await expect(page.locator('#titre-sans-ancre')).toHaveCount(0);
+	for (const text of ['Ancre sans ID', 'Ancre réservée au dossier S2']) {
+		await expect(page.getByText(text, { exact: true })).toBeVisible();
+		await expect(page.getByRole('link', { name: text, exact: true })).toHaveCount(0);
+	}
+	const otherLink = page.getByRole('link', { name: 'Ouvrir le sujet du dossier S2', exact: true });
+	await otherLink.press('Enter');
+	await expect(page).toHaveURL(
+		(location) => location.searchParams.get('dossier') === s2 && location.hash === '#livrables-sujet'
+	);
+	await expect(page.getByRole('heading', { name: 'Dossier S2', exact: true })).toBeVisible();
+	const otherHeading = page.getByRole('heading', { name: 'Livrables du sujet', exact: true });
+	await expect(otherHeading).toBeFocused();
+	await page.reload();
+	await expect(otherHeading).toBeFocused();
+	await expect(invalidDestination).toHaveCount(0);
+});
+
+test('shared dossier guidance opens explicit headings with or without a selected dossier', async ({ app, page }) => {
+	const snapshot = completeSnapshot();
+	const links = [
+		'[Ouvrir les règles de notation](#evaluation-du-semestre)',
+		'[Lire les exceptions de notation](#exceptions-notation)',
+		'[Ouvrir le panneau PDF](#mise-en-page-du-pdf)',
+		'[Lire les marges communes](#marges-communes)',
+		'[Anciennes exceptions](#anciennes-exceptions)',
+		'[Anciennes marges](#anciennes-marges)',
+		'[Titre sans ancre](#titre-sans-ancre)'
+	];
+	snapshot.studentContent.instructions = [
+		...links,
+		'## Évaluation du semestre {#evaluation-du-semestre}',
+		'### Anciennes exceptions {#anciennes-exceptions}',
+		'## Mise en page du PDF {#mise-en-page-du-pdf}',
+		'### Anciennes marges {#anciennes-marges}'
+	].join('\n\n');
+	snapshot.studentContent.dossiers = snapshot.studentContent.dossiers!.map((dossier) => ({
+		...dossier,
+		subject: dossier.assessmentId === s1 ? links.join('\n\n') : dossier.subject
+	}));
+	snapshot.studentContent.dossierGuidance = {
+		gradingRules: [
+			'## Notation commune {#evaluation-du-semestre}',
+			'### Exceptions de notation {#exceptions-notation}'
+		].join('\n\n'),
+		pdfLayout: [
+			'## Mise en forme {#mise-en-page-du-pdf}',
+			'### Marges communes {#marges-communes}',
+			'### Titre sans ancre'
+		].join('\n\n')
+	};
+	const url = await publishFixture(app, snapshot);
+	const warning = page.getByText('Ce lien ne mène plus à une fiche du module.');
+	for (const dossier of [null, s1]) {
+		await page.goto(`${url}?tab=dossiers${dossier ? `&dossier=${dossier}` : ''}`);
+		for (const [summaryId, summaryLink, headingId, headingLink] of [
+			[
+				'evaluation-du-semestre',
+				'Ouvrir les règles de notation',
+				'exceptions-notation',
+				'Lire les exceptions de notation'
+			],
+			['mise-en-page-du-pdf', 'Ouvrir le panneau PDF', 'marges-communes', 'Lire les marges communes']
+		]) {
+			const summary = page.locator(`summary#${summaryId}`);
+			const disclosure = summary.locator('..');
+			const heading = page.locator(`#${headingId}`);
+			const link = page.getByRole('link', { name: headingLink, exact: true });
+			await expect(link).toHaveAttribute('href', new RegExp(`#${headingId}$`));
+			await expect(page.locator(`#${summaryId}`)).toHaveCount(1);
+			await expect(disclosure).toHaveJSProperty('open', false);
+
+			await page.getByRole('link', { name: summaryLink, exact: true }).click();
+			await expect(summary).toBeFocused();
+			await expect(disclosure).toHaveJSProperty('open', true);
+			await summary.press('Space');
+			await expect(disclosure).toHaveJSProperty('open', false);
+
+			await link.click();
+			await expect(page).toHaveURL(
+				(location) => location.searchParams.get('dossier') === dossier && location.hash === `#${headingId}`
+			);
+			await expect(disclosure).toHaveJSProperty('open', true);
+			await expect(heading).toBeFocused();
+			await page.reload();
+			await expect(disclosure).toHaveJSProperty('open', true);
+			await expect(heading).toBeFocused();
+			await expect(warning).toHaveCount(0);
+			await summary.press('Space');
+			await expect(disclosure).toHaveJSProperty('open', false);
+			await link.click();
+			await expect(disclosure).toHaveJSProperty('open', true);
+			await expect(heading).toBeFocused();
+		}
+		await expect(page.locator('#anciennes-exceptions, #anciennes-marges, #titre-sans-ancre')).toHaveCount(0);
+		for (const label of ['Anciennes exceptions', 'Anciennes marges', 'Titre sans ancre']) {
+			await expect(page.getByRole('link', { name: label, exact: true })).toHaveCount(0);
+		}
+		if (dossier) await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
+	}
+});
+
+test('legacy guidance headings remain reachable below a selected dossier', async ({ app, page }) => {
+	const snapshot = completeSnapshot();
+	snapshot.studentContent.instructions = [
+		'## Évaluation du semestre {#evaluation-du-semestre}',
+		'### Justificatifs {#justificatifs}',
+		'## Mise en page du PDF {#mise-en-page-du-pdf}',
+		'### Limites du PDF {#limites-pdf}'
+	].join('\n\n');
+	snapshot.studentContent.dossiers = snapshot.studentContent.dossiers!.map((dossier) => ({
+		...dossier,
+		subject:
+			dossier.assessmentId === s1
+				? '[Lire les justificatifs](#justificatifs)\n\n[Lire les limites](#limites-pdf)'
+				: dossier.subject
+	}));
+	const url = await publishFixture(app, snapshot);
+	await page.goto(`${url}?tab=dossiers&dossier=${s1}`);
+	for (const [label, anchor] of [
+		['Lire les justificatifs', 'justificatifs'],
+		['Lire les limites', 'limites-pdf']
+	]) {
+		await page.getByRole('link', { name: label, exact: true }).click();
+		await expect(page).toHaveURL(
+			(location) => location.searchParams.get('dossier') === s1 && location.hash === `#${anchor}`
+		);
+		await expect(page.locator(`#${anchor}`)).toBeFocused();
+	}
+	await page.reload();
+	await expect(page.locator('#limites-pdf')).toBeFocused();
+	await expect(page.getByText('Ce lien ne mène plus à une fiche du module.')).toHaveCount(0);
+});
+
 test('students can follow and reload exact course targets with the timetable and submission details', async ({
 	app,
 	page
@@ -244,8 +629,8 @@ test('students can follow and reload exact course targets with the timetable and
 			.press('Enter');
 		await expect(page.getByRole('heading', { name: content, exact: true })).toBeVisible();
 		const dossier = page.getByRole('navigation', { name: 'Dans ce dossier' });
-		await dossier.getByRole('link', { name: 'Barème', exact: true }).press('Enter');
-		await expect(page.getByRole('heading', { name: 'Barème du dossier', exact: true })).toBeFocused();
+		await dossier.getByRole('link', { name: 'À rendre et notation', exact: true }).press('Enter');
+		await expect(page.getByRole('heading', { name: 'À rendre et notation', exact: true })).toBeFocused();
 		await expect(page.getByText(`${semester === 'S1' ? 10 : 15} critères · 40 points`, { exact: true })).toHaveCount(1);
 		for (const [index, points] of totals.entries()) {
 			await expect(page.getByRole('heading', { name: `Famille ${index + 1} ${points} points` })).toBeVisible();
@@ -255,7 +640,7 @@ test('students can follow and reload exact course targets with the timetable and
 	const pieces = page.getByText('Décrire la pièce 5.', { exact: true });
 	await expect(pieces).toBeVisible();
 	await page.getByRole('navigation', { name: 'Dans ce dossier' }).getByRole('link', { name: 'Remise' }).click();
-	const submissionHeading = page.getByRole('heading', { name: 'Échéance et remise', exact: true });
+	const submissionHeading = page.getByRole('heading', { name: 'Remise', exact: true });
 	await expect(submissionHeading).toBeFocused();
 	const submissionPanel = submissionHeading.locator('..');
 	await expect(submissionPanel.getByText(secondDeadline, { exact: true })).toBeVisible();
@@ -271,7 +656,7 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page.getByRole('heading', { name: 'Passerelle · Arbitrer une demande de filtre' })).toBeFocused();
 
 	await page.getByRole('link', { name: 'Voir les modalités de remise', exact: true }).click();
-	await expect(page.getByRole('heading', { name: 'Échéance et remise', exact: true })).toBeFocused();
+	await expect(page.getByRole('heading', { name: 'Remise', exact: true })).toBeFocused();
 	await expect(page.getByText(firstFile, { exact: true }).filter({ visible: true })).toBeInViewport();
 	await expect(page.getByText(firstDeadline, { exact: true }).filter({ visible: true }).last()).toBeVisible();
 	await expect(page.getByText('Vérifier les liens.', { exact: true })).toHaveJSProperty('tagName', 'LI');
@@ -286,18 +671,17 @@ test('students can follow and reload exact course targets with the timetable and
 	await page.getByRole('link', { name: 'Télécharger le gabarit de dossier (.docx)' }).click();
 	expect((await download).suggestedFilename()).toBe('gabarit-dossier.docx');
 
-	await chooseTab(page, 'Échéances et remise');
-	for (const [semester, date, file, length] of [
-		['S1', firstDeadline, firstFile, '4 à 6 pages'],
-		['S2', secondDeadline, secondFile, '6 à 8 pages']
+	await page.getByRole('link', { name: 'Retour aux dossiers', exact: true }).click();
+	for (const [semester, date] of [
+		['S1', firstDeadline],
+		['S2', secondDeadline]
 	] as const) {
 		const card = page
-			.getByRole('article')
+			.getByRole('region', { name: 'Dossiers et remises' })
+			.getByRole('listitem')
 			.filter({ has: page.getByRole('heading', { name: `Dossier ${semester}`, exact: true }) });
 		await expect(card.getByText(date)).toBeVisible();
-		await expect(card.getByText(file)).toBeVisible();
-		await expect(card.getByText(length, { exact: false })).toBeVisible();
-		await expect(card.getByRole('link', { name: `Voir le dossier ${semester}` })).toBeVisible();
+		await expect(card.getByRole('link', { name: new RegExp(`Ouvrir le dossier ${semester}`) })).toBeVisible();
 	}
 	await expect(page.getByRole('link', { name: /Ouvrir le devoir dans Teams/ })).toHaveCount(0);
 
@@ -335,7 +719,7 @@ test('students can follow and reload exact course targets with the timetable and
 		await expect(page.getByLabel('Afficher', { exact: true })).toHaveValue('S2');
 	}
 	await page.getByRole('button', { name: 'Suivant' }).click();
-	const last = page.getByRole('list', { name: 'Supports disponibles' }).getByRole('link').first();
+	const last = page.getByRole('list', { name: 'Ateliers disponibles' }).getByRole('link').first();
 	await last.click();
 	await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 	await expect(page).toHaveURL(/page=2/);
@@ -415,7 +799,7 @@ test('older text-only reading retains its rubric, lists, and honest missing dest
 		}
 	});
 	await page.goto(`${url}?tab=consignes&dossier=${oldAssessment}&section=bareme`);
-	await expect(page.getByRole('heading', { name: 'Barème du dossier', exact: true })).toBeFocused();
+	await expect(page.getByRole('heading', { name: 'À rendre et notation', exact: true })).toBeFocused();
 	await expect(page.getByText('Preuve : 3 points.')).toHaveJSProperty('tagName', 'LI');
 	await expect(page.getByText('Cohérence : 2 points.')).toHaveJSProperty('tagName', 'LI');
 	await page.getByRole('link', { name: 'Remise', exact: true }).click();

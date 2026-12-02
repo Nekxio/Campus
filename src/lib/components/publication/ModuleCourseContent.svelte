@@ -3,6 +3,8 @@
 	import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import CourseAssignments from './CourseAssignments.svelte';
+	import CourseDossierRubric from './CourseDossierRubric.svelte';
+	import CourseReferenceDocument from './CourseReferenceDocument.svelte';
 	import CourseWorkshops from './CourseWorkshops.svelte';
 	import {
 		formatCourseDeadline,
@@ -13,7 +15,8 @@
 	import { courseLocation, type CourseHref, type CourseLinkClick, type CourseLocation } from './course-navigation.js';
 	import {
 		courseLessonRecap,
-		documentHasAnchor,
+		gradingRulesAnchor,
+		otherDeadlinesAnchor,
 		pdfLayoutAnchor,
 		resolveCourseReference,
 		type CourseDeadline,
@@ -33,7 +36,6 @@
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
-	import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -59,7 +61,7 @@
 		snapshot: PublicationSnapshot;
 		idPrefix: string;
 		renderedAt: number;
-		onlySection: 'supports' | 'consignes' | 'remise' | 'ressources' | 'suivi';
+		onlySection: 'supports' | 'dossiers' | 'ressources' | 'suivi';
 		course: CourseReader;
 		references: CourseReaderReferences;
 		location: CourseLocation;
@@ -78,6 +80,7 @@
 	const selectedExercise = $derived(
 		snapshot.studentContent.exercises.find((exercise) => exercise.id === location.exercise)
 	);
+	const selectedReference = $derived(course.referenceDocuments.find(({ id }) => id === location.document));
 	const exerciseDocument = $derived(anchorCourseMarkdown(selectedExercise?.instructions ?? '')[0]);
 	const hasCorrection = $derived(Boolean(selectedExercise?.solution.trim() || selectedExercise?.code.trim()));
 	const exerciseLinks = $derived(
@@ -97,6 +100,8 @@
 	const standaloneRubrics = $derived(
 		snapshot.rubric.filter((rubric) => !rubric.assessmentId || !dossierAssessmentIds.has(rubric.assessmentId))
 	);
+	const quizRubrics = $derived(standaloneRubrics.filter(({ kind }) => kind === 'quiz'));
+	const standaloneDeadlines = $derived(course.deadlines.filter(({ dossier }) => !dossier));
 	const courseLinks = $derived(snapshot.resources.filter((link) => link.kind === 'course'));
 	const assignmentLinks = $derived(
 		snapshot.resources.filter(
@@ -119,20 +124,21 @@
 			const anchor = link.slice(1);
 			target =
 				anchor === pdfLayoutAnchor
-					? { tab: 'consignes', anchor }
+					? { tab: 'dossiers', dossier: selectedDossier?.id, anchor }
 					: {
 							tab: onlySection,
-							dossier: onlySection === 'consignes' ? selectedDossier?.id : undefined,
-							exercise: onlySection === 'supports' ? selectedExercise?.id : undefined,
+							dossier: onlySection === 'dossiers' ? selectedDossier?.id : undefined,
+							document: selectedReference?.id,
+							exercise: onlySection === 'supports' && !selectedReference ? selectedExercise?.id : undefined,
 							lesson: onlySection === 'suivi' ? location.lesson : undefined,
 							anchor
 						};
 		} else {
-			const { tab, dossier, exercise, lesson, section, anchor } = courseLocation(
+			const { tab, dossier, exercise, document, lesson, section, anchor } = courseLocation(
 				new URL(link, 'https://course.invalid')
 			);
 			if (!tab) return;
-			target = { tab, dossier, exercise, lesson, section, anchor };
+			target = { tab, dossier, exercise, document, lesson, section, anchor };
 		}
 		const destination = resolveCourseReference(target, course, snapshot);
 		return destination ? href(destination) : undefined;
@@ -151,22 +157,30 @@
 		if (link.kind === 'rubric') return 'Lire le barème';
 		return /\.pdf$/i.test(new URL(link.url).pathname) ? 'Ouvrir le PDF' : 'Ouvrir le support';
 	};
+	const workshopLinks = $derived(
+		selectedExercise?.links?.map(({ label, target }): CourseReference => ({
+			label,
+			target:
+				target.kind === 'reference'
+					? { tab: 'supports', document: target.documentId, anchor: target.sectionId }
+					: { tab: 'dossiers', dossier: target.assessmentId, section: target.section }
+		})) ?? (selectedExercise ? references.exerciseLinks?.[selectedExercise.id] : undefined)
+	);
 </script>
 
 {#snippet crossLinks(links?: CourseReference[])}
-	{@const destinations = (links ?? []).flatMap(({ label, target }) => {
-		const destination = resolveCourseReference(target, course, snapshot);
-		return destination ? [{ destination, label }] : [];
-	})}
-	{#if destinations.length}
+	{@const destinations = new Map(
+		(links ?? []).flatMap(({ label, target }) => {
+			const destination = resolveCourseReference(target, course, snapshot);
+			if (!destination) return [];
+			const url = href(destination);
+			return [[JSON.stringify([label, url]), { url, label }]] as const;
+		})
+	)}
+	{#if destinations.size}
 		<div class="course-links">
-			{#each destinations as { destination, label } (label)}
-				<Button
-					href={href(destination)}
-					onclick={onCourseLink}
-					variant="link"
-					class="min-h-11 px-0 underline underline-offset-4"
-				>
+			{#each destinations as [key, { url, label }] (key)}
+				<Button href={url} onclick={onCourseLink} variant="link" class="min-h-11 px-0 underline underline-offset-4">
 					{label}
 				</Button>
 			{/each}
@@ -219,6 +233,27 @@
 	</div>
 {/snippet}
 
+{#snippet submissionInstructions(submission: NonNullable<CourseDossier['submission']>)}
+	{@const { body, platform, assignmentLabel, assignmentUrl } = submission}
+	{#if assignmentLabel}<p class="font-medium">{assignmentLabel}</p>{/if}
+	<CourseMarkdown text={body} headingLevel={5} {resolveLink} {onCourseLink} />
+	{#if assignmentUrl}
+		<Button
+			href={assignmentUrl}
+			target="_blank"
+			rel="noreferrer"
+			variant="link"
+			class="w-fit px-0 underline underline-offset-4"
+		>
+			{platform ? `Ouvrir le devoir dans ${platform}` : 'Ouvrir le devoir'}<ExternalLinkIcon
+				data-icon="inline-end"
+				aria-hidden="true"
+			/>
+			<span class="sr-only"> · lien externe, nouvel onglet</span>
+		</Button>
+	{/if}
+{/snippet}
+
 {#snippet deadlineDetails(deadline: CourseDeadline, inDossier = false)}
 	{@const showStandaloneDetails = !deadline.dossier && deadline.submission.details.length > 0}
 	{@const showDetails = showStandaloneDetails || inDossier || (!deadline.submission.file && !deadline.submission.pages)}
@@ -226,67 +261,56 @@
 		{#if !inDossier}<h3 class="item-title">{deadline.label}</h3>{/if}
 		<time class="font-medium tabular-nums" datetime={deadline.dueAt}>{formatCourseDeadline(deadline.dueAt)}</time>
 	</div>
-	{#if !showStandaloneDetails}
-		{#if deadline.submission.file}<p>
-				Nom du fichier <code class="rounded-sm bg-muted px-1 text-sm">{deadline.submission.file}</code>
-			</p>{/if}
-		{#if deadline.submission.pages}<p>Longueur du corps · {deadline.submission.pages}</p>{/if}
-		{#if deadline.submission.teamsName}
-			<p>Déposer le PDF dans le devoir Teams « {deadline.submission.teamsName} ».</p>
-		{:else if deadline.submission.teamsInstruction && !showDetails}
-			<p>{deadline.submission.teamsInstruction}</p>
-		{:else if deadline.submission.teams && !deadline.submission.teamsInstruction}
-			<p>Déposer un seul PDF dans le devoir créé à cet effet sur Teams.</p>
+	{#if deadline.dossier?.submission}
+		{@render submissionInstructions(deadline.dossier.submission)}
+	{:else}
+		{#if !showStandaloneDetails}
+			{#if deadline.submission.file}<p>
+					Nom du fichier <code class="rounded-sm bg-muted px-1 text-sm">{deadline.submission.file}</code>
+				</p>{/if}
+			{#if deadline.submission.pages}<p>Longueur du corps · {deadline.submission.pages}</p>{/if}
+			{#if deadline.submission.teamsName}
+				<p>Déposer le PDF dans le devoir Teams « {deadline.submission.teamsName} ».</p>
+			{:else if deadline.submission.teamsInstruction && !showDetails}
+				<p>{deadline.submission.teamsInstruction}</p>
+			{:else if deadline.submission.teams && !deadline.submission.teamsInstruction}
+				<p>Déposer un seul PDF dans le devoir créé à cet effet sur Teams.</p>
+			{/if}
 		{/if}
-	{/if}
-	{#if deadline.submission.teamsUrl}
-		<Button
-			href={deadline.submission.teamsUrl}
-			target="_blank"
-			rel="noreferrer"
-			variant="link"
-			class="w-fit px-0 underline underline-offset-4"
-		>
-			Ouvrir le devoir dans Teams<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
-			<span class="sr-only"> · lien externe, nouvel onglet</span>
-		</Button>
-	{/if}
-	{#if showDetails}
-		{#if deadline.submission.details.length}
-			<div class="instruction-copy">
-				<CourseMarkdown
-					document={deadline.submission.details}
-					headingLevel={inDossier ? 5 : 4}
-					{resolveLink}
-					{onCourseLink}
-				/>
-			</div>
-		{:else if !deadline.submission.file && !deadline.submission.pages && !deadline.submission.teamsName && !deadline.submission.teamsUrl}
-			<p class="empty-copy">Les modalités de remise ne sont pas précisées.</p>
+		{#if deadline.submission.teamsUrl}
+			<Button
+				href={deadline.submission.teamsUrl}
+				target="_blank"
+				rel="noreferrer"
+				variant="link"
+				class="w-fit px-0 underline underline-offset-4"
+			>
+				Ouvrir le devoir dans Teams<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
+				<span class="sr-only"> · lien externe, nouvel onglet</span>
+			</Button>
 		{/if}
-	{/if}
-	{#if !inDossier && deadline.dossier}
-		<Button
-			href={href({ tab: 'consignes', dossier: deadline.dossier.id, section: 'consignes' })}
-			onclick={onCourseLink}
-			variant="link"
-			class="w-fit px-0 underline underline-offset-4"
-		>
-			{deadline.dossier.reference?.semester ? `Voir le ${deadline.dossier.shortTitle}` : 'Voir le dossier'}
-		</Button>
+		{#if showDetails}
+			{#if deadline.submission.details.length}
+				<div class="instruction-copy">
+					<CourseMarkdown
+						document={deadline.submission.details}
+						headingLevel={inDossier ? 5 : 4}
+						{resolveLink}
+						{onCourseLink}
+					/>
+				</div>
+			{:else if !deadline.submission.file && !deadline.submission.pages && !deadline.submission.teamsName && !deadline.submission.teamsUrl}
+				<p class="empty-copy">Les modalités de remise ne sont pas précisées.</p>
+			{/if}
+		{/if}
 	{/if}
 {/snippet}
 
-{#snippet rubricGroups(assessment: PublicationSnapshot['rubric'][number], inDossier = false)}
+{#snippet rubricGroups(assessment: PublicationSnapshot['rubric'][number])}
 	<div class="rubric-groups">
 		{#each assessment.groups as group, groupIndex (groupIndex)}
 			<div class="rubric-group">
-				<svelte:element this={inDossier ? 'h5' : 'h4'} class="rubric-line-heading font-medium">
-					{group.title}
-					{#if inDossier}<span class="rubric-maximum"
-							>{group.lines.reduce((sum, line) => sum + line.maxPoints, 0)} points</span
-						>{/if}
-				</svelte:element>
+				<h4 class="rubric-line-heading font-medium">{group.title}</h4>
 				<ul class="flex flex-col gap-3">
 					{#each group.lines as line, lineIndex (lineIndex)}
 						<li class="flex flex-col gap-1">
@@ -296,7 +320,7 @@
 							</p>
 							{#if line.description?.trim()}
 								<div class="min-w-0 text-sm text-muted-foreground">
-									<CourseMarkdown text={line.description} headingLevel={inDossier ? 6 : 5} compact />
+									<CourseMarkdown text={line.description} headingLevel={5} compact />
 								</div>
 							{/if}
 						</li>
@@ -322,7 +346,18 @@
 {/snippet}
 
 {#snippet dossierInstructions(dossier: CourseDossier)}
-	{@render crossLinks(dossier.reference?.introLinks)}
+	{#if !dossier.subject.length && !dossier.subjectReference && !dossier.instructions.length}
+		<p class="empty-copy">Le sujet n’est pas encore indiqué.</p>
+	{/if}
+	{#if dossier.subject.length}
+		<CourseMarkdown document={dossier.subject} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
+	{/if}
+	{#if dossier.subjectReference}
+		{@const { label, documentId, sectionId } = dossier.subjectReference}
+		{@render crossLinks([{ label, target: { tab: 'supports', document: documentId, anchor: sectionId } }])}
+	{:else}
+		{@render crossLinks(dossier.reference?.introLinks)}
+	{/if}
 	<CourseMarkdown document={dossier.instructions} headingLevel={5} {anchorId} {resolveLink} {onCourseLink}>
 		{#snippet afterSection(anchor)}
 			{@const download = downloadForSection(dossier, anchor)}
@@ -344,73 +379,95 @@
 {/snippet}
 
 {#snippet dossierRubric(dossier: CourseDossier)}
-	{#if dossier.rubric}<p class="text-sm font-medium">
-			{dossier.totals.criteria} critères · {dossier.totals.points} points
-		</p>{/if}
+	<CourseDossierRubric {dossier} {resolveLink} {onCourseLink} />
 	{#if dossier.rubricNotes.length}
 		<CourseMarkdown document={dossier.rubricNotes} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
+	{:else if !dossier.rubric && !dossier.instructionsSupplement.length}
+		<p class="empty-copy">Les critères ne sont pas encore indiqués.</p>
 	{/if}
-	{#if dossier.rubric}{@render rubricGroups(dossier.rubric, true)}{/if}
+	{#if dossier.instructionsSupplement.length}
+		<CourseMarkdown
+			document={dossier.instructionsSupplement}
+			headingLevel={5}
+			{anchorId}
+			{resolveLink}
+			{onCourseLink}
+		/>
+	{/if}
 {/snippet}
 
 {#snippet dossierSubmission(dossier: CourseDossier)}
 	{@const deadline = course.deadlines.find((entry) => entry.dossier?.id === dossier.id)}
-	{#if deadline}{@render deadlineDetails(deadline, true)}{/if}
+	{#if deadline}
+		{@render deadlineDetails(deadline, true)}
+	{:else}
+		<p class="empty-copy">L’échéance n’est pas encore indiquée.</p>
+		{#if dossier.submission}
+			{@render submissionInstructions(dossier.submission)}
+		{/if}
+	{/if}
 {/snippet}
 
 {#snippet dossierFiles(dossier: CourseDossier)}
 	{@render resourceLinks(dossier.resources)}
 {/snippet}
 
+{#snippet dossierGuidance()}
+	{#if course.gradingRules || quizRubrics.length}
+		<details open={location.anchor === gradingRulesAnchor} class="grading-rules min-w-0 rounded-lg border px-4">
+			<summary
+				id={anchorId(gradingRulesAnchor)}
+				class="layout-summary min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring"
+			>
+				Règles de notation et de retard
+			</summary>
+			<div class="flex min-w-0 flex-col gap-3 pb-3">
+				{#if course.gradingRules}
+					<CourseMarkdown document={course.gradingRules} headingLevel={4} {anchorId} {resolveLink} {onCourseLink} />
+				{/if}
+				{#each quizRubrics as assessment, index (assessment.assessmentId ?? index)}
+					{@render rubricSection(assessment)}
+				{/each}
+			</div>
+		</details>
+	{/if}
+	{#if course.layout}
+		{@const templateUrl = course.guidance?.templateUrl ?? references.pdfTemplate}
+		<details open={location.anchor === pdfLayoutAnchor} class="pdf-layout min-w-0 rounded-lg border px-4">
+			<summary
+				id={anchorId(pdfLayoutAnchor)}
+				class="layout-summary min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring"
+			>
+				Mise en page du PDF
+			</summary>
+			<div class="flex min-w-0 flex-col gap-3 pb-3">
+				<CourseMarkdown document={course.layout} headingLevel={4} {anchorId} {resolveLink} {onCourseLink} />
+				{#if templateUrl}
+					<Button
+						href={templateUrl}
+						download="gabarit-dossier.docx"
+						variant="link"
+						class="min-h-11 w-fit px-0 underline underline-offset-4"
+					>
+						Télécharger le gabarit de dossier (.docx)
+					</Button>
+				{/if}
+			</div>
+		</details>
+	{/if}
+{/snippet}
+
 {#snippet moduleInstructions()}
 	{#if assignmentLinks.length}{@render resourceLinks(assignmentLinks)}{/if}
-	{#if course.instructions.length}
+	{#if course.standaloneInstructions.length}
 		<div class="instruction-block instruction-copy">
-			{#if course.layout}
-				<CourseMarkdown
-					document={course.instructions.slice(0, course.layout.start)}
-					headingLevel={3}
-					{anchorId}
-					{resolveLink}
-					{onCourseLink}
-				/>
-				{#key location.anchor}
-					<details
-						open={location.anchor === pdfLayoutAnchor ||
-							!!(location.anchor && documentHasAnchor(course.layout.body, location.anchor))}
-						class="pdf-layout min-w-0 rounded-lg border px-4 pb-2"
-					>
-						<summary
-							id={anchorId(pdfLayoutAnchor)}
-							class="layout-summary min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring"
-						>
-							Mise en page du PDF
-						</summary>
-						<div class="flex min-w-0 flex-col gap-3 pb-3">
-							<CourseMarkdown document={course.layout.body} headingLevel={4} {anchorId} {resolveLink} {onCourseLink} />
-							{#if references.pdfTemplate}
-								<Button
-									href={references.pdfTemplate}
-									download={references.pdfTemplate.split('/').at(-1)}
-									variant="link"
-									class="min-h-11 w-fit px-0 underline underline-offset-4"
-								>
-									Télécharger le gabarit de dossier (.docx)
-								</Button>
-							{/if}
-						</div>
-					</details>
-				{/key}
-				<CourseMarkdown
-					document={course.instructions.slice(course.layout.end)}
-					headingLevel={3}
-					{anchorId}
-					{resolveLink}
-					{onCourseLink}
-				/>
-			{:else}
-				<CourseMarkdown document={course.instructions} headingLevel={3} {anchorId} {resolveLink} {onCourseLink} />
-			{/if}
+			<CourseMarkdown
+				document={course.standaloneInstructions}
+				headingLevel={3}
+				{anchorId}
+				{resolveLink}
+				{onCourseLink}
+			/>
 		</div>
 	{/if}
 	{#if course.projectInstructions.length}
@@ -419,10 +476,18 @@
 			<CourseMarkdown document={course.projectInstructions} {anchorId} {resolveLink} {onCourseLink} />
 		</div>
 	{/if}
-	{#each standaloneRubrics as assessment, index (assessment.assessmentId ?? index)}
+	{#each standaloneRubrics.filter(({ kind }) => kind !== 'quiz') as assessment, index (assessment.assessmentId ?? index)}
 		{@render rubricSection(assessment)}
 	{/each}
-	{#if !assignmentLinks.length && !course.instructions.length && !course.projectInstructions.length && !snapshot.rubric.length && !course.dossiers.length}
+	{#if standaloneDeadlines.length}
+		<div class="deadlines">
+			<h3 id={anchorId(otherDeadlinesAnchor)} tabindex="-1" class="scroll-mt-6 item-title">Autres échéances</h3>
+			{#each standaloneDeadlines as deadline (deadline)}
+				<article class="deadline">{@render deadlineDetails(deadline)}</article>
+			{/each}
+		</div>
+	{/if}
+	{#if !assignmentLinks.length && !course.instructions.length && !course.projectInstructions.length && !snapshot.rubric.length && !course.dossiers.length && !standaloneDeadlines.length && !course.guidance}
 		<p class="empty-copy">Aucune consigne ni aucun barème n’est indiqué pour le moment.</p>
 	{/if}
 {/snippet}
@@ -446,9 +511,18 @@
 		class="course-section"
 	>
 		{#if onlySection === 'supports'}
-			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !!selectedExercise)}
+			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !!(selectedExercise || selectedReference))}
 			<div class="section-body">
-				{#if selectedExercise}
+				{#if selectedReference}
+					<CourseReferenceDocument
+						reference={selectedReference}
+						{idPrefix}
+						{href}
+						{onCourseLink}
+						{anchorId}
+						{resolveLink}
+					/>
+				{:else if selectedExercise}
 					<Button variant="ghost" class="w-fit px-0" href={href({ tab: 'supports' })} onclick={onCourseLink}>
 						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
 					</Button>
@@ -461,7 +535,7 @@
 							{selectedExercise.title}
 						</h3>
 						<p class="mt-2 text-sm text-muted-foreground">Exercice non noté</p>
-						{@render crossLinks(references.exerciseLinks?.[selectedExercise.id])}
+						{@render crossLinks(workshopLinks)}
 						{#if hasCorrection}
 							<Tabs.Root bind:value={() => exerciseTab, selectExerciseTab} activationMode="manual" class="mt-6">
 								<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
@@ -503,7 +577,7 @@
 							</section>
 						{/if}
 					</WorkSurface>
-				{:else if courseLinks.length || snapshot.studentContent.exercises.length}
+				{:else if courseLinks.length || snapshot.studentContent.exercises.length || course.referenceDocuments.length}
 					<CourseWorkshops
 						{snapshot}
 						{courseLinks}
@@ -517,8 +591,8 @@
 					<p class="empty-copy">Aucun support de cours n’est indiqué pour le moment.</p>
 				{/if}
 			</div>
-		{:else if onlySection === 'consignes'}
-			{@render sectionHeading(ListChecksIcon, 'Consignes et barèmes')}
+		{:else if onlySection === 'dossiers'}
+			{@render sectionHeading(ListChecksIcon, 'Dossiers et remises')}
 			<div class="section-body">
 				<CourseAssignments
 					dossiers={course.dossiers}
@@ -531,35 +605,25 @@
 					rubric={dossierRubric}
 					submission={dossierSubmission}
 					files={dossierFiles}
+					guidance={dossierGuidance}
 				>
 					{@render moduleInstructions()}
 				</CourseAssignments>
 			</div>
-		{:else if onlySection === 'remise'}
-			{@render sectionHeading(CalendarDaysIcon, 'Échéances et remise')}
-			<div class="section-body deadlines">
-				{#each course.deadlines as deadline (deadline)}
-					<article class="deadline">
-						{@render deadlineDetails(deadline)}
-					</article>
-				{:else}
-					<p class="empty-copy">Aucune échéance ni modalité de remise n’est indiquée pour le moment.</p>
-				{/each}
-			</div>
 		{:else if onlySection === 'ressources'}
 			{@render sectionHeading(LinkIcon, 'Ressources complémentaires')}
 			<div class="section-body">
-				{#if course.watch}
+				{#each course.resourceGroups as group (group.anchor)}
 					<div>
-						<h3 id={anchorId(course.watch.anchor)} tabindex="-1" class="scroll-mt-6 item-title">
-							{course.watch.title}
+						<h3 id={anchorId(group.anchor)} tabindex="-1" class="scroll-mt-6 item-title">
+							{group.title}
 						</h3>
-						{@render resourceLinks(course.watch.resources)}
+						{@render resourceLinks(group.resources)}
 					</div>
-				{/if}
+				{/each}
 				{#if course.resources.length}
 					{@render resourceLinks(course.resources)}
-				{:else if !course.watch}
+				{:else if !course.resourceGroups.length}
 					<p class="empty-copy">Aucune ressource complémentaire n’est indiquée pour le moment.</p>
 				{/if}
 			</div>
@@ -670,7 +734,8 @@
 {/if}
 
 <style>
-	/* Anchor navigation focuses headings as soon as the PDF layout opens. */
+	/* Anchor navigation focuses headings as soon as their disclosure opens. */
+	.grading-rules[open]::details-content,
 	.pdf-layout[open]::details-content {
 		transition: none;
 	}

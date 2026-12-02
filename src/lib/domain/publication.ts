@@ -3,9 +3,12 @@ import { academicYearSchema, idSchema, modulePublicationSchema } from './contrac
 import {
 	checkLessonExercises,
 	checkResourceReferences,
+	checkCourseReferences,
 	emptyStudentContent,
 	exerciseIdsSchema,
-	studentContentSchema
+	publicStudentContentSchema,
+	semesterSchema,
+	dossierGroupSchema
 } from './pedagogy.js';
 
 const label = z.string().trim().min(1).max(200);
@@ -16,7 +19,7 @@ export const publicationSnapshotSchema = z
 		className: label,
 		academicYear: academicYearSchema,
 		objectives: z.array(label).max(100),
-		studentContent: studentContentSchema.default(emptyStudentContent),
+		studentContent: publicStudentContentSchema.default(emptyStudentContent),
 		deadlines: z
 			.array(modulePublicationSchema.shape.deadlines.element.extend({ assessmentId: idSchema.optional() }))
 			.max(100),
@@ -29,6 +32,7 @@ export const publicationSnapshotSchema = z
 					groups: z.array(
 						z.strictObject({
 							title: label,
+							summary: dossierGroupSchema.shape.summary,
 							lines: z.array(
 								z.strictObject({
 									label,
@@ -50,6 +54,7 @@ export const publicationSnapshotSchema = z
 					endsAt: z.iso.datetime({ offset: true }).optional(),
 					recap: z.string().max(10000),
 					toDo: z.string().max(10000),
+					semester: semesterSchema.optional(),
 					exerciseIds: exerciseIdsSchema.optional()
 				})
 			)
@@ -57,6 +62,7 @@ export const publicationSnapshotSchema = z
 	})
 	.superRefine((snapshot, ctx) => {
 		checkResourceReferences(snapshot.studentContent, snapshot.resources, ctx);
+		checkCourseReferences(snapshot.studentContent, ctx);
 		checkLessonExercises(snapshot.studentContent, snapshot.lessonNotes, ['lessonNotes'], ctx);
 		const rubricIds = new Set<string>();
 		const dossierIds = new Set<string>();
@@ -214,8 +220,7 @@ export const publicClassPath = (classId: string) => `/classes/${classId}`;
 
 export const publicationSections = [
 	{ id: 'supports', label: 'Supports du cours' },
-	{ id: 'consignes', label: 'Consignes et barèmes' },
-	{ id: 'remise', label: 'Échéances et remise' },
+	{ id: 'dossiers', label: 'Dossiers et remises' },
 	{ id: 'ressources', label: 'Ressources complémentaires' },
 	{ id: 'suivi', label: 'Vu en cours / à faire' }
 ] as const;

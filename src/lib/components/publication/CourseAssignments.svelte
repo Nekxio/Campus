@@ -20,7 +20,8 @@
 		rubric,
 		submission,
 		files,
-		children
+		children,
+		guidance
 	}: {
 		dossiers: CourseDossier[];
 		selected?: CourseDossier;
@@ -33,12 +34,13 @@
 		submission: Snippet<[CourseDossier]>;
 		files: Snippet<[CourseDossier]>;
 		children: Snippet;
+		guidance?: Snippet;
 	} = $props();
 </script>
 
 {#snippet shortcut(dossier: CourseDossier, section: DossierSection, label: string)}
 	<Button
-		href={href({ tab: 'consignes', dossier: dossier.id, section })}
+		href={href({ tab: 'dossiers', dossier: dossier.id, section })}
 		onclick={onCourseLink}
 		variant="link"
 		class="min-h-11 px-0 underline underline-offset-4"
@@ -47,87 +49,77 @@
 {/snippet}
 
 {#if selected}
-	<div class="course-detail flex min-w-0 flex-col gap-5">
-		<Button href={href({ tab: 'consignes' })} onclick={onCourseLink} variant="ghost" class="w-fit px-0">
-			<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour aux dossiers
-		</Button>
-		<h3 class="panel-title" id={`${idPrefix}-dossier-title`} tabindex="-1">{selected.title}</h3>
-		<nav class="flex flex-wrap items-center gap-x-5 border-b" aria-label="Dans ce dossier">
-			{#if selected.instructions.length}{@render shortcut(selected, 'consignes', 'Consignes')}{/if}
-			{#if selected.rubric || selected.rubricNotes.length}{@render shortcut(selected, 'bareme', 'Barème')}{/if}
-			{#if selected.deadline}{@render shortcut(selected, 'remise', 'Remise')}{/if}
-			{#if selected.resources.length}{@render shortcut(selected, 'fichiers', 'Fichiers')}{/if}
-		</nav>
-		{#if selected.instructions.length}
+	{#key selected.id}
+		<div class="course-detail flex min-w-0 flex-col gap-5">
+			<Button href={href({ tab: 'dossiers' })} onclick={onCourseLink} variant="ghost" class="w-fit px-0">
+				<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour aux dossiers
+			</Button>
+			<h3 class="panel-title wrap-anywhere" id={`${idPrefix}-dossier-title`} tabindex="-1">{selected.title}</h3>
+			<nav class="flex flex-wrap items-center gap-x-5 border-b" aria-label="Dans ce dossier">
+				{@render shortcut(selected, 'consignes', 'Sujet')}
+				{@render shortcut(selected, 'bareme', 'À rendre et notation')}
+				{@render shortcut(selected, 'remise', 'Remise')}
+			</nav>
 			<section class="flex min-w-0 flex-col gap-3">
-				<h4 id={`${idPrefix}-dossier-consignes`} class="dossier-instructions-title item-title" tabindex="-1">
-					Consignes
-				</h4>
+				<h4 id={`${idPrefix}-dossier-consignes`} class="item-title" tabindex="-1">Sujet</h4>
 				{@render instructions(selected)}
 			</section>
-		{/if}
-		{#if selected.rubric || selected.rubricNotes.length}
 			<section class="flex min-w-0 flex-col gap-3 border-t pt-5">
-				<h4 id={`${idPrefix}-dossier-bareme`} class="item-title" tabindex="-1">Barème du dossier</h4>
+				<h4 id={`${idPrefix}-dossier-bareme`} class="item-title" tabindex="-1">À rendre et notation</h4>
 				{@render rubric(selected)}
 			</section>
-		{/if}
-		{#if selected.deadline}
 			<section class="flex min-w-0 flex-col gap-3 border-t pt-5">
-				<h4 id={`${idPrefix}-dossier-remise`} class="item-title" tabindex="-1">Échéance et remise</h4>
+				<h4 id={`${idPrefix}-dossier-remise`} class="item-title" tabindex="-1">Remise</h4>
 				{@render submission(selected)}
 			</section>
-		{/if}
-		{#if selected.resources.length}
-			<section class="flex min-w-0 flex-col gap-2 border-t pt-5">
-				<h4 id={`${idPrefix}-dossier-fichiers`} class="item-title" tabindex="-1">Fichiers du dossier</h4>
-				{@render files(selected)}
-			</section>
-		{/if}
-	</div>
+			{#if selected.resources.length}
+				<section class="flex min-w-0 flex-col gap-2 border-t pt-5">
+					<h4 id={`${idPrefix}-dossier-fichiers`} class="item-title" tabindex="-1">Fichiers du dossier</h4>
+					{@render files(selected)}
+				</section>
+			{/if}
+		</div>
+	{/key}
 {:else}
 	{#if dossiers.length}
-		<section class="flex flex-col gap-3">
-			<h3 class="panel-title">Dossiers à remettre</h3>
-			<ul class="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2">
-				{#each dossiers as dossier (dossier.id)}
-					<li class="min-w-0">
-						<ContentCard
-							kind="link"
-							id={`${idPrefix}-dossier-${dossier.id}`}
-							title={dossier.title}
-							heading="h4"
-							icon={FolderIcon}
-							metadataAtBottom
-							href={href({ tab: 'consignes', dossier: dossier.id })}
-							onclick={onCourseLink}
-						>
-							{#snippet metadata()}
-								{#if dossier.totals.criteria}
-									<span class="block">
-										{dossier.totals.criteria} critère{dossier.totals.criteria > 1 ? 's' : ''}
-										· {dossier.totals.points} point{dossier.totals.points > 1 ? 's' : ''}
-									</span>
+		<ul class="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2">
+			{#each dossiers as dossier (dossier.id)}
+				<li class="min-w-0">
+					<ContentCard kind="static" title={dossier.title} icon={FolderIcon} metadataAtBottom>
+						{#snippet metadata()}
+							{#if dossier.deadline}
+								Remise le
+								<time datetime={dossier.deadline.dueAt}>{formatCourseDeadline(dossier.deadline.dueAt)}</time>
+							{:else}
+								Aucune échéance indiquée
+							{/if}
+						{/snippet}
+						{#snippet actions()}
+							<Button
+								id={`${idPrefix}-dossier-${dossier.id}`}
+								href={href({ tab: 'dossiers', dossier: dossier.id })}
+								onclick={onCourseLink}
+								variant="link"
+								class="px-0 text-start underline"
+							>
+								{#if dossier.semester}
+									Ouvrir le dossier {dossier.semester}
+								{:else}
+									Ouvrir le dossier<span class="sr-only"> · {dossier.title}</span>
 								{/if}
-								{#if dossier.deadline}
-									Remise le <time datetime={dossier.deadline.dueAt}>{formatCourseDeadline(dossier.deadline.dueAt)}</time
-									>
-								{/if}
-							{/snippet}
-						</ContentCard>
-					</li>
-				{/each}
-			</ul>
-		</section>
+							</Button>
+						{/snippet}
+					</ContentCard>
+				</li>
+			{/each}
+		</ul>
 	{/if}
 	{@render children()}
 {/if}
+{@render guidance?.()}
 
 <style>
 	[id][tabindex='-1'] {
 		scroll-margin-block-start: 1.5rem;
-	}
-	.dossier-instructions-title[id][tabindex='-1'] {
-		scroll-margin-block-start: 10rem;
 	}
 </style>

@@ -19,6 +19,7 @@ import {
 } from '../db/schema.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import { idSchema } from '../../domain/contracts.js';
+import { studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
 import { visibleCourseSnapshot } from '../../domain/course-reader-config.js';
 import {
 	publicationDecisionSchema,
@@ -58,7 +59,8 @@ type PublicRubricGroup = PublicationSnapshot['rubric'][number]['groups'][number]
 const readPublicationRubric = async (
 	db: Store,
 	moduleId: string,
-	contextId: string
+	contextId: string,
+	dossiers: StudentContent['dossiers']
 ): Promise<PublicationSnapshot['rubric']> => {
 	const rows = await db
 		.select({
@@ -99,6 +101,7 @@ const readPublicationRubric = async (
 	const rubric: PublicationSnapshot['rubric'] = [];
 	const evaluations = new Map<string, PublicationSnapshot['rubric'][number]>();
 	const groups = new Map<string, PublicRubricGroup>();
+	const groupCopy = new Map(dossiers?.flatMap(({ groups }) => (groups ?? []).map((group) => [group.groupId, group])));
 	const nativeQuizzes = new Map<
 		PublicRubricGroup,
 		{ index: number; line: PublicRubricGroup['lines'][number]; startsAt: number; lessonId: string }[]
@@ -118,7 +121,12 @@ const readPublicationRubric = async (
 		if (!row.group) continue;
 		let group = groups.get(row.group.id);
 		if (!group) {
-			group = { title: row.group.title, lines: [] };
+			const copy = groupCopy.get(row.group.id);
+			group = {
+				title: copy?.publicTitle ?? row.group.title,
+				...(copy?.summary ? { summary: copy.summary } : {}),
+				lines: []
+			};
 			groups.set(row.group.id, group);
 			assessment.groups.push(group);
 		}
@@ -145,6 +153,48 @@ const readPublicationRubric = async (
 	return rubric;
 };
 
+const projectCourseContent = (content: StudentContent): PublicationSnapshot['studentContent'] => {
+	const draftIds = new Set(content.referenceDocuments?.filter(({ status }) => status === 'draft').map(({ id }) => id));
+	return {
+		instructions: content.instructions,
+		projectInstructions: content.projectInstructions,
+		dossiers: content.dossiers?.map(
+			({
+				assessmentId,
+				instructions,
+				resourceIds,
+				semester,
+				subject,
+				subjectReference,
+				instructionsSupplement,
+				submission
+			}) => ({
+				assessmentId,
+				instructions,
+				resourceIds,
+				semester,
+				subject,
+				subjectReference: subjectReference && !draftIds.has(subjectReference.documentId) ? subjectReference : undefined,
+				instructionsSupplement,
+				submission
+			})
+		),
+		exercises: content.exercises.map(({ id, title, instructions, solution, code, semester, resourceIds, links }) => ({
+			id,
+			title,
+			instructions,
+			solution,
+			code,
+			semester,
+			resourceIds,
+			links: links?.filter(({ target }) => target.kind !== 'reference' || !draftIds.has(target.documentId))
+		})),
+		referenceDocuments: content.referenceDocuments?.filter(({ status }) => status === 'published'),
+		dossierGuidance: content.dossierGuidance,
+		resourceGroups: content.resourceGroups
+	};
+};
+
 // Construct a fresh allowlist; never spread a private record into a publication.
 async function projectDraft(
 	db: Store,
@@ -153,6 +203,9 @@ async function projectDraft(
 	annualClass: typeof classes.$inferSelect,
 	publicId: string
 ): Promise<PublicationSnapshot> {
+	const authored = studentContentSchema.safeParse(module.studentContent);
+	if (!authored.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
+	const content = authored.data;
 	const [links, dates, notes, rubric] = await Promise.all([
 		db
 			.select({
@@ -195,7 +248,7 @@ async function projectDraft(
 			.from(lessons)
 			.where(and(eq(lessons.contextId, context.id), activeLessonFilter))
 			.orderBy(asc(lessons.startsAt), asc(lessons.id)),
-		readPublicationRubric(db, module.id, context.id)
+		readPublicationRubric(db, module.id, context.id, content.dossiers)
 	]);
 	const visibleAssessments = new Set(rubric.map((assessment) => assessment.assessmentId));
 	const parsed = publicationSnapshotSchema.safeParse({
@@ -203,7 +256,7 @@ async function projectDraft(
 		title: module.title,
 		description: module.description,
 		objectives: module.objectives,
-		studentContent: module.studentContent,
+		studentContent: projectCourseContent(content),
 		rubric,
 		className: annualClass.name,
 		academicYear: annualClass.academicYear,
@@ -227,11 +280,19 @@ async function projectDraft(
 				endsAt: v.endsAt.toISOString(),
 				recap: v.recap,
 				toDo: v.toDo,
+				...(content.lessonSemesters?.[v.id] ? { semester: content.lessonSemesters[v.id] } : {}),
 				...(v.exerciseIds.length ? { exerciseIds: v.exerciseIds } : {})
 			}))
 	});
 	if (!parsed.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
-	return visibleCourseSnapshot(parsed.data, publicId);
+	const visible = visibleCourseSnapshot(parsed.data, publicId);
+	if (visible !== parsed.data && visible.studentContent.resourceGroups) {
+		const resourceIds = new Set(visible.resources.map(({ id }) => id));
+		visible.studentContent.resourceGroups = visible.studentContent.resourceGroups
+			.map((group) => ({ ...group, resourceIds: group.resourceIds.filter((id) => resourceIds.has(id)) }))
+			.filter((group) => group.resourceIds.length);
+	}
+	return visible;
 }
 
 async function sourceContext(db: Store, moduleId: string, contextId: string) {

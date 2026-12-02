@@ -1,5 +1,10 @@
 import { publicationSections } from '#lib/domain/publication.js';
-import type { CourseDestination, CourseTab, DossierSection } from '#lib/domain/course-reader-config.js';
+import {
+	canonicalCourseTab,
+	type CourseDestination,
+	type CourseTab,
+	type DossierSection
+} from '#lib/domain/course-reader-config.js';
 import type { CourseSupportScope, CourseSupportSelection } from './course-presentation.js';
 import { publicationSectionFromHash } from './section-navigation.js';
 
@@ -10,11 +15,12 @@ const tabs = new Set<string>(['objectives', 'quiz', ...publicationSections.map((
 const dossierSections = new Set<string>(['consignes', 'bareme', 'remise', 'fichiers']);
 const supportScopes = new Set(['all', 'documents', 'workshops', 'S1', 'S2']);
 const anchorPattern = /^[a-z][a-z0-9-]{0,95}$/;
-const detailKeys = ['atelier', 'seance', 'dossier', 'ancre'];
+const detailKeys = ['atelier', 'doc', 'seance', 'dossier', 'ancre'];
 
 export const courseLocation = (url: CourseUrl, previewPrefix?: string): CourseLocation => {
 	const search = url.searchParams;
-	const tab = previewPrefix ? publicationSectionFromHash(url.hash, previewPrefix) : search.get('tab');
+	const rawTab = previewPrefix ? url.hash.slice(previewPrefix.length + 2) : search.get('tab');
+	const tab = previewPrefix ? publicationSectionFromHash(url.hash, previewPrefix) : canonicalCourseTab(rawTab);
 	const anchor = previewPrefix ? search.get('ancre') : url.hash.slice(1);
 	const section = search.get(previewPrefix ? 'partie' : 'section');
 	const scope = search.get('scope') ?? 'all';
@@ -22,9 +28,15 @@ export const courseLocation = (url: CourseUrl, previewPrefix?: string): CourseLo
 	return {
 		tab: tab && tabs.has(tab) ? (tab as CourseTab) : undefined,
 		exercise: search.get('atelier') || undefined,
+		document: search.get('doc') || undefined,
 		lesson: search.get('seance') || undefined,
 		dossier: search.get('dossier') || undefined,
-		section: section && dossierSections.has(section) ? (section as DossierSection) : undefined,
+		section:
+			section && dossierSections.has(section)
+				? (section as DossierSection)
+				: rawTab === 'remise' && search.get('dossier')
+					? 'remise'
+					: undefined,
 		anchor: anchor && anchorPattern.test(anchor) ? anchor : undefined,
 		supports: {
 			query: search.get('q') ?? '',
@@ -35,6 +47,8 @@ export const courseLocation = (url: CourseUrl, previewPrefix?: string): CourseLo
 };
 
 export const coursePath = (url: CourseUrl) => `${url.pathname}${url.search}${url.hash}`;
+
+export const courseReferenceRowId = (idPrefix: string, documentId: string) => `${idPrefix}-document-${documentId}`;
 
 export const courseUrl = (current: CourseUrl, destination: CourseDestination, previewPrefix?: string) => {
 	const url = new URL(current.href);
@@ -50,6 +64,7 @@ export const courseUrl = (current: CourseUrl, destination: CourseDestination, pr
 		url.hash = destination.anchor ?? '';
 	}
 	if (destination.exercise) search.set('atelier', destination.exercise);
+	if (destination.document) search.set('doc', destination.document);
 	if (destination.lesson) search.set('seance', destination.lesson);
 	if (destination.dossier) search.set('dossier', destination.dossier);
 	if (destination.section) search.set(sectionKey, destination.section);

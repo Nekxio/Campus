@@ -40,7 +40,8 @@
 		type PublicationDecision,
 		type PublicationReceipt,
 		type PublicationReviewData,
-		type PublicationSelection
+		type PublicationSelection,
+		type PublicationSnapshot
 	} from '#lib/domain/publication.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { formatTeachingDate } from '#lib/teaching/calendar.js';
@@ -246,26 +247,32 @@
 		const before = selected.published;
 		const after = selected.draft;
 		if (id === 'objectives') return JSON.stringify(before.objectives) !== JSON.stringify(after.objectives);
-		if (
-			id === 'supports' &&
-			JSON.stringify(before.studentContent.exercises) !== JSON.stringify(after.studentContent.exercises)
-		)
-			return true;
-		if (
-			id === 'consignes' &&
-			JSON.stringify([before.studentContent.instructions, before.studentContent.projectInstructions, before.rubric]) !==
-				JSON.stringify([after.studentContent.instructions, after.studentContent.projectInstructions, after.rubric])
-		)
-			return true;
-		if (id === 'remise') return JSON.stringify(before.deadlines) !== JSON.stringify(after.deadlines);
+		const supports = ({ studentContent, lessonNotes }: PublicationSnapshot) => [
+			studentContent.exercises,
+			studentContent.referenceDocuments,
+			lessonNotes.map(({ id, startsAt, semester, exerciseIds }) => ({ id, startsAt, semester, exerciseIds }))
+		];
+		if (id === 'supports' && JSON.stringify(supports(before)) !== JSON.stringify(supports(after))) return true;
+		const dossiers = ({ studentContent, rubric, deadlines }: PublicationSnapshot) => [
+			studentContent.instructions,
+			studentContent.projectInstructions,
+			studentContent.dossiers,
+			studentContent.dossierGuidance,
+			rubric,
+			deadlines
+		];
+		if (id === 'dossiers' && JSON.stringify(dossiers(before)) !== JSON.stringify(dossiers(after))) return true;
 		if (id === 'ressources')
-			return JSON.stringify(complementaryResources(before)) !== JSON.stringify(complementaryResources(after));
+			return (
+				JSON.stringify([complementaryResources(before), before.studentContent.resourceGroups]) !==
+				JSON.stringify([complementaryResources(after), after.studentContent.resourceGroups])
+			);
 		if (id === 'suivi')
 			return (
 				JSON.stringify([before.recap, before.toDo, before.lessonNotes]) !==
 				JSON.stringify([after.recap, after.toDo, after.lessonNotes])
 			);
-		const kinds = id === 'supports' ? ['course'] : id === 'consignes' ? ['instructions', 'rubric'] : ['resource'];
+		const kinds = id === 'supports' ? ['course'] : ['instructions', 'rubric'];
 		return (
 			JSON.stringify(before.resources.filter((link) => kinds.includes(link.kind))) !==
 			JSON.stringify(after.resources.filter((link) => kinds.includes(link.kind)))

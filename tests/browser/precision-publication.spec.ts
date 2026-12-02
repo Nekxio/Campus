@@ -14,32 +14,43 @@ test('publication section links preserve the reviewed context through history an
 	await page.waitForLoadState('networkidle');
 	const mobileSections = page.locator('#publication-sections-trigger');
 	if (await mobileSections.isVisible()) await mobileSections.click();
-	const link = page.getByRole('link', { name: 'Consignes et barèmes', exact: true });
+	const link = page.getByRole('link', { name: 'Dossiers et remises', exact: true });
+	const dossiers = page.locator(`#review-${contextId}-dossiers`);
+	const resources = page.locator(`#review-${contextId}-ressources`);
 	await expect(link).toBeVisible();
 	await link.click();
 	await page.screenshot({
 		path: info.outputPath('publication-section-before-url-check.png'),
 		fullPage: true
 	});
-	await expect(page).toHaveURL(app.origin + path + `#review-${contextId}-consignes`);
-	await expect(page.locator(`#review-${contextId}-consignes`)).toBeFocused();
+	await expect(page).toHaveURL(app.origin + path + `#review-${contextId}-dossiers`);
+	await expect(dossiers).toBeFocused();
 	const historyLength = await page.evaluate(() => history.length);
 	if (await mobileSections.isVisible()) await mobileSections.click();
 	await link.click();
-	await expect(page.locator(`#review-${contextId}-consignes`)).toBeFocused();
+	await expect(dossiers).toBeFocused();
 	expect(await page.evaluate(() => history.length)).toBe(historyLength);
 	await page.reload();
-	await expect(page.locator(`#review-${contextId}-consignes`)).toBeVisible();
+	await expect(dossiers).toBeVisible();
 	if (await mobileSections.isVisible()) await mobileSections.click();
 	await expect(link).toHaveAttribute('aria-current', 'location');
-	await page.getByRole('link', { name: 'Échéances et remise', exact: true }).click();
-	await expect(page.locator(`#review-${contextId}-remise`)).toBeFocused();
+	await page.getByRole('link', { name: 'Ressources complémentaires', exact: true }).click();
+	await expect(resources).toBeFocused();
 	await page.goBack();
-	await expect(page.locator(`#review-${contextId}-consignes`)).toBeVisible();
+	await expect(dossiers).toBeVisible();
 	await page.goForward();
-	await expect(page.locator(`#review-${contextId}-remise`)).toBeVisible();
+	await expect(resources).toBeVisible();
 	expect(new URL(page.url()).searchParams.get('section')).toBe('preparation');
 	expect(new URL(page.url()).searchParams.get('contexte')).toBe(contextId);
+	for (const section of ['consignes', 'remise']) {
+		await page.goto(app.origin + path + `#review-${contextId}-${section}`);
+		await expect(dossiers).toBeFocused();
+		await expect(dossiers.getByRole('heading', { name: 'Dossiers et remises', exact: true })).toBeVisible();
+		if (await mobileSections.isVisible()) await mobileSections.click();
+		await expect(link).toHaveAttribute('aria-current', 'location');
+		if (await page.getByRole('dialog', { name: 'Choisir une section', exact: true }).isVisible())
+			await page.keyboard.press('Escape');
+	}
 	for (const width of info.project.name === 'mobile' ? [375, 390] : [1280, 1728]) {
 		await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
 		for (const colorScheme of ['light', 'dark'] as const) {
@@ -80,7 +91,7 @@ test('unknown sections fall back safely and unavailable archived previews remain
 		`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.oldContext}#review-${app.ids.oldContext}-consignes`
 	);
 	await expect(page.getByText('Aucun contenu à prévisualiser', { exact: true })).toBeVisible();
-	await expect(page.locator(`#review-${app.ids.oldContext}-consignes`)).toHaveCount(0);
+	await expect(page.locator(`#review-${app.ids.oldContext}-dossiers`)).toHaveCount(0);
 	await expect(page.getByRole('navigation', { name: 'Sections de l’aperçu' })).toHaveCount(0);
 });
 
@@ -106,18 +117,18 @@ test('section navigation retains a rejected publication review until an explicit
 	await expect(publish).toBeDisabled();
 	const mobileSections = page.locator('#publication-sections-trigger');
 	if (await mobileSections.isVisible()) await mobileSections.click();
-	await page.getByRole('link', { name: 'Consignes et barèmes', exact: true }).click();
-	await expect(page).toHaveURL(path + `#review-${contextId}-consignes`);
+	await page.getByRole('link', { name: 'Dossiers et remises', exact: true }).click();
+	await expect(page).toHaveURL(path + `#review-${contextId}-dossiers`);
 	await expect(feedback).toBeVisible();
 	await expect(publish).toBeDisabled();
 	await page.goBack();
 	await expect(feedback).toBeVisible();
 	await expect(publish).toBeDisabled();
 	if (await mobileSections.isVisible()) await mobileSections.click();
-	await page.getByRole('link', { name: 'Consignes et barèmes', exact: true }).click();
+	await page.getByRole('link', { name: 'Dossiers et remises', exact: true }).click();
 	await page.getByRole('button', { name: 'Actualiser les références', exact: true }).first().click();
 	await expect(feedback).toHaveCount(0);
-	await expect(page.locator(`#review-${contextId}-consignes`)).toBeVisible();
+	await expect(page.locator(`#review-${contextId}-dossiers`)).toBeVisible();
 	await expect(publish).toBeEnabled();
 });
 
@@ -133,9 +144,9 @@ test('desktop review section changes keep the page position for short and long p
 	);
 	await page.waitForLoadState('networkidle');
 	for (const [id, label] of [
-		['consignes', 'Consignes et barèmes'],
+		['dossiers', 'Dossiers et remises'],
 		['ressources', 'Ressources complémentaires'],
-		['remise', 'Échéances et remise'],
+		['suivi', 'Vu en cours / à faire'],
 		['supports', 'Supports du cours']
 	]) {
 		const link = page.locator(`.desktop-sections a[href="#review-${app.ids.publicationContext}-${id}"]`);

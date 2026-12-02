@@ -200,26 +200,30 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   criteria counts, totals and deadlines sit at the bottom as well. Keep the session icon in the
   section heading. Filled cards expose hover, active and full-card keyboard focus.
   CodeBlock remains keyboard-scrollable; revealing a correction is an ordinary action.
-  Course materials use a paginated catalogue of up to six rows with 48px minimum targets and shared
-  dividers. Documents lead and open directly. Workshops follow semester and scheduled lesson
-  order, with the lesson title and date under each title when linked. Search matches titles and
-  lesson names regardless of case or accents, and combines with a native scope for available
-  types, semesters and lessons. Search and scope reset pagination. Course links address the tab,
-  persistent detail ID and section in the URL. Returning from a workshop restores the query,
-  scope, page and focus. Following a detail link focuses its target heading. The introduction
-  preserves paragraph breaks and links to the available dossiers. The assignment index restores
-  focus to the card on return. A dossier links to its instructions, single rubric, deadline and
-  files whenever they are available. Keep the expected pieces before reference data and present
-  piece tables as labelled items. The complementary resource index also
+  Course materials keep case documents beside the workshop catalogue where the reading surface
+  fits two columns. At narrow widths the two blocks stack. They share search and filters. Only
+  workshops count toward the six-row page size and page counter. Rows have 48px minimum targets and
+  shared dividers. Workshops follow scheduled lesson time and the order within each lesson, with the
+  lesson title and date under each title when linked. Unscheduled workshops remain available.
+  Search matches titles and lesson names regardless of case or accents and combines with a native
+  scope for available types, semesters and lessons. Search and scope reset pagination. Course links
+  address the tab, persistent detail ID and section in the URL. Returning from a workshop or case
+  restores the query, scope, page and focus. Following a detail link focuses its target heading.
+  The introduction preserves paragraph breaks and links to the available dossiers. The Dossiers
+  et remises tab lists the dossier cards in semester order and restores focus to the card on return.
+  Each dossier puts its section shortcuts immediately after the title, then shows Sujet, À rendre
+  et notation and Remise in sequence. Group names, summaries and totals stay visible in a single
+  column. Each group has its own initially closed disclosure with a distinct accessible name.
+  The complementary resource index also
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
   directly in reading mode.
   Instructions, exercise statements and corrections, session notes and submission instructions
   share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
-  lists, bold text and inline code. The dossier and the deadline card share the Paris date, PDF
-  filename, expected length and Teams instructions. The deadline reminder links to the matching
-  dossier’s submission section. Put PDF formatting and its download in a keyboard-accessible
-  disclosure within the common instructions. Dossier rubric groups show their point totals.
+  lists, bold text and inline code. The dossier shows its Paris deadline and submission instructions.
+  The deadline reminder links to the matching dossier’s submission section. Put common grading
+  and PDF formatting, with the template download, in individual keyboard-accessible disclosures.
+  Reference-document complements use the same disclosure behavior.
   Blank rubric criteria use compact spacing. Wider tables scroll within
   their own keyboard-accessible region. Fenced code retains
   its whitespace, language label and syntax colors; HTML remains literal text. Supplemental

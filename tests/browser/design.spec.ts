@@ -177,8 +177,7 @@ test('calendar, draft recovery, contextual returns and public preview keep the c
 	const preview = page.locator('.preview-content');
 	const sectionLabels = [
 		'Supports du cours',
-		'Consignes et barèmes',
-		'Échéances et remise',
+		'Dossiers et remises',
 		'Ressources complémentaires',
 		'Vu en cours / à faire'
 	];
@@ -186,7 +185,7 @@ test('calendar, draft recovery, contextual returns and public preview keep the c
 	const sectionTrigger = page.getByRole('button', { name: /^Sections/ });
 	if (await sectionTrigger.isVisible()) await sectionTrigger.click();
 	const navigation = page.getByRole('navigation', { name: 'Sections de l’aperçu', exact: true });
-	await expect(navigation.getByRole('link')).toHaveCount(5);
+	await expect(navigation.getByRole('link')).toHaveCount(sectionLabels.length);
 	for (const label of sectionLabels)
 		await expect(navigation.getByRole('link').filter({ hasText: label })).toBeVisible();
 	if (await page.getByRole('dialog', { name: 'Choisir une section', exact: true }).isVisible())
@@ -239,7 +238,7 @@ test('publication desktop keeps stable document dimensions and a scrollable prev
 	}
 	const preview = page.locator('.preview-content');
 	const sectionLinks = page.getByRole('navigation', { name: 'Sections de l’aperçu', exact: true }).getByRole('link');
-	await expect(sectionLinks).toHaveCount(5);
+	await expect(sectionLinks).toHaveCount(4);
 	await expect(preview.getByRole('tab')).toHaveCount(0);
 	for (const link of await sectionLinks.all()) {
 		await link.focus();

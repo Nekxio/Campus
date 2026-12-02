@@ -5,11 +5,13 @@ export type DossierSection = 'consignes' | 'bareme' | 'remise' | 'fichiers';
 export type CourseDestination = {
 	tab: CourseTab;
 	exercise?: string;
+	document?: string;
 	lesson?: string;
 	dossier?: string;
 	section?: DossierSection;
 	anchor?: string;
 };
+export const canonicalCourseTab = (tab: string | null) => (tab === 'consignes' || tab === 'remise' ? 'dossiers' : tab);
 export type CourseReference = {
 	label: string;
 	target: CourseDestination | { exerciseAnchor: string };
@@ -41,11 +43,11 @@ const s2 = '6a102ebd-eb91-4555-88ef-3eee15690252';
 const watchLesson = 'd2e68628-166c-41ff-83fb-d6b523b0fc7a';
 const openBrief: CourseReference = {
 	label: 'Ouvrir le brief Pixel & Manette',
-	target: { tab: 'consignes', anchor: 'pixel-manette' }
+	target: { tab: 'dossiers', anchor: 'pixel-manette' }
 };
 const openS2: CourseReference = {
 	label: 'Ouvrir le dossier S2',
-	target: { tab: 'consignes', dossier: s2, section: 'consignes' }
+	target: { tab: 'dossiers', dossier: s2, section: 'consignes' }
 };
 
 const professionalDevelopment = {
@@ -68,10 +70,10 @@ const professionalDevelopment = {
 				'Relevés du cas Passerelle': 'passerelle-releves'
 			},
 			introLinks: [
-				{ label: 'Lire le brief Passerelle', target: { tab: 'consignes', dossier: s2, anchor: 'passerelle' } },
+				{ label: 'Lire le brief Passerelle', target: { tab: 'dossiers', dossier: s2, anchor: 'passerelle' } },
 				{
 					label: 'Voir les relevés Passerelle',
-					target: { tab: 'consignes', dossier: s2, anchor: 'passerelle-releves' }
+					target: { tab: 'dossiers', dossier: s2, anchor: 'passerelle-releves' }
 				}
 			],
 			sectionLinks: {
@@ -96,16 +98,16 @@ const professionalDevelopment = {
 		'4958b30b-a73e-4196-8228-cc16b09c9560': [openBrief],
 		'853cf5a6-355d-4724-a0f3-8cccd80418e5': [
 			openBrief,
-			{ label: 'Voir les relevés de suivi', target: { tab: 'consignes', anchor: 'pixel-manette-releves' } }
+			{ label: 'Voir les relevés de suivi', target: { tab: 'dossiers', anchor: 'pixel-manette-releves' } }
 		],
 		'3970c815-635a-4389-a9f1-3843ccaa1f26': [
 			{ label: 'Comparer les fiches', target: { tab: 'supports', exercise: '9c4d417f-98ac-4230-b42a-210cf2645b78' } }
 		],
 		'd84ee9b4-5076-4716-bff5-2a6112b29bec': [
-			{ label: 'Ouvrir le dossier S1', target: { tab: 'consignes', dossier: s1, section: 'consignes' } }
+			{ label: 'Ouvrir le dossier S1', target: { tab: 'dossiers', dossier: s1, section: 'consignes' } }
 		],
 		'53739053-8c70-4393-9e04-bdaf4db7ddab': [
-			{ label: 'Voir les modalités de remise', target: { tab: 'consignes', dossier: s2, section: 'remise' } }
+			{ label: 'Voir les modalités de remise', target: { tab: 'dossiers', dossier: s2, section: 'remise' } }
 		]
 	},
 	lessonLinks: {
@@ -138,7 +140,13 @@ export const visibleCourseSnapshot = (snapshot: PublicationSnapshot, publicId: s
 			exercises: snapshot.studentContent.exercises.map((exercise) => ({
 				...exercise,
 				resourceIds: exercise.resourceIds?.filter(visible)
-			}))
+			})),
+			...(snapshot.studentContent.resourceGroups && {
+				resourceGroups: snapshot.studentContent.resourceGroups.flatMap((group) => {
+					const resourceIds = group.resourceIds.filter(visible);
+					return resourceIds.length ? [{ ...group, resourceIds }] : [];
+				})
+			})
 		}
 	};
 };

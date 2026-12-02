@@ -7,9 +7,12 @@ import { parseCourseMarkdown, parseInlineExerciseText, type CourseBlock } from '
 
 type Rubric = PublicationSnapshot['rubric'][number];
 type Deadline = PublicationSnapshot['deadlines'][number];
+type Submission = NonNullable<NonNullable<PublicationSnapshot['studentContent']['dossiers']>[number]['submission']>;
 type Heading = Extract<CourseBlock, { kind: 'heading' }>;
 type ReaderResource = Resource & { description?: string };
 export const pdfLayoutAnchor = 'mise-en-page-du-pdf';
+export const gradingRulesAnchor = 'evaluation-du-semestre';
+export const otherDeadlinesAnchor = 'echeances';
 
 const plainText = (text: string) =>
 	parseInlineExerciseText(text)
@@ -24,6 +27,19 @@ const readDocument = (text: string, headings?: Readonly<Record<string, string>>)
 			? { ...block, anchor: headings[block.text] }
 			: block
 	);
+
+const readGuidanceDocument = (text: string) =>
+	// The panel summaries own these stable destinations.
+	parseCourseMarkdown(text).map((block) =>
+		isHeading(block) && (block.anchor === gradingRulesAnchor || block.anchor === pdfLayoutAnchor)
+			? { ...block, anchor: undefined }
+			: block
+	);
+
+const linkPdfLayout = (text: string) =>
+	text
+		.replace(/(?<!\[)\bconsignes de mise en page\b(?!\])/gi, (label) => `[${label}](#${pdfLayoutAnchor})`)
+		.replace(/(?<!\[)« Mise en page du PDF »(?!\])/g, (label) => `[${label}](#${pdfLayoutAnchor})`);
 
 export const documentHasAnchor = (blocks: readonly CourseBlock[], anchor: string) =>
 	blocks.some((block) => isHeading(block) && block.anchor === anchor);
@@ -160,6 +176,14 @@ const directTeamsLink = (text: string | undefined): string | undefined => {
 		: undefined;
 };
 
+const configuredSubmission = (submission: Submission, hasLayout: boolean): Submission => ({
+	...submission,
+	body: hasLayout ? linkPdfLayout(submission.body) : submission.body,
+	assignmentUrl: /^(?:microsoft )?teams$/i.test(submission.platform ?? '')
+		? directTeamsLink(submission.assignmentUrl)
+		: submission.assignmentUrl
+});
+
 const submissionFor = (deadline: Deadline, semester: string | undefined, commonItems: string[], hasLayout: boolean) => {
 	const readDetails = readDocument(deadline.submissionInstructions);
 	const entries = listItems(readDetails);
@@ -179,10 +203,7 @@ const submissionFor = (deadline: Deadline, semester: string | undefined, commonI
 		.flatMap(parseInlineExerciseText)
 		.filter((part) => part.kind === 'link')
 		.find((part) => part.text === 'Ouvrir le devoir dans Teams');
-	const linkLayout = (text: string) =>
-		hasLayout
-			? text.replace(/(?<!\[)\bconsignes de mise en page\b(?!\])/gi, (label) => `[${label}](#${pdfLayoutAnchor})`)
-			: text;
+	const linkLayout = (text: string) => (hasLayout ? linkPdfLayout(text) : text);
 	const details = readDetails.map((block): CourseBlock => {
 		if (block.kind === 'list') return { ...block, items: block.items.map(linkLayout) };
 		return block.kind === 'paragraph' ? { ...block, text: linkLayout(block.text) } : block;
@@ -215,9 +236,11 @@ const watchGroup = (snapshot: PublicationSnapshot, references: CourseReaderRefer
 export const buildCourseReader = (snapshot: PublicationSnapshot, references: CourseReaderReferences) => {
 	let instructions = readDocument(snapshot.studentContent.instructions, references.moduleHeadings);
 	const projectInstructions = readDocument(snapshot.studentContent.projectInstructions, references.moduleHeadings);
+	const guidance = snapshot.studentContent.dossierGuidance;
 	const note = references.assessmentNote;
 	if (
 		note &&
+		!guidance?.gradingRules &&
 		!snapshot.studentContent.instructions.includes(note.text) &&
 		snapshot.lessonNotes.some((lesson) => lesson.id === note.lessonId && lesson.recap.includes(note.text))
 	) {
@@ -227,32 +250,46 @@ export const buildCourseReader = (snapshot: PublicationSnapshot, references: Cou
 			text: note.text
 		});
 	}
-	const layout = findSection(instructions, (heading) => heading.anchor === pdfLayoutAnchor);
+	const layoutSection = findSection(instructions, (heading) => heading.anchor === pdfLayoutAnchor);
+	const gradingRulesSection = findSection(instructions, (heading) => heading.anchor === gradingRulesAnchor);
+	const layout = guidance?.pdfLayout ? readGuidanceDocument(guidance.pdfLayout) : layoutSection?.body;
+	const gradingRules = guidance?.gradingRules ? readGuidanceDocument(guidance.gradingRules) : gradingRulesSection?.body;
+	const hasLayout = Boolean(layout);
+	const referenceDocuments = (snapshot.studentContent.referenceDocuments ?? []).filter(
+		({ status }) => status === 'published'
+	);
 	const commonItems = listItems(findSection(instructions, (heading) => heading.anchor === 'remise-teams')?.body ?? []);
-	const dossiers = (snapshot.studentContent.dossiers ?? []).flatMap((dossier) => {
-		const assessment = snapshot.rubric.find((rubric) => rubric.assessmentId === dossier.assessmentId);
-		if (!assessment) return [];
-		const reference = references.dossiers?.[dossier.assessmentId];
-		const { semester } = reference ?? {};
-		const prepared = prepareDossier(dossier.instructions, assessment, reference?.headings);
-		return [
-			{
-				...prepared,
-				id: dossier.assessmentId,
-				title: assessment.title,
-				shortTitle: semester ? `dossier ${semester}` : 'dossier',
-				totals: publicRubricTotals(assessment),
-				deadline: snapshot.deadlines.find((deadline) => deadline.assessmentId === dossier.assessmentId),
-				resources: snapshot.resources.filter((resource) => dossier.resourceIds.includes(resource.id)),
-				reference
-			}
-		];
-	});
+	const dossiers = (snapshot.studentContent.dossiers ?? [])
+		.flatMap((dossier) => {
+			const assessment = snapshot.rubric.find((rubric) => rubric.assessmentId === dossier.assessmentId);
+			if (!assessment) return [];
+			const reference = references.dossiers?.[dossier.assessmentId];
+			const semester = dossier.semester ?? reference?.semester;
+			const prepared = prepareDossier(dossier.instructions, assessment, reference?.headings);
+			return [
+				{
+					...prepared,
+					subject: parseCourseMarkdown(dossier.subject ?? ''),
+					subjectReference: dossier.subjectReference,
+					instructionsSupplement: parseCourseMarkdown(dossier.instructionsSupplement ?? ''),
+					submission: dossier.submission && configuredSubmission(dossier.submission, hasLayout),
+					semester,
+					id: dossier.assessmentId,
+					title: assessment.title,
+					shortTitle: semester ? `dossier ${semester}` : 'dossier',
+					totals: publicRubricTotals(assessment),
+					deadline: snapshot.deadlines.find((deadline) => deadline.assessmentId === dossier.assessmentId),
+					resources: snapshot.resources.filter((resource) => dossier.resourceIds.includes(resource.id)),
+					reference
+				}
+			];
+		})
+		.sort((first, second) => (first.semester ?? 'S3').localeCompare(second.semester ?? 'S3'));
 	const deadlines = snapshot.deadlines.map((deadline) => {
 		const dossier = dossiers.find(({ id }) => id === deadline.assessmentId);
 		return {
 			...deadline,
-			submission: submissionFor(deadline, dossier?.reference?.semester, commonItems, Boolean(layout)),
+			submission: submissionFor(deadline, dossier?.semester, commonItems, hasLayout),
 			dossier
 		};
 	});
@@ -260,12 +297,34 @@ export const buildCourseReader = (snapshot: PublicationSnapshot, references: Cou
 		...resource,
 		description: references.resourceDescriptions?.[resource.id]
 	}));
-	const watch = watchGroup(snapshot, references, complementary);
-	const resources = complementary.filter((resource) => !watch?.resources.some(({ id }) => id === resource.id));
+	const legacyWatch = watchGroup(snapshot, references, complementary);
+	const resourceGroups =
+		snapshot.studentContent.resourceGroups?.map(({ id, label, resourceIds }) => ({
+			anchor: id,
+			title: label,
+			resources: complementary.filter((resource) => resourceIds.includes(resource.id))
+		})) ?? (legacyWatch ? [legacyWatch] : []);
+	const groupedIds = new Set(resourceGroups.flatMap((group) => group.resources.map(({ id }) => id)));
+	const resources = complementary.filter((resource) => !groupedIds.has(resource.id));
 	const lessons = snapshot.lessonNotes.filter(
 		(lesson) => lesson.recap.trim() || lesson.toDo.trim() || lesson.exerciseIds?.length
 	);
-	return { instructions, projectInstructions, layout, dossiers, deadlines, resources, watch, lessons };
+	return {
+		instructions,
+		projectInstructions,
+		layout,
+		gradingRules,
+		standaloneInstructions: instructions.filter((_, index) =>
+			[layoutSection, gradingRulesSection].every((section) => !section || index < section.start || index >= section.end)
+		),
+		guidance,
+		referenceDocuments,
+		dossiers,
+		deadlines,
+		resources,
+		resourceGroups,
+		lessons
+	};
 };
 
 export type CourseReader = ReturnType<typeof buildCourseReader>;
@@ -294,25 +353,65 @@ export const resolveCourseReference = (
 	}
 	if (target.exercise && !snapshot.studentContent.exercises.some(({ id }) => id === target.exercise)) return;
 	if (target.lesson && target.lesson !== 'general' && !course.lessons.some(({ id }) => id === target.lesson)) return;
-	if (target.dossier) {
-		const dossier = course.dossiers.find(({ id }) => id === target.dossier);
+	if (target.document) {
+		const reference = course.referenceDocuments.find(({ id }) => id === target.document);
+		if (!reference) return;
+		const { anchor } = target;
+		// The rendered section replaces its first Markdown heading's anchor with the section ID.
 		if (
-			!dossier ||
-			(target.section === 'remise' && !dossier.deadline) ||
-			(target.section === 'bareme' && !dossier.rubric && !dossier.rubricNotes.length) ||
-			(target.section === 'fichiers' && !dossier.resources.length)
+			anchor &&
+			!reference.sections.some(({ id }) => id === anchor) &&
+			!reference.sections.some(({ markdown }) => documentHasAnchor(parseCourseMarkdown(markdown).slice(1), anchor))
 		)
 			return;
-		if (target.anchor && !documentHasAnchor(dossier.instructions, target.anchor)) return;
-	} else if (target.anchor && target.tab === 'consignes') {
+	}
+	if (
+		target.anchor &&
+		!target.document &&
+		!target.exercise &&
+		!target.dossier &&
+		(target.tab === 'dossiers' || target.tab === 'supports')
+	) {
+		const { anchor } = target;
+		for (const reference of course.referenceDocuments) {
+			const section = reference.sections.find(({ legacyAnchors }) => legacyAnchors?.includes(anchor));
+			if (section) return { tab: 'supports', document: reference.id, anchor: section.id };
+		}
+	}
+	const { anchor } = target;
+	if (
+		target.tab === 'dossiers' &&
+		((anchor === pdfLayoutAnchor && course.layout) ||
+			(anchor === gradingRulesAnchor && course.gradingRules) ||
+			(anchor === otherDeadlinesAnchor && course.deadlines.some(({ dossier }) => !dossier)))
+	)
+		return target;
+	const guidanceHasAnchor =
+		target.tab === 'dossiers' &&
+		anchor &&
+		[course.layout, course.gradingRules].some((document) => document && documentHasAnchor(document, anchor));
+	if (target.dossier) {
+		const dossier = course.dossiers.find(({ id }) => id === target.dossier);
+		if (!dossier || (target.section === 'fichiers' && !dossier.resources.length)) return;
 		if (
-			!documentHasAnchor(course.instructions, target.anchor) &&
-			!documentHasAnchor(course.projectInstructions, target.anchor)
+			anchor &&
+			!guidanceHasAnchor &&
+			![dossier.subject, dossier.instructions, dossier.rubricNotes, dossier.instructionsSupplement].some((document) =>
+				documentHasAnchor(document, anchor)
+			)
+		)
+			return;
+	} else if (anchor && target.tab === 'dossiers') {
+		if (
+			!guidanceHasAnchor &&
+			!documentHasAnchor(course.standaloneInstructions, anchor) &&
+			!documentHasAnchor(course.projectInstructions, anchor)
 		)
 			return;
 	} else if (target.tab === 'ressources') {
-		if (!course.watch && !course.resources.length) return;
-		if (target.anchor && target.anchor !== course.watch?.anchor) return { tab: 'ressources' };
+		if (!course.resourceGroups.length && !course.resources.length) return;
+		if (target.anchor && !course.resourceGroups.some(({ anchor }) => anchor === target.anchor))
+			return { tab: 'ressources' };
 	}
 	return target;
 };

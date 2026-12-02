@@ -14,7 +14,7 @@ import {
 	patchModuleImportSchema,
 	type ModulePatchImport
 } from '../../domain/module-patch.js';
-import { emptyStudentContent } from '../../domain/pedagogy.js';
+import { emptyStudentContent, studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
 import type { z } from 'zod';
 import { sectionPointsRule } from '../../domain/rubric-points.js';
 
@@ -27,6 +27,68 @@ function checked<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
 		);
 	return parsed.data;
 }
+
+const withoutNull = (value: object) => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null));
+
+const mergeOptional = (previous: object | undefined, change: object | null | undefined) =>
+	change === null ? undefined : change ? withoutNull({ ...previous, ...change }) : previous;
+
+const patchStudentContent = (
+	content: StudentContent,
+	patch: ModulePatchImport['patch']['studentContent'],
+	remove: NonNullable<ModulePatchImport['remove']>
+) => {
+	const dossierChanges = patch?.dossiers?.map(({ groups, submission, ...dossier }) => {
+		const previous = content.dossiers?.find(({ assessmentId }) => assessmentId === dossier.assessmentId);
+		const publicGroups =
+			groups === null
+				? undefined
+				: groups
+					? mergeByKey('groupId', previous?.groups ?? [], groups).map(withoutNull)
+					: previous?.groups;
+		return {
+			...dossier,
+			groups: publicGroups,
+			submission: mergeOptional(previous?.submission, submission)
+		};
+	});
+	const documentChanges = patch?.referenceDocuments?.map(({ sections, removeSectionIds, ...document }) => {
+		const previous = content.referenceDocuments?.find(({ id }) => id === document.id);
+		if (removeSectionIds?.some((id) => !previous?.sections.some((section) => section.id === id)))
+			error(422, 'Une section à supprimer ne correspond plus à ce support.');
+		return {
+			...document,
+			sections:
+				sections || removeSectionIds
+					? mergeIdentified(previous?.sections ?? [], sections, removeSectionIds)
+					: previous?.sections
+		};
+	});
+	const lessonSemesters = Object.fromEntries(
+		Object.entries({ ...content.lessonSemesters, ...patch?.lessonSemesters }).filter(
+			([id, semester]) => semester !== null && !remove.lessons?.includes(id)
+		)
+	);
+	return checked(studentContentSchema, {
+		...content,
+		...patch,
+		dossiers:
+			dossierChanges || remove.dossiers
+				? mergeByKey('assessmentId', content.dossiers ?? [], dossierChanges, remove.dossiers).map(withoutNull)
+				: content.dossiers,
+		exercises: mergeIdentified(content.exercises, patch?.exercises, remove.exercises).map(withoutNull),
+		referenceDocuments:
+			documentChanges || remove.referenceDocuments
+				? mergeIdentified(content.referenceDocuments ?? [], documentChanges, remove.referenceDocuments)
+				: content.referenceDocuments,
+		dossierGuidance: mergeOptional(content.dossierGuidance, patch?.dossierGuidance),
+		lessonSemesters: Object.keys(lessonSemesters).length ? lessonSemesters : undefined,
+		resourceGroups:
+			patch?.resourceGroups || remove.resourceGroups
+				? mergeIdentified(content.resourceGroups ?? [], patch?.resourceGroups, remove.resourceGroups)
+				: content.resourceGroups
+	});
+};
 
 export async function patchModule(
 	db: Pick<Database, 'transaction'>,
@@ -58,6 +120,8 @@ export async function patchModule(
 			lessons: original.contexts.flatMap((item) => item.lessons.map((lesson) => lesson.id)),
 			exercises: original.studentContent?.exercises.map((item) => item.id) ?? [],
 			dossiers: original.studentContent?.dossiers?.map((item) => item.assessmentId) ?? [],
+			referenceDocuments: original.studentContent?.referenceDocuments?.map(({ id }) => id) ?? [],
+			resourceGroups: original.studentContent?.resourceGroups?.map(({ id }) => id) ?? [],
 			assessments: previousRubric?.assessments.map((item) => item.id) ?? [],
 			groups: previousRubric?.assessments.flatMap((item) => item.groups.map((group) => group.id)) ?? [],
 			lines: previousRubric?.assessments.flatMap((item) => item.lines.map((line) => line.id)) ?? [],
@@ -75,15 +139,7 @@ export async function patchModule(
 			...patch,
 			expectedRevision: input.expectedRevision,
 			preparation: { ...original.preparation, ...patch.preparation },
-			studentContent: {
-				...content,
-				...patch.studentContent,
-				dossiers:
-					patch.studentContent?.dossiers || remove.dossiers
-						? mergeByKey('assessmentId', content.dossiers ?? [], patch.studentContent?.dossiers, remove.dossiers)
-						: content.dossiers,
-				exercises: mergeIdentified(content.exercises, patch.studentContent?.exercises, remove.exercises)
-			},
+			studentContent: patchStudentContent(content, patch.studentContent, remove),
 			resources: mergeIdentified(original.resources, patch.resources, remove.resources),
 			contexts: mergeIdentified(original.contexts, patch.contexts).map((context) => ({
 				...context,
@@ -108,8 +164,12 @@ export async function patchModule(
 			!remove.resources &&
 			!remove.lessons &&
 			!remove.exercises &&
-			!remove.dossiers;
-		const saved = rubricOnly ? original : await updateModule(tx, input.moduleId, draft, input.rubric?.assessments);
+			!remove.dossiers &&
+			!remove.referenceDocuments &&
+			!remove.resourceGroups;
+		const saved = rubricOnly
+			? original
+			: await updateModule(tx, input.moduleId, draft, input.rubric?.assessments, 'patch');
 		if (changesRubric) {
 			const current = await getRubric(tx, saved.id);
 			const update = input.rubric;
@@ -178,7 +238,11 @@ export async function patchModule(
 				: []),
 			...(patch.preparation ? ['Préparation privée modifiée'] : []),
 			...(patch.resources || remove.resources ? ['Liens étudiants modifiés'] : []),
-			...(patch.studentContent || remove.exercises || remove.dossiers
+			...(patch.studentContent ||
+			remove.exercises ||
+			remove.dossiers ||
+			remove.referenceDocuments ||
+			remove.resourceGroups
 				? ['Consignes ou exercices publics modifiés']
 				: []),
 			...(patch.contexts || remove.lessons ? ['Planning modifié'] : []),
