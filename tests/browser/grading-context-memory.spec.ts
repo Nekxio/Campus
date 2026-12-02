@@ -49,20 +49,16 @@ const openGradingFromMenu = async (page: Page) => {
 	await showGradingContext(page);
 };
 
-test('the grading menu starts without an explicit class in the latest year', async ({ app, page }) => {
+test('the grading menu restores the last active class and module', async ({ app, page }) => {
 	const ids = await app.call<GradingSelectionFixture>('grading-selection');
 	await activate(page, app);
-	await page.goto(app.origin + '/enseignant/notation?contexte=' + ids.futureContext);
+	await page.goto(app.origin + '/enseignant/notation?contexte=' + ids.b3Context);
+	await expect(page.getByRole('heading', { name: 'Notation', exact: true })).toBeVisible();
 	await page.goto(app.origin + '/');
 	await openGradingFromMenu(page);
-	const schoolClass = page.getByLabel('Classe', { exact: true });
-	const module = page.getByRole('combobox', { name: 'Module', exact: true });
-	await expect(schoolClass.locator('option')).toHaveText(['Choisir une classe', 'B2 Demo']);
-	await expect(schoolClass).toHaveValue('');
-	await expect(module).toBeDisabled();
-	await schoolClass.selectOption(ids.futureClass);
-	await expect(page).toHaveURL(new RegExp('contexte=' + ids.futureContext));
-	await expect(module).toHaveValue(ids.futureModule);
+	await expect(page).toHaveURL((url) => url.searchParams.get('contexte') === ids.b3Context);
+	await expect(page.getByLabel('Classe', { exact: true })).toHaveValue(ids.b3Class);
+	await expect(page.getByRole('combobox', { name: 'Module', exact: true })).toHaveValue(ids.b3Module);
 });
 
 test('an archived remembered context falls back visibly and selection never writes grades', async ({ app, page }) => {
