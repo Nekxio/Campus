@@ -1,3 +1,8 @@
+import { pathToFileURL } from 'node:url';
+import { createClient } from '@libsql/client';
+import { eq } from 'drizzle-orm';
+import { createDatabase } from '../../src/lib/server/db/index.js';
+import { quizDrafts, rubricLines } from '../../src/lib/server/db/schema.js';
 import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fixtures.js';
 import type {
 	QuizParticipantProjection,
@@ -23,6 +28,23 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 }) => {
 	await activate(page, app);
 	const fixture = await app.call<NativeQuizFixture>('native-quiz');
+	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	const pendingQuiz = 'Quiz fictif · Passation à venir';
+	try {
+		const db = createDatabase(client);
+		const [draft] = await db.select().from(quizDrafts).where(eq(quizDrafts.id, fixture.quizId));
+		const [line] = await db.select().from(rubricLines).where(eq(rubricLines.id, draft.lineId));
+		await db.insert(rubricLines).values({
+			id: crypto.randomUUID(),
+			assessmentId: line.assessmentId,
+			groupId: line.groupId,
+			label: pendingQuiz,
+			maxPoints: 5,
+			position: 1
+		});
+	} finally {
+		client.close();
+	}
 	const teacherPath = `/api/teaching/quiz-rooms/${fixture.runId}`;
 	const publicPath = `/api/quizzes/${fixture.contextId}/rooms/${fixture.runId}`;
 	const opened = await context.request.post(`${app.origin}/api/teaching/quizzes/${fixture.quizId}/rooms`, {
@@ -206,4 +228,21 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 		points: 1
 	});
 	expect(teacher.participants.filter((entry) => entry.status === 'absent')).toHaveLength(fixture.roster.length - 1);
+	for (const [index, points] of [1, 0].entries()) {
+		const query = new URLSearchParams({
+			module: fixture.moduleId,
+			contexte: fixture.contextId,
+			etudiant: fixture.roster[index].id
+		});
+		await page.goto(`${app.origin}/enseignant/notation?${query}`);
+		const summary = page.locator('#selected-student-summary');
+		await expect(summary.getByRole('heading', { name: fixture.roster[index].name, exact: true })).toBeVisible();
+		await expect(summary.getByRole('region', { name: 'Résultats du module' })).toContainText('En attente');
+		const assessments = summary.getByRole('region', { name: 'Évaluations' });
+		const quizSection = assessments.getByRole('heading', { name: 'Quiz fictifs', exact: true }).locator('..');
+		await expect(quizSection).toContainText('En attente');
+		const score = assessments.getByRole('listitem').filter({ hasText: fixture.content.title });
+		await expect(score).toContainText(`${points} / 3`);
+		await expect(assessments.getByText(pendingQuiz, { exact: true })).toHaveCount(0);
+	}
 });

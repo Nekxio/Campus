@@ -2,7 +2,13 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { assessmentStatusLabels, type RubricData, type StudentGrading } from '#lib/domain/grading.js';
+	import {
+		assessmentStatusLabels,
+		type CorrectionRecord,
+		type RubricAssessment,
+		type RubricData,
+		type StudentGrading
+	} from '#lib/domain/grading.js';
 	import { formatMark, type CalculatedGrade, type calculateStudent } from '#lib/domain/grade-calculation.js';
 	import type { ResolvedPathname } from '$app/types';
 	import StudentGradeExport from './StudentGradeExport.svelte';
@@ -21,6 +27,15 @@
 		correctionHref: ResolvedPathname;
 		resultLabel: (grade: CalculatedGrade) => string;
 	} = $props();
+
+	const savedQuizScores = (assessment: RubricAssessment, record?: CorrectionRecord) => {
+		if (assessment.kind !== 'quiz' || !record || record.status.startsWith('absent_')) return [];
+		const pointsByLine = new Map(record.scores.map(({ lineId, points }) => [lineId, points]));
+		return assessment.lines.flatMap((line) => {
+			const points = pointsByLine.get(line.id);
+			return points == null ? [] : [{ line, points }];
+		});
+	};
 </script>
 
 <div class="flex flex-col gap-2">
@@ -53,7 +68,7 @@
 	<h3 class="text-sm font-semibold">Évaluations</h3>
 	{#each rubric.assessments as assessment (assessment.id)}{@const record = student.corrections.find(
 			(item) => item.assessmentId === assessment.id
-		)}{@const grade = calculation.assessments[assessment.id]}
+		)}{@const grade = calculation.assessments[assessment.id]}{@const quizScores = savedQuizScores(assessment, record)}
 		<div class="flex flex-col gap-1 border-b pb-3 last:border-b-0 last:pb-0">
 			<div class="flex flex-wrap items-baseline justify-between gap-2">
 				<h3 class="text-sm font-medium wrap-anywhere">{assessment.title}</h3>
@@ -88,6 +103,21 @@
 							? 'Date de remise à renseigner.'
 							: 'Évaluation à compléter.'}
 				</p>{/if}
+			{#if quizScores.length}
+				<ul role="list" class="mt-1 flex flex-col gap-1">
+					{#each quizScores as { line, points } (line.id)}
+						<li class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 text-xs">
+							<span class="wrap-anywhere text-muted-foreground">{line.label}</span>
+							<span class="text-right font-medium tabular-nums">
+								<span class="whitespace-nowrap">{points} / {line.maxPoints}</span>
+								{#if points > line.maxPoints}
+									<span class="block text-muted-foreground">À corriger</span>
+								{/if}
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		</div>{/each}
 </section>
 
