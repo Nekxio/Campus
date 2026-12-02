@@ -83,8 +83,18 @@
 	const previewPrefix = $derived(externalNavigation ? idPrefix : undefined);
 	const references = $derived(courseReaderReferences(publicId ?? data.contextId));
 	const course = $derived(buildCourseReader(data.snapshot, references));
+	const requestedLocation = $derived(courseLocation(currentUrl, previewPrefix));
+	const supportsFallbackUrl = $derived(
+		requestedLocation.tab === 'supports' &&
+			requestedLocation.document &&
+			!course.referenceDocuments.some(({ id }) => id === requestedLocation.document)
+			? new URL(courseUrl(currentUrl, { tab: 'supports' }, previewPrefix, { clearSupports: true }), currentUrl.href)
+			: undefined
+	);
 	const location = $derived.by(() => {
-		const target = courseLocation(currentUrl, previewPrefix);
+		const target = supportsFallbackUrl
+			? { ...requestedLocation, supports: courseLocation(supportsFallbackUrl, previewPrefix).supports }
+			: requestedLocation;
 		if (target.anchor === idPrefix) return { ...target, anchor: undefined };
 		if (target.anchor && !target.document && !target.exercise && !target.dossier) {
 			const resolved = resolveCourseReference({ ...target, tab: target.tab ?? 'dossiers' }, course, data.snapshot);
@@ -113,7 +123,8 @@
 	const railDossier = $derived(course.dossiers.find((dossier) => dossier.id === railDeadline?.assessmentId));
 	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= renderedAt);
 	const anchorId = (anchor: string) => (preview ? `${idPrefix}-${anchor}` : anchor);
-	const href: CourseHref = (destination, options) => courseUrl(currentUrl, destination, previewPrefix, options);
+	const href: CourseHref = (destination, options) =>
+		courseUrl(supportsFallbackUrl ?? currentUrl, destination, previewPrefix, options);
 	const navigate = async (path: string, replace = false) => {
 		if (path === coursePath(currentUrl)) return;
 		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });
@@ -214,7 +225,7 @@
 		void navigate(path);
 	};
 	const updateSupports = (selection: CourseSupportSelection, replace: boolean) =>
-		navigate(courseSupportsUrl(currentUrl, selection), replace);
+		navigate(courseSupportsUrl(supportsFallbackUrl ?? currentUrl, selection), replace);
 	const changeSection = async (id: string) => {
 		const tab = courseSections.find((section) => section.id === id)?.id;
 		if (!tab || tab === selectedSection.id) return;

@@ -79,14 +79,17 @@ export const buildCourseSupports = (
 
 export const courseSupportFilters = (supports: readonly CourseSupport[]) => {
 	const workshops = supports.filter((support) => support.kind === 'workshop');
+	const semesterSupports = supports.filter((support) => support.kind !== 'document');
 	const lessons = new Map<string, Lesson>();
 	for (const { lesson } of workshops) {
 		if (lesson) lessons.set(lesson.id, lesson);
 	}
 	return {
 		hasTypes: workshops.length > 0 && workshops.length < supports.length,
-		semesters: semesters.filter((semester) =>
-			supports.some((support) => support.kind !== 'document' && support.semester === semester)
+		semesters: semesters.filter(
+			(semester) =>
+				semesterSupports.some((support) => support.semester === semester) &&
+				semesterSupports.some((support) => support.semester !== semester)
 		),
 		lessons: [...lessons.values()].sort(compareLessons)
 	};

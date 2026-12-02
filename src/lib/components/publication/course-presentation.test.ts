@@ -102,6 +102,25 @@ describe('published course supports', () => {
 		expect(idsFor('S2')).toEqual(['override']);
 	});
 
+	it('shows semester choices only when they narrow the published workshops or cases', () => {
+		const s1 = [exercise('first', 'S1'), exercise('second', 'S1')];
+		const caseDraft = {
+			id: 'case',
+			title: 'Case',
+			status: 'draft' as const,
+			semester: 'S2' as const,
+			sections: [{ id: 'brief', markdown: '## Brief' }]
+		};
+		expect(courseSupportFilters(buildCourseSupports(documents, s1, lessons, [caseDraft])).semesters).toEqual([]);
+		expect(
+			courseSupportFilters(buildCourseSupports(documents, s1, lessons, [{ ...caseDraft, status: 'published' }]))
+				.semesters
+		).toEqual(['S1', 'S2']);
+		expect(courseSupportFilters(buildCourseSupports(documents, [...s1, exercise('legacy')], [])).semesters).toEqual([
+			'S1'
+		]);
+	});
+
 	it('paginates 14 legacy workshops in author order without inferring semesters or lessons from their titles', () => {
 		const legacy = Array.from({ length: 14 }, (_, index) =>
 			exercise(
@@ -184,7 +203,7 @@ describe('published course supports', () => {
 			references: [{ id: 'pixel' }]
 		});
 		expect(pageCourseSupports(supports, { query: '', scope: 'S1', page: 1 }).references).toEqual([]);
-		expect(courseSupportFilters(buildCourseSupports([], [], [], [pixel])).semesters).toEqual(['S2']);
+		expect(courseSupportFilters(buildCourseSupports([], [], [], [pixel])).semesters).toEqual([]);
 	});
 });
 

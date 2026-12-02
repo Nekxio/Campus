@@ -221,6 +221,112 @@ const chooseTab = async (page: Page, name: string) => {
 	}
 };
 
+test('a single semester keeps its workshop filters and shows the individual quiz maxima', async ({
+	app,
+	page
+}, info) => {
+	if (info.project.name === 'mobile') await page.setViewportSize({ width: 375, height: 812 });
+	const snapshot = completeSnapshot();
+	const maxima = [10, 9, 8];
+	const url = await publishFixture(app, {
+		...snapshot,
+		description: 'Semestre 1 · Préparer des preuves.',
+		deadlines: snapshot.deadlines.filter((deadline) => deadline.assessmentId === s1),
+		rubric: [
+			snapshot.rubric[0],
+			{
+				assessmentId: randomUUID(),
+				title: 'S1 · Quiz notés',
+				kind: 'quiz',
+				groups: [
+					{
+						title: 'Points par quiz',
+						lines: maxima.map((maxPoints, index) => ({
+							label: `Quiz ${index + 1}`,
+							description: '',
+							maxPoints
+						}))
+					}
+				]
+			}
+		],
+		studentContent: {
+			instructions: '',
+			projectInstructions: '',
+			dossierGuidance: {
+				gradingRules: 'Chaque score est ramené sur 20, puis les trois notes ont le même poids.',
+				pdfLayout: ''
+			},
+			dossiers: [
+				{
+					...snapshot.studentContent.dossiers![0],
+					semester: 'S1',
+					subject: `Prépare ton dossier.\n\n- [Préparer mon repère de classement](?tab=supports&atelier=${morningWorkshop})\n- [Préparer ma veille](?tab=supports&atelier=${afternoonWorkshop})`
+				}
+			],
+			exercises: [
+				...snapshot.studentContent.exercises.filter((workshop) => workshop.semester === 'S1'),
+				...Array.from({ length: 4 }, (_, index) => exercise(randomUUID(), `Atelier ${index + 1}`, '', 'S1'))
+			]
+		},
+		lessonNotes: snapshot.lessonNotes.filter(({ id }) => id === morning || id === afternoon)
+	});
+
+	await page.goto(`${url}?tab=supports&scope=S1`);
+	const search = page.getByRole('searchbox', { name: 'Rechercher un support' });
+	const scope = page.getByLabel('Afficher', { exact: true });
+	const workshops = page.getByRole('list', { name: 'Ateliers disponibles' });
+	await expect(scope.getByRole('option', { name: 'Semestre 1' })).toHaveCount(0);
+	await expect(scope).toHaveValue('all');
+	await expect(workshops.getByRole('link')).toHaveCount(6);
+	await expect(async () => {
+		await search.fill('veille');
+		await expect(workshops.getByRole('link')).toHaveCount(1, { timeout: 1000 });
+	}).toPass();
+	await workshops.getByRole('link', { name: 'Veille de l’après-midi' }).click();
+	await page.getByRole('link', { name: 'Retour aux supports' }).click();
+	await expect(search).toHaveValue('veille');
+	await search.clear();
+	await expect(page).not.toHaveURL(/[?&]q=/);
+	await expect(workshops.getByRole('link')).toHaveCount(6);
+	await scope.selectOption(`lesson:${morning}`);
+	await expect(workshops.getByRole('link')).toHaveCount(1);
+	await expect(workshops.getByRole('link', { name: 'Organisation du matin' })).toBeVisible();
+
+	await page.goto(`${url}?tab=dossiers&dossier=${s1}`);
+	const subject = page.getByRole('heading', { name: 'Sujet', exact: true }).locator('..');
+	for (const [label, id] of [
+		['Préparer mon repère de classement', morningWorkshop],
+		['Préparer ma veille', afternoonWorkshop]
+	]) {
+		const link = subject.getByRole('link', { name: label, exact: true });
+		await expect(link).toHaveAttribute('href', new RegExp(`atelier=${id}`));
+	}
+	const rules = page.getByText('Règles de notation et de retard', { exact: true });
+	await rules.click();
+	await expect(page.getByText('Chaque score est ramené sur 20, puis les trois notes ont le même poids.')).toBeVisible();
+	const quiz = page.getByRole('heading', { name: 'Barèmes des trois quiz · /10, /9 et /8', exact: true });
+	await expect(quiz).toBeVisible();
+	await expect(page.getByText('Max. 27 points', { exact: true })).toHaveCount(0);
+	await quiz.click();
+	for (const [index, maxPoints] of maxima.entries()) {
+		const quizLabel = page.getByText(`Quiz ${index + 1}`, { exact: true });
+		await expect(quizLabel.locator('..')).toContainText(`Max. ${maxPoints} points`);
+	}
+
+	await page.goto(`${url}?tab=dossiers&dossier=${s2}`);
+	const dossiers = page.getByRole('region', { name: 'Dossiers et remises' });
+	await expect(dossiers.getByRole('link', { name: 'Ouvrir le dossier S1' })).toBeVisible();
+	await page.goto(`${url}?tab=supports&doc=${randomUUID()}&scope=S2&q=Pixel#festival-plan`);
+	await expect(workshops.getByRole('link')).toHaveCount(6);
+	await expect(search).toHaveValue('');
+	await expect(async () => {
+		await search.fill('veille');
+		await expect(workshops.getByRole('link')).toHaveCount(1, { timeout: 1000 });
+	}).toPass();
+	await expect(page).not.toHaveURL(/doc=/);
+});
+
 test('dossiers and case documents keep stable links and the filtered workshop list', async ({ app, page }, info) => {
 	if (info.project.name === 'mobile') await page.setViewportSize({ width: 375, height: 812 });
 	await page.clock.setFixedTime(new Date('2026-12-02T12:00:00Z'));

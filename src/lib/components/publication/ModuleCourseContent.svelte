@@ -367,12 +367,20 @@
 {/snippet}
 
 {#snippet rubricSection(assessment: PublicationSnapshot['rubric'][number])}
-	{@const { points } = publicRubricTotals(assessment)}
-	<section class="rubric-section" aria-label={`Grille vierge · ${assessment.title}`}>
+	{@const quizMaxima =
+		assessment.kind === 'quiz' && quizRubrics.length === 1
+			? assessment.groups.flatMap(({ lines }) => lines.map(({ maxPoints }) => `/${maxPoints}`))
+			: []}
+	{@const quizLabel =
+		quizMaxima.length === 3 ? `Barèmes des trois quiz · ${new Intl.ListFormat('fr').format(quizMaxima)}` : undefined}
+	<section class="rubric-section" aria-label={quizLabel ?? `Grille vierge · ${assessment.title}`}>
 		<details class="rubric-disclosure">
 			<summary>
-				<h3 class="rubric-summary-title">{assessment.title} · grille vierge</h3>
-				<span class="rubric-maximum">Max. {points} point{points !== 1 ? 's' : ''}</span>
+				<h3 class="rubric-summary-title">{quizLabel ?? `${assessment.title} · grille vierge`}</h3>
+				{#if !quizLabel}
+					{@const { points } = publicRubricTotals(assessment)}
+					<span class="rubric-maximum">Max. {points} point{points !== 1 ? 's' : ''}</span>
+				{/if}
 				<ChevronDownIcon class="rubric-chevron size-4 shrink-0" aria-hidden="true" />
 			</summary>
 			{@render rubricGroups(assessment)}
