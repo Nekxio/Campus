@@ -907,6 +907,80 @@ test('course code tabs show language views or whole files and copy the selected 
 	}
 });
 
+for (const removed of ['grouped resource', 'linked dossier'] as const) {
+	test(`a teacher can save after removing a ${removed}`, async ({ app, page }) => {
+		await activate(page, app);
+		const [assessment] = await enrichSavedDraft(page, app);
+		const endpoint = `${app.origin}/api/teaching/modules/${app.ids.publicationModule}`;
+		const module = moduleDetailSchema.parse(await (await page.request.get(endpoint)).json());
+		const draft = editableModule(module);
+		const resourceId = randomUUID();
+		const retainedResourceId = randomUUID();
+		const documentId = randomUUID();
+		const resourceIds = [resourceId, retainedResourceId];
+		const resourceGroup = { id: 'workshop-files', label: 'Fichiers de l’atelier', resourceIds };
+		const dossier = { assessmentId: assessment.id, instructions: 'Préparer le dossier.', resourceIds };
+		const reference = { label: 'Lire la référence', target: { kind: 'reference', documentId } } as const;
+		const dossierLink = {
+			label: 'Lire le dossier',
+			target: { kind: 'dossier', assessmentId: assessment.id, section: 'consignes' }
+		} as const;
+		const [workshop, ...otherWorkshops] = module.studentContent.exercises;
+		draft.resources.push(
+			{ id: resourceId, label: 'Fiche à retirer', kind: 'resource', url: 'https://example.com/remove' },
+			{ id: retainedResourceId, label: 'Fiche à conserver', kind: 'resource', url: 'https://example.com/keep' }
+		);
+		draft.studentContent = {
+			...module.studentContent,
+			resourceGroups: [resourceGroup],
+			dossiers: [dossier],
+			exercises: [{ ...workshop, resourceIds, links: [dossierLink, reference] }, ...otherWorkshops],
+			referenceDocuments: [
+				{
+					id: documentId,
+					title: 'Référence de l’atelier',
+					semester: 'S1',
+					status: 'published',
+					sections: [{ id: 'opening', markdown: '## Préparation' }]
+				}
+			]
+		};
+		const seeded = await page.request.patch(endpoint, {
+			headers: { Origin: app.origin },
+			data: { ...draft, expectedRevision: module.revision }
+		});
+		expect(seeded.status()).toBe(200);
+
+		await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}?section=resources`);
+		const removeResource = removed === 'grouped resource';
+		const remove = page.getByRole('button', {
+			name: removeResource ? 'Retirer Fiche à retirer' : 'Retirer la fiche du dossier',
+			exact: true
+		});
+		await expect(remove).toBeVisible();
+		await expect(async () => {
+			if (await remove.isVisible()) await remove.click();
+			await expect(remove).toHaveCount(0, { timeout: 1000 });
+		}).toPass({ timeout: 20000 });
+		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+		await expect(page.getByText('Module enregistré.', { exact: true })).toBeVisible();
+
+		const saved = moduleDetailSchema.parse(await (await page.request.get(endpoint)).json());
+		const expectedResourceIds = removeResource ? [retainedResourceId] : resourceIds;
+		expect(saved.resources.map(({ id }) => id)).toContain(retainedResourceId);
+		expect(saved.resources.some(({ id }) => id === resourceId)).toBe(!removeResource);
+		expect(saved.studentContent.resourceGroups).toEqual([{ ...resourceGroup, resourceIds: expectedResourceIds }]);
+		expect(saved.studentContent.dossiers).toMatchObject(
+			removeResource ? [{ ...dossier, resourceIds: expectedResourceIds }] : []
+		);
+		expect(saved.studentContent.exercises.find(({ id }) => id === workshop.id)).toMatchObject({
+			title: workshop.title,
+			resourceIds: expectedResourceIds,
+			links: removeResource ? [dossierLink, reference] : [reference]
+		});
+	});
+}
+
 test('a teacher links a dossier and a workshop to their files and the published views preserve the choices', async ({
 	app,
 	page,
