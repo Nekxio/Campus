@@ -1,5 +1,6 @@
-import { error, isHttpError } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import { and, asc, desc, eq, isNull, inArray, or } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import type { Database } from '../db/index.js';
 import {
 	modules,
@@ -491,83 +492,70 @@ export async function decidePublication(
 	});
 }
 
-// Validate each requested public identity once; no draft or private identity is projected.
-const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<string, PublicModuleData>> => {
-	const result = new Map<string, PublicModuleData>();
+type PublicModulePage = { published: PublicModuleData; classId: string | null };
+
+const currentPublicContext = alias(teachingContexts, 'current_public_context');
+const reservedClassLink = alias(publicClassLinks, 'reserved_class_link');
+
+// Published and current contexts can differ after an annual continuation.
+const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<string, PublicModulePage>> => {
+	const result = new Map<string, PublicModulePage>();
 	for (const ids of batches([...new Set(publicIds)], 200)) {
-		const links = await db
-			.select({ link: publicModuleLinks, classId: teachingContexts.classId, classLinkId: publicClassLinks.id })
-			.from(publicModuleLinks)
-			.leftJoin(teachingContexts, eq(publicModuleLinks.contextId, teachingContexts.id))
-			.leftJoin(publicClassLinks, eq(publicClassLinks.classId, teachingContexts.classId))
-			.where(inArray(publicModuleLinks.id, ids));
-		const linksById = new Map(links.map((row) => [row.link.id, row]));
-		const candidates = ids.flatMap((id) => {
-			const current = linksById.get(id);
-			const link = current?.link;
-			return !current || !link?.enabled || !link.publishedContextId
-				? []
-				: [{ id, current, contextId: link.publishedContextId }];
-		});
-		if (!candidates.length) continue;
 		const rows = await db
 			.select({
-				contextId: modulePublications.contextId,
+				id: publicModuleLinks.id,
 				snapshot: modulePublications.snapshot,
-				publishedAt: modulePublications.publishedAt
+				publishedAt: modulePublications.publishedAt,
+				currentClassId: classes.id,
+				currentArchivedAt: currentPublicContext.archivedAt,
+				classLinkId: publicClassLinks.id,
+				reservedClassId: reservedClassLink.id
 			})
-			.from(modulePublications)
+			.from(publicModuleLinks)
+			.innerJoin(modulePublications, eq(modulePublications.contextId, publicModuleLinks.publishedContextId))
 			.innerJoin(teachingContexts, eq(modulePublications.contextId, teachingContexts.id))
 			.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
+			.leftJoin(currentPublicContext, eq(currentPublicContext.id, publicModuleLinks.contextId))
+			.leftJoin(classes, eq(classes.id, currentPublicContext.classId))
+			.leftJoin(publicClassLinks, eq(publicClassLinks.classId, classes.id))
+			.leftJoin(reservedClassLink, and(isNull(publicClassLinks.id), eq(reservedClassLink.id, classes.id)))
 			.where(
 				and(
-					inArray(
-						modulePublications.contextId,
-						candidates.map((item) => item.contextId)
-					),
+					inArray(publicModuleLinks.id, ids),
+					eq(publicModuleLinks.enabled, true),
 					isNull(modulePublications.unpublishedAt),
 					isNull(modules.pausedAt)
 				)
 			);
-		const publicationsByContext = new Map(rows.map((row) => [row.contextId, row]));
-		for (const candidate of candidates) {
-			const row = publicationsByContext.get(candidate.contextId);
+		const rowsById = new Map(rows.map((row) => [row.id, row]));
+		for (const id of ids) {
+			const row = rowsById.get(id);
 			if (!row) continue;
 			const parsed = publicationSnapshotSchema.safeParse(row.snapshot);
 			if (!parsed.success) continue;
-			const currentClassId = candidate.current.classId;
-			const classLinkId = candidate.current.classLinkId;
-			result.set(candidate.id, {
-				contextId: candidate.id,
-				snapshot: visibleCourseSnapshot(parsed.data, candidate.id),
-				publishedAt: row.publishedAt.toISOString(),
-				classPath: currentClassId ? publicClassPath(classLinkId ?? currentClassId) : null
+			const classId = row.classLinkId ?? row.currentClassId;
+			// A raw class ID can already be claimed by a different public directory or its tombstone.
+			const recoveryClassId =
+				!row.currentArchivedAt && !row.reservedClassId && idSchema.safeParse(classId).success ? classId : null;
+			result.set(id, {
+				published: {
+					contextId: id,
+					snapshot: visibleCourseSnapshot(parsed.data, id),
+					publishedAt: row.publishedAt.toISOString(),
+					classPath: classId ? publicClassPath(classId) : null
+				},
+				classId: recoveryClassId
 			});
 		}
 	}
 	return result;
 };
 
-export async function getPublicModule(db: Store, contextId: string): Promise<PublicModuleData> {
-	return (await readPublicModules(db, [contextId])).get(contextId) ?? missing();
-}
+export const getPublicModulePage = async (db: Store, contextId: string): Promise<PublicModulePage> =>
+	(await readPublicModules(db, [contextId])).get(contextId) ?? missing();
 
-// Call only with the public reader's result, inside the same transaction.
-export async function getPublicRecoveryClassId(db: Store, published: PublicModuleData): Promise<string | null> {
-	if (!publicationSnapshotSchema.safeParse(published.snapshot).success) return null;
-	if (!idSchema.safeParse(published.contextId).success || !published.classPath) return null;
-	const parsed = idSchema.safeParse(published.classPath.slice('/classes/'.length));
-	if (!parsed.success || published.classPath !== publicClassPath(parsed.data)) return null;
-	try {
-		const directory = await getPublicClass(db, parsed.data);
-		return directory.modules.some((module) => module.publicPath === publicModulePath(published.contextId))
-			? parsed.data
-			: null;
-	} catch (cause) {
-		if (isHttpError(cause) && cause.status === 404) return null;
-		throw cause;
-	}
-}
+export const getPublicModule = async (db: Store, contextId: string): Promise<PublicModuleData> =>
+	(await getPublicModulePage(db, contextId)).published;
 
 export const getPublicClass = async (db: Store, publicId: string): Promise<PublicClassData> => {
 	const [classLink] = await db.select().from(publicClassLinks).where(eq(publicClassLinks.id, publicId));
@@ -606,7 +594,7 @@ export const getPublicClass = async (db: Store, publicId: string): Promise<Publi
 		className: identity.name,
 		academicYear: identity.academicYear,
 		modules: [...courses.values()]
-			.map((row) => ({
+			.map(({ published: row }) => ({
 				contextId: row.contextId,
 				title: row.snapshot.title,
 				description: row.snapshot.description,
