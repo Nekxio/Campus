@@ -31,6 +31,20 @@
 		$data.studentContent.dossiers = [...dossiers, { assessmentId: chosen, instructions: '', resourceIds: [] }];
 		chosen = '';
 	};
+	const removeDossier = (assessmentId: string) => {
+		const { studentContent } = $data;
+		$data.studentContent = {
+			...studentContent,
+			dossiers: dossiers.filter((dossier) => dossier.assessmentId !== assessmentId),
+			exercises: studentContent.exercises.map((exercise) => {
+				if (!exercise.links) return exercise;
+				const links = exercise.links.filter(
+					({ target }) => target.kind !== 'dossier' || target.assessmentId !== assessmentId
+				);
+				return links.length === exercise.links.length ? exercise : { ...exercise, links };
+			})
+		};
+	};
 </script>
 
 <Form.Fieldset {form} name="studentContent.dossiers" class="gap-4">
@@ -65,9 +79,7 @@
 				type="button"
 				variant="destructive-outline"
 				class="self-start"
-				onclick={() => {
-					$data.studentContent.dossiers = dossiers.filter((item) => item.assessmentId !== dossier.assessmentId);
-				}}>Retirer la fiche du dossier</Button
+				onclick={() => removeDossier(dossier.assessmentId)}>Retirer la fiche du dossier</Button
 			>
 			<Form.FieldErrors />
 		</Form.Fieldset>
