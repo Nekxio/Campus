@@ -18,6 +18,7 @@ import { projectFinalGradeExport } from '../../domain/grade-export.js';
 
 let client: Client;
 let count = 0;
+let resourceUpserts = 0;
 let db: ReturnType<typeof drizzle<typeof schema>>;
 let ids: Awaited<ReturnType<typeof seedGradingFixtures>>;
 beforeEach(async () => {
@@ -25,8 +26,9 @@ beforeEach(async () => {
 	db = drizzle(client, {
 		schema,
 		logger: {
-			logQuery() {
+			logQuery(query) {
 				count++;
+				if (query.startsWith('insert into "module_resource"')) resourceUpserts++;
 			}
 		}
 	});
@@ -204,6 +206,44 @@ it.each(['unknown', 'foreign', 'archived', 'mixed'])(
 		expect(after.contexts.map((c) => c.deadlines)).toEqual(before.contexts.map((c) => c.deadlines));
 	}
 );
+
+it.each([
+	[16, 1],
+	[200, 2]
+])('bounds resource upserts for %i links while retaining their order', async (total, maxUpserts) => {
+	const module = await getModule(db, ids.module);
+	const links = Array.from({ length: total - module.resources.length }, (_, index) => ({
+		id: crypto.randomUUID(),
+		label: `Fictional resource ${index + 1}`,
+		url: `https://example.test/resources/${index + 1}`,
+		kind: 'resource' as const
+	}));
+	const initialLinks = links.slice(0, 8 - module.resources.length);
+	const remainingLinks = links.slice(initialLinks.length);
+	const first = await patchModule(db, ids.teacher, {
+		version: 2,
+		requestId: crypto.randomUUID(),
+		moduleId: module.id,
+		expectedRevision: module.revision,
+		patch: { resources: initialLinks }
+	});
+	const revisedLink = { ...initialLinks[0], label: 'Updated resource', url: 'https://example.test/updated' };
+	resourceUpserts = 0;
+	await patchModule(db, ids.teacher, {
+		version: 2,
+		requestId: crypto.randomUUID(),
+		moduleId: module.id,
+		expectedRevision: first.revision,
+		patch: { resources: [revisedLink, ...remainingLinks] }
+	});
+	expect(resourceUpserts).toBe(maxUpserts);
+	expect((await getModule(db, module.id)).resources).toEqual([
+		...module.resources,
+		revisedLink,
+		...initialLinks.slice(1),
+		...remainingLinks
+	]);
+});
 
 it.each([1, 6, 12])('R6 bounds public directory and private navigation for %s modules', async (moduleCount) => {
 	const targets: string[] = [ids.module];

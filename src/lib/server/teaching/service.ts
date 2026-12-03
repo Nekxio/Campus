@@ -626,13 +626,18 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 				? and(eq(resources.moduleId, moduleId), notInArray(resources.id, resourceIds))
 				: eq(resources.moduleId, moduleId)
 		);
-	for (const [position, resource] of draft.resources.entries())
+	for (const batch of batches(draft.resources.map((resource, position) => ({ ...resource, moduleId, position }))))
 		await tx
 			.insert(resources)
-			.values({ ...resource, moduleId, position })
+			.values(batch)
 			.onConflictDoUpdate({
 				target: resources.id,
-				set: { label: resource.label, url: resource.url, kind: resource.kind, position }
+				set: {
+					label: sql`excluded.label`,
+					url: sql`excluded.url`,
+					kind: sql`excluded.kind`,
+					position: sql`excluded.position`
+				}
 			});
 }
 function creationFingerprint(draft: ModuleDraft) {
