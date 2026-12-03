@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	assertMigrationPrefix,
 	productionMigrationSettings,
+	inspectProductionJournal,
 	encryptBackup,
 	decryptBackup,
 	createBackupSql,
@@ -54,22 +55,59 @@ describe('production migration safety', () => {
 	it('rejects an invalid local migration order', () => {
 		expect(() => assertMigrationPrefix([], [...migrations].reverse())).toThrow('order');
 	});
-	it('requires an independently configured production target and valid encryption key', () => {
-		expect(productionMigrationSettings(settings).url).toBe(settings.TURSO_DATABASE_URL);
+	it('accepts equivalent URLs for the same verified Turso database without requiring a backup key', () => {
+		const alias = 'https://production-fixture.turso.io/';
+		expect(productionMigrationSettings({ ...settings, CAMPUS_PRODUCTION_DATABASE_URL: alias }).url).toBe(
+			settings.TURSO_DATABASE_URL
+		);
+		expect(
+			productionMigrationSettings({ ...settings, TURSO_DATABASE_URL: alias, CAMPUS_PRODUCTION_BACKUP_KEY: undefined })
+				.url
+		).toBe(alias);
+	});
+	it('rejects credentials or independently configured targets outside the selected Turso host', () => {
 		for (const override of [
 			{ CAMPUS_PRODUCTION_DATABASE_URL: undefined },
-			{ TURSO_DATABASE_URL: 'libsql://other.turso.io' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'https://other.turso.io' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'http://production-fixture.turso.io' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'https://production-fixture.turso.io:8443' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'https://production-fixture.turso.io/other' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'https://production-fixture.turso.io/?option=value' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'https://production-fixture.turso.io/#fragment' },
+			{ CAMPUS_PRODUCTION_DATABASE_URL: 'https://name:password@production-fixture.turso.io' },
 			{ TURSO_DATABASE_URL: 'file:local.db', CAMPUS_PRODUCTION_DATABASE_URL: 'file:local.db' },
-			{ TURSO_AUTH_TOKEN: '' },
-			{ CAMPUS_PRODUCTION_BACKUP_KEY: 'invalid' }
+			{ TURSO_AUTH_TOKEN: '' }
 		])
 			expect(() => productionMigrationSettings({ ...settings, ...override })).toThrow();
+	});
+	it('checks foreign keys on the no-migration path before the Worker can deploy', async () => {
+		const base = {
+			rows: migrations.map((migration) => ({ hash: migration.hash, created_at: migration.folderMillis }))
+		};
+		const execute = vi
+			.fn()
+			.mockResolvedValueOnce(base)
+			.mockResolvedValueOnce({ rows: [] })
+			.mockResolvedValueOnce(base)
+			.mockResolvedValueOnce({ rows: [{ table: 'child' }] });
+		await expect(inspectProductionJournal({ execute }, migrations)).resolves.toBe(migrations.length);
+		await expect(inspectProductionJournal({ execute }, migrations)).rejects.toThrow('foreign key');
+		expect(execute).toHaveBeenNthCalledWith(2, 'PRAGMA foreign_key_check');
+		expect(execute).toHaveBeenNthCalledWith(4, 'PRAGMA foreign_key_check');
+	});
+	it('defers the foreign key check when migrations are pending', async () => {
+		const execute = vi.fn().mockResolvedValue({
+			rows: [{ hash: migrations[0].hash, created_at: migrations[0].folderMillis }]
+		});
+		await expect(inspectProductionJournal({ execute }, migrations)).resolves.toBe(1);
+		expect(execute).toHaveBeenCalledTimes(1);
 	});
 	it('encrypts backups and rejects tampering or a different recovery key', () => {
 		const backup = encryptBackup('private fictional backup', settings.CAMPUS_PRODUCTION_BACKUP_KEY);
 		expect(backup.includes(Buffer.from('private fictional backup'))).toBe(false);
 		expect(decryptBackup(backup, settings.CAMPUS_PRODUCTION_BACKUP_KEY)).toBe('private fictional backup');
 		expect(() => decryptBackup(backup, 'cd'.repeat(32))).toThrow();
+		expect(() => encryptBackup('private fictional backup', '')).toThrow('32 hex-encoded bytes');
 		const damaged = Buffer.from(backup);
 		damaged[damaged.length - 1] ^= 1;
 		expect(() => decryptBackup(damaged, settings.CAMPUS_PRODUCTION_BACKUP_KEY)).toThrow();
@@ -166,5 +204,12 @@ describe('production migration safety', () => {
 		expect(job.indexOf('wrangler deploy')).toBeGreaterThan(job.indexOf('production-migrations.ts apply'));
 		expect(job).toContain('if-no-files-found: error');
 		expect(job).toContain("if: steps.current.outputs.current == 'true'");
+		const [backupPreparation, afterPreparation] = job.split('      - name: Recheck main before database writes');
+		expect(backupPreparation).toContain('CAMPUS_PRODUCTION_BACKUP_KEY:');
+		expect(afterPreparation).not.toContain('CAMPUS_PRODUCTION_BACKUP_KEY:');
+		expect(afterPreparation).toContain("if: steps.migrations.outputs.pending == 'true'");
+		expect(afterPreparation).toContain(
+			"steps.migrations.outputs.pending == 'false' || steps.migration-current.outputs.current == 'true'"
+		);
 	});
 });
