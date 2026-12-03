@@ -7,7 +7,12 @@ import { execFileSync } from 'node:child_process';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { productionDatabaseSecrets, validateRelease, type ProductionEnvironment } from './production.js';
+import {
+	parseProductionDatabaseUrl,
+	productionDatabaseSecrets,
+	validateRelease,
+	type ProductionEnvironment
+} from './production.js';
 
 const backupHeader = Buffer.from('CAMPUS-BACKUP-1\n');
 const keyBytes = (key: string) => {
@@ -17,15 +22,11 @@ const keyBytes = (key: string) => {
 
 export const productionMigrationSettings = (settings: ProductionEnvironment) => {
 	const secrets = productionDatabaseSecrets(settings);
-	if (
-		!settings.CAMPUS_PRODUCTION_DATABASE_URL ||
-		secrets.TURSO_DATABASE_URL !== settings.CAMPUS_PRODUCTION_DATABASE_URL
-	) {
+	const selected = parseProductionDatabaseUrl(settings.CAMPUS_PRODUCTION_DATABASE_URL);
+	const connected = parseProductionDatabaseUrl(secrets.TURSO_DATABASE_URL);
+	if (selected.hostname !== connected.hostname)
 		throw new Error('Production database does not match CAMPUS_PRODUCTION_DATABASE_URL.');
-	}
-	const key = settings.CAMPUS_PRODUCTION_BACKUP_KEY ?? '';
-	keyBytes(key);
-	return { url: secrets.TURSO_DATABASE_URL, authToken: secrets.TURSO_AUTH_TOKEN, key };
+	return { url: connected.url, authToken: secrets.TURSO_AUTH_TOKEN };
 };
 
 export const assertMigrationPrefix = (
@@ -61,6 +62,17 @@ const readJournal = async (client: Pick<Client, 'execute'>, expected: MigrationM
 		args: [expected.length + 1]
 	});
 	return assertMigrationPrefix(result.rows, expected);
+};
+
+const verifyForeignKeys = async (client: Pick<Client, 'execute'>) => {
+	if ((await client.execute('PRAGMA foreign_key_check')).rows.length)
+		throw new Error('Production foreign key validation failed.');
+};
+
+export const inspectProductionJournal = async (client: Pick<Client, 'execute'>, expected: MigrationMeta[]) => {
+	const applied = await readJournal(client, expected);
+	if (applied === expected.length) await verifyForeignKeys(client);
+	return applied;
 };
 
 export const encryptBackup = (sql: string, key: string) => {
@@ -178,11 +190,21 @@ export const applyPreparedMigrations = async (
 	}
 	if ((await readJournal(client, expected)) !== expected.length)
 		throw new Error('Production migration journal is incomplete.');
-	if ((await client.execute('PRAGMA foreign_key_check')).rows.length)
-		throw new Error('Production foreign key validation failed.');
+	await verifyForeignKeys(client);
 };
 
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+
+class MigrationStageError extends Error {}
+
+const runStage = async <T>(stage: string, operation: () => T | Promise<T>): Promise<T> => {
+	try {
+		return await operation();
+	} catch {
+		// Driver and filesystem errors can contain private values. Only report the stage.
+		throw new MigrationStageError('Production database operation failed during ' + stage + '.');
+	}
+};
 
 const main = async () => {
 	const command = process.argv[2];
@@ -194,49 +216,67 @@ const main = async () => {
 		return;
 	}
 	const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-	validateRelease(process.env, sha);
-	const settings = productionMigrationSettings(process.env);
+	await runStage('release validation', () => validateRelease(process.env, sha));
+	const settings = await runStage('database configuration validation', () => productionMigrationSettings(process.env));
 	if (!process.env.RUNNER_TEMP || !process.env.GITHUB_OUTPUT) throw new Error('GitHub runner context required.');
 	if (command !== 'prepare' && command !== 'apply')
 		throw new Error('Usage: production-migrations.ts <prepare|apply|decrypt-backup>');
 	const folder = resolve('drizzle');
-	const expected = readMigrationFiles({ migrationsFolder: folder });
+	const expected = await runStage('local migration loading', () => readMigrationFiles({ migrationsFolder: folder }));
 	const signature = sha256(JSON.stringify(expected));
 	const backupPath = resolve(process.env.RUNNER_TEMP, 'campus-production-backup.enc');
 	const planPath = resolve(process.env.RUNNER_TEMP, 'campus-production-migrations.json');
-	const client = createClient({ url: settings.url, authToken: settings.authToken, intMode: 'bigint' });
+	const client = await runStage('Turso client setup', () =>
+		createClient({ url: settings.url, authToken: settings.authToken, intMode: 'bigint' })
+	);
 	try {
 		if (command === 'prepare') {
-			const applied = await readJournal(client, expected);
-			let backupHash: string | null = null;
-			if (applied < expected.length) {
-				const sql = await createBackupSql(client, expected, applied);
-				await verifyBackupSql(sql, expected, applied);
-				const backup = encryptBackup(sql, settings.key);
-				if (decryptBackup(backup, settings.key) !== sql) throw new Error('Backup encryption verification failed.');
-				await writeFile(backupPath, backup, { flag: 'wx', mode: 0o600 });
-				backupHash = sha256(await readFile(backupPath));
+			const applied = await runStage('Turso journal and integrity verification', () =>
+				inspectProductionJournal(client, expected)
+			);
+			const pending = applied < expected.length;
+			if (pending) {
+				const key = process.env.CAMPUS_PRODUCTION_BACKUP_KEY ?? '';
+				await runStage('backup key validation', () => keyBytes(key));
+				await runStage('encrypted backup preparation', async () => {
+					const sql = await createBackupSql(client, expected, applied);
+					await verifyBackupSql(sql, expected, applied);
+					const backup = encryptBackup(sql, key);
+					if (decryptBackup(backup, key) !== sql) throw new Error('Backup encryption verification failed.');
+					await writeFile(backupPath, backup, { flag: 'wx', mode: 0o600 });
+					const backupHash = sha256(await readFile(backupPath));
+					await writeFile(planPath, JSON.stringify({ sha, signature, applied, backupHash }), {
+						flag: 'wx',
+						mode: 0o600
+					});
+				});
 			}
-			await writeFile(planPath, JSON.stringify({ sha, signature, applied, backupHash }), { flag: 'wx', mode: 0o600 });
-			await appendFile(process.env.GITHUB_OUTPUT, `pending=${applied < expected.length}\n`);
+			const output = process.env.GITHUB_OUTPUT;
+			await runStage('migration status reporting', () => appendFile(output, 'pending=' + pending + '\n'));
 			console.log(
-				`Production journal verified: ${applied}/${expected.length}; encrypted backup ${backupHash ? 'prepared' : 'not needed'}.`
+				'Production journal verified: ' +
+					applied +
+					'/' +
+					expected.length +
+					(pending ? '; encrypted backup prepared.' : '; foreign keys valid, no migrations pending.')
 			);
 		} else {
-			const plan = JSON.parse(await readFile(planPath, 'utf8'));
-			if (
-				plan.sha !== sha ||
-				plan.signature !== signature ||
-				!Number.isInteger(plan.applied) ||
-				plan.applied < 0 ||
-				plan.applied > expected.length
-			)
-				throw new Error('Invalid migration preparation.');
-			await applyPreparedMigrations(client, expected, folder, plan.applied, async () => {
-				if (!process.env.CAMPUS_BACKUP_ARTIFACT_ID?.match(/^\d+$/))
-					throw new Error('Durable backup upload must succeed before migration.');
-				if (!plan.backupHash || sha256(await readFile(backupPath)) !== plan.backupHash)
-					throw new Error('Prepared encrypted backup is missing or changed.');
+			await runStage('migration plan and application verification', async () => {
+				const plan = JSON.parse(await readFile(planPath, 'utf8'));
+				if (
+					plan.sha !== sha ||
+					plan.signature !== signature ||
+					!Number.isInteger(plan.applied) ||
+					plan.applied < 0 ||
+					plan.applied > expected.length
+				)
+					throw new Error('Invalid migration preparation.');
+				await applyPreparedMigrations(client, expected, folder, plan.applied, async () => {
+					if (!process.env.CAMPUS_BACKUP_ARTIFACT_ID?.match(/^\d+$/))
+						throw new Error('Durable backup upload must succeed before migration.');
+					if (!plan.backupHash || sha256(await readFile(backupPath)) !== plan.backupHash)
+						throw new Error('Prepared encrypted backup is missing or changed.');
+				});
 			});
 			console.log(`Production migrations verified: ${expected.length}/${expected.length}; foreign keys valid.`);
 		}
@@ -246,11 +286,8 @@ const main = async () => {
 };
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-	main().catch(() => {
-		// Driver errors can contain SQL or credentials; keep private data out of Actions logs.
-		console.error(
-			'Production database operation failed. Deployment blocked; inspect configuration, journal and encrypted backup through the operator procedure.'
-		);
+	main().catch((cause: unknown) => {
+		console.error(cause instanceof MigrationStageError ? cause.message : 'Production database command failed.');
 		process.exitCode = 1;
 	});
 }

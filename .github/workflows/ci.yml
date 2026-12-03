@@ -315,7 +315,7 @@ jobs:
 
       - name: Recheck main before database writes
         id: migration-current
-        if: steps.current.outputs.current == 'true'
+        if: steps.migrations.outputs.pending == 'true'
         run: pnpm exec tsx scripts/production.ts check-current-main
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -330,12 +330,11 @@ jobs:
           CAMPUS_PRODUCTION_DATABASE_URL: ${{ vars.CAMPUS_PRODUCTION_DATABASE_URL }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-          CAMPUS_PRODUCTION_BACKUP_KEY: ${{ secrets.CAMPUS_PRODUCTION_BACKUP_KEY }}
           CAMPUS_BACKUP_ARTIFACT_ID: ${{ steps.backup.outputs.artifact-id }}
 
-      - name: Recheck main after database preparation
+      - name: Recheck main before deployment
         id: ready
-        if: steps.migration-current.outputs.current == 'true'
+        if: steps.current.outputs.current == 'true' && (steps.migrations.outputs.pending == 'false' || steps.migration-current.outputs.current == 'true')
         run: pnpm exec tsx scripts/production.ts check-current-main
         env:
           GITHUB_TOKEN: ${{ github.token }}

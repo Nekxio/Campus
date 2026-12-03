@@ -145,9 +145,8 @@ export const productionSecrets = (settings: ProductionEnvironment) => {
 	return { BETTER_AUTH_SECRET: settings.BETTER_AUTH_SECRET, ...productionDatabaseSecrets(settings) };
 };
 
-export const productionDatabaseSecrets = (settings: ProductionEnvironment) => {
-	if (!settings.TURSO_AUTH_TOKEN?.trim()) throw new Error('TURSO_AUTH_TOKEN manque.');
-	const url = z.url().safeParse(settings.TURSO_DATABASE_URL);
+export const parseProductionDatabaseUrl = (value: string | undefined) => {
+	const url = z.url().safeParse(value);
 	if (!url.success) throw new Error('TURSO_DATABASE_URL manque ou est invalide.');
 	const parsed = new URL(url.data);
 	if (
@@ -162,8 +161,13 @@ export const productionDatabaseSecrets = (settings: ProductionEnvironment) => {
 		/your-|example|demo|localhost/i.test(parsed.hostname)
 	)
 		throw new Error('TURSO_DATABASE_URL doit désigner la base Turso de production vérifiée.');
+	return { url: url.data, hostname: parsed.hostname.toLowerCase() };
+};
+
+export const productionDatabaseSecrets = (settings: ProductionEnvironment) => {
+	if (!settings.TURSO_AUTH_TOKEN?.trim()) throw new Error('TURSO_AUTH_TOKEN manque.');
 	return {
-		TURSO_DATABASE_URL: url.data,
+		TURSO_DATABASE_URL: parseProductionDatabaseUrl(settings.TURSO_DATABASE_URL).url,
 		TURSO_AUTH_TOKEN: settings.TURSO_AUTH_TOKEN
 	};
 };
