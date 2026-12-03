@@ -38,14 +38,29 @@ jobs:
           let stage = 'database configuration';
           let statuses = [];
           let client;
+          let origin;
+          const knownPaths = ['/v2/pipeline', '/v3/pipeline', '/v3-protobuf/pipeline'];
+          const classify = (body) => {
+            if (/database.*not found|namespace.*(?:not found|does not exist)/i.test(body)) return 'database lookup';
+            if (/jwt|token|authorization header/i.test(body)) return 'credential';
+            if (/not allowed|access rules|forbidden|blocked/i.test(body)) return 'access policy';
+            if (/endpoint|route/i.test(body)) return 'route';
+            if (/not found/i.test(body)) return 'unspecified not found';
+            return 'unclassified';
+          };
           try {
             const settings = productionMigrationSettings(process.env);
+            origin = 'https://' + new URL(settings.url).hostname;
             client = createClient({
               ...settings,
               intMode: 'bigint',
               fetch: async (...arguments_) => {
                 const response = await fetch(...arguments_);
                 statuses.push(response.status);
+                if (!response.ok) {
+                  const path = new URL(arguments_[0].url).pathname;
+                  console.log('Authenticated request: ' + (knownPaths.includes(path) ? path : 'other path') + ', HTTP ' + response.status + ', ' + classify(await response.clone().text()));
+                }
                 return response;
               }
             });
@@ -70,6 +85,16 @@ jobs:
             const knownCodes = ['SERVER_ERROR', 'SQLITE_ERROR', 'SQLITE_AUTH', 'SQLITE_PERM', 'SQLITE_READONLY', 'HRANA_PROTO_ERROR', 'HRANA_CLOSED_ERROR', 'URL_INVALID', 'PROTOCOL_VERSION_ERROR'];
             const code = knownCodes.includes(error?.code) ? error.code : 'unclassified';
             console.error('Diagnostic failed at ' + stage + ' (' + code + '), HTTP status codes: ' + statuses.join(', '));
+            if (stage === 'connection' && origin) {
+              const response = await fetch(origin + '/v2/pipeline', {
+                redirect: 'manual',
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ requests: [{ type: 'execute', stmt: { sql: 'SELECT 1' } }, { type: 'close' }] }),
+                signal: AbortSignal.timeout(10000)
+              });
+              console.log('Anonymous comparison: HTTP ' + response.status + ', ' + classify(await response.text()));
+            }
             process.exitCode = 1;
           } finally {
             client?.close();
