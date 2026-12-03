@@ -5,7 +5,7 @@
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 
 	type Action =
-		| { kind: 'link'; href: string; external?: boolean; onclick?: never; actions?: never }
+		| { kind: 'link'; href: string; external?: boolean; onclick?: (event: MouseEvent) => void; actions?: never }
 		| { kind: 'button'; onclick: () => void; href?: never; external?: never; actions?: never }
 		| { kind: 'static'; actions?: Snippet; href?: never; external?: never; onclick?: never };
 	let {
@@ -15,6 +15,7 @@
 		icon: Icon,
 		tone = 'neutral',
 		metadata,
+		metadataAtBottom = false,
 		status,
 		heading = 'h3',
 		muted = false,
@@ -26,8 +27,9 @@
 		icon?: LucideIcon;
 		tone?: 'neutral' | 'learning' | 'practice';
 		metadata?: Snippet;
+		metadataAtBottom?: boolean;
 		status?: Snippet;
-		heading?: 'h2' | 'h3' | 'h4';
+		heading?: 'h2' | 'h3' | 'h4' | 'h5';
 		muted?: boolean;
 	} & Action = $props();
 </script>
@@ -44,7 +46,7 @@
 	data-muted={muted}
 	data-interactive={action.kind !== 'static'}
 >
-	<Card.Header class="min-w-0">
+	<Card.Header class={['min-w-0', metadataAtBottom && 'flex-1 content-between']}>
 		<Card.Title>
 			<svelte:element this={heading} class="content-title">
 				{#if action.kind === 'link'}
@@ -53,6 +55,7 @@
 					<a
 						{id}
 						href={action.href}
+						onclick={action.onclick}
 						target={action.external ? '_blank' : undefined}
 						rel={action.external ? 'noopener noreferrer' : undefined}
 						class="content-link"

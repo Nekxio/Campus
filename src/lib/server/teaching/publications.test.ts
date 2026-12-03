@@ -17,7 +17,7 @@ import {
 	getPublicationReview,
 	getPublicClass,
 	getPublicModule,
-	getPublicRecoveryClassId
+	getPublicModulePage
 } from './publications.js';
 
 let client: Client;
@@ -145,9 +145,7 @@ describe('Public snapshots and teacher decisions', () => {
 		);
 		expect(Object.keys(page).sort()).toEqual(['classPath', 'contextId', 'publishedAt', 'snapshot']);
 		expect(page.classPath).toBe('/classes/' + ids.currentClass);
-		expect(
-			await db.transaction(async (tx) => getPublicRecoveryClassId(tx, await getPublicModule(tx, ids.currentContext)))
-		).toBe(ids.currentClass);
+		expect(await getPublicModulePage(db, ids.currentContext)).toEqual({ published: page, classId: ids.currentClass });
 		expect(receipt.publicPath).toBe('/modules/' + ids.currentContext);
 		expect(await db.select().from(tables.corrections)).toEqual(before);
 	});
@@ -260,9 +258,7 @@ describe('Public snapshots and teacher decisions', () => {
 		await db.delete(tables.classes).where(eq(tables.classes.id, ids.currentClass));
 		await expect(getPublicClass(db, ids.currentClass)).rejects.toMatchObject({ status: 404 });
 		expect(await getPublicModule(db, ids.currentContext)).toEqual({ ...before, classPath: null });
-		expect(
-			await db.transaction(async (tx) => getPublicRecoveryClassId(tx, await getPublicModule(tx, ids.currentContext)))
-		).toBeNull();
+		expect((await getPublicModulePage(db, ids.currentContext)).classId).toBeNull();
 		const review = await getPublicationReview(db, ids.module, ids.currentContext);
 		expect(review.selected).toMatchObject({ draft: null, context: { archived: true } });
 		await expect(publish()).rejects.toMatchObject({ status: 409 });

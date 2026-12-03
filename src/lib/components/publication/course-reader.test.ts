@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import { formatCourseDeadline, isUpcomingLesson } from './course-presentation.js';
+import { courseLocation, courseUrl } from './course-navigation.js';
+import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
+import { prepareDossier } from './course-reader.js';
+
+const now = Date.parse('2026-12-02T12:00:00Z');
+
+describe('course dates', () => {
+	it('shows the Paris date and time without changing either deadline instant', () => {
+		expect(formatCourseDeadline('2027-01-23T22:59:59.999Z')).toBe('23 janvier 2027, 23 h 59');
+		expect(formatCourseDeadline('2027-05-01T21:59:00Z')).toBe('1er mai 2027, 23 h 59');
+	});
+
+	it('uses the end of a lesson where available and the start on older publications', () => {
+		expect(isUpcomingLesson({ startsAt: '2026-11-18T08:00:00Z' }, now)).toBe(false);
+		expect(isUpcomingLesson({ startsAt: '2026-12-03T08:00:00Z' }, now)).toBe(true);
+		expect(isUpcomingLesson({ startsAt: '2026-12-03T12:30:00Z' }, now)).toBe(true);
+		expect(isUpcomingLesson({ startsAt: '2026-12-02T10:00:00Z', endsAt: '2026-12-02T13:00:00Z' }, now)).toBe(true);
+		expect(isUpcomingLesson({ startsAt: '2026-12-02T10:00:00Z', endsAt: '2026-12-02T12:00:00Z' }, now)).toBe(false);
+	});
+});
+
+describe('course links', () => {
+	it('round trips the target and prior supports search, scope and page without touching the review context', () => {
+		const origin = new URL(
+			'https://campus.test/preview?contexte=test&section=planning&q=projet&scope=S2&page=2&atelier=old'
+		);
+		const path = courseUrl(
+			origin,
+			{ tab: 'dossiers', dossier: 'dossier-id', section: 'remise', anchor: 'releves' },
+			'review-test'
+		);
+		const result = new URL(path, origin);
+		expect(result.searchParams.get('contexte')).toBe('test');
+		expect(result.searchParams.get('section')).toBe('planning');
+		expect(result.searchParams.has('atelier')).toBe(false);
+		expect(courseLocation(result, 'review-test')).toEqual({
+			tab: 'dossiers',
+			dossier: 'dossier-id',
+			section: 'remise',
+			anchor: 'releves',
+			supports: { query: 'projet', scope: 'S2', page: 2 }
+		});
+	});
+
+	it('opens legacy dossier links and preserves document anchors and support filters', () => {
+		const origin = new URL('https://campus.test/modules/test?tab=remise&dossier=old&q=projet&scope=S2&page=2');
+		expect(courseLocation(origin)).toMatchObject({ tab: 'dossiers', dossier: 'old', section: 'remise' });
+		const path = courseUrl(origin, { tab: 'supports', document: 'case-id', anchor: 'tables' });
+		expect(courseLocation(new URL(path, origin))).toEqual({
+			tab: 'supports',
+			document: 'case-id',
+			anchor: 'tables',
+			supports: { query: 'projet', scope: 'S2', page: 2 }
+		});
+	});
+
+	it('keeps multiline legacy lists and recognizes standalone HTTPS links safely', () => {
+		const blocks = parseCourseMarkdown('- Déposer le PDF.\n- Vérifier les liens.\n\nhttps://campus.test/guide');
+		expect(blocks[0]).toMatchObject({ kind: 'list', items: ['Déposer le PDF.', 'Vérifier les liens.'] });
+		expect(parseInlineExerciseText('https://campus.test/guide')).toEqual([
+			{ kind: 'link', text: 'https://campus.test/guide', href: 'https://campus.test/guide' }
+		]);
+		expect(parseInlineExerciseText('[Lien](javascript:alert(1))')).toEqual([{ kind: 'text', text: 'Lien' }]);
+	});
+});
+
+describe('dossier documents', () => {
+	const instructions = [
+		'## Demande {#brief}',
+		'Le brief et ses données.',
+		'## Les cinq pièces à remettre {#pieces}',
+		'| Pièce | Détail |',
+		'| --- | --- |',
+		'| Cahier des charges | Décrire le besoin. |',
+		'## Barème {#bareme}',
+		'Attribuer zéro en l’absence de preuve.',
+		'### Cahier des charges · 3 points',
+		'| Critère | Points | Attendu au maximum |',
+		'| --- | --- | --- |',
+		'| Vérification | 3 | Trois résultats sont observables. Attribuer un point par résultat. |',
+		'## Annexes',
+		'Les données d’origine.'
+	]
+		.join('\n\n')
+		.replaceAll('\n\n|', '\n|');
+	const rubric = {
+		title: 'Dossier',
+		kind: 'project' as const,
+		groups: [
+			{
+				title: 'Cahier des charges',
+				lines: [
+					{
+						label: 'Vérification',
+						maxPoints: 3,
+						description: 'Trois résultats sont observables.\n\nMaîtrise partielle. Les résultats restent incomplets.'
+					}
+				]
+			}
+		]
+	};
+
+	it('puts the pieces before the brief and integrates textual criteria into the structured grid', () => {
+		const result = prepareDossier(instructions, rubric);
+		expect(result.instructions.find((block) => block.kind === 'heading')).toMatchObject({ anchor: 'pieces' });
+		expect(result.instructions.find((block) => block.kind === 'table')).toMatchObject({ stacked: true });
+		expect(result.instructions.some((block) => block.kind === 'heading' && block.anchor === 'bareme')).toBe(false);
+		expect(result.rubricNotes.some((block) => block.kind === 'table')).toBe(false);
+		expect(JSON.stringify(result.rubricNotes)).toContain('Attribuer zéro');
+		expect(result.rubric?.groups[0].lines[0].description).toContain('Attribuer un point par résultat.');
+		expect(result.rubric?.groups[0].lines[0].description).toContain('Maîtrise partielle.');
+	});
+
+	it('keeps the text rubric and its table for an older dossier without a structured grid', () => {
+		const result = prepareDossier(instructions, { ...rubric, groups: [] });
+		expect(result.rubricNotes.some((block) => block.kind === 'table')).toBe(true);
+		expect(JSON.stringify(result.instructions)).toContain('Les données d’origine.');
+	});
+});

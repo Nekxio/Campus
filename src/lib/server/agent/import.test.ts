@@ -49,6 +49,129 @@ async function updateInput(moduleId: string) {
 }
 
 describe('Atomic agent module imports', () => {
+	it('preserves editorial fields on a module save from a teacher form that does not edit them', async () => {
+		const original = await getModule(db, ids.module);
+		const documentId = crypto.randomUUID();
+		const workshopId = crypto.randomUUID();
+		const lessonId = crypto.randomUUID();
+		const link = { label: 'Case', target: { kind: 'reference', documentId } } as const;
+		await patchModule(db, ids.teacher, {
+			version: 2,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: original.revision,
+			patch: {
+				studentContent: {
+					referenceDocuments: [
+						{
+							id: documentId,
+							title: 'Case',
+							semester: 'S1',
+							status: 'published',
+							sections: [{ id: 'brief', markdown: '## Brief' }]
+						}
+					],
+					dossiers: [
+						{
+							assessmentId: ids.project,
+							instructions: 'Previous',
+							resourceIds: [],
+							subject: 'Subject',
+							submission: { body: 'Submit a PDF' },
+							groups: [{ groupId: ids.group, summary: 'A feature' }]
+						}
+					],
+					exercises: [{ id: workshopId, title: 'Workshop', instructions: '', solution: '', links: [link] }],
+					resourceGroups: [{ id: 'watch', label: 'Watch', resourceIds: [ids.resource] }],
+					lessonSemesters: { [lessonId]: 'S1' },
+					dossierGuidance: { gradingRules: 'Rules', pdfLayout: 'Layout' }
+				},
+				contexts: [
+					{
+						id: ids.currentContext,
+						expectedRevision: original.contexts[0].expectedRevision,
+						lessons: [
+							{
+								id: lessonId,
+								title: 'Lesson',
+								startsAt: '2027-01-10T09:00:00Z',
+								endsAt: '2027-01-10T11:00:00Z',
+								exerciseIds: [workshopId]
+							}
+						]
+					}
+				]
+			}
+		});
+		const saved = await getModule(db, ids.module);
+		const changed = await updateModule(db, ids.module, {
+			...editableModule(saved),
+			expectedRevision: saved.revision,
+			studentContent: {
+				instructions: 'Updated legacy instructions',
+				projectInstructions: '',
+				dossiers: [{ assessmentId: ids.project, instructions: 'Edited project', resourceIds: [] }],
+				exercises: [{ id: workshopId, title: 'Revised workshop', instructions: '', solution: '', code: '' }]
+			}
+		});
+		expect(changed.studentContent).toEqual({
+			...saved.studentContent,
+			instructions: 'Updated legacy instructions',
+			dossiers: saved.studentContent?.dossiers?.map((dossier) => ({ ...dossier, instructions: 'Edited project' })),
+			exercises: saved.studentContent?.exercises.map((workshop) => ({ ...workshop, title: 'Revised workshop' }))
+		});
+	});
+
+	it('resolves a dossier and workshop from the same local resource, rubric and session on the first import', async () => {
+		const binding = newFolderBinding('https://campus.example.test');
+		const source = sampleLocalModule(ids.currentClass);
+		const exerciseId = crypto.randomUUID();
+		const resolved = resolveLocalModule(
+			{
+				...source,
+				studentContent: {
+					instructions: '',
+					projectInstructions: '',
+					dossiers: [{ assessmentKey: 'project', instructions: 'Use this reference.', resourceKeys: ['slides'] }],
+					exercises: [
+						{
+							id: exerciseId,
+							title: 'Practice',
+							instructions: '',
+							solution: '',
+							code: '',
+							semester: 'S1',
+							resourceKeys: ['slides']
+						}
+					]
+				},
+				contexts: source.contexts.map((context) => ({
+					...context,
+					lessons: context.lessons.map((lesson) => ({ ...lesson, exerciseIds: [exerciseId] }))
+				}))
+			},
+			binding,
+			'/fictional/module'
+		);
+		const input = createModuleImportSchema.parse({
+			version: 1,
+			requestId: crypto.randomUUID(),
+			moduleId: binding.moduleId,
+			...resolved
+		});
+		const receipt = await importModule(db, ids.teacher, 'create', input);
+		const saved = await getModule(db, receipt.moduleId);
+		expect(saved.studentContent!.dossiers).toEqual([
+			{
+				assessmentId: binding.ids.assessments.project,
+				instructions: 'Use this reference.',
+				resourceIds: [binding.ids.resources.slides]
+			}
+		]);
+		expect(saved.studentContent!.exercises[0].resourceIds).toEqual([binding.ids.resources.slides]);
+		expect(saved.contexts[0].lessons[0].exerciseIds).toEqual([exerciseId]);
+		expect(await importModule(db, ids.teacher, 'create', input)).toEqual(receipt);
+	});
 	it('preserves new public content when an older update omits it', async () => {
 		const first = await importModule(db, ids.teacher, 'create', createInput());
 		const current = await getModule(db, first.moduleId);

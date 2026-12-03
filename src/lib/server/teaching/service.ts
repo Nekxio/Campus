@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { and, asc, desc, eq, gte, gt, lt, inArray, isNull, notInArray, sql, count } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, gt, lt, inArray, isNull, ne, notInArray, sql, count } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import {
 	classes,
@@ -31,17 +31,34 @@ import { getRubric } from './grading.js';
 import { batches } from '../db/batches.js';
 import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
-import { emptyStudentContent } from '../../domain/pedagogy.js';
+import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
+import type { RubricAssessment } from '../../domain/grading.js';
 import { moduleDraftSchema, moduleUpdateSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
 
 type Store = Pick<Database, 'select' | 'update' | 'insert' | 'delete'>;
+export const listDossierAssessments = (db: Pick<Database, 'select'>, moduleId: string) =>
+	db
+		.select({ id: assessments.id, title: assessments.title })
+		.from(assessments)
+		.where(and(eq(assessments.moduleId, moduleId), ne(assessments.kind, 'quiz'), isNull(assessments.retiredAt)))
+		.orderBy(asc(assessments.position), asc(assessments.id))
+		.all();
+
 const missing = () => error(404, 'Cet élément n’est plus disponible.');
 const conflict = () =>
 	error(
 		409,
 		'Une autre modification a été enregistrée. Vos saisies sont conservées ; rechargez les données avant de réessayer.'
 	);
+const scopeLessonSemesters = (content: StudentContent, lessonIds: string[]): StudentContent => {
+	if (!content.lessonSemesters) return content;
+	const available = new Set(lessonIds);
+	const lessonSemesters = Object.fromEntries(
+		Object.entries(content.lessonSemesters).filter(([id]) => available.has(id))
+	);
+	return { ...content, lessonSemesters: Object.keys(lessonSemesters).length ? lessonSemesters : undefined };
+};
 async function claimClass(db: Store, id: string, revision: number) {
 	const [current] = await db.select().from(classes).where(eq(classes.id, id));
 	if (!current) missing();
@@ -356,7 +373,10 @@ export async function getModule(db: Store, id: string): Promise<ModuleDetail> {
 		objectives: record.objectives,
 		sourcePath: record.sourcePath,
 		preparation: record.preparation,
-		studentContent: record.studentContent,
+		studentContent: scopeLessonSemesters(
+			record.studentContent,
+			schedule.map(({ id }) => id)
+		),
 		resources: links.map(({ id, label, url, kind }) => ({ id, label, url, kind })),
 		contexts: contexts.map(({ teaching_context: context, class: annualClass }) => ({
 			id: context.id,
@@ -364,13 +384,14 @@ export async function getModule(db: Store, id: string): Promise<ModuleDetail> {
 			expectedRevision: context.revision,
 			lessons: schedule
 				.filter((v) => v.contextId === context.id)
-				.map(({ id, title, startsAt, endsAt, recap, toDo }) => ({
+				.map(({ id, title, startsAt, endsAt, recap, toDo, exerciseIds }) => ({
 					id,
 					title,
 					startsAt: startsAt.toISOString(),
 					endsAt: endsAt.toISOString(),
 					recap,
-					toDo
+					toDo,
+					...(exerciseIds.length ? { exerciseIds } : {})
 				}))
 		}))
 	};
@@ -380,23 +401,60 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 	return db.transaction(async (tx) => {
 		const source = await getModule(tx, moduleId);
 		const rubric = await getRubric(tx, moduleId, true);
-		const copied = await createModule(tx, {
-			...editableModule(source),
-			contexts: [{ id: crypto.randomUUID(), classId, lessons: [] }],
-			resources: source.resources.map((resource) => ({ ...resource, id: crypto.randomUUID() })),
-			studentContent: {
-				...(source.studentContent ?? emptyStudentContent()),
-				exercises: (source.studentContent?.exercises ?? []).map((exercise) => ({
-					...exercise,
-					id: crypto.randomUUID()
-				}))
-			}
-		});
 		const ids = new Map<string, string>();
 		const identify = (old: string) => {
 			if (!ids.has(old)) ids.set(old, crypto.randomUUID());
 			return ids.get(old)!;
 		};
+		const content = scopeLessonSemesters(source.studentContent ?? emptyStudentContent(), []);
+		const copiedAssessments = rubric.assessments.map(({ id, kind, groups }) => ({
+			id: identify(id),
+			kind,
+			groups: groups.map((group) => ({ id: identify(group.id) }))
+		}));
+		const copied = await createModule(
+			tx,
+			{
+				...editableModule(source),
+				contexts: [{ id: crypto.randomUUID(), classId, lessons: [] }],
+				resources: source.resources.map((resource) => ({ ...resource, id: identify(resource.id) })),
+				studentContent: {
+					...content,
+					dossiers: content.dossiers?.map((item) => ({
+						...item,
+						assessmentId: identify(item.assessmentId),
+						resourceIds: item.resourceIds.map(identify),
+						groups: item.groups?.map((group) => ({ ...group, groupId: identify(group.groupId) })),
+						subjectReference: item.subjectReference && {
+							...item.subjectReference,
+							documentId: identify(item.subjectReference.documentId)
+						}
+					})),
+					exercises: content.exercises.map((exercise) => ({
+						...exercise,
+						id: identify(exercise.id),
+						resourceIds: exercise.resourceIds?.map(identify),
+						links: exercise.links?.map(({ label, target }) => ({
+							label,
+							target:
+								target.kind === 'reference'
+									? { ...target, documentId: identify(target.documentId) }
+									: { ...target, assessmentId: identify(target.assessmentId) }
+						}))
+					})),
+					referenceDocuments: content.referenceDocuments?.map((document) => ({
+						...document,
+						id: identify(document.id)
+					})),
+					resourceGroups: content.resourceGroups?.map((group) => ({
+						...group,
+						resourceIds: group.resourceIds.map(identify)
+					}))
+				}
+			},
+			crypto.randomUUID(),
+			copiedAssessments
+		);
 		for (const rows of batches(
 			rubric.assessments.map((assessment, position) => ({
 				id: identify(assessment.id),
@@ -526,6 +584,10 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 		if (lessonIds.length) {
 			const existingLessons = await tx.select().from(lessons).where(inArray(lessons.id, lessonIds));
 			if (existingLessons.some((v) => v.contextId !== context.id)) error(422, 'Identifiant de séance invalide.');
+			const byId = new Map(existingLessons.map((item) => [item.id, item]));
+			for (const lesson of context.lessons) {
+				if (lesson.exerciseIds === undefined) lesson.exerciseIds = byId.get(lesson.id)?.exerciseIds;
+			}
 		}
 		await tx
 			.delete(lessons)
@@ -550,10 +612,13 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 						startsAt: new Date(lesson.startsAt),
 						endsAt: new Date(lesson.endsAt),
 						recap: lesson.recap,
-						toDo: lesson.toDo
+						toDo: lesson.toDo,
+						exerciseIds: lesson.exerciseIds ?? []
 					}
 				});
 	}
+	const validated = moduleDraftSchema.safeParse(draft);
+	if (!validated.success) error(422, validated.error.issues[0].message);
 	await tx
 		.delete(resources)
 		.where(
@@ -586,23 +651,87 @@ function creationFingerprint(draft: ModuleDraft) {
 				classId,
 				lessons: [...lessons]
 					.sort((a, b) => a.id.localeCompare(b.id))
-					.map((v) => ({
+					.map(({ exerciseIds, ...v }) => ({
 						...v,
+						...(exerciseIds?.length ? { exerciseIds } : {}),
 						startsAt: new Date(v.startsAt).toISOString(),
 						endsAt: new Date(v.endsAt).toISOString()
 					}))
 			}))
 	});
 }
+type PendingAssessment = { id: string; kind?: RubricAssessment['kind']; groups?: { id: string }[] };
+
+const retainMaterialLinks = (content: StudentContent, previous?: StudentContent): StudentContent => {
+	const oldExercises = new Map(previous?.exercises.map((item) => [item.id, item]));
+	const oldDossiers = new Map(previous?.dossiers?.map((item) => [item.assessmentId, item]));
+	const dossiers =
+		content.dossiers?.map((dossier) => ({ ...oldDossiers.get(dossier.assessmentId), ...dossier })) ??
+		previous?.dossiers;
+	return {
+		...previous,
+		...content,
+		...(dossiers ? { dossiers } : {}),
+		exercises: content.exercises.map(({ semester, resourceIds, ...exercise }) => {
+			const saved = oldExercises.get(exercise.id);
+			const selectedSemester = semester === undefined ? saved?.semester : semester;
+			const links = resourceIds ?? saved?.resourceIds;
+			return {
+				links: saved?.links,
+				...exercise,
+				...(selectedSemester ? { semester: selectedSemester } : {}),
+				...(links ? { resourceIds: links } : {})
+			};
+		})
+	};
+};
+
+const checkDossierAssessments = async (
+	db: Store,
+	moduleId: string,
+	content: StudentContent,
+	pending: PendingAssessment[]
+) => {
+	if (!content.dossiers?.length) return;
+	const available = new Set((await listDossierAssessments(db, moduleId)).map((item) => item.id));
+	// A combined import or copy writes its rubric in this same transaction.
+	for (const item of pending) {
+		if (item.kind === 'quiz') available.delete(item.id);
+		else if (item.kind) available.add(item.id);
+	}
+	if (content.dossiers.some(({ assessmentId }) => !available.has(assessmentId))) {
+		error(422, 'Rattachez chaque dossier à une évaluation active hors quiz de ce module.');
+	}
+	if (!content.dossiers.some(({ groups }) => groups?.length)) return;
+	const existingGroups = await db
+		.select({ id: rubricGroups.id, assessmentId: rubricGroups.assessmentId })
+		.from(rubricGroups)
+		.innerJoin(assessments, eq(assessments.id, rubricGroups.assessmentId))
+		.where(and(eq(assessments.moduleId, moduleId), isNull(rubricGroups.retiredAt), isNull(assessments.retiredAt)));
+	const authoredGroups = new Map(pending.map(({ id, groups }) => [id, groups ?? []]));
+	for (const { id, assessmentId } of existingGroups) {
+		const groups = authoredGroups.get(assessmentId) ?? [];
+		authoredGroups.set(assessmentId, [...groups, { id }]);
+	}
+	if (
+		!dossierGroupsMatch(
+			content,
+			[...authoredGroups].map(([id, groups]) => ({ id, groups }))
+		)
+	)
+		error(422, 'Choisissez des groupes actifs du barème de ce dossier.');
+};
 export async function createModule(
 	db: Pick<Database, 'transaction'>,
 	rawDraft: ModuleDraft,
-	id: string = crypto.randomUUID()
+	id: string = crypto.randomUUID(),
+	pendingAssessments: PendingAssessment[] = []
 ) {
 	return db.transaction(async (tx) => {
 		const parsed = moduleDraftSchema.safeParse(rawDraft);
 		if (!parsed.success) error(422, 'Vérifiez les informations et identités du module.');
 		const draft = parsed.data;
+		draft.studentContent = retainMaterialLinks(draft.studentContent);
 		const [existing] = await tx.select({ id: modules.id }).from(modules).where(eq(modules.id, id));
 		if (existing) {
 			const saved = await getModule(tx, id);
@@ -610,6 +739,7 @@ export async function createModule(
 				error(409, 'Ce brouillon a déjà été créé avec un contenu différent. Retrouvez-le dans Mes modules.');
 			return saved;
 		}
+		await checkDossierAssessments(tx, id, draft.studentContent, pendingAssessments);
 		const { title, description, objectives, sourcePath, preparation } = draft;
 		await tx.insert(modules).values({
 			id,
@@ -618,7 +748,7 @@ export async function createModule(
 			objectives,
 			sourcePath,
 			preparation,
-			studentContent: draft.studentContent ?? emptyStudentContent()
+			studentContent: draft.studentContent
 		});
 		await writeModuleParts(tx, id, draft);
 		return getModule(tx, id);
@@ -627,13 +757,33 @@ export async function createModule(
 export async function updateModule(
 	db: Pick<Database, 'transaction'>,
 	id: string,
-	rawDraft: ModuleDraft & { expectedRevision: number }
+	rawDraft: ModuleDraft & { expectedRevision: number },
+	pendingAssessments: PendingAssessment[] = [],
+	mode: 'form' | 'patch' = 'form'
 ) {
 	return db.transaction(async (tx) => {
 		const parsed = moduleUpdateSchema.safeParse(rawDraft);
 		if (!parsed.success) error(422, 'Vérifiez les informations et identités du module.');
-		const draft = parsed.data;
-		await claimModule(tx, id, draft.expectedRevision);
+		const { expectedRevision, ...draft } = parsed.data;
+		const saved = await claimModule(tx, id, expectedRevision);
+		if (mode === 'form') {
+			const supplied = draft.studentContent;
+			const currentLessonIds = draft.contexts.flatMap(({ lessons }) => lessons.map(({ id }) => id));
+			const availableLessons = new Set(currentLessonIds);
+			const previous = scopeLessonSemesters(saved.studentContent, currentLessonIds);
+			draft.studentContent = retainMaterialLinks(supplied ?? previous, previous);
+			if (supplied?.lessonSemesters) {
+				const semesterEntries = Object.entries(draft.studentContent.lessonSemesters ?? {});
+				const lessonSemesters = Object.fromEntries(
+					semesterEntries.filter(
+						([id, semester]) => availableLessons.has(id) || saved.studentContent.lessonSemesters?.[id] !== semester
+					)
+				);
+				draft.studentContent.lessonSemesters = Object.keys(lessonSemesters).length ? lessonSemesters : undefined;
+			}
+		}
+		draft.studentContent ??= saved.studentContent;
+		await checkDossierAssessments(tx, id, draft.studentContent, pendingAssessments);
 		const { title, description, objectives, sourcePath, preparation } = draft;
 		await tx
 			.update(modules)
@@ -643,7 +793,7 @@ export async function updateModule(
 				objectives,
 				sourcePath,
 				preparation,
-				studentContent: draft.studentContent ?? emptyStudentContent()
+				studentContent: draft.studentContent
 			})
 			.where(eq(modules.id, id));
 		await writeModuleParts(tx, id, draft);

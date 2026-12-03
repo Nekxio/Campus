@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
+import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { randomBytes, createHash } from 'node:crypto';
@@ -11,10 +12,11 @@ import { issueInvitation, invitationCookieName } from '../auth/invitations.js';
 import { virtualPasskey } from '../auth/testing/webauthn.js';
 import { readOAuthRequest, browserOAuth, decideOAuth, listApplications, revokeApplication } from './consent.js';
 import { handleRemoteMcp } from './http.js';
+import { mcpConnection } from './oauth.js';
 import { authenticateMcp } from './principal.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import { newFolderBinding, resolveLocalModule } from '../../domain/local-module.js';
-import { createModuleImportSchema } from '../../domain/module-import.js';
+import { createModuleImportSchema, type ImportContext } from '../../domain/module-import.js';
 import { sampleLocalModule } from '../agent/testing/fixtures.js';
 import { unusedClientLimit, unusedClientRetentionMs } from './registration.js';
 import { getQuizDraft } from '../teaching/quizzes.js';
@@ -22,7 +24,7 @@ import { quizContextSchema } from '../../domain/quiz-agent.js';
 import * as modulePatch from '../agent/patch.js';
 import { mcpScopes, defaultMcpScopes, isMcpScope } from '../../domain/remote-mcp.js';
 import type { GradeGridData } from '../../domain/grading.js';
-import type { PublicationReviewData } from '../../domain/publication.js';
+import type { PublicationReviewData, PublicModuleData } from '../../domain/publication.js';
 import type { AnnualPageData } from '../../domain/annual.js';
 import { seedNativeQuizFixtures } from '../db/testing/quiz-fixtures.js';
 import type { TeachingToolDependencies } from './teaching-tools.js';
@@ -41,6 +43,7 @@ let client: Client;
 let auth: Auth;
 let cookie: string;
 let teacherId: string;
+const defaultServer = () => ({ auth, origin });
 const quizRpc = async (
 	token: string,
 	method: 'tools/list' | 'tools/call',
@@ -78,7 +81,7 @@ const quizRpc = async (
 		origin,
 		dependencies
 	);
-async function call(path: string, body?: unknown, session = '', native = false) {
+async function call(path: string, body?: unknown, session = '', native = false, { auth, origin } = defaultServer()) {
 	return auth.handler(
 		new Request(origin + '/api/auth' + path, {
 			method: body === undefined ? 'GET' : 'POST',
@@ -92,7 +95,7 @@ async function call(path: string, body?: unknown, session = '', native = false) 
 		})
 	);
 }
-async function registerClient(redirect = callback) {
+async function registerClient(redirect = callback, server = defaultServer()) {
 	const response = await call(
 		'/oauth2/register',
 		{
@@ -104,7 +107,8 @@ async function registerClient(redirect = callback) {
 			application_type: 'native'
 		},
 		'',
-		true
+		true,
+		server
 	);
 	expect(response.status, await response.clone().text()).toBe(201);
 	return ((await response.json()) as { client_id: string }).client_id as string;
@@ -112,7 +116,8 @@ async function registerClient(redirect = callback) {
 async function requestConsent(
 	clientId: string,
 	scope = 'modules:read modules:create modules:update offline_access',
-	session = cookie
+	session = cookie,
+	server = defaultServer()
 ) {
 	const params = new URLSearchParams({
 		client_id: clientId,
@@ -120,18 +125,19 @@ async function requestConsent(
 		response_type: 'code',
 		state: 'state-fictif',
 		scope,
-		resource: origin + '/mcp',
+		resource: server.origin + '/mcp',
 		code_challenge: challenge,
 		code_challenge_method: 'S256',
 		prompt: 'consent'
 	});
-	const response = await call('/oauth2/authorize?' + params, undefined, session);
+	const response = await call('/oauth2/authorize?' + params, undefined, session, false, server);
 	expect(response.status, await response.clone().text()).toBe(302);
-	return new URL(response.headers.get('location')!, origin);
+	return new URL(response.headers.get('location')!, server.origin);
 }
-const grant = async (scope?: string, tokenHeaders: Record<string, string> = {}) => {
-	const clientId = await registerClient();
-	const location = await requestConsent(clientId, scope);
+const grant = async (scope?: string, tokenHeaders: Record<string, string> = {}, server = { auth, origin, cookie }) => {
+	const { auth, origin, cookie } = server;
+	const clientId = await registerClient(callback, server);
+	const location = await requestConsent(clientId, scope, cookie, server);
 	const query = location.search.slice(1);
 	const reviewed = await readOAuthRequest(auth, client, query, origin);
 	const decision = await decideOAuth(auth, client, origin, new Headers({ cookie, origin }), {
@@ -170,29 +176,35 @@ const grant = async (scope?: string, tokenHeaders: Record<string, string> = {}) 
 		query
 	};
 };
-beforeEach(async () => {
-	client = createClient({ url: ':memory:' });
-	await migrate(createDatabase(client), { migrationsFolder: './drizzle' });
-	auth = await createAuth({ ORIGIN: origin, BETTER_AUTH_SECRET: randomBytes(32).toString('hex') }, client);
+const activateTeacher = async (server = defaultServer()) => {
 	const invite = await issueInvitation(client, {
 		email: 'teacher-fictif@example.test',
 		name: 'Camille Martin',
 		role: 'teacher'
 	});
-	teacherId = invite.id;
-	const device = virtualPasskey(origin);
+	const device = virtualPasskey(server.origin);
 	const options = await call(
 		'/passkey/generate-register-options',
 		undefined,
-		invitationCookieName + '=' + invite.token
+		invitationCookieName + '=' + invite.token,
+		false,
+		server
 	);
 	const registered = await call(
 		'/passkey/verify-registration',
 		{ response: device.register(await options.json()), createSession: true },
-		invitationCookieName + '=' + invite.token + ';' + cookieOf(options)
+		invitationCookieName + '=' + invite.token + ';' + cookieOf(options),
+		false,
+		server
 	);
 	expect(registered.status, await registered.clone().text()).toBe(200);
-	cookie = cookieOf(registered);
+	return { cookie: cookieOf(registered), teacherId: invite.id };
+};
+beforeEach(async () => {
+	client = createClient({ url: ':memory:' });
+	await migrate(createDatabase(client), { migrationsFolder: './drizzle' });
+	auth = await createAuth({ ORIGIN: origin, BETTER_AUTH_SECRET: randomBytes(32).toString('hex') }, client);
+	({ cookie, teacherId } = await activateTeacher());
 });
 afterEach(() => {
 	client.close();
@@ -201,6 +213,56 @@ afterEach(() => {
 });
 
 describe('MCP distant et OAuth réels sur base fictive', () => {
+	it.each([
+		['http://localhost:5173', 'campus-local'],
+		['http://127.0.0.1:4173', 'campus-local'],
+		['http://[::1]:5173', 'campus-local'],
+		['https://campus-preview.example.test', 'campus-preview'],
+		['https://campus-mds.example.test', 'campus-mds']
+	])('copies the endpoint and alias for %s', (origin, name) => {
+		expect(mcpConnection(origin)).toEqual({ name, url: origin + '/mcp' });
+	});
+
+	it('exchanges, verifies and refreshes loopback tokens while an HTTPS origin uses the same database', async () => {
+		const preview = await grant('modules:read offline_access');
+		const localSettings = { ORIGIN: 'http://localhost:5173', BETTER_AUTH_SECRET: randomBytes(32).toString('hex') };
+		const local = { auth: await createAuth(localSettings, client), origin: localSettings.ORIGIN };
+		const localTeacher = await activateTeacher(local);
+		const { token, clientId } = await grant('modules:read offline_access', {}, { ...local, ...localTeacher });
+		const bearer = (origin: string, token: string) =>
+			new Request(origin + '/mcp', { headers: { authorization: 'Bearer ' + token } });
+		const restartedLocal = { ...local, auth: await createAuth(localSettings, client) };
+		expect(
+			await authenticateMcp(restartedLocal.auth, client, local.origin, bearer(local.origin, token.access_token))
+		).toMatchObject({ teacherId, scopes: ['modules:read', 'offline_access'] });
+		await expect(authenticateMcp(auth, client, origin, bearer(origin, token.access_token))).rejects.toMatchObject({
+			status: 401
+		});
+		await expect(
+			authenticateMcp(local.auth, client, local.origin, bearer(local.origin, preview.token.access_token))
+		).rejects.toMatchObject({ status: 401 });
+		expect(await authenticateMcp(auth, client, origin, bearer(origin, preview.token.access_token))).toMatchObject({
+			teacherId
+		});
+		const refreshed = await call(
+			'/oauth2/token',
+			new URLSearchParams({
+				grant_type: 'refresh_token',
+				refresh_token: token.refresh_token,
+				client_id: clientId,
+				resource: local.origin + '/mcp'
+			}),
+			'',
+			true,
+			restartedLocal
+		);
+		expect(refreshed.status).toBe(200);
+		const nextPreview = await grant('modules:read');
+		expect(await authenticateMcp(auth, client, origin, bearer(origin, nextPreview.token.access_token))).toMatchObject({
+			teacherId
+		});
+	});
+
 	it('exchanges Node Fetch OAuth requests and preserves immediate consent revocation', async () => {
 		const { token } = await grant('modules:read', { 'sec-fetch-mode': 'cors' });
 		const incoming = new Request(origin + '/mcp', {
@@ -322,6 +384,277 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			result: { isError: true }
 		});
 	});
+	it('patches, publishes, copies and restores course content without changing grading or deadlines', async () => {
+		const db = createDatabase(client);
+		const ids = await seedFoundationFixtures(db);
+		const lessonId = crypto.randomUUID();
+		const workshopId = crypto.randomUUID();
+		const caseId = crypto.randomUUID();
+		const draftId = crypto.randomUUID();
+		const classId = crypto.randomUUID();
+		await db.insert(schema.classes).values({ id: classId, name: 'Copy Demo', academicYear: '2026-2027' });
+		await db.insert(schema.assessmentDeadlines).values({
+			contextId: ids.currentContext,
+			moduleId: ids.module,
+			assessmentId: ids.project,
+			dueAt: new Date('2027-01-23T22:59:00Z'),
+			submissionInstructions: 'Original delivery'
+		});
+		const before = {
+			scores: await db.select().from(schema.scores),
+			rules: await db.select().from(schema.resultDefinitions),
+			dates: await db.select().from(schema.assessmentDeadlines),
+			group: await db.select().from(schema.rubricGroups).where(eq(schema.rubricGroups.id, ids.group))
+		};
+		const { token } = await grant(
+			'modules:read modules:create modules:update roster:manage roster:update publications:write'
+		);
+		const invoke = async <Content = unknown>(name: string, args: unknown) => {
+			const rpc = await quizRpc(token.access_token, 'tools/call', name, args);
+			const response = (await rpc.json()) as { result: { structuredContent: Content; isError?: boolean } };
+			return response.result;
+		};
+		const read = async (moduleId: string = ids.module) =>
+			(await invoke<ImportContext>('get_import_context', { moduleId })).structuredContent.module!;
+		const initial = await read();
+		const project = { assessmentId: ids.project, instructions: 'Previous instructions', resourceIds: [] };
+		const workshop = {
+			id: workshopId,
+			title: 'Practice',
+			instructions: 'Read the case',
+			solution: '',
+			links: [
+				{ label: 'Published case', target: { kind: 'reference', documentId: caseId, sectionId: 'brief' } },
+				{ label: 'Private case', target: { kind: 'reference', documentId: draftId } },
+				{ label: 'Submission', target: { kind: 'dossier', assessmentId: ids.project, section: 'remise' } }
+			]
+		};
+		const command = {
+			version: 2,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: initial.revision,
+			patch: {
+				studentContent: {
+					referenceDocuments: [
+						{
+							id: caseId,
+							title: 'Case',
+							semester: 'S2',
+							status: 'published',
+							sections: [{ id: 'brief', markdown: '## Brief\n\nCase details', legacyAnchors: ['old-brief'] }]
+						},
+						{
+							id: draftId,
+							title: 'Private case',
+							semester: 'S2',
+							status: 'draft',
+							sections: [{ id: 'secret', markdown: '## Secret\n\nPrivate draft marker' }]
+						}
+					],
+					dossiers: [
+						{
+							...project,
+							semester: 'S2',
+							subject: 'Subject',
+							subjectReference: { label: 'Case', documentId: caseId, sectionId: 'brief' },
+							groups: [{ groupId: ids.group, publicTitle: 'Public features', summary: 'Include a working feature.' }],
+							submission: {
+								body: 'Submit a PDF',
+								platform: 'Teams',
+								assignmentUrl: 'https://teams.microsoft.com/l/assignment/demo'
+							}
+						}
+					],
+					exercises: [workshop],
+					dossierGuidance: {
+						gradingRules: 'Rules',
+						pdfLayout: 'Layout',
+						templateUrl: '/documents/gabarit-dossier.docx'
+					},
+					lessonSemesters: { [lessonId]: 'S2' },
+					resourceGroups: [{ id: 'watch', label: 'Watch', resourceIds: [ids.resource] }]
+				},
+				contexts: [
+					{
+						id: ids.currentContext,
+						expectedRevision: initial.contexts[0].expectedRevision,
+						lessons: [
+							{
+								id: lessonId,
+								title: 'Session',
+								startsAt: '2027-02-01T10:00:00Z',
+								endsAt: '2027-02-01T12:00:00Z',
+								exerciseIds: [workshopId]
+							}
+						]
+					}
+				]
+			}
+		};
+		for (const studentContent of [
+			{ ...command.patch.studentContent, lessonSemesters: { [crypto.randomUUID()]: 'S2' } },
+			{
+				...command.patch.studentContent,
+				resourceGroups: [{ id: 'watch', label: 'Watch', resourceIds: [crypto.randomUUID()] }]
+			},
+			{
+				...command.patch.studentContent,
+				exercises: [
+					{
+						...workshop,
+						links: [{ label: 'Missing', target: { kind: 'reference', documentId: caseId, sectionId: 'missing' } }]
+					}
+				]
+			},
+			{
+				...command.patch.studentContent,
+				dossiers: [{ ...project, groups: [{ groupId: crypto.randomUUID(), summary: 'Invalid' }] }]
+			},
+			{
+				...command.patch.studentContent,
+				dossiers: [
+					{ ...project, submission: { body: 'PDF', assignmentUrl: 'https://teacher:fictional@example.test/delivery' } }
+				]
+			},
+			{
+				...command.patch.studentContent,
+				dossierGuidance: { gradingRules: 'Rules', pdfLayout: 'Layout', templateUrl: '/documents/../draft.docx' }
+			}
+		]) {
+			const invalid = { ...command, requestId: crypto.randomUUID(), patch: { ...command.patch, studentContent } };
+			expect(await invoke('patch_module_draft', invalid)).toMatchObject({ isError: true });
+		}
+		expect(await read()).toEqual(initial);
+		const receipt = await invoke<{ moduleId: string }>('patch_module_draft', command);
+		expect(receipt.structuredContent.moduleId).toBe(ids.module);
+		expect(await invoke('patch_module_draft', command)).toEqual(receipt);
+		const saved = await read();
+		expect(saved.studentContent?.referenceDocuments).toEqual(command.patch.studentContent.referenceDocuments);
+		expect(await invoke('patch_module_draft', { ...command, requestId: crypto.randomUUID() })).toMatchObject({
+			isError: true
+		});
+		const changed = await invoke<{ moduleId: string }>('patch_module_draft', {
+			version: 2,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: saved.revision,
+			patch: {
+				studentContent: {
+					referenceDocuments: [{ id: caseId, title: 'Revised case', sections: [{ id: 'brief', collapsed: true }] }],
+					dossiers: [{ assessmentId: ids.project, groups: [{ groupId: ids.group, summary: 'New summary' }] }]
+				}
+			}
+		});
+		expect(changed.structuredContent.moduleId).toBe(ids.module);
+		expect((await read()).studentContent?.referenceDocuments).toMatchObject([
+			{ id: caseId, title: 'Revised case', sections: [{ id: 'brief', collapsed: true, legacyAnchors: ['old-brief'] }] },
+			{ id: draftId }
+		]);
+		const selected = (
+			await invoke<PublicationReviewData>('get_publication_review', {
+				moduleId: ids.module,
+				contextId: ids.currentContext
+			})
+		).structuredContent.selected!;
+		expect(
+			await invoke('decide_publication', {
+				moduleId: ids.module,
+				contextId: ids.currentContext,
+				requestId: crypto.randomUUID(),
+				action: 'publish',
+				expectedRevision: selected.publicationRevision,
+				moduleRevision: selected.moduleRevision,
+				contextRevision: selected.contextRevision,
+				classRevision: selected.classRevision,
+				confirm: true
+			})
+		).toMatchObject({ structuredContent: { publicPath: expect.any(String) } });
+		const snapshot = (await invoke<PublicModuleData>('get_public_module', { publicContextId: ids.currentContext }))
+			.structuredContent.snapshot;
+		expect(snapshot.studentContent.referenceDocuments).toEqual([
+			{
+				...command.patch.studentContent.referenceDocuments[0],
+				title: 'Revised case',
+				sections: [{ ...command.patch.studentContent.referenceDocuments[0].sections[0], collapsed: true }]
+			}
+		]);
+		expect(snapshot.studentContent.exercises[0].links).toEqual([workshop.links[0], workshop.links[2]]);
+		expect(snapshot.studentContent.dossiers?.[0]).not.toHaveProperty('groups');
+		expect(snapshot.studentContent).not.toHaveProperty('lessonSemesters');
+		expect(snapshot.lessonNotes).toMatchObject([{ id: lessonId, semester: 'S2', exerciseIds: [workshopId] }]);
+		expect(snapshot.rubric.find((assessment) => assessment.assessmentId === ids.project)?.groups).toEqual([
+			{
+				title: 'Public features',
+				summary: 'New summary',
+				lines: [
+					{ label: 'First feature', description: '', maxPoints: 10 },
+					{ label: 'Second feature', description: '', maxPoints: 10 }
+				]
+			}
+		]);
+		expect(JSON.stringify(snapshot)).not.toContain('Private draft marker');
+		expect(JSON.stringify(snapshot)).not.toContain(ids.group);
+		const current = await read();
+		const copied = await invoke<{ moduleId: string }>('attach_module', {
+			classId,
+			moduleId: ids.module,
+			moduleRevision: current.revision,
+			expectedRevision: 1
+		});
+		const target = await read(copied.structuredContent.moduleId);
+		const content = target.studentContent!;
+		const [copiedCase, copiedDraft] = content.referenceDocuments!;
+		const [copiedDossier] = content.dossiers!;
+		expect(target.contexts).toMatchObject([{ classId, lessons: [] }]);
+		expect(content.lessonSemesters).toBeUndefined();
+		expect(copiedCase.id).not.toBe(caseId);
+		expect(copiedDossier.assessmentId).not.toBe(ids.project);
+		expect(copiedDossier.groups?.[0].groupId).not.toBe(ids.group);
+		expect(copiedDossier.subjectReference?.documentId).toBe(copiedCase.id);
+		expect(content.exercises[0].links).toMatchObject([
+			{ target: { documentId: copiedCase.id } },
+			{ target: { documentId: copiedDraft.id } },
+			{ target: { assessmentId: copiedDossier.assessmentId } }
+		]);
+		expect(content.resourceGroups?.[0].resourceIds).toEqual([target.resources[0].id]);
+		expect(await db.select().from(schema.scores)).toEqual(before.scores);
+		expect(await db.select().from(schema.assessmentDeadlines)).toEqual(before.dates);
+		expect(await db.select().from(schema.rubricGroups).where(eq(schema.rubricGroups.id, ids.group))).toEqual(
+			before.group
+		);
+		expect(
+			(await db.select().from(schema.resultDefinitions)).filter(({ moduleId }) => moduleId === ids.module)
+		).toEqual(before.rules);
+		const restore = await invoke('patch_module_draft', {
+			version: 2,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: (await read()).revision,
+			patch: { studentContent: { dossierGuidance: null } },
+			remove: {
+				referenceDocuments: [caseId, draftId],
+				dossiers: [ids.project],
+				exercises: [workshopId],
+				lessons: [lessonId],
+				resourceGroups: ['watch']
+			}
+		});
+		expect(restore).toMatchObject({ structuredContent: { moduleId: ids.module } });
+		const restored = await read();
+		expect(restored.studentContent).toMatchObject({
+			exercises: [],
+			referenceDocuments: [],
+			resourceGroups: [],
+			dossiers: []
+		});
+		expect(restored.studentContent?.dossierGuidance).toBeUndefined();
+		expect(restored.studentContent?.lessonSemesters).toBeUndefined();
+		expect(
+			(await invoke<PublicModuleData>('get_public_module', { publicContextId: ids.currentContext })).structuredContent
+				.snapshot
+		).toEqual(snapshot);
+	});
 	it('requires explicit quiz review consent and confirmation, preserving revision and retry receipts', async () => {
 		const db = createDatabase(client);
 		const ids = await seedFoundationFixtures(db);
@@ -338,8 +671,9 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		});
 		await client.execute({ sql: 'UPDATE quiz_draft SET needs_review = 1 WHERE id = ?', args: [fixture.quizId] });
 		const draft = await getQuizDraft(db, fixture.quizId);
-		const { revision, needsReview, ...content } = draft;
+		const { revision, needsReview, archived, ...content } = draft;
 		expect(needsReview).toBe(true);
+		expect(archived).toBe(false);
 		const command = {
 			quiz: { ...content, expectedRevision: revision, requestId: crypto.randomUUID() },
 			confirmReview: true
@@ -350,6 +684,9 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		const invoke = async (args: unknown) =>
 			(await quizRpc(reviewed.token.access_token, 'tools/call', 'save_quiz_draft', args)).json();
 		expect(await invoke({ ...command, confirmReview: false })).toMatchObject({ result: { isError: true } });
+		expect(await invoke({ ...command, quiz: { ...command.quiz, archived: true } })).toMatchObject({
+			result: { isError: true }
+		});
 		expect((await getQuizDraft(db, fixture.quizId)).needsReview).toBe(true);
 		const saved = await invoke(command);
 		expect(saved).toMatchObject({ result: { structuredContent: { quizId: fixture.quizId, revision: 2 } } });

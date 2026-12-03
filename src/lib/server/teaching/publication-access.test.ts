@@ -1,15 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { error, type RequestEvent } from '@sveltejs/kit';
-import type { Database } from '../db/index.js';
 import { publicationSnapshotSchema, type PublicModuleData } from '../../domain/publication.js';
 vi.mock('./database.js', () => ({ withTeacherDatabase: vi.fn() }));
 vi.mock('./public-database.js', () => ({ withPublicDatabase: vi.fn() }));
 vi.mock('./publications.js', async (original) => ({
 	...(await original<typeof import('./publications.js')>()),
-	getPublicModule: vi.fn(),
-	getPublicRecoveryClassId: vi.fn()
+	getPublicModulePage: vi.fn()
 }));
-import { getPublicModule, getPublicRecoveryClassId } from './publications.js';
+import { getPublicModulePage } from './publications.js';
 import { withTeacherDatabase } from './database.js';
 import { withPublicDatabase } from './public-database.js';
 import { POST } from '../../../routes/api/teaching/modules/[moduleId]/publication/+server.js';
@@ -60,13 +58,10 @@ const published: PublicModuleData = {
 		lessonNotes: []
 	})
 };
-const transactionStore = {} as Database;
-const transaction = vi.fn(async (operation: (tx: Database) => Promise<unknown>) => operation(transactionStore));
+const database = { select: vi.fn(), transaction: vi.fn() };
 beforeEach(() => {
 	vi.clearAllMocks();
-	vi.mocked(getPublicModule).mockResolvedValue(published);
-	vi.mocked(getPublicRecoveryClassId).mockResolvedValue(id);
-	transaction.mockImplementation(async (operation) => operation(transactionStore));
+	vi.mocked(getPublicModulePage).mockResolvedValue({ published, classId: id });
 });
 describe('Publication route boundaries', () => {
 	it('refuses anonymous and agent-key decisions before input decoding or DB access', async () => {
@@ -122,41 +117,28 @@ describe('Publication route boundaries', () => {
 		});
 		expect(withTeacherDatabase).not.toHaveBeenCalled();
 	});
-	it('acquires evidence in the same transaction and returns only the existing success DTO', async () => {
-		vi.mocked(withPublicDatabase).mockImplementation((operation) =>
-			operation({ transaction } as unknown as Pick<Database, 'select' | 'transaction'>)
-		);
+	it('acquires evidence in one read and returns only the public module DTO', async () => {
+		vi.mocked(withPublicDatabase).mockImplementation((operation) => operation(database));
 		const request = event();
 		request.locals.publicClassId = null;
 		expect(await moduleLoad(request as unknown as Parameters<typeof moduleLoad>[0])).toBe(published);
-		expect(transaction).toHaveBeenCalledOnce();
-		expect(getPublicModule).toHaveBeenCalledWith(transactionStore, id);
-		expect(getPublicRecoveryClassId).toHaveBeenCalledWith(transactionStore, published);
+		expect(database.transaction).not.toHaveBeenCalled();
+		expect(getPublicModulePage).toHaveBeenCalledExactlyOnceWith(database, id);
 		expect(request.locals.publicClassId).toBe(id);
 		expect(published).not.toHaveProperty('publicClassId');
 	});
-	it.each(['module', 'directory', 'commit'] as const)('does not assign evidence if the %s step fails', async (step) => {
-		vi.mocked(withPublicDatabase).mockImplementation((operation) =>
-			operation({ transaction } as unknown as Pick<Database, 'select' | 'transaction'>)
-		);
-		if (step === 'module') vi.mocked(getPublicModule).mockImplementation(async () => error(404, 'Unavailable'));
-		if (step === 'directory')
-			vi.mocked(getPublicRecoveryClassId).mockImplementation(async () => error(503, 'Unavailable'));
-		if (step === 'commit')
-			transaction.mockImplementation(async (operation) => {
-				await operation(transactionStore);
-				error(503, 'Unavailable');
-			});
+	it.each([404, 503])('does not assign evidence when the read fails with %s', async (status) => {
+		vi.mocked(withPublicDatabase).mockImplementation((operation) => operation(database));
+		vi.mocked(getPublicModulePage).mockImplementation(async () => error(status, 'Unavailable'));
 		const request = {
 			...event(true),
 			url: new URL(origin + '/modules/' + id + '?classId=' + id + '#B3')
 		};
 		request.locals.publicClassId = null;
 		await expect(moduleLoad(request as unknown as Parameters<typeof moduleLoad>[0])).rejects.toMatchObject({
-			status: step === 'module' ? 404 : 503
+			status
 		});
 		expect(request.locals.publicClassId).toBeNull();
-		if (step === 'module') expect(getPublicRecoveryClassId).not.toHaveBeenCalled();
 	});
 	it('rejects malformed public identities before creating a database connection', async () => {
 		const request = event();

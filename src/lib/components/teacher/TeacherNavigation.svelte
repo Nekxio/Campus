@@ -160,7 +160,7 @@
 								{#snippet child({ props })}
 									<a
 										{...props}
-										href={resolve('/enseignant/notation?classe=&module=')}
+										href={resolve('/enseignant/notation')}
 										aria-current={active === 'grading' && page.url.pathname !== '/enseignant/propositions'
 											? 'page'
 											: undefined}

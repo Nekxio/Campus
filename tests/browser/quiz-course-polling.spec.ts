@@ -49,7 +49,7 @@ test('public quiz polling follows the active section and document visibility', a
 	});
 	await page.clock.install();
 	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
-	await selectSection(page, 'Consignes et barèmes');
+	await selectSection(page, 'Dossiers et remises');
 	await selectSection(page, 'Supports du cours');
 	await page.clock.runFor(45_000);
 	expect(requests).toBe(0);

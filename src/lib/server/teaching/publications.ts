@@ -1,5 +1,6 @@
-import { error, isHttpError } from '@sveltejs/kit';
-import { and, asc, desc, eq, isNull, inArray } from 'drizzle-orm';
+import { error } from '@sveltejs/kit';
+import { and, asc, desc, eq, isNull, inArray, or } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import type { Database } from '../db/index.js';
 import {
 	modules,
@@ -8,6 +9,7 @@ import {
 	resources,
 	lessons,
 	assessments,
+	quizDrafts,
 	rubricGroups,
 	rubricLines,
 	assessmentDeadlines,
@@ -18,6 +20,8 @@ import {
 } from '../db/schema.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import { idSchema } from '../../domain/contracts.js';
+import { studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
+import { visibleCourseSnapshot } from '../../domain/course-reader-config.js';
 import {
 	publicationDecisionSchema,
 	publicationSnapshotSchema,
@@ -52,12 +56,20 @@ const contextChoice = (
 	archived: !!context.archivedAt || !annualClass
 });
 
-const readPublicationRubric = async (db: Store, moduleId: string): Promise<PublicationSnapshot['rubric']> => {
+type PublicRubricGroup = PublicationSnapshot['rubric'][number]['groups'][number];
+const readPublicationRubric = async (
+	db: Store,
+	moduleId: string,
+	contextId: string,
+	dossiers: StudentContent['dossiers']
+): Promise<PublicationSnapshot['rubric']> => {
 	const rows = await db
 		.select({
 			assessment: { id: assessments.id, title: assessments.title, kind: assessments.kind },
 			group: { id: rubricGroups.id, title: rubricGroups.title },
-			line: { label: rubricLines.label, description: rubricLines.description, maxPoints: rubricLines.maxPoints }
+			line: { label: rubricLines.label, description: rubricLines.description, maxPoints: rubricLines.maxPoints },
+			quizId: quizDrafts.id,
+			lesson: { id: lessons.id, startsAt: lessons.startsAt }
 		})
 		.from(assessments)
 		.leftJoin(rubricGroups, and(eq(rubricGroups.assessmentId, assessments.id), isNull(rubricGroups.retiredAt)))
@@ -69,28 +81,119 @@ const readPublicationRubric = async (db: Store, moduleId: string): Promise<Publi
 				isNull(rubricLines.retiredAt)
 			)
 		)
-		.where(and(eq(assessments.moduleId, moduleId), isNull(assessments.retiredAt)))
-		.orderBy(asc(assessments.position), asc(rubricGroups.position), asc(rubricLines.position));
+		.leftJoin(
+			quizDrafts,
+			and(
+				eq(assessments.kind, 'quiz'),
+				eq(quizDrafts.assessmentId, assessments.id),
+				eq(quizDrafts.lineId, rubricLines.id),
+				eq(quizDrafts.contextId, contextId)
+			)
+		)
+		.leftJoin(lessons, and(eq(lessons.id, quizDrafts.lessonId), eq(lessons.contextId, contextId)))
+		.where(
+			and(
+				eq(assessments.moduleId, moduleId),
+				isNull(assessments.retiredAt),
+				or(isNull(quizDrafts.id), eq(quizDrafts.archived, false))
+			)
+		)
+		.orderBy(asc(assessments.position), asc(rubricGroups.position), asc(rubricLines.position), asc(rubricLines.id));
 	const rubric: PublicationSnapshot['rubric'] = [];
 	const evaluations = new Map<string, PublicationSnapshot['rubric'][number]>();
-	const groups = new Map<string, PublicationSnapshot['rubric'][number]['groups'][number]>();
+	const groups = new Map<string, PublicRubricGroup>();
+	const groupCopy = new Map(dossiers?.flatMap(({ groups }) => (groups ?? []).map((group) => [group.groupId, group])));
+	const nativeQuizzes = new Map<
+		PublicRubricGroup,
+		{ index: number; line: PublicRubricGroup['lines'][number]; startsAt: number; lessonId: string }[]
+	>();
 	for (const row of rows) {
 		let assessment = evaluations.get(row.assessment.id);
 		if (!assessment) {
-			assessment = { title: row.assessment.title, kind: row.assessment.kind, groups: [] };
+			assessment = {
+				assessmentId: row.assessment.id,
+				title: row.assessment.title,
+				kind: row.assessment.kind,
+				groups: []
+			};
 			evaluations.set(row.assessment.id, assessment);
 			rubric.push(assessment);
 		}
 		if (!row.group) continue;
 		let group = groups.get(row.group.id);
 		if (!group) {
-			group = { title: row.group.title, lines: [] };
+			const copy = groupCopy.get(row.group.id);
+			group = {
+				title: copy?.publicTitle ?? row.group.title,
+				...(copy?.summary ? { summary: copy.summary } : {}),
+				lines: []
+			};
 			groups.set(row.group.id, group);
 			assessment.groups.push(group);
 		}
-		if (row.line) group.lines.push(row.line);
+		if (!row.line) continue;
+		const index = group.lines.push(row.line) - 1;
+		if (row.quizId && row.lesson) {
+			const quizzes = nativeQuizzes.get(group) ?? [];
+			quizzes.push({
+				index,
+				line: row.line,
+				startsAt: row.lesson.startsAt.getTime(),
+				lessonId: row.lesson.id
+			});
+			nativeQuizzes.set(group, quizzes);
+		}
+	}
+	for (const [group, quizzes] of nativeQuizzes) {
+		// A stable sort keeps the authored order within a lesson and leaves external quiz lines in place.
+		const sorted = quizzes.toSorted((a, b) => a.startsAt - b.startsAt || a.lessonId.localeCompare(b.lessonId));
+		quizzes.forEach(({ index }, order) => {
+			group.lines[index] = sorted[order].line;
+		});
 	}
 	return rubric;
+};
+
+const projectCourseContent = (content: StudentContent): PublicationSnapshot['studentContent'] => {
+	const draftIds = new Set(content.referenceDocuments?.filter(({ status }) => status === 'draft').map(({ id }) => id));
+	return {
+		instructions: content.instructions,
+		projectInstructions: content.projectInstructions,
+		dossiers: content.dossiers?.map(
+			({
+				assessmentId,
+				instructions,
+				resourceIds,
+				semester,
+				subject,
+				subjectReference,
+				instructionsSupplement,
+				submission
+			}) => ({
+				assessmentId,
+				instructions,
+				resourceIds,
+				semester,
+				subject,
+				subjectReference: subjectReference && !draftIds.has(subjectReference.documentId) ? subjectReference : undefined,
+				instructionsSupplement,
+				submission
+			})
+		),
+		exercises: content.exercises.map(({ id, title, instructions, solution, code, semester, resourceIds, links }) => ({
+			id,
+			title,
+			instructions,
+			solution,
+			code,
+			semester,
+			resourceIds,
+			links: links?.filter(({ target }) => target.kind !== 'reference' || !draftIds.has(target.documentId))
+		})),
+		referenceDocuments: content.referenceDocuments?.filter(({ status }) => status === 'published'),
+		dossierGuidance: content.dossierGuidance,
+		resourceGroups: content.resourceGroups
+	};
 };
 
 // Construct a fresh allowlist; never spread a private record into a publication.
@@ -98,8 +201,12 @@ async function projectDraft(
 	db: Store,
 	module: typeof modules.$inferSelect,
 	context: typeof teachingContexts.$inferSelect,
-	annualClass: typeof classes.$inferSelect
+	annualClass: typeof classes.$inferSelect,
+	publicId: string
 ): Promise<PublicationSnapshot> {
+	const authored = studentContentSchema.safeParse(module.studentContent);
+	if (!authored.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
+	const content = authored.data;
 	const [links, dates, notes, rubric] = await Promise.all([
 		db
 			.select({
@@ -114,6 +221,7 @@ async function projectDraft(
 		db
 			.select({
 				label: assessments.title,
+				assessmentId: assessments.id,
 				dueAt: assessmentDeadlines.dueAt,
 				submissionInstructions: assessmentDeadlines.submissionInstructions
 			})
@@ -133,43 +241,59 @@ async function projectDraft(
 				id: lessons.id,
 				label: lessons.title,
 				startsAt: lessons.startsAt,
+				endsAt: lessons.endsAt,
 				recap: lessons.recap,
-				toDo: lessons.toDo
+				toDo: lessons.toDo,
+				exerciseIds: lessons.exerciseIds
 			})
 			.from(lessons)
 			.where(and(eq(lessons.contextId, context.id), activeLessonFilter))
 			.orderBy(asc(lessons.startsAt), asc(lessons.id)),
-		readPublicationRubric(db, module.id)
+		readPublicationRubric(db, module.id, context.id, content.dossiers)
 	]);
+	const visibleAssessments = new Set(rubric.map((assessment) => assessment.assessmentId));
 	const parsed = publicationSnapshotSchema.safeParse({
 		version: 2,
 		title: module.title,
 		description: module.description,
 		objectives: module.objectives,
-		studentContent: module.studentContent,
+		studentContent: projectCourseContent(content),
 		rubric,
 		className: annualClass.name,
 		academicYear: annualClass.academicYear,
 		resources: links,
-		deadlines: dates.map(({ label, dueAt, submissionInstructions }) => ({
-			label,
-			dueAt: dueAt.toISOString(),
-			submissionInstructions
-		})),
+		deadlines: dates
+			.filter(({ assessmentId }) => visibleAssessments.has(assessmentId))
+			.map(({ assessmentId, label, dueAt, submissionInstructions }) => ({
+				assessmentId,
+				label,
+				dueAt: dueAt.toISOString(),
+				submissionInstructions
+			})),
 		recap: '',
 		toDo: '',
 		lessonNotes: notes
-			.filter((v) => v.recap.trim() || v.toDo.trim())
+			.filter((v) => v.recap.trim() || v.toDo.trim() || v.exerciseIds.length)
 			.map((v) => ({
 				id: v.id,
 				label: v.label,
 				startsAt: v.startsAt.toISOString(),
+				endsAt: v.endsAt.toISOString(),
 				recap: v.recap,
-				toDo: v.toDo
+				toDo: v.toDo,
+				...(content.lessonSemesters?.[v.id] ? { semester: content.lessonSemesters[v.id] } : {}),
+				...(v.exerciseIds.length ? { exerciseIds: v.exerciseIds } : {})
 			}))
 	});
 	if (!parsed.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
-	return parsed.data;
+	const visible = visibleCourseSnapshot(parsed.data, publicId);
+	if (visible !== parsed.data && visible.studentContent.resourceGroups) {
+		const resourceIds = new Set(visible.resources.map(({ id }) => id));
+		visible.studentContent.resourceGroups = visible.studentContent.resourceGroups
+			.map((group) => ({ ...group, resourceIds: group.resourceIds.filter((id) => resourceIds.has(id)) }))
+			.filter((group) => group.resourceIds.length);
+	}
+	return visible;
 }
 
 async function sourceContext(db: Store, moduleId: string, contextId: string) {
@@ -222,9 +346,11 @@ export async function getPublicationReview(
 			? (await db.select().from(modulePublications).where(eq(modulePublications.contextId, link.publishedContextId)))[0]
 			: undefined;
 	const displayed = publication ?? retained;
-	const draft = !context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class) : null;
+	const publicId = link?.id ?? id;
+	const draft =
+		!context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class, publicId) : null;
 	const saved = publicationSnapshotSchema.safeParse(displayed?.snapshot);
-	const published = saved.success ? saved.data : null;
+	const published = saved.success ? visibleCourseSnapshot(saved.data, publicId) : null;
 	return {
 		module: { id: module.id, title: module.title },
 		contexts,
@@ -246,7 +372,7 @@ export async function getPublicationReview(
 			publishedAt: displayed?.publishedAt.toISOString() ?? null,
 			unpublishedAt: displayed?.unpublishedAt?.toISOString() ?? null,
 			changed: !!draft && (!published || (await importFingerprint(draft)) !== (await importFingerprint(published))),
-			publicPath: publicModulePath(link?.id ?? id),
+			publicPath: publicModulePath(publicId),
 			classPath: !context.archived && context.classId ? publicClassPath(classLink?.id ?? context.classId) : null
 		}
 	};
@@ -283,8 +409,8 @@ export async function decidePublication(
 				annualClass.revision !== input.classRevision
 			)
 				conflict();
-			const snapshot = await projectDraft(tx, module, context, annualClass);
 			const [link] = await tx.select().from(publicModuleLinks).where(eq(publicModuleLinks.contextId, context.id));
+			const snapshot = await projectDraft(tx, module, context, annualClass, link?.id ?? context.id);
 			if (link)
 				await tx
 					.update(publicModuleLinks)
@@ -366,83 +492,70 @@ export async function decidePublication(
 	});
 }
 
-// Validate each requested public identity once; no draft or private identity is projected.
-const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<string, PublicModuleData>> => {
-	const result = new Map<string, PublicModuleData>();
+type PublicModulePage = { published: PublicModuleData; classId: string | null };
+
+const currentPublicContext = alias(teachingContexts, 'current_public_context');
+const reservedClassLink = alias(publicClassLinks, 'reserved_class_link');
+
+// Published and current contexts can differ after an annual continuation.
+const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<string, PublicModulePage>> => {
+	const result = new Map<string, PublicModulePage>();
 	for (const ids of batches([...new Set(publicIds)], 200)) {
-		const links = await db
-			.select({ link: publicModuleLinks, classId: teachingContexts.classId, classLinkId: publicClassLinks.id })
-			.from(publicModuleLinks)
-			.leftJoin(teachingContexts, eq(publicModuleLinks.contextId, teachingContexts.id))
-			.leftJoin(publicClassLinks, eq(publicClassLinks.classId, teachingContexts.classId))
-			.where(inArray(publicModuleLinks.id, ids));
-		const linksById = new Map(links.map((row) => [row.link.id, row]));
-		const candidates = ids.flatMap((id) => {
-			const current = linksById.get(id);
-			const link = current?.link;
-			return !current || !link?.enabled || !link.publishedContextId
-				? []
-				: [{ id, current, contextId: link.publishedContextId }];
-		});
-		if (!candidates.length) continue;
 		const rows = await db
 			.select({
-				contextId: modulePublications.contextId,
+				id: publicModuleLinks.id,
 				snapshot: modulePublications.snapshot,
-				publishedAt: modulePublications.publishedAt
+				publishedAt: modulePublications.publishedAt,
+				currentClassId: classes.id,
+				currentArchivedAt: currentPublicContext.archivedAt,
+				classLinkId: publicClassLinks.id,
+				reservedClassId: reservedClassLink.id
 			})
-			.from(modulePublications)
+			.from(publicModuleLinks)
+			.innerJoin(modulePublications, eq(modulePublications.contextId, publicModuleLinks.publishedContextId))
 			.innerJoin(teachingContexts, eq(modulePublications.contextId, teachingContexts.id))
 			.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
+			.leftJoin(currentPublicContext, eq(currentPublicContext.id, publicModuleLinks.contextId))
+			.leftJoin(classes, eq(classes.id, currentPublicContext.classId))
+			.leftJoin(publicClassLinks, eq(publicClassLinks.classId, classes.id))
+			.leftJoin(reservedClassLink, and(isNull(publicClassLinks.id), eq(reservedClassLink.id, classes.id)))
 			.where(
 				and(
-					inArray(
-						modulePublications.contextId,
-						candidates.map((item) => item.contextId)
-					),
+					inArray(publicModuleLinks.id, ids),
+					eq(publicModuleLinks.enabled, true),
 					isNull(modulePublications.unpublishedAt),
 					isNull(modules.pausedAt)
 				)
 			);
-		const publicationsByContext = new Map(rows.map((row) => [row.contextId, row]));
-		for (const candidate of candidates) {
-			const row = publicationsByContext.get(candidate.contextId);
+		const rowsById = new Map(rows.map((row) => [row.id, row]));
+		for (const id of ids) {
+			const row = rowsById.get(id);
 			if (!row) continue;
 			const parsed = publicationSnapshotSchema.safeParse(row.snapshot);
 			if (!parsed.success) continue;
-			const currentClassId = candidate.current.classId;
-			const classLinkId = candidate.current.classLinkId;
-			result.set(candidate.id, {
-				contextId: candidate.id,
-				snapshot: parsed.data,
-				publishedAt: row.publishedAt.toISOString(),
-				classPath: currentClassId ? publicClassPath(classLinkId ?? currentClassId) : null
+			const classId = row.classLinkId ?? row.currentClassId;
+			// A raw class ID can already be claimed by a different public directory or its tombstone.
+			const recoveryClassId =
+				!row.currentArchivedAt && !row.reservedClassId && idSchema.safeParse(classId).success ? classId : null;
+			result.set(id, {
+				published: {
+					contextId: id,
+					snapshot: visibleCourseSnapshot(parsed.data, id),
+					publishedAt: row.publishedAt.toISOString(),
+					classPath: classId ? publicClassPath(classId) : null
+				},
+				classId: recoveryClassId
 			});
 		}
 	}
 	return result;
 };
 
-export async function getPublicModule(db: Store, contextId: string): Promise<PublicModuleData> {
-	return (await readPublicModules(db, [contextId])).get(contextId) ?? missing();
-}
+export const getPublicModulePage = async (db: Store, contextId: string): Promise<PublicModulePage> =>
+	(await readPublicModules(db, [contextId])).get(contextId) ?? missing();
 
-// Call only with the public reader's result, inside the same transaction.
-export async function getPublicRecoveryClassId(db: Store, published: PublicModuleData): Promise<string | null> {
-	if (!publicationSnapshotSchema.safeParse(published.snapshot).success) return null;
-	if (!idSchema.safeParse(published.contextId).success || !published.classPath) return null;
-	const parsed = idSchema.safeParse(published.classPath.slice('/classes/'.length));
-	if (!parsed.success || published.classPath !== publicClassPath(parsed.data)) return null;
-	try {
-		const directory = await getPublicClass(db, parsed.data);
-		return directory.modules.some((module) => module.publicPath === publicModulePath(published.contextId))
-			? parsed.data
-			: null;
-	} catch (cause) {
-		if (isHttpError(cause) && cause.status === 404) return null;
-		throw cause;
-	}
-}
+export const getPublicModule = async (db: Store, contextId: string): Promise<PublicModuleData> =>
+	(await getPublicModulePage(db, contextId)).published;
 
 export const getPublicClass = async (db: Store, publicId: string): Promise<PublicClassData> => {
 	const [classLink] = await db.select().from(publicClassLinks).where(eq(publicClassLinks.id, publicId));
@@ -481,7 +594,7 @@ export const getPublicClass = async (db: Store, publicId: string): Promise<Publi
 		className: identity.name,
 		academicYear: identity.academicYear,
 		modules: [...courses.values()]
-			.map((row) => ({
+			.map(({ published: row }) => ({
 				contextId: row.contextId,
 				title: row.snapshot.title,
 				description: row.snapshot.description,

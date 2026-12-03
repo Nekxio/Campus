@@ -33,17 +33,20 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import {
+		complementaryResources,
 		publicationDecisionSchema,
 		publicationReceiptSchema,
 		publicationSections,
 		type PublicationDecision,
 		type PublicationReceipt,
 		type PublicationReviewData,
-		type PublicationSelection
+		type PublicationSelection,
+		type PublicationSnapshot
 	} from '#lib/domain/publication.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { formatTeachingDate } from '#lib/teaching/calendar.js';
 	import PublicCourse from './PublicCourse.svelte';
+	import { courseLocation, courseUrl } from './course-navigation.js';
 	import PublicationPreparationReview from './PublicationPreparationReview.svelte';
 	import { readPublicationReview } from './read-publication-review.js';
 	import { publicationSectionFromHash, type PublicationSectionId } from './section-navigation.js';
@@ -127,8 +130,9 @@
 	};
 	const navigateSection = async (id: string, modal = false, replace = false) => {
 		if (!preview || !sections.some((section) => section.id === id)) return;
-		const destination = new SvelteURL(sectionUrl.href);
-		destination.hash = `${idPrefix}-${id}`;
+		const section = sections.find((section) => section.id === id);
+		if (!section) return;
+		const destination = new SvelteURL(courseUrl(sectionUrl, { tab: section.id }, idPrefix), sectionUrl.href);
 		if (modal) sectionFocus = id;
 		if (destination.href !== sectionUrl.href) {
 			await goto(`${destination.pathname}${destination.search}${destination.hash}` as ResolvedPathname, {
@@ -158,8 +162,9 @@
 			});
 		}
 		const id = publicationSectionFromHash(destination.hash, idPrefix);
-		if (id && sections.some((section) => section.id === id)) await focusSection(id);
-		else if (destination.hash) {
+		if (id && sections.some((section) => section.id === id)) {
+			if (!courseLocation(destination, idPrefix).anchor) await focusSection(id);
+		} else if (destination.hash) {
 			status = 'La section demandée n’est pas disponible. Les supports du cours sont affichés.';
 			await navigateSection('supports', false, true);
 		}
@@ -170,7 +175,10 @@
 		if (!id || !sections.some((section) => section.id === id)) {
 			status = 'La section demandée n’est pas disponible. Les supports du cours sont affichés.';
 			void navigateSection('supports', false, true);
-		} else if (navigation.type === 'enter' || navigation.type === 'popstate') {
+		} else if (
+			(navigation.type === 'enter' || navigation.type === 'popstate') &&
+			!courseLocation(sectionUrl, idPrefix).anchor
+		) {
 			void focusSection(id);
 		}
 	});
@@ -239,24 +247,32 @@
 		const before = selected.published;
 		const after = selected.draft;
 		if (id === 'objectives') return JSON.stringify(before.objectives) !== JSON.stringify(after.objectives);
-		if (
-			id === 'supports' &&
-			JSON.stringify(before.studentContent.exercises) !== JSON.stringify(after.studentContent.exercises)
-		)
-			return true;
-		if (
-			id === 'consignes' &&
-			JSON.stringify([before.studentContent.instructions, before.studentContent.projectInstructions, before.rubric]) !==
-				JSON.stringify([after.studentContent.instructions, after.studentContent.projectInstructions, after.rubric])
-		)
-			return true;
-		if (id === 'remise') return JSON.stringify(before.deadlines) !== JSON.stringify(after.deadlines);
+		const supports = ({ studentContent, lessonNotes }: PublicationSnapshot) => [
+			studentContent.exercises,
+			studentContent.referenceDocuments,
+			lessonNotes.map(({ id, startsAt, semester, exerciseIds }) => ({ id, startsAt, semester, exerciseIds }))
+		];
+		if (id === 'supports' && JSON.stringify(supports(before)) !== JSON.stringify(supports(after))) return true;
+		const dossiers = ({ studentContent, rubric, deadlines }: PublicationSnapshot) => [
+			studentContent.instructions,
+			studentContent.projectInstructions,
+			studentContent.dossiers,
+			studentContent.dossierGuidance,
+			rubric,
+			deadlines
+		];
+		if (id === 'dossiers' && JSON.stringify(dossiers(before)) !== JSON.stringify(dossiers(after))) return true;
+		if (id === 'ressources')
+			return (
+				JSON.stringify([complementaryResources(before), before.studentContent.resourceGroups]) !==
+				JSON.stringify([complementaryResources(after), after.studentContent.resourceGroups])
+			);
 		if (id === 'suivi')
 			return (
 				JSON.stringify([before.recap, before.toDo, before.lessonNotes]) !==
 				JSON.stringify([after.recap, after.toDo, after.lessonNotes])
 			);
-		const kinds = id === 'supports' ? ['course'] : id === 'consignes' ? ['instructions', 'rubric'] : ['resource'];
+		const kinds = id === 'supports' ? ['course'] : ['instructions', 'rubric'];
 		return (
 			JSON.stringify(before.resources.filter((link) => kinds.includes(link.kind))) !==
 			JSON.stringify(after.resources.filter((link) => kinds.includes(link.kind)))
@@ -762,6 +778,7 @@
 									classPath: selected.classPath
 								}}
 								preview
+								publicId={selected.publicPath.split('/').at(-1)}
 								navigation="external"
 								bind:activeSection={() => activeSection, (id) => void navigateSection(id)}
 							/>{:else}<Empty.Root

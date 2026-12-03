@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { dossierGroupsMatch } from '../../domain/pedagogy.js';
 import { and, asc, desc, eq, inArray, isNull, isNotNull, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import {
@@ -224,6 +225,14 @@ export async function replaceRubric(
 			.where(and(eq(modules.id, moduleId), eq(modules.revision, draft.expectedRevision)))
 			.returning();
 		if (!claimed) conflict();
+		const dossierAssessments = new Set(
+			draft.assessments.filter((assessment) => assessment.kind !== 'quiz').map((assessment) => assessment.id)
+		);
+		if (claimed.studentContent.dossiers?.some(({ assessmentId }) => !dossierAssessments.has(assessmentId))) {
+			error(422, 'Détachez le dossier de son évaluation avant de la retirer ou de la transformer en quiz.');
+		}
+		if (!dossierGroupsMatch(claimed.studentContent, draft.assessments))
+			error(422, 'Retirez la présentation publique du groupe avant de le retirer du barème.');
 		await checkIdentities(tx, moduleId, draft);
 		const now = new Date();
 		const activeIds = draft.assessments.map((v) => v.id);

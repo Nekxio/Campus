@@ -2,9 +2,62 @@ import { z } from 'zod';
 import { idSchema, preparationSchema, resourceSchema, revisionSchema } from './contracts.js';
 import { moduleDraftSchema } from './teaching.js';
 import { rubricDraftSchema, rubricAssessmentSchema } from './grading.js';
-import { exerciseSchema, studentContentSchema } from './pedagogy.js';
+import {
+	courseAnchorSchema,
+	dossierGroupSchema,
+	dossierSchema,
+	exerciseSchema,
+	referenceDocumentSchema,
+	referenceSectionSchema,
+	resourceGroupSchema,
+	semesterSchema,
+	studentContentSchema
+} from './pedagogy.js';
 
 const lesson = moduleDraftSchema.shape.contexts.element.shape.lessons.element;
+const dossierPatchSchema = dossierSchema
+	.partial()
+	.required({ assessmentId: true })
+	.extend({
+		semester: dossierSchema.shape.semester.nullable(),
+		subject: dossierSchema.shape.subject.nullable(),
+		subjectReference: dossierSchema.shape.subjectReference.nullable(),
+		instructionsSupplement: dossierSchema.shape.instructionsSupplement.nullable(),
+		groups: z
+			.array(
+				dossierGroupSchema.extend({
+					publicTitle: dossierGroupSchema.shape.publicTitle.nullable(),
+					summary: dossierGroupSchema.shape.summary.nullable()
+				})
+			)
+			.max(100)
+			.refine((groups) => new Set(groups.map(({ groupId }) => groupId)).size === groups.length)
+			.nullish(),
+		submission: dossierSchema.shape.submission
+			.unwrap()
+			.partial()
+			.extend({
+				platform: dossierSchema.shape.submission.unwrap().shape.platform.nullable(),
+				assignmentLabel: dossierSchema.shape.submission.unwrap().shape.assignmentLabel.nullable(),
+				assignmentUrl: dossierSchema.shape.submission.unwrap().shape.assignmentUrl.nullable()
+			})
+			.nullish()
+	});
+const referenceDocumentPatchSchema = referenceDocumentSchema
+	.partial()
+	.required({ id: true })
+	.extend({
+		sections: z
+			.array(referenceSectionSchema.partial().required({ id: true }))
+			.max(50)
+			.optional(),
+		removeSectionIds: z
+			.array(courseAnchorSchema)
+			.max(50)
+			.refine((ids) => new Set(ids).size === ids.length)
+			.optional()
+	});
+const dossierGuidance = studentContentSchema.shape.dossierGuidance.unwrap();
 export const modulePatchSchema = z.strictObject({
 	title: moduleDraftSchema.shape.title.optional(),
 	description: moduleDraftSchema.shape.description.optional(),
@@ -21,11 +74,29 @@ export const modulePatchSchema = z.strictObject({
 		.strictObject({
 			instructions: studentContentSchema.shape.instructions.removeDefault().optional(),
 			projectInstructions: studentContentSchema.shape.projectInstructions.removeDefault().optional(),
+			dossiers: z
+				.array(dossierPatchSchema)
+				.max(100)
+				.refine(
+					(items) => new Set(items.map((item) => item.assessmentId)).size === items.length,
+					'Une évaluation ne peut être modifiée qu’une fois.'
+				)
+				.optional(),
 			exercises: z
 				.array(
 					exerciseSchema.extend({ code: exerciseSchema.shape.code.removeDefault() }).partial().required({ id: true })
 				)
 				.max(100)
+				.optional(),
+			referenceDocuments: z.array(referenceDocumentPatchSchema).max(100).optional(),
+			dossierGuidance: dossierGuidance
+				.partial()
+				.extend({ templateUrl: dossierGuidance.shape.templateUrl.nullable() })
+				.nullish(),
+			lessonSemesters: z.record(idSchema, semesterSchema.nullable()).optional(),
+			resourceGroups: z
+				.array(resourceGroupSchema.partial().required({ id: true }))
+				.max(200)
 				.optional()
 		})
 		.optional(),
@@ -84,6 +155,9 @@ export const explicitRemovalSchema = z.strictObject({
 	resources: z.array(idSchema).optional(),
 	lessons: z.array(idSchema).optional(),
 	exercises: z.array(idSchema).optional(),
+	dossiers: z.array(idSchema).optional(),
+	referenceDocuments: z.array(idSchema).optional(),
+	resourceGroups: z.array(courseAnchorSchema).optional(),
 	assessments: z.array(idSchema).optional(),
 	groups: z.array(idSchema).optional(),
 	lines: z.array(idSchema).optional(),
@@ -132,18 +206,26 @@ export const patchModuleImportSchema = z
 export type ModulePatchImport = z.infer<typeof patchModuleImportSchema>;
 
 // Arrays are keyed collections: omission preserves an element and only an explicit ID removes it.
-export const mergeIdentified = <T extends { id: string }, Change extends { id: string }>(
+export const mergeByKey = <Key extends string, T extends Record<Key, string>, Change extends Record<Key, string>>(
+	key: Key,
 	base: T[],
 	changes: Change[] = [],
 	remove: string[] = []
 ): (T | Change)[] => {
+	const changesById = new Map<string, Change>(changes.map((item) => [item[key], item]));
+	const existingIds = new Set<string>(base.map((item) => item[key]));
 	return [
 		...base
-			.filter((item) => !remove.includes(item.id))
+			.filter((item) => !remove.includes(item[key]))
 			.map((item) => {
-				const change = changes.find((value) => value.id === item.id);
+				const change = changesById.get(item[key]);
 				return change ? { ...item, ...change } : item;
 			}),
-		...changes.filter((item) => !base.some((value) => value.id === item.id))
+		...changes.filter((item) => !existingIds.has(item[key]))
 	];
 };
+export const mergeIdentified = <T extends { id: string }, Change extends { id: string }>(
+	base: T[],
+	changes: Change[] = [],
+	remove: string[] = []
+) => mergeByKey('id', base, changes, remove);

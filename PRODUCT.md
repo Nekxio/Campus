@@ -76,6 +76,21 @@ individual grades or private comments. Sources stay local and selected student e
 the existing professional Drive; Campus stores links only. Replacing an already shared Drive
 file is immediately visible independently of Campus page publication.
 
+Teachers can attach instructions and selected resource links to a dossier through its assessment
+identity. A public dossier brings together its subject, the blank rubric, and its annual deadline
+and submission instructions. Dossiers can link to published case documents and share grading
+rules and document layout. Public rubric summaries are attached to existing groups by identity.
+Criteria and points still come from the structured rubric.
+Workshops can belong to a semester, link to public resources or case sections, and appear in
+lesson order in the current teaching context. Cases use the same search and semester filter as
+workshops. Workshop pagination counts workshops. Only a workshop with a written correction
+or correction code offers the correction view. Existing publications remain readable without
+these associations.
+Archiving a native quiz retains its teacher history and grades and removes it from student room
+discovery. The next reviewed publication excludes its grading line. Available quizzes follow
+the chronological order of their scheduled lessons. Within a lesson, they follow the authored
+assessment, group and scoring-line order.
+
 Modules and their preparation, materials, rubrics and calendar history are reusable and durable.
 Annual classes and student identities, corrections, submissions, proposals and comments can be
 purged. Points are whole numbers; calculations retain full precision and /20 results display one
