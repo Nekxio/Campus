@@ -184,6 +184,15 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   their surface; the outer surface owns background and padding. The expanded criterion editor
   provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
+- **Oral defenses.** The Notation workspace opens a passage
+  from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
+  show one rubric criterion per row and one student per column. Use an individual sheet for a
+  solo passage or a narrow screen. Keep the active names, criteria and individual observations
+  together. The group chooser can collapse once a passage is open on mobile. Switching views
+  preserves every draft value and field error. Keep the timer and « Appliquer au groupe »
+  secondary to saving. The save summary identifies whose grades will be finalized
+  and whose corrections will stay « À évaluer ». One explicit submission saves those choices together
+  and returns focus to the free chooser for the same oral assessment.
 - **Publication:** preserve publish-sections, shared reviewed preview, scope/decision rail from
   64rem, internal desktop preview scrolling and mobile section sheet. Keep conflict drafts intact.
   Publication uses one publish command beside the class selector, without a duplicate decision

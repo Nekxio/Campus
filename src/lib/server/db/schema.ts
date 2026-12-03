@@ -23,3 +23,4 @@ export * from './oauth.schema.js';
 export * from './calendar.schema.js';
 
 export * from './quiz.schema.js';
+export * from './oral-defense.schema.js';

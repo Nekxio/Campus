@@ -104,6 +104,25 @@ components or raw-point aggregation with independent /20 outputs and formative e
 exemptions/refusals; refusal resolves the project to zero. Manual saves, draft retention and revision conflicts protect private
 corrections and the separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
 
+### Oral defenses
+
+From Notation, the teacher selects a class, module and oral assessment, then chooses any student
+or group from the roster. The optional private schedule organizes individual or group slots,
+indicative durations, breaks, reordering and postponements. Grading is available with an empty
+schedule and in any order. Postponing a passage and recording an individual absence are separate
+decisions. A manual timer covers the presentation and questions together. It shows elapsed time
+and, when a duration is set, time remaining. The teacher controls when it starts and pauses.
+
+Each student has their own correction on the existing oral rubric. Applying points to a group
+fills the empty editable cells for one criterion and preserves every entered value, including
+zero. An optional private observation belongs to that student and assessment and is saved with
+the correction. The semester comment keeps its own save. In one group save the teacher can
+finalize grades for selected students with complete rubrics and save the others for later.
+A completed rubric can stay a draft. A conflict preserves the whole passage draft. After a
+successful save the same oral stays selected and the teacher chooses who goes next. Individual
+results follow the existing grading and PDF rules. The schedule and individual observations
+are private to the teacher and follow the annual student-data lifecycle.
+
 ### Agent assistance
 
 The local stdio MCP uses explicitly selected source folders, durable folder bindings and scoped,

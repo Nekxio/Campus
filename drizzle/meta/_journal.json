@@ -120,6 +120,13 @@
       "when": 1795386727473,
       "tag": "0016_student_deliverables",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1795977771196,
+      "tag": "0017_oral_defenses",
+      "breakpoints": true
     }
   ]
 }
