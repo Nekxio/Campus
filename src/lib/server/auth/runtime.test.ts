@@ -3,20 +3,30 @@ import { error } from '@sveltejs/kit';
 import { APIError } from 'better-auth/api';
 import type { Client } from '@libsql/client/web';
 
-vi.mock('$app/env/private', () => ({
-	ORIGIN: 'https://fixture.invalid',
-	BETTER_AUTH_SECRET: 'fictional-isolated-runtime-settings-123456789',
-	TURSO_DATABASE_URL: 'https://database.fixture.invalid',
-	TURSO_AUTH_TOKEN: 'fictional-only'
+const { settings } = vi.hoisted(() => ({
+	settings: {
+		ORIGIN: 'https://fixture.invalid',
+		BETTER_AUTH_SECRET: 'fictional-isolated-runtime-settings-123456789',
+		TURSO_DATABASE_URL: 'https://database.fixture.invalid',
+		TURSO_AUTH_TOKEN: 'fictional-only'
+	}
 }));
+vi.mock('$app/env/private', () => settings);
 vi.mock('../auth.js', () => ({ createAuth: vi.fn() }));
 vi.mock('../db/index.js', () => ({ createTursoClient: vi.fn(), validateTursoSettings: vi.fn() }));
 import { createAuth } from '../auth.js';
 import { createTursoClient } from '../db/index.js';
-import { withAuth, withPrivateClient } from './runtime.js';
 
 const client = () => ({ close: vi.fn() }) as unknown as Client;
-beforeEach(() => vi.resetAllMocks());
+let withAuth: typeof import('./runtime.js').withAuth;
+let withPrivateClient: typeof import('./runtime.js').withPrivateClient;
+const initialSettings = { ...settings };
+beforeEach(async () => {
+	vi.resetAllMocks();
+	vi.resetModules();
+	Object.assign(settings, initialSettings);
+	({ withAuth, withPrivateClient } = await import('./runtime.js'));
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('Private request client lifetime', () => {
@@ -63,25 +73,88 @@ describe('Private request client lifetime', () => {
 		});
 		expect(operation).not.toHaveBeenCalled();
 	});
-	it('still initializes authentication exactly once for auth operations and closes on initialization failure', async () => {
-		const current = client();
+	it('retries failed initialization and reuses the result with a fresh client', async () => {
+		const failed = client();
+		const first = client();
+		const second = client();
 		const auth = {} as Awaited<ReturnType<typeof createAuth>>;
-		vi.mocked(createTursoClient).mockReturnValue(current);
-		vi.mocked(createAuth).mockResolvedValueOnce(auth).mockRejectedValueOnce(new Error('PRIVATE_AUTH_MARKER'));
+		vi.mocked(createTursoClient).mockReturnValueOnce(failed).mockReturnValueOnce(first).mockReturnValueOnce(second);
+		vi.mocked(createAuth).mockRejectedValueOnce(new Error('PRIVATE_AUTH_MARKER')).mockResolvedValueOnce(auth);
 		const operation = vi.fn(async () => true);
-		expect(await withAuth(operation)).toBe(true);
-		expect(operation).toHaveBeenCalledExactlyOnceWith(auth, current, 'https://fixture.invalid');
 		await expect(withAuth(operation)).rejects.toMatchObject({
 			status: 503,
 			body: { message: 'La connexion privée doit être configurée.' }
 		});
-		expect(operation).toHaveBeenCalledTimes(1);
-		expect(current.close).toHaveBeenCalledTimes(2);
+		expect(operation).not.toHaveBeenCalled();
+		expect(await withAuth(operation)).toBe(true);
+		expect(await withAuth(operation)).toBe(true);
+		expect(operation.mock.calls).toEqual([
+			[auth, first, settings.ORIGIN],
+			[auth, second, settings.ORIGIN]
+		]);
+		expect(createAuth).toHaveBeenCalledTimes(2);
+		for (const current of [failed, first, second]) expect(current.close).toHaveBeenCalledExactlyOnceWith();
+	});
+	it('keeps simultaneous cold requests independent until an instance is ready', async () => {
+		const first = client();
+		const second = client();
+		const warm = client();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof createAuth>>>();
+		const firstAuth = {} as Awaited<ReturnType<typeof createAuth>>;
+		const secondAuth = {} as Awaited<ReturnType<typeof createAuth>>;
+		vi.mocked(createTursoClient).mockReturnValueOnce(first).mockReturnValueOnce(second).mockReturnValueOnce(warm);
+		vi.mocked(createAuth).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(secondAuth);
+
+		const firstRequest = withAuth(async (auth, current) => ({ auth, current }));
+		try {
+			const secondRequest = await withAuth(async (auth, current) => ({ auth, current }));
+			expect(secondRequest.auth).toBe(secondAuth);
+			expect(secondRequest.current).toBe(second);
+			expect(first.close).not.toHaveBeenCalled();
+			expect(second.close).toHaveBeenCalledOnce();
+		} finally {
+			pending.resolve(firstAuth);
+		}
+		const firstResult = await firstRequest;
+		expect(firstResult.auth).toBe(firstAuth);
+		expect(firstResult.current).toBe(first);
+		expect(first.close).toHaveBeenCalledOnce();
+		const warmRequest = await withAuth(async (auth, current) => ({ auth, current }));
+		expect(warmRequest.auth).toBe(secondAuth);
+		expect(warmRequest.current).toBe(warm);
+		expect(warm.close).toHaveBeenCalledOnce();
+		expect(createAuth).toHaveBeenCalledTimes(2);
+	});
+	it('initializes a new instance when the database binding changes', async () => {
+		const first = client();
+		const second = client();
+		const firstAuth = {} as Awaited<ReturnType<typeof createAuth>>;
+		const secondAuth = {} as Awaited<ReturnType<typeof createAuth>>;
+		vi.mocked(createTursoClient).mockReturnValueOnce(first).mockReturnValueOnce(second);
+		vi.mocked(createAuth).mockResolvedValueOnce(firstAuth).mockResolvedValueOnce(secondAuth);
+
+		const identify = async (auth: typeof firstAuth) => auth;
+		expect(await withAuth(identify)).toBe(firstAuth);
+		settings.TURSO_AUTH_TOKEN = 'fictional-rotated-token';
+		expect(await withAuth(identify)).toBe(secondAuth);
+		expect(createAuth).toHaveBeenCalledTimes(2);
+		expect(createTursoClient).toHaveBeenLastCalledWith(settings.TURSO_DATABASE_URL, settings.TURSO_AUTH_TOKEN);
 	});
 	it('reports only an allowlisted failure category and stage, never private error contents', async () => {
 		const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const current = client();
 		vi.mocked(createTursoClient).mockReturnValue(current);
+		vi.mocked(createAuth).mockRejectedValueOnce(new Error('PRIVATE_INITIALIZATION_MARKER'));
+		await expect(withAuth(async () => true)).rejects.toMatchObject({ status: 503 });
+		expect(logger).toHaveBeenCalledExactlyOnceWith(
+			JSON.stringify({
+				event: 'campus.private.unavailable',
+				phase: 'auth-initialization',
+				reason: 'UNCLASSIFIED'
+			})
+		);
+		expect(JSON.stringify(logger.mock.calls)).not.toContain('PRIVATE_');
+		logger.mockClear();
 		vi.mocked(createAuth).mockResolvedValue({} as Awaited<ReturnType<typeof createAuth>>);
 		const driver = Object.assign(new Error('PRIVATE_DRIVER_MARKER'), { code: 'SQLITE_ERROR' });
 		await expect(
@@ -97,16 +170,6 @@ describe('Private request client lifetime', () => {
 			})
 		);
 		expect(JSON.stringify(logger.mock.calls)).not.toContain('PRIVATE_');
-		logger.mockClear();
-		vi.mocked(createAuth).mockRejectedValue(new Error('PRIVATE_INITIALIZATION_MARKER'));
-		await expect(withAuth(async () => true)).rejects.toMatchObject({ status: 503 });
-		expect(logger).toHaveBeenCalledExactlyOnceWith(
-			JSON.stringify({
-				event: 'campus.private.unavailable',
-				phase: 'auth-initialization',
-				reason: 'UNCLASSIFIED'
-			})
-		);
 		expect(current.close).toHaveBeenCalledTimes(2);
 	});
 });
