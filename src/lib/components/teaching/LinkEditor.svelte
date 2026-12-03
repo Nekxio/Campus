@@ -61,6 +61,12 @@
 									...item,
 									resourceIds: item.resourceIds.filter((resourceId) => resourceId !== id)
 								}))
+							}),
+							...(data.studentContent.resourceGroups && {
+								resourceGroups: data.studentContent.resourceGroups.map((group) => ({
+									...group,
+									resourceIds: group.resourceIds.filter((resourceId) => resourceId !== id)
+								}))
 							})
 						}
 					}
