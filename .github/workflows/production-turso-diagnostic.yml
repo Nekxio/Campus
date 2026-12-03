@@ -1,0 +1,77 @@
+name: Production Turso diagnostic
+
+on:
+  push:
+    branches: ['fix/production-turso-diagnostic']
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'Nekxio/Campus' && github.ref == 'refs/heads/fix/production-turso-diagnostic'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - name: Check connection, journal and integrity without database writes
+        env:
+          CAMPUS_PRODUCTION_DATABASE_URL: ${{ vars.CAMPUS_PRODUCTION_DATABASE_URL }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          node --import tsx --input-type=module - <<'JS'
+          import { createClient } from '@libsql/client';
+          import { readMigrationFiles } from 'drizzle-orm/migrator';
+          import { assertMigrationPrefix, productionMigrationSettings } from './scripts/production-migrations.ts';
+
+          let stage = 'database configuration';
+          let statuses = [];
+          let client;
+          try {
+            const settings = productionMigrationSettings(process.env);
+            client = createClient({
+              ...settings,
+              intMode: 'bigint',
+              fetch: async (...arguments_) => {
+                const response = await fetch(...arguments_);
+                statuses.push(response.status);
+                return response;
+              }
+            });
+            stage = 'connection';
+            await client.execute('SELECT 1');
+            console.log('Connection passed.');
+            statuses = [];
+            stage = 'journal';
+            const expected = readMigrationFiles({ migrationsFolder: 'drizzle' });
+            const journal = await client.execute({
+              sql: 'SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at, id LIMIT ?',
+              args: [expected.length + 1]
+            });
+            const applied = assertMigrationPrefix(journal.rows, expected);
+            console.log('Journal passed: ' + applied + '/' + expected.length);
+            statuses = [];
+            stage = 'foreign keys';
+            const result = await client.execute('PRAGMA foreign_key_check');
+            if (result.rows.length !== 0) throw new Error('Foreign key check failed');
+            console.log('Foreign keys passed.');
+          } catch (error) {
+            const knownCodes = ['SERVER_ERROR', 'SQLITE_ERROR', 'SQLITE_AUTH', 'SQLITE_PERM', 'SQLITE_READONLY', 'HRANA_PROTO_ERROR', 'HRANA_CLOSED_ERROR', 'URL_INVALID', 'PROTOCOL_VERSION_ERROR'];
+            const code = knownCodes.includes(error?.code) ? error.code : 'unclassified';
+            console.error('Diagnostic failed at ' + stage + ' (' + code + '), HTTP status codes: ' + statuses.join(', '));
+            process.exitCode = 1;
+          } finally {
+            client?.close();
+          }
+          JS
