@@ -56,13 +56,16 @@ rehearses its restoration in memory, encrypts it with AES-256-GCM, and persists 
 backup as a GitHub Actions artifact for 30 days. Only after a successful upload does CI apply the
 pending migrations. It then requires the complete journal and valid foreign keys, and rechecks the
 current main commit before deploying. A current database is checked without reapplying migrations
-or creating another backup. Divergent journals, missing configuration, backup failures and migration
-failures block deployment. Preview migrations remain an explicit operator action.
+or preparing a backup. The backup key is required only when migrations are pending. Divergent
+journals, missing configuration, backup failures and migration failures block deployment. CI
+reports which phase failed without logging driver errors or database details. Preview migrations
+remain an explicit operator action.
 
 Configure these repository settings before the next production release:
 
 - Variable `CAMPUS_PRODUCTION_DATABASE_URL`: the independently verified production database URL,
-  exactly matching the existing `TURSO_DATABASE_URL` secret. Infrastructure values stay in configuration.
+  for the same Turso hostname as the existing `TURSO_DATABASE_URL` secret. Both URLs must use
+  `libsql://` or `https://` and identify the database root. Infrastructure values stay in configuration.
 - Secret `CAMPUS_PRODUCTION_BACKUP_KEY`: 32 random bytes encoded as 64 hexadecimal characters
   (generate with `openssl rand -hex 32`). Keep an independent recovery copy outside GitHub; retain
   previous keys until all backups encrypted with them have expired. Never print the key in CI.
