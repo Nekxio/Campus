@@ -508,10 +508,14 @@ keeps the cookie unchanged; reconnects resolve its actual student binding from t
 One credential cannot claim a second student. Browsers without Web Locks show an error before
 any admission request.
 
-Before starting a quiz, match each claimed roster name to the student present in the lobby;
-participant counts alone do not establish identity. Resolve a wrong claim while lobby removal is
-still available. After start, the questions may already have been displayed even when no answer
-was saved. Interrupting a participant records a stopped attempt, not an absence eligible for an
+Before starting a quiz, match each claimed roster name to the student present in the lobby.
+Use the same short marker on the class roster, teacher room and student screen to resolve homonyms.
+Claimed students are selected by default. Deselect anyone who should wait, then choose
+“Démarrer avec ces étudiants” to confirm the displayed group. A claim or roster change after that
+click requires a fresh review. For a wrong claim or a new device without the original access, release the claim
+in the room and have the student choose the correct entry again. Other expected students need
+explicit late admission or will be recorded absent at closure. After start, the questions may
+already have been displayed even when no answer was saved. Interrupting a participant records a stopped attempt, not an absence eligible for an
 automatic retake. Preserve the room and cohort, handle the incident and grading explicitly, and
 do not promise a reset or automatic retake for the affected student.
 

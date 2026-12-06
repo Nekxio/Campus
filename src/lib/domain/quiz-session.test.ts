@@ -6,6 +6,7 @@ import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
 	createQuizSession,
+	eraseQuizParticipant,
 	expireQuizSession,
 	getQuizSessionDeadline,
 	projectQuizSessionForParticipant,
@@ -87,6 +88,86 @@ const apply = (state: QuizSessionState, actor: QuizSessionActor, input: CommandI
 	applyQuizSessionCommand(state, actor, command(input), now);
 const joined = () => apply(session(), student(), { type: 'join' }).state;
 const started = () => apply(joined(), teacher, { type: 'start' }, 10000).state;
+
+describe('supervised lobby review', () => {
+	it('starts only checked claims and lets an unselected claimant start only by late admission', () => {
+		const peer = student(id(2), id(101));
+		const lobby = apply(joined(), peer, { type: 'join' }).state;
+		const start = command({
+			type: 'start' as const,
+			review: { revision: projectQuizSessionForTeacher(lobby, 1000).rosterRevision, participantIds: [id(1)] }
+		});
+		const first = applyQuizSessionCommand(lobby, teacher, start, 10000);
+		expect(first.state.participants.map(({ id, status }) => ({ id, status }))).toEqual([
+			{ id: id(1), status: 'active' },
+			{ id: id(2), status: 'awaiting_admission' }
+		]);
+		expect(applyQuizSessionCommand(first.state, teacher, start, 10001).receipt).toEqual(first.receipt);
+		const admitted = apply(first.state, teacher, { type: 'admit_late', participantId: id(2) }, 12500).state;
+		expect(admitted.participants[1]).toMatchObject({ status: 'active', startedAt: 12500, deadlineAt: 70000 });
+	});
+
+	it('preserves a reviewed start across lobby connection and incident updates in a stored version-one room', () => {
+		const lobby = joined();
+		delete lobby.rosterRevision;
+		const start = command({
+			type: 'start',
+			review: { revision: projectQuizSessionForTeacher(lobby, 1000).rosterRevision, participantIds: [id(1)] }
+		});
+		const disconnected = apply(lobby, student(), { type: 'disconnect' }).state;
+		const reconnected = student(id(1), id(201));
+		const connected = apply(disconnected, reconnected, { type: 'reconnect' }).state;
+		const reported = apply(connected, reconnected, { type: 'report_incident', incident: 'focus' }).state;
+		expect(reported.revision).toBe(lobby.revision + 3);
+		expect(applyQuizSessionCommand(reported, teacher, start, 10000).state.participants[0].status).toBe('active');
+	});
+
+	it('rejects review after a claim is released, replaced or added or a roster member is erased', () => {
+		const lobby = joined();
+		const start = command({
+			type: 'start',
+			review: { revision: projectQuizSessionForTeacher(lobby, 1000).rosterRevision, participantIds: [id(1)] }
+		});
+		const released = apply(lobby, teacher, { type: 'remove_lobby', participantId: id(1) }).state;
+		const replacement = apply(
+			released,
+			{ ...student(id(1), id(201)), credentialHash: 'c'.repeat(64) },
+			{
+				type: 'join'
+			}
+		).state;
+		const newClaim = apply(lobby, student(id(2), id(101)), { type: 'join' }).state;
+		const erased = eraseQuizParticipant(lobby, id(2));
+		for (const changed of [released, replacement, newClaim, erased]) {
+			expect(() => applyQuizSessionCommand(changed, teacher, start, 10000)).toThrowError(
+				expect.objectContaining({ code: 'invalid_state' })
+			);
+			expect(changed.status).toBe('lobby');
+		}
+	});
+
+	it('checks roster synchronization against the reviewed claims and invalidates changes to roster order', () => {
+		const lobby = joined();
+		const review = { revision: projectQuizSessionForTeacher(lobby, 1000).rosterRevision, participantIds: [id(1)] };
+		const reconnected = apply(lobby, student(id(1), id(201)), { type: 'reconnect' }).state;
+		const roster = lobby.participants.map(({ id, name }) => ({ id, name }));
+		const synchronized = apply(reconnected, teacher, {
+			type: 'set_roster',
+			roster,
+			expectedRevision: review.revision,
+			shuffleSeed: 'seed'
+		}).state;
+		const start = { type: 'start' as const, review };
+		expect(apply(synchronized, teacher, start).state.status).toBe('running');
+		const reordered = apply(synchronized, teacher, {
+			type: 'set_roster',
+			roster: roster.toReversed(),
+			expectedRevision: review.revision,
+			shuffleSeed: 'seed'
+		}).state;
+		expect(() => apply(reordered, teacher, start)).toThrowError(expect.objectContaining({ code: 'invalid_state' }));
+	});
+});
 const saved = (answers = correctAnswers()) =>
 	apply(
 		started(),

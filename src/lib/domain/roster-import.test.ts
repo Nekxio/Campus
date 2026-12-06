@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { previewRoster } from './roster-import.js';
+import { previewRoster, reviewRosterImport } from './roster-import.js';
+
+it('keeps pasted duplicate rows out by default and adds only an explicitly reviewed homonym', () => {
+	const source = 'nom complet\nFictional Homonym\nFictional Newcomer\nFictional Homonym';
+	const current = ['Fictional Homonym'];
+	const initial = reviewRosterImport(source, current);
+	expect(initial.entries).toEqual([{ line: 3, name: 'Fictional Newcomer' }]);
+	expect(initial.duplicateRows).toEqual([
+		{ line: 2, name: 'Fictional Homonym' },
+		{ line: 4, name: 'Fictional Homonym' }
+	]);
+	const approved = reviewRosterImport(source, current, [4]);
+	expect(approved.entries).toEqual([
+		{ line: 3, name: 'Fictional Newcomer' },
+		{ line: 4, name: 'Fictional Homonym' }
+	]);
+	expect(approved.skipped).toBe(1);
+	expect(reviewRosterImport(source, current, [3]).errors).toHaveLength(1);
+	expect(reviewRosterImport(source, current, [5]).errors).toHaveLength(1);
+});
 describe('Roster import', () => {
 	it('normalizes names and reports existing names and repeated lines', () => {
 		const result = previewRoster('  Élodie   Martin\r\nJean Pierre Dupont\r\nÉlodie Martin', ['Jean Pierre Dupont']);

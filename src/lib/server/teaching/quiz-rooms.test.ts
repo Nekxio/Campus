@@ -602,9 +602,24 @@ describe('quiz room orchestration', () => {
 		expect(room.participants.map((entry) => entry.id)).toEqual(input.participantIds);
 		expect(await openQuizRoom(db, roomFor, ids.teacher, input, now + 2)).toEqual(room);
 		expect(states.get(source.id)).toEqual(original);
-		await addStudent('Arriving after selection');
-		await commandQuizRoom(db, roomFor, ids.teacher, room.id, { type: 'start', requestId: crypto.randomUUID() });
-		expect(states.get(room.id)?.participants.map((entry) => entry.id)).toEqual(input.participantIds);
+		const extra = await addStudent('Arriving after selection');
+		const claim = (participantId: string) =>
+			roomFor(room.id).command(
+				{ kind: 'participant', participantId, credentialHash: 'a'.repeat(64), connectionId: crypto.randomUUID() },
+				{ type: 'join', requestId: crypto.randomUUID() }
+			);
+		await expect(claim(extra)).rejects.toMatchObject({ code: 'participant_not_found' });
+		await claim(first);
+		const session = await commandQuizRoom(db, roomFor, ids.teacher, room.id, {
+			type: 'start',
+			requestId: crypto.randomUUID(),
+			review: { revision: (await roomFor(room.id).teacherState()).rosterRevision, participantIds: [first] }
+		});
+		expect(session.view.participants.map(({ id, status }) => [id, status])).toEqual([
+			[first, 'active'],
+			[second, 'not_joined'],
+			[ids.students[0], 'not_joined']
+		]);
 		expect((await close(room.id)).grades).toEqual({ reported: 3, conflicts: [] });
 		expect((await db.select().from(t.quizGradeReports)).some((report) => report.studentId === unselected)).toBe(false);
 	});
@@ -734,8 +749,21 @@ describe('quiz room orchestration', () => {
 			assessmentId: ids.quiz
 		});
 		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId, points: 0 });
+		await roomFor(room.id).command(
+			{
+				kind: 'participant',
+				participantId: studentId,
+				credentialHash: 'a'.repeat(64),
+				connectionId: crypto.randomUUID()
+			},
+			{ type: 'join', requestId: crypto.randomUUID() }
+		);
 		await expect(
-			commandQuizRoom(db, roomFor, ids.teacher, room.id, { type: 'start', requestId: crypto.randomUUID() })
+			commandQuizRoom(db, roomFor, ids.teacher, room.id, {
+				type: 'start',
+				requestId: crypto.randomUUID(),
+				review: { revision: (await roomFor(room.id).teacherState()).rosterRevision, participantIds: [studentId] }
+			})
 		).rejects.toMatchObject({ status: 409 });
 		expect(states.get(room.id)?.status).toBe('lobby');
 	});
@@ -850,6 +878,111 @@ describe('quiz room orchestration', () => {
 			status: 409
 		});
 	});
+	it('requires the roster names to be reviewed again and starts only the checked claims', async () => {
+		const input = opening();
+		await openQuizRoom(db, roomFor, ids.teacher, input, now);
+		const claimed = async (id: string, credentialHash: string) =>
+			roomFor(input.id).command(
+				{ kind: 'participant', participantId: id, credentialHash, connectionId: crypto.randomUUID() },
+				{ type: 'join', requestId: crypto.randomUUID() }
+			);
+		await claimed(ids.students[0], 'a'.repeat(64));
+		await claimed(ids.students[1], 'b'.repeat(64));
+		const start = async () => ({
+			type: 'start' as const,
+			requestId: crypto.randomUUID(),
+			review: { revision: (await roomFor(input.id).teacherState()).rosterRevision, participantIds: [ids.students[0]] }
+		});
+		const stale = await start();
+		await db.update(t.students).set({ name: 'Updated before review' }).where(eq(t.students.id, ids.students[0]));
+		await expect(commandQuizRoom(db, roomFor, ids.teacher, input.id, stale)).rejects.toMatchObject({ status: 409 });
+		const refreshed = await roomFor(input.id).teacherState();
+		expect(refreshed.participants[0]).toMatchObject({ name: 'Updated before review', status: 'lobby' });
+		expect((await db.select().from(t.quizRuns))[0].status).toBe('lobby');
+		const reviewed = await start();
+		const live = await commandQuizRoom(db, roomFor, ids.teacher, input.id, reviewed);
+		expect(live.view.participants.slice(0, 3).map(({ status }) => status)).toEqual([
+			'active',
+			'awaiting_admission',
+			'not_joined'
+		]);
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, reviewed)).receipt).toEqual(live.receipt);
+		expect((await db.select().from(t.quizRuns))[0].gradeBaselines).toHaveLength(12);
+		const closed = await close(input.id);
+		expect(closed.view.participants.slice(0, 3).map(({ status }) => status)).toEqual(['closed', 'absent', 'absent']);
+	});
+
+	it('keeps the original grade baselines when a competing reviewed start sees a stale lobby', async () => {
+		const input = opening();
+		await openQuizRoom(db, roomFor, ids.teacher, input, now);
+		await roomFor(input.id).command(
+			{
+				kind: 'participant',
+				participantId: ids.students[0],
+				credentialHash: 'a'.repeat(64),
+				connectionId: crypto.randomUUID()
+			},
+			{ type: 'join', requestId: crypto.randomUUID() }
+		);
+		const lobby = await roomFor(input.id).teacherState();
+		const start = {
+			type: 'start' as const,
+			requestId: crypto.randomUUID(),
+			review: { revision: lobby.rosterRevision, participantIds: [ids.students[0]] }
+		};
+		let reservedBaselines: (typeof t.quizRuns.$inferSelect)['gradeBaselines'] = [];
+		const staleLobbyRoomFor: QuizRoomResolver = (id) => ({
+			...roomFor(id),
+			teacherState: async () => {
+				const state = await roomFor(id).teacherState();
+				if (state.status === 'lobby') {
+					await commandQuizRoom(db, roomFor, ids.teacher, id, start);
+					const [run] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, id));
+					reservedBaselines = run.gradeBaselines;
+					await saveManualCorrection(1, 'graded');
+				}
+				return state;
+			}
+		});
+
+		await expect(
+			commandQuizRoom(db, staleLobbyRoomFor, ids.teacher, input.id, { ...start, requestId: crypto.randomUUID() })
+		).rejects.toMatchObject({ code: 'invalid_state' });
+		const [run] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, input.id));
+		expect(run.gradeBaselines).toEqual(reservedBaselines);
+		expect((await close(input.id)).grades?.conflicts).toContain(ids.students[0]);
+	});
+
+	it('reconciles an interrupted start against the already reserved roster before a reviewed start', async () => {
+		const input = opening();
+		await openQuizRoom(db, roomFor, ids.teacher, input, now);
+		await db.update(t.students).set({ name: 'Reserved student name' }).where(eq(t.students.id, ids.students[0]));
+		const interruptedRoomFor: QuizRoomResolver = (id) => ({
+			...roomFor(id),
+			command: async () => {
+				throw new Error('Fictional interruption before roster synchronization');
+			}
+		});
+		await expect(
+			commandQuizRoom(db, interruptedRoomFor, ids.teacher, input.id, {
+				type: 'start',
+				requestId: crypto.randomUUID()
+			})
+		).rejects.toThrow('before roster synchronization');
+		await db.update(t.students).set({ name: 'Later student name' }).where(eq(t.students.id, ids.students[0]));
+		const start = async () => ({
+			type: 'start' as const,
+			requestId: crypto.randomUUID(),
+			review: { revision: (await roomFor(input.id).teacherState()).rosterRevision, participantIds: [] }
+		});
+
+		await expect(commandQuizRoom(db, roomFor, ids.teacher, input.id, await start())).rejects.toMatchObject({
+			status: 409
+		});
+		expect((await roomFor(input.id).teacherState()).participants[0].name).toBe('Reserved student name');
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, await start())).view.status).toBe('running');
+	});
+
 	it('refreshes and freezes the expected cohort and grade baselines at first start', async () => {
 		const input = opening();
 		await openQuizRoom(db, roomFor, ids.teacher, input, now);

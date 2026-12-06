@@ -90,6 +90,14 @@ lesson order in the current teaching context. Cases use the same search and seme
 workshops. Workshop pagination counts workshops. Only a workshop with a written correction
 or correction code offers the correction view. Existing publications remain readable without
 these associations.
+In a supervised room, the teacher checks the selected claimed identities, can deselect exceptions,
+and confirms the displayed group with one start action. The class roster and both quiz screens
+show the same short marker to distinguish homonyms. A change to the roster or a claim after
+confirmation requires a fresh review. A disconnect, reconnect with the same credential, or
+focus incident preserves the review. Deselected and late arrivals require individual admission.
+The full eligible cohort still drives absences and follow-up eligibility.
+The class import preview skips duplicate names by default. An explicit selection creates a separate
+identity for that line, and an identical retry preserves its receipt without adding another student.
 Archiving a native quiz retains its teacher history and grades and removes it from student room
 discovery. The next reviewed publication excludes its grading line. Available quizzes follow
 the chronological order of their scheduled lessons. Within a lesson, they follow the authored

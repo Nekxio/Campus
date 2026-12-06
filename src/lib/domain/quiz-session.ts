@@ -74,17 +74,25 @@ export type QuizSessionActor = z.infer<typeof quizSessionActorSchema>;
 type ParticipantActor = Extract<QuizSessionActor, { kind: 'participant' }>;
 
 const commandFields = { requestId: idSchema };
+export const quizStartReviewSchema = z.strictObject({
+	revision: z.int().nonnegative(),
+	participantIds: z
+		.array(idSchema)
+		.max(200)
+		.refine((ids) => new Set(ids).size === ids.length)
+});
 export const quizSessionCommandSchema = z.discriminatedUnion('type', [
 	z.strictObject({ ...commandFields, type: z.literal('join') }),
 	z.strictObject({ ...commandFields, type: z.literal('reconnect') }),
 	z.strictObject({ ...commandFields, type: z.literal('disconnect') }),
-	z.strictObject({ ...commandFields, type: z.literal('start') }),
+	z.strictObject({ ...commandFields, type: z.literal('start'), review: quizStartReviewSchema.optional() }),
 	z.strictObject({ ...commandFields, type: z.literal('remove_lobby'), participantId: idSchema }),
 	z.strictObject({
 		...commandFields,
 		type: z.literal('set_roster'),
 		roster: rosterSchema,
-		shuffleSeed: z.string().min(1).max(256)
+		shuffleSeed: z.string().min(1).max(256),
+		expectedRevision: z.int().nonnegative().optional()
 	}),
 	z.strictObject({ ...commandFields, type: z.literal('remove_expected'), participantId: idSchema }),
 	z.strictObject({ ...commandFields, type: z.literal('admit_late'), participantId: idSchema }),
@@ -115,6 +123,10 @@ export const quizSessionCommandSchema = z.discriminatedUnion('type', [
 	}),
 	z.strictObject({ ...commandFields, type: z.literal('consume_review') })
 ]);
+export const quizTeacherRoomCommandSchema = quizSessionCommandSchema.refine(
+	(command) => command.type !== 'start' || Boolean(command.review?.participantIds.length),
+	'Vérifiez les étudiants présents avant de démarrer.'
+);
 export type QuizSessionCommand = z.infer<typeof quizSessionCommandSchema>;
 export type QuizSessionStatus = 'lobby' | 'running' | 'closed';
 export const quizParticipantStatusSchema = z.enum([
@@ -172,6 +184,7 @@ export type QuizSessionState = {
 	sourceSessionId: string | null;
 	status: QuizSessionStatus;
 	revision: number;
+	rosterRevision?: number;
 	createdAt: number;
 	updatedAt: number;
 	startedAt: number | null;
@@ -329,6 +342,7 @@ const buildQuizSession = (input: QuizSessionCreate): QuizSessionState => ({
 	sourceSessionId: null,
 	status: 'lobby',
 	revision: 0,
+	rosterRevision: 0,
 	createdAt: input.createdAt,
 	updatedAt: input.createdAt,
 	startedAt: null,
@@ -342,11 +356,20 @@ const buildQuizSession = (input: QuizSessionCreate): QuizSessionState => ({
 
 export const createQuizSession = (value: QuizSessionCreate) => buildQuizSession(parse(quizSessionCreateSchema, value));
 
+const getRosterRevision = (state: QuizSessionState) => state.rosterRevision ?? state.revision;
+
 export const retireEmptyQuizLobby = (state: QuizSessionState | undefined, input: QuizLobbyRetirement, now: number) => {
 	const lobby = state ?? { ...buildQuizSession({ ...input, roster: [] }), sourceSessionId: input.sourceSessionId };
 	if (lobby.status !== 'lobby' || lobby.participants.length || lobby.excludedParticipants.length) return lobby;
 	const at = serverInstant(lobby, now);
-	return { ...lobby, status: 'closed' as const, closedAt: at, updatedAt: at, revision: lobby.revision + 1 };
+	return {
+		...lobby,
+		status: 'closed' as const,
+		closedAt: at,
+		updatedAt: at,
+		revision: lobby.revision + 1,
+		rosterRevision: getRosterRevision(lobby)
+	};
 };
 
 const finishParticipant = (
@@ -381,6 +404,7 @@ export const expireQuizSession = (state: QuizSessionState, now: number): QuizSes
 	return {
 		...state,
 		revision: state.revision + 1,
+		rosterRevision: getRosterRevision(state),
 		updatedAt: at,
 		participants: state.participants.map((participant) => {
 			if (participant.status !== 'active' || participant.deadlineAt === null || participant.deadlineAt > at)
@@ -500,6 +524,7 @@ export const eraseQuizParticipant = (state: QuizSessionState, participantId: str
 	return {
 		...state,
 		revision: state.revision + 1,
+		rosterRevision: participants.length === state.participants.length ? getRosterRevision(state) : state.revision + 1,
 		participants,
 		excludedParticipants,
 		receipts,
@@ -555,6 +580,8 @@ const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionComman
 		}
 		case 'set_roster': {
 			requireStatus(state, 'lobby');
+			if (command.expectedRevision !== undefined && command.expectedRevision !== getRosterRevision(state))
+				fail('invalid_state', 'La liste des accès a changé. Vérifiez de nouveau les étudiants avant de démarrer.');
 			const retainedIds = new Set(command.roster.map((entry) => entry.id));
 			for (const participant of state.participants)
 				if (!retainedIds.has(participant.id)) revokeCredential(state, participant);
@@ -575,13 +602,26 @@ const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionComman
 			state.participants = state.participants.filter((entry) => entry.id !== participant.id);
 			return;
 		}
-		case 'start':
+		case 'start': {
 			requireStatus(state, 'lobby');
+			const reviewed = command.review && new Set(command.review.participantIds);
+			if (
+				command.review &&
+				(command.review.revision !== getRosterRevision(state) ||
+					command.review.participantIds.some(
+						(id) => !state.participants.some((participant) => participant.id === id && participant.status === 'lobby')
+					))
+			)
+				fail('invalid_state', 'La liste des accès a changé. Vérifiez de nouveau les étudiants avant de démarrer.');
 			state.status = 'running';
 			state.startedAt = now;
-			for (const participant of state.participants)
-				if (participant.status === 'lobby') startParticipant(state, participant, now);
+			for (const participant of state.participants) {
+				if (participant.status !== 'lobby') continue;
+				if (!reviewed || reviewed.has(participant.id)) startParticipant(state, participant, now);
+				else participant.status = 'awaiting_admission';
+			}
 			return;
+		}
 		case 'admit_late': {
 			requireStatus(state, 'running');
 			const participant = requireParticipant(state, command.participantId);
@@ -711,6 +751,18 @@ const copyForCommand = (
 	};
 };
 
+const hasRosterChanged = (previous: QuizSessionState, updated: QuizSessionState) =>
+	previous.participants.length !== updated.participants.length ||
+	updated.participants.some((participant, index) => {
+		const before = previous.participants[index];
+		return (
+			participant.id !== before.id ||
+			participant.name !== before.name ||
+			participant.credentialHash !== before.credentialHash ||
+			(participant.status === 'lobby') !== (before.status === 'lobby')
+		);
+	});
+
 export const applyQuizSessionCommand = (
 	state: QuizSessionState,
 	actorValue: QuizSessionActor,
@@ -765,6 +817,8 @@ export const applyQuizSessionCommand = (
 	if (actor.kind === 'teacher') applyTeacherCommand(updated, command, at);
 	else review = applyParticipantCommand(updated, actor, command, at);
 	updated.revision++;
+	updated.rosterRevision =
+		updated.status === 'lobby' && hasRosterChanged(expired, updated) ? updated.revision : getRosterRevision(expired);
 	updated.updatedAt = at;
 	const receipt: QuizSessionReceipt = {
 		requestId: command.requestId,
@@ -801,6 +855,7 @@ export const quizTeacherProjectionSchema = z.strictObject({
 	title: z.string().trim().min(1).max(200),
 	status: z.enum(['lobby', 'running', 'closed']),
 	revision: z.int().nonnegative(),
+	rosterRevision: z.int().nonnegative(),
 	serverNow: instantSchema,
 	startedAt: instantSchema.nullable(),
 	closedAt: instantSchema.nullable(),
@@ -835,6 +890,7 @@ export const projectQuizSessionForTeacher = (state: QuizSessionState, now: numbe
 		title: current.content.title,
 		status: current.status,
 		revision: current.revision,
+		rosterRevision: getRosterRevision(current),
 		serverNow: at,
 		startedAt: current.startedAt,
 		closedAt: current.closedAt,

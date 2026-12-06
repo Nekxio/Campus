@@ -306,11 +306,34 @@ export const synchronizeQuizGrades = async (
 	return { reported, conflicts };
 };
 
-const freezeStartingCohort = async (db: Database, teacherId: string, runId: string) =>
+const getChangedReviewedRoster = (
+	baselines: Pick<GradeBaseline, 'studentId' | 'name'>[],
+	reviewedRoster?: QuizTeacherProjection['participants']
+) => {
+	if (!reviewedRoster) return undefined;
+	const roster = baselines.map(({ studentId: id, name }) => ({ id, name }));
+	if (
+		roster.length !== reviewedRoster.length ||
+		roster.some(({ id, name }, index) => {
+			const reviewed = reviewedRoster[index];
+			return reviewed.id !== id || reviewed.name !== name;
+		})
+	)
+		return roster;
+	return undefined;
+};
+
+const freezeStartingCohort = async (
+	db: Database,
+	teacherId: string,
+	runId: string,
+	reviewedRoster?: QuizTeacherProjection['participants']
+) =>
 	db.transaction(async (tx) => {
 		const run = await requireQuizRun(tx, runId, teacherId);
 		await requirePublishedQuizContext(tx, run.contextId);
-		if (run.status !== 'lobby') return run;
+		if (run.status === 'closed') conflict();
+		if (run.status === 'running') return { run, roster: getChangedReviewedRoster(run.gradeBaselines, reviewedRoster) };
 		const quiz = await getQuizDraft(tx, run.quizId);
 		if (quiz.revision !== run.quizRevision || quiz.archived || quiz.needsReview || !quiz.lessonId) conflict();
 		const baselines = await getQuizGradeBaselines(tx, run.quizId);
@@ -324,6 +347,8 @@ const freezeStartingCohort = async (db: Database, teacherId: string, runId: stri
 				)
 			: baselines;
 		if (!expected.length) error(422, 'Ajoutez les étudiants de cette classe avant de lancer le quiz.');
+		const roster = getChangedReviewedRoster(expected, reviewedRoster);
+		if (roster) return { run, roster };
 		const [reserved] = await tx
 			.update(quizRuns)
 			.set({
@@ -338,10 +363,10 @@ const freezeStartingCohort = async (db: Database, teacherId: string, runId: stri
 						crypto.randomUUID()
 				}))
 			})
-			.where(and(eq(quizRuns.id, run.id), eq(quizRuns.status, 'lobby')))
+			.where(and(eq(quizRuns.id, run.id), eq(quizRuns.status, run.status)))
 			.returning();
 		if (!reserved) conflict();
-		return reserved;
+		return { run: reserved };
 	});
 
 const rosterRequestId = async (requestId: string) => {
@@ -363,18 +388,30 @@ export const commandQuizRoom = async (
 		error(403, 'Cette commande ne relève pas du pilotage enseignant.');
 	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);
 	if (command.type === 'start') {
-		const current = await roomFor(run.id).teacherState();
+		const room = roomFor(run.id);
+		const current = await room.teacherState();
 		if (current.status === 'lobby') {
-			run = await freezeStartingCohort(db, teacherId, run.id);
-			await roomFor(run.id).command(
-				{ kind: 'teacher' },
-				{
-					type: 'set_roster',
-					requestId: await rosterRequestId(command.requestId),
-					roster: run.gradeBaselines.map((entry) => ({ id: entry.studentId, name: entry.name })),
-					shuffleSeed: run.shuffleSeed
-				}
-			);
+			const review = command.review;
+			if (review) {
+				const claims = new Set(current.participants.filter(({ status }) => status === 'lobby').map(({ id }) => id));
+				if (current.rosterRevision !== review.revision || review.participantIds.some((id) => !claims.has(id)))
+					conflict();
+			}
+			const frozen = await freezeStartingCohort(db, teacherId, run.id, review ? current.participants : undefined);
+			run = frozen.run;
+			if (frozen.roster || !review) {
+				await room.command(
+					{ kind: 'teacher' },
+					{
+						type: 'set_roster',
+						requestId: await rosterRequestId(command.requestId),
+						roster: frozen.roster ?? run.gradeBaselines.map(({ studentId: id, name }) => ({ id, name })),
+						shuffleSeed: run.shuffleSeed,
+						expectedRevision: review?.revision
+					}
+				);
+				if (review) error(409, 'La liste de la classe a changé. Vérifiez de nouveau les étudiants avant de démarrer.');
+			}
 		}
 	}
 	const result = await roomFor(run.id).command({ kind: 'teacher' }, command);

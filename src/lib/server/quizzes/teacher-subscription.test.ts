@@ -289,7 +289,11 @@ it.each([
 			expect(
 				(
 					await teacherWrite(
-						event(teacherPath, teacherParams, principal, new Map(), { type: 'start', requestId: crypto.randomUUID() })
+						event(teacherPath, teacherParams, principal, new Map(), {
+							type: 'start',
+							requestId: crypto.randomUUID(),
+							review: { revision: lastState(teacher).rosterRevision, participantIds: [ids.students[0]] }
+						})
 					)
 				).status
 			).toBe(200);

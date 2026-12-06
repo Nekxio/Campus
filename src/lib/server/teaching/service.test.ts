@@ -32,6 +32,31 @@ beforeEach(async () => {
 	ids = await seedFoundationFixtures(db);
 });
 afterEach(() => client.close());
+it('creates only reviewed homonym lines and preserves the import receipt on an identical retry', async () => {
+	const [original] = await db.select().from(tables.students).where(eq(tables.students.id, ids.students[0]));
+	const [cohort] = await db.select().from(tables.classes).where(eq(tables.classes.id, ids.currentClass));
+	const input = {
+		kind: 'import' as const,
+		source: [original.name, original.name, original.name].join('\n'),
+		expectedRevision: cohort.revision,
+		review: { requestId: crypto.randomUUID(), approvedHomonymLines: [2], selectedLines: [2] }
+	};
+	await expect(addStudents(db, ids.currentClass, input)).resolves.toEqual({ added: 1, skipped: 2 });
+	const peer = await db.select().from(tables.students).where(eq(tables.students.name, original.name));
+	expect(peer).toHaveLength(2);
+	expect(new Set(peer.map((student) => student.id)).size).toBe(2);
+	await addStudents(db, ids.currentClass, {
+		kind: 'add',
+		name: 'Independent student',
+		expectedRevision: cohort.revision + 1
+	});
+	await expect(addStudents(db, ids.currentClass, input)).resolves.toEqual({ added: 1, skipped: 2 });
+	expect(await db.select().from(tables.students).where(eq(tables.students.name, original.name))).toEqual(peer);
+	await expect(
+		addStudents(db, ids.currentClass, { ...input, review: { ...input.review, selectedLines: [3] } })
+	).rejects.toMatchObject({ status: 409 });
+});
+
 describe('current-year class choices', () => {
 	it('keeps older and future cohorts out of daily choices without removing their data', async () => {
 		const future = await createClass(db, { name: 'Future cohort', academicYear: '2027-2028' });

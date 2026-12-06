@@ -18,11 +18,17 @@
 	import * as Form from '#lib/components/ui/form/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import { studentDeleteSchema, studentNameSchema } from '#lib/domain/teaching.js';
-	import { previewRoster } from '#lib/domain/roster-import.js';
+	import { type rosterImportReviewSchema, studentDeleteSchema, studentNameSchema } from '#lib/domain/teaching.js';
+	import {
+		reviewRosterImport,
+		rosterHomonymNames,
+		rosterNameKey,
+		studentRosterMarker
+	} from '#lib/domain/roster-import.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import {
@@ -51,11 +57,19 @@
 		)
 	);
 	type Editor = 'add' | 'edit' | 'import';
+	const homonymNames = $derived(rosterHomonymNames(record.students.map(({ name }) => name)));
+	const rosterName = (student: StudentRecord) =>
+		homonymNames.has(rosterNameKey(student.name))
+			? `${student.name}, repère ${studentRosterMarker(student.id)}`
+			: student.name;
+	type ImportReview = z.infer<typeof rosterImportReviewSchema>;
 	type Draft = {
 		class: ClassDetail;
 		student: StudentRecord | null;
 		name: string;
 		source: string;
+		approvedHomonymLines: number[];
+		importReview: ImportReview | null;
 		saveUnconfirmed: boolean;
 	};
 	// Page-local only: never persist roster data in browser storage or an SSR singleton.
@@ -70,6 +84,8 @@
 				student: openedStudent,
 				name: $studentData.name,
 				source: $importData.source,
+				approvedHomonymLines: [...approvedHomonymLines],
+				importReview,
 				saveUnconfirmed
 			};
 		} else delete retainedDrafts[editorKey];
@@ -96,6 +112,12 @@
 		taintedMessage: false
 	});
 	const { form: studentData, errors: studentErrors } = studentForm;
+	let approvedHomonymLines = $state<number[]>([]);
+	let importReview: ImportReview | null = null;
+	const resetImportReview = () => {
+		approvedHomonymLines = [];
+		importReview = null;
+	};
 	const importSchema = z.strictObject({
 		source: z
 			.string()
@@ -106,10 +128,14 @@
 					ctx.addIssue({ code: 'custom', message: 'Ajoutez au moins un nom.' });
 					return;
 				}
-				const result = previewRoster(value, openedClass?.students.map((student) => student.name) ?? []);
+				const result = reviewRosterImport(
+					value,
+					openedClass?.students.map((student) => student.name) ?? [],
+					approvedHomonymLines
+				);
 				if (result.errors.length)
 					ctx.addIssue({ code: 'custom', message: 'Corrigez les erreurs de la liste ci-dessous.' });
-				else if (!result.names.length) ctx.addIssue({ code: 'custom', message: 'Aucun nouveau nom à ajouter.' });
+				else if (!result.entries.length) ctx.addIssue({ code: 'custom', message: 'Aucun nouveau nom à ajouter.' });
 			}),
 		file: z.custom<File | null>(
 			(value) => value === null || (typeof File !== 'undefined' && value instanceof File && value.size <= 200000),
@@ -158,10 +184,13 @@
 	let resumeError = $state('');
 	const preview = $derived(
 		$importData.source.trim()
-			? previewRoster($importData.source, openedClass?.students.map((student) => student.name) ?? [])
-			: { names: [], duplicates: [], errors: [] }
+			? reviewRosterImport(
+					$importData.source,
+					openedClass?.students.map((student) => student.name) ?? [],
+					approvedHomonymLines
+				)
+			: { entries: [], duplicateRows: [], errors: [], skipped: 0 }
 	);
-	const skippedNames = $derived([...new Set(preview.duplicates)]);
 
 	const initials = (value: string) => {
 		const parts = value.trim().split(/\s+/);
@@ -178,6 +207,8 @@
 		editorCommitted = false;
 		const retained = retainedDrafts[editorKey];
 		saveUnconfirmed = retained?.saveUnconfirmed ?? false;
+		approvedHomonymLines = retained?.approvedHomonymLines ?? [];
+		importReview = retained?.importReview ?? null;
 		openedClass = retained?.class ?? record;
 		openedStudent = retained?.student ?? student;
 		studentForm.reset({
@@ -222,7 +253,9 @@
 		}
 		readingFile = true;
 		try {
-			$importData.source = await file.text();
+			const source = await file.text();
+			resetImportReview();
+			$importData.source = source;
 			error = null;
 			const validated = await importForm.validateForm({ update: true });
 			if (!validated.valid) notify('Vérifiez les erreurs de la liste importée.', 'error');
@@ -277,13 +310,19 @@
 				);
 				message = 'Le nom de l’étudiant a été enregistré.';
 			} else if (editor === 'import') {
+				importReview ??= {
+					requestId: crypto.randomUUID(),
+					approvedHomonymLines: [...approvedHomonymLines].sort((a, b) => a - b),
+					selectedLines: preview.entries.map(({ line }) => line)
+				};
 				const result = await importTransport.submit(
 					'/enseignant/classes?/importStudents',
 					{
 						classId: openedClass.id,
 						kind: 'import',
 						source: validSource,
-						expectedRevision: openedClass.revision
+						expectedRevision: openedClass.revision,
+						review: importReview
 					},
 					rosterReceiptSchema.parse
 				);
@@ -480,14 +519,17 @@
 									><Avatar.Fallback>{initials(student.name)}</Avatar.Fallback></Avatar.Root
 								>
 							</Table.Cell>
-							<Table.Cell class="py-2 break-words whitespace-normal">{student.name}</Table.Cell>
+							<Table.Cell class="py-2 break-words whitespace-normal">
+								<span>{student.name}</span>
+								<span class="block text-xs text-muted-foreground">Repère {studentRosterMarker(student.id)}</span>
+							</Table.Cell>
 							<Table.Cell class="p-2">
 								<div class="flex items-center justify-end gap-1">
 									<Button
 										variant="ghost"
 										size="icon"
 										class="size-11"
-										aria-label={`Modifier ${student.name}`}
+										aria-label={`Modifier ${rosterName(student)}`}
 										onclick={(event) => showEditor('edit', event.currentTarget, student)}
 									>
 										<PencilIcon aria-hidden="true" />
@@ -495,7 +537,7 @@
 									<Button
 										variant="destructive-ghost"
 										size="icon"
-										aria-label={`Supprimer ${student.name}`}
+										aria-label={`Supprimer ${rosterName(student)}`}
 										onclick={(event) => showDelete(student, event.currentTarget)}
 									>
 										<TrashIcon aria-hidden="true" />
@@ -588,6 +630,7 @@
 												class="max-h-56 min-h-36"
 												disabled={pending || readingFile}
 												oninput={(event) => {
+													resetImportReview();
 													$importData.file = null;
 													$importErrors.file = undefined;
 													void importForm.validate('source', {
@@ -655,7 +698,8 @@
 										{/snippet}
 									</Form.Control>
 									<Form.Description
-										>Ce nom est partagé par les modules de la classe. Un homonyme peut être ajouté manuellement.</Form.Description
+										>Ce nom est partagé par les modules de la classe. Le repère affiché dans la classe permet de
+										distinguer les homonymes.</Form.Description
 									>
 									<Form.FieldErrors aria-live="polite" />
 								</Form.Field>
@@ -678,33 +722,48 @@
 						{/if}
 						<div class="flex flex-col gap-3">
 							<p class="text-sm font-medium" role="status">
-								{preview.names.length} nom{preview.names.length > 1 ? 's' : ''} à ajouter · {preview.duplicates.length} doublon{preview
-									.duplicates.length > 1
+								{preview.entries.length} nom{preview.entries.length > 1 ? 's' : ''} à ajouter · {preview.skipped} doublon{preview.skipped >
+								1
 									? 's'
-									: ''} ignoré{preview.duplicates.length > 1 ? 's' : ''}
+									: ''} ignoré{preview.skipped > 1 ? 's' : ''}
 							</p>
-							{#if preview.names.length}
+							{#if preview.entries.length}
 								<ul aria-label="Noms à ajouter" class="max-h-48 overflow-y-auto rounded-xl border px-4 py-2">
-									{#each preview.names as item (item)}<li class="py-1 text-sm break-words">
-											{item}
+									{#each preview.entries as item (item.line)}<li class="py-1 text-sm break-words">
+											{item.name}
 										</li>{/each}
 								</ul>
 							{:else if !preview.errors.length}
 								<p class="text-sm text-muted-foreground">Aucun nouveau nom à ajouter.</p>
 							{/if}
-							{#if preview.duplicates.length}
-								<div class="flex flex-col gap-2">
-									<p class="text-sm text-muted-foreground">
-										Ces noms sont déjà dans la classe ou répétés dans la liste. L’import les ignore après normalisation
-										des espaces et de la casse. Ajoutez les homonymes manuellement.
+							{#if preview.duplicateRows.length}
+								<fieldset class="flex flex-col gap-2">
+									<legend class="text-sm font-medium">Homonymes à vérifier</legend>
+									<p id="roster-homonym-help" class="text-sm text-muted-foreground">
+										Ces lignes sont ignorées par défaut. Cochez uniquement celles qui désignent une autre personne.
 									</p>
-									<ul
-										aria-label="Doublons ignorés"
-										class="max-h-28 list-disc overflow-y-auto pl-4 text-sm text-muted-foreground"
-									>
-										{#each skippedNames as item (item)}<li class="break-words">{item}</li>{/each}
-									</ul>
-								</div>
+									<div class="max-h-44 overflow-y-auto rounded-xl border px-3" aria-describedby="roster-homonym-help">
+										{#each preview.duplicateRows as { line, name } (line)}
+											<Field.Field orientation="horizontal" class="min-h-11 items-center gap-2">
+												<Checkbox
+													id={`roster-homonym-${line}`}
+													disabled={pending || readingFile}
+													checked={approvedHomonymLines.includes(line)}
+													onCheckedChange={(checked) => {
+														importReview = null;
+														approvedHomonymLines = checked
+															? [...approvedHomonymLines, line]
+															: approvedHomonymLines.filter((entry) => entry !== line);
+														void importForm.validate('source', { update: 'errors' });
+													}}
+												/>
+												<Field.FieldLabel for={`roster-homonym-${line}`} class="min-h-11 items-center break-words">
+													Ajouter {name} comme homonyme (ligne {line})
+												</Field.FieldLabel>
+											</Field.Field>
+										{/each}
+									</div>
+								</fieldset>
 							{/if}
 						</div>
 					{/if}
@@ -721,8 +780,8 @@
 							{pending
 								? 'Enregistrement…'
 								: editor === 'import'
-									? preview.names.length
-										? `Ajouter ${preview.names.length} étudiant${preview.names.length > 1 ? 's' : ''}`
+									? preview.entries.length
+										? `Ajouter ${preview.entries.length} étudiant${preview.entries.length > 1 ? 's' : ''}`
 										: 'Importer les étudiants'
 									: editor === 'edit'
 										? 'Enregistrer le nom'
@@ -749,7 +808,9 @@
 		}}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title class="wrap-anywhere">Supprimer {deleteStudent?.name} ?</AlertDialog.Title>
+			<AlertDialog.Title class="wrap-anywhere"
+				>Supprimer {deleteStudent ? rosterName(deleteStudent) : ''} ?</AlertDialog.Title
+			>
 			<AlertDialog.Description>
 				Campus effacera définitivement cet étudiant de la classe, ainsi que ses notes, corrections, commentaires,
 				remises et inscriptions aux oraux enregistrés dans Campus. Ses accès, réponses et résultats seront aussi effacés

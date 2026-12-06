@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import type { z } from 'zod';
 import { and, asc, desc, eq, gte, gt, lt, inArray, isNull, ne, notInArray, sql, count } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import {
@@ -25,18 +26,18 @@ import type {
 } from '../../teaching/types.js';
 import { editableModule } from '../../teaching/types.js';
 import { moduleCourseReaderSchema, readerIdentityMaps, remapCourseReader } from '../../domain/course-reader-config.js';
-import { previewRoster } from '../../domain/roster-import.js';
+import { previewRoster, reviewRosterImport, rosterNameKey } from '../../domain/roster-import.js';
 import { teachingCalendarMonth, lessonDatesInMonth } from '../../teaching/calendar.js';
 
 import { activeClassFilter, requireActiveYear } from './annual-access.js';
 import { getRubric } from './grading.js';
-import { batches } from '../db/batches.js';
+import { batches, jsonIdSet } from '../db/batches.js';
 import { advanceQuizRoomCleanup } from '../quizzes/cleanup.js';
 import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
 import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
 import type { RubricAssessment } from '../../domain/grading.js';
-import { moduleDraftSchema, moduleUpdateSchema } from '../../domain/teaching.js';
+import { moduleDraftSchema, moduleUpdateSchema, type rosterInputSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import {
@@ -235,13 +236,16 @@ export async function updateClass(
 		return { id };
 	});
 }
+type RosterCommand = z.infer<typeof rosterInputSchema>;
+type IdentifiedStudent = { id: string; name: string; allowHomonym?: true };
+type ReviewedRosterImport = Extract<RosterCommand, { kind: 'import' }> & {
+	review: NonNullable<Extract<RosterCommand, { kind: 'import' }>['review']>;
+};
+
 export const addStudentRecords = async (
 	tx: Store,
 	classId: string,
-	input:
-		| { kind: 'add'; name: string; expectedRevision: number }
-		| { kind: 'import'; source: string; expectedRevision: number }
-		| { kind: 'identified'; students: { id: string; name: string }[]; expectedRevision: number }
+	input: RosterCommand | { kind: 'identified'; students: IdentifiedStudent[]; expectedRevision: number }
 ) => {
 	await claimClass(tx, classId, input.expectedRevision);
 	if (input.kind === 'identified')
@@ -250,6 +254,15 @@ export const addStudentRecords = async (
 			input.students.map(({ id }) => id)
 		);
 	const existing = await tx.select().from(students).where(eq(students.classId, classId));
+	if (input.kind === 'identified') {
+		const names = new Set(existing.map((student) => rosterNameKey(student.name)));
+		for (const student of input.students) {
+			const name = rosterNameKey(student.name);
+			if (names.has(name) && !student.allowHomonym)
+				error(409, 'Confirmez explicitement la création de cet homonyme après avoir vérifié la classe.');
+			names.add(name);
+		}
+	}
 	const preview =
 		input.kind === 'import'
 			? previewRoster(
@@ -277,13 +290,62 @@ export const addStudentRecords = async (
 		);
 	return { added: preview.names.length, skipped: preview.duplicates.length };
 };
-export const addStudents = (
-	db: Database,
-	classId: string,
-	input:
-		| { kind: 'add'; name: string; expectedRevision: number }
-		| { kind: 'import'; source: string; expectedRevision: number }
-) => db.transaction((tx) => addStudentRecords(tx, classId, input));
+const applyReviewedRosterImport = async (tx: Store, classId: string, input: ReviewedRosterImport) => {
+	const { source, expectedRevision, review } = input;
+	const parsed = reviewRosterImport(source, []);
+	if (parsed.errors.length) error(422, 'Corrigez les lignes signalées dans l’aperçu.');
+	const lines = new Map(parsed.rows.map((row) => [row.line, row.name]));
+	const approved = new Set(review.approvedHomonymLines);
+	// Exact retries can recover the same identities without storing the source roster or an extra receipt row.
+	const fingerprint = await importFingerprint({ classId, ...input });
+	const entries = await Promise.all(
+		review.selectedLines.map(async (line): Promise<IdentifiedStudent> => {
+			const name = lines.get(line);
+			if (!name) return conflict();
+			const hash = await importFingerprint({ fingerprint, line });
+			const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+			return { id, name, allowHomonym: approved.has(line) ? true : undefined };
+		})
+	);
+	const namesById = new Map(entries.map(({ id, name }) => [id, name]));
+	const previous = await tx
+		.select()
+		.from(students)
+		.where(inArray(students.id, jsonIdSet([...namesById.keys()])));
+	const result = { added: entries.length, skipped: lines.size - entries.length };
+	if (previous.length) {
+		if (
+			previous.length !== entries.length ||
+			previous.some(({ id, classId: previousClass, name }) => previousClass !== classId || namesById.get(id) !== name)
+		)
+			conflict();
+		const [record] = await tx.select().from(classes).where(eq(classes.id, classId));
+		await requireActiveYear(tx, record.academicYear);
+		return result;
+	}
+
+	const current = await tx.select({ name: students.name }).from(students).where(eq(students.classId, classId));
+	const checked = reviewRosterImport(
+		source,
+		current.map(({ name }) => name),
+		review.approvedHomonymLines
+	);
+	if (
+		checked.errors.length ||
+		checked.entries.length !== review.selectedLines.length ||
+		checked.entries.some(({ line }, index) => line !== review.selectedLines[index])
+	)
+		conflict();
+	await addStudentRecords(tx, classId, { kind: 'identified', students: entries, expectedRevision });
+	return result;
+};
+
+export const addStudents = (db: Database, classId: string, input: RosterCommand) =>
+	db.transaction((tx) =>
+		input.kind === 'import' && input.review
+			? applyReviewedRosterImport(tx, classId, { ...input, review: input.review })
+			: addStudentRecords(tx, classId, input)
+	);
 const advanceStudentErasure = async (
 	db: Database,
 	erasure: typeof studentErasures.$inferSelect,

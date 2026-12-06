@@ -95,7 +95,7 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 	expect(cookie?.path).toBe(publicPath);
 	const question = fixture.content.questions[0];
 	const result = await page.evaluate(
-		async ({ teacherPath, publicPath, question }) => {
+		async ({ teacherPath, publicPath, question, participantId }) => {
 			const next = (socket: WebSocket, matches: (message: WireMessage) => boolean) =>
 				new Promise<WireMessage>((resolve, reject) => {
 					const cleanup = () => {
@@ -154,13 +154,28 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 				});
 			let connection = await connect();
 			const lobby = connection.initial;
+			const room = await (await fetch(teacherPath)).json();
+			const start = {
+				type: 'start',
+				requestId: crypto.randomUUID(),
+				review: { revision: room.view.rosterRevision, participantIds: [participantId] }
+			};
+			await disconnect(connection.socket);
+			connection = await connect();
+			await send(connection.socket, { type: 'report_incident', requestId: crypto.randomUUID(), incident: 'focus' });
+			const afterReconnect = await (await fetch(teacherPath)).json();
+			if (
+				afterReconnect.view.revision <= room.view.revision ||
+				afterReconnect.view.rosterRevision !== start.review.revision
+			)
+				throw new Error('Lobby transport changed the reviewed roster.');
 			const runningMessage = next(connection.socket, (message) => message.view?.status === 'running');
-			await post(teacherPath, { type: 'start', requestId: crypto.randomUUID() });
+			await post(teacherPath, start);
 			const running = await runningMessage;
 			const rejectedStart = await fetch(teacherPath, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ type: 'start', requestId: crypto.randomUUID() })
+				body: JSON.stringify({ ...start, requestId: crypto.randomUUID() })
 			});
 			const refused = { status: rejectedStart.status, body: await rejectedStart.json() };
 			const save = {
@@ -204,7 +219,7 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 				afterReviewReconnect
 			};
 		},
-		{ teacherPath, publicPath, question }
+		{ teacherPath, publicPath, question, participantId: fixture.roster[0].id }
 	);
 	expect(result.lobby.view?.questions).toEqual([]);
 	expect(result.running.view?.questions).toHaveLength(3);

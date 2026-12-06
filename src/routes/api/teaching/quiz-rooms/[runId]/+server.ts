@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { quizSessionCommandSchema } from '#lib/domain/quiz-session.js';
+import { quizTeacherRoomCommandSchema } from '#lib/domain/quiz-session.js';
 import { requireTeacher } from '#lib/server/auth/access.js';
 import { publicModuleLinks, teachingContexts } from '#lib/server/db/schema.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
@@ -61,6 +61,6 @@ export const GET = quizEndpoint(async (event) => {
 	return quizJson({ ...data, view: await stub.teacherState() });
 });
 
-export const POST = quizTeacherWrite(quizSessionCommandSchema, (db, event, input) =>
+export const POST = quizTeacherWrite(quizTeacherRoomCommandSchema, (db, event, input) =>
 	commandQuizRoom(db, (id) => quizRoomStub(event, id), requireTeacher(event.locals).id, event.params.runId!, input)
 );

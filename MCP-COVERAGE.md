@@ -30,6 +30,10 @@ There is no independent class, module or quiz DELETE operation in the applicatio
 
 `delete_student` permanently erases the selected student and their private records, including current and historical quiz-room access, answers and grades. With explicit approval, repeat the identical command after a lost response or while the receipt's `remaining` count is positive. The receipt contains only the count.
 
+For `add_class_students`, use a fresh student UUID and set `allowHomonym: true` only for an explicitly
+reviewed person who shares a roster name. The same transactional roster service applies the decision
+in the class import preview. Retry the identical batch if its response is lost.
+
 ### Data selection
 
 `get_classes` returns class counts and module summaries. Its `selected` field is `null` until you
