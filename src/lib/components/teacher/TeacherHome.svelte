@@ -11,7 +11,7 @@
 	import { formatLessonDate } from '#lib/teaching/calendar.js';
 	import TeacherWorkspace from '#lib/components/teaching/TeacherWorkspace.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	let { userName, data }: { userName: string; data: HomeData } = $props();
+	let { userName, data, calendarSession }: { userName: string; data: HomeData; calendarSession?: string } = $props();
 	const scope = $derived(
 		new URLSearchParams({
 			...(data.nextLesson?.classId ? { classe: data.nextLesson.classId } : {}),
@@ -25,7 +25,7 @@
 </script>
 
 <TeacherWorkspace {userName} active="home" title="Accueil">
-	<DailyCalendarSync />
+	{#if calendarSession}{#key calendarSession}<DailyCalendarSync session={calendarSession} />{/key}{/if}
 	<header class="home-heading">
 		<div>
 			<h1 class="page-title">Mon atelier</h1>
