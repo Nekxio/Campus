@@ -392,6 +392,12 @@ See [the complete operation inventory and MCP comparison](MCP-COVERAGE.md) for H
 reads, form actions, permissions and verification limits. Account management is excluded.
 The grading, publication, annual lifecycle, calendar, roster update/deletion and quiz review
 permissions require explicit consent; existing connections retain their original rights.
+To keep remote MCP connected after logging out of Campus or after the teacher session expires,
+select **Maintenir l’accès jusqu’à révocation** on the consent screen. The application rotates
+refresh credentials and receives ten-minute access tokens. Persistent grants have no scheduled
+application expiry and can be withdrawn in **Applications connectées**. Existing connections
+need a new consent decision to use this option. Better Auth requires a refresh expiry timestamp,
+so Campus stores December 31, 9999 for persistent credentials.
 Quiz rooms remain under manual teacher control in the interface and are excluded from MCP.
 Draft imports never publish. Explicit teacher-delegated decisions
 reuse the application's checked services, revisions, confirmations and retry receipts.

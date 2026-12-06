@@ -2,15 +2,13 @@ import { stringArray } from './values.js';
 import type { Client } from '@libsql/client/web';
 import type { Auth } from '../auth.js';
 import { error } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
 import { createDatabase } from '../db/index.js';
-import { oauthConsent, oauthClient, session, user } from '../db/schema.js';
 import { consumeRateLimit } from '../auth/rate-limit.js';
 import { isMcpScope, type McpScope } from '../../domain/remote-mcp.js';
+import { hasLiveSession, isPersistentGrant, readOAuthGrant } from './grant.js';
 
 export type McpPrincipal = {
 	teacherId: string;
-	sessionId: string;
 	clientId: string;
 	scopes: McpScope[];
 };
@@ -29,56 +27,39 @@ export async function authenticateMcp(
 	if (
 		!payload ||
 		payload.aud !== origin + '/mcp' ||
-		typeof payload.sid !== 'string' ||
+		typeof payload.sub !== 'string' ||
 		typeof payload.client_id !== 'string' ||
 		typeof payload.coursely_consent !== 'string' ||
+		(payload.coursely_grant !== undefined && typeof payload.coursely_grant !== 'string') ||
 		typeof payload.exp !== 'number' ||
 		payload.exp * 1000 <= Date.now() ||
 		typeof payload.scope !== 'string'
 	)
 		error(401, 'Jeton invalide ou expiré.');
-	const db = createDatabase(client);
-	const [bound] = await db
-		.select({
-			role: user.role,
-			teacherId: user.id,
-			sessionId: session.id,
-			expiresAt: session.expiresAt,
-			clientId: oauthClient.clientId,
-			disabled: oauthClient.disabled,
-			scopes: oauthConsent.scopes
-		})
-		.from(session)
-		.innerJoin(user, eq(session.userId, user.id))
-		.innerJoin(
-			oauthConsent,
-			and(
-				eq(oauthConsent.userId, user.id),
-				eq(oauthConsent.id, payload.coursely_consent),
-				eq(oauthConsent.clientId, payload.client_id)
-			)
-		)
-		.innerJoin(oauthClient, eq(oauthClient.clientId, oauthConsent.clientId))
-		.where(and(eq(session.id, payload.sid), eq(user.id, payload.sub)));
+	const bound = await readOAuthGrant(
+		createDatabase(client),
+		payload.sub,
+		payload.client_id,
+		typeof payload.sid === 'string' ? payload.sid : undefined
+	);
 	const scopes = payload.scope.split(' ');
 	if (!scopes.every(isMcpScope)) error(401, 'Autorisation expirée ou révoquée.');
 	if (
 		!bound ||
-		bound.role !== 'teacher' ||
-		bound.disabled ||
-		bound.expiresAt.getTime() <= Date.now() ||
+		bound.id !== payload.coursely_consent ||
+		bound.reference !== (payload.coursely_grant ?? null) ||
+		!(isPersistentGrant(bound.reference) ? bound.activeRefresh : hasLiveSession(bound)) ||
 		!scopes.every((scope) => stringArray(bound.scopes).includes(scope))
 	)
 		error(401, 'Autorisation expirée ou révoquée.');
-	const limit = await consumeRateLimit(client, 'mcp:' + bound.teacherId + ':' + bound.clientId, {
+	const limit = await consumeRateLimit(client, 'mcp:' + payload.sub + ':' + payload.client_id, {
 		window: 60,
 		max: 60
 	});
 	if (!limit.allowed) error(429, 'Trop de requêtes. Réessayez dans une minute.');
 	return {
-		teacherId: bound.teacherId,
-		sessionId: bound.sessionId,
-		clientId: bound.clientId,
+		teacherId: payload.sub,
+		clientId: payload.client_id,
 		scopes
 	};
 }

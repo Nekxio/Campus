@@ -14,6 +14,7 @@ import { invitationFromHeaders, invitationIdentifier, parseInvitation, readInvit
 import { consumeRateLimit } from './auth/rate-limit.js';
 import { cleanupUnusedOAuthClients, withOAuthRegistrationLimit } from './mcp/registration.js';
 import { withoutBackchannelLogout } from './mcp/backchannel.js';
+import { bindOAuthCode, withPersistentRefresh } from './mcp/grant.js';
 import { credentialWrites } from './auth/credential-writes.js';
 import { campusPasskeys } from './auth/passkeys.js';
 import { profileSchema } from '../domain/profile.js';
@@ -151,7 +152,22 @@ export async function createAuth(settings: AuthSettings, databaseClient: Client)
 			})
 		},
 		database: (options: Parameters<typeof database>[0]) =>
-			withOAuthRegistrationLimit(withoutBackchannelLogout(database(options))),
+			withOAuthRegistrationLimit(withoutBackchannelLogout(withPersistentRefresh(database(options)))),
+		databaseHooks: {
+			verification: {
+				create: {
+					before: async (data, ctx) => {
+						if (
+							ctx?.path === '/oauth2/authorize' ||
+							ctx?.path === '/oauth2/continue' ||
+							ctx?.path === '/oauth2/consent'
+						)
+							return { data: { ...data, value: await bindOAuthCode(db, data.value) } };
+						return undefined;
+					}
+				}
+			}
+		},
 		emailAndPassword: { enabled: false },
 		user: {
 			additionalFields: {

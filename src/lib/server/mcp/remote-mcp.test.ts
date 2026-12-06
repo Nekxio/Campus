@@ -42,6 +42,8 @@ const cookieOf = (response: Response) =>
 		.getSetCookie()
 		.map((c) => c.split(';')[0])
 		.join(';');
+const bearer = (origin: string, token: string) =>
+	new Request(origin + '/mcp', { headers: { authorization: 'Bearer ' + token } });
 let client: Client;
 let auth: Auth;
 let cookie: string;
@@ -139,17 +141,30 @@ async function requestConsent(
 	expect(response.status, await response.clone().text()).toBe(302);
 	return new URL(response.headers.get('location')!, server.origin);
 }
-const grant = async (scope?: string, tokenHeaders: Record<string, string> = {}, server = { auth, origin, cookie }) => {
+const grant = async (
+	scope?: string,
+	tokenHeaders: Record<string, string> = {},
+	server = { auth, origin, cookie },
+	options: { clientId?: string; persistent?: boolean; legacy?: boolean } = {}
+) => {
 	const { auth, origin, cookie } = server;
-	const clientId = await registerClient(callback, server);
+	const clientId = options.clientId ?? (await registerClient(callback, server));
 	const location = await requestConsent(clientId, scope, cookie, server);
 	const query = location.search.slice(1);
 	const reviewed = await readOAuthRequest(auth, client, query, origin);
-	const decision = await decideOAuth(auth, client, origin, new Headers({ cookie, origin }), {
-		oauthQuery: query,
-		accept: true,
-		scopes: reviewed.scopes
-	});
+	const headers = new Headers({ cookie, origin });
+	const decision = options.legacy
+		? await browserOAuth(auth, origin, headers, '/oauth2/consent', {
+				oauth_query: query,
+				accept: true,
+				scope: reviewed.scopes.join(' ')
+			})
+		: await decideOAuth(auth, client, origin, headers, {
+				oauthQuery: query,
+				accept: true,
+				scopes: reviewed.scopes,
+				persistent: options.persistent
+			});
 	const code = new URL(decision.url).searchParams.get('code')!;
 	const tokenRequest = new Request(origin + '/api/auth/oauth2/token', {
 		method: 'POST',
@@ -272,8 +287,6 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		const local = { auth: await createAuth(localSettings, client), origin: localSettings.ORIGIN };
 		const localTeacher = await activateTeacher(local);
 		const { token, clientId } = await grant('modules:read offline_access', {}, { ...local, ...localTeacher });
-		const bearer = (origin: string, token: string) =>
-			new Request(origin + '/mcp', { headers: { authorization: 'Bearer ' + token } });
 		const restartedLocal = { ...local, auth: await createAuth(localSettings, client) };
 		expect(
 			await authenticateMcp(restartedLocal.auth, client, local.origin, bearer(local.origin, token.access_token))
@@ -307,7 +320,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 	});
 
 	it('invalidates previously issued OAuth credentials during account recovery', async () => {
-		const { clientId, token } = await grant('modules:read offline_access');
+		const { clientId, token } = await grant('modules:read offline_access', {}, undefined, { persistent: true });
 		await revokeTeacherAccess(client, 'teacher-fictif@example.test');
 		const incoming = new Request(origin + '/mcp', { headers: { authorization: 'Bearer ' + token.access_token } });
 		await expect(authenticateMcp(auth, client, origin, incoming)).rejects.toMatchObject({ status: 401 });
@@ -327,6 +340,125 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		);
 		expect(refresh.status).toBe(400);
 		expect(await refresh.json()).toMatchObject({ error: 'invalid_grant' });
+	});
+
+	it('rotates opted-in grants across eight hours, logout and a semester without a browser session', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const start = Math.ceil(Date.now() / 1000) * 1000;
+		vi.setSystemTime(start);
+		const minute = 60_000;
+		const scopes = 'modules:read offline_access';
+		const first = await grant(scopes, {}, undefined, { persistent: true });
+		const second = await grant(scopes, {}, undefined, { persistent: true });
+		const legacy = await grant(scopes, {}, undefined, { legacy: true });
+		const temporary = await grant(scopes);
+		const refresh = (clientId: string, refreshToken: string) =>
+			call(
+				'/oauth2/token',
+				new URLSearchParams({
+					grant_type: 'refresh_token',
+					client_id: clientId,
+					refresh_token: refreshToken,
+					resource: origin + '/mcp'
+				}),
+				'',
+				true
+			);
+		const rotate = async (clientId: string, refreshToken: string) => {
+			const response = await refresh(clientId, refreshToken);
+			expect(response.status).toBe(200);
+			const next = (await response.json()) as typeof first.token;
+			expect(next.refresh_token).not.toBe(refreshToken);
+			expect(next.expires_in).toBe(600);
+			return next;
+		};
+		const read = (token: string) => authenticateMcp(auth, client, origin, bearer(origin, token));
+		vi.setSystemTime(start + 479 * minute);
+		const nearExpiry = await rotate(first.clientId, first.token.refresh_token);
+		const temporaryNearExpiry = await rotate(temporary.clientId, temporary.token.refresh_token);
+		expect(await read(nearExpiry.access_token)).toMatchObject({ teacherId, clientId: first.clientId });
+		vi.setSystemTime(start + 480 * minute);
+		await expect(read(temporaryNearExpiry.access_token)).rejects.toMatchObject({ status: 401 });
+		expect(await read(nearExpiry.access_token)).toMatchObject({ teacherId });
+		const afterEightHours = await rotate(first.clientId, nearExpiry.refresh_token);
+		expect((await refresh(legacy.clientId, legacy.token.refresh_token)).ok).toBe(false);
+		expect((await refresh(temporary.clientId, temporaryNearExpiry.refresh_token)).ok).toBe(false);
+		expect((await call('/sign-out', {}, cookie)).status).toBe(200);
+		expect(await auth.api.getSession({ headers: new Headers({ cookie }) })).toBeNull();
+		expect(await read(afterEightHours.access_token)).toMatchObject({ teacherId });
+		vi.setSystemTime(start + 180 * 24 * 60 * minute);
+		await expect(read(afterEightHours.access_token)).rejects.toMatchObject({ status: 401 });
+		const afterBreak = await rotate(first.clientId, afterEightHours.refresh_token);
+		const secondAfterBreak = await rotate(second.clientId, second.token.refresh_token);
+		const application = (await listApplications(client, teacherId)).find(
+			(candidate) => candidate.clientId === first.clientId
+		)!;
+		await revokeApplication(client, teacherId, application);
+		await expect(read(afterBreak.access_token)).rejects.toMatchObject({ status: 401 });
+		expect((await refresh(first.clientId, afterBreak.refresh_token)).ok).toBe(false);
+		expect(await read(secondAfterBreak.access_token)).toMatchObject({ clientId: second.clientId });
+		const restored = await activateTeacher();
+		const reauthorized = await grant(
+			scopes,
+			{},
+			{ auth, origin, cookie: restored.cookie },
+			{
+				clientId: first.clientId,
+				persistent: true
+			}
+		);
+		await expect(read(afterBreak.access_token)).rejects.toMatchObject({ status: 401 });
+		expect((await refresh(first.clientId, afterBreak.refresh_token)).ok).toBe(false);
+		expect(await read(reauthorized.token.access_token)).toMatchObject({ clientId: first.clientId });
+		const renewed = await rotate(first.clientId, reauthorized.token.refresh_token);
+		const revocation = await call(
+			'/oauth2/revoke',
+			new URLSearchParams({
+				client_id: first.clientId,
+				token: renewed.refresh_token,
+				token_type_hint: 'refresh_token'
+			}),
+			'',
+			true
+		);
+		expect(revocation.ok).toBe(true);
+		await expect(read(renewed.access_token)).rejects.toMatchObject({ status: 401 });
+		expect(await read(secondAfterBreak.access_token)).toMatchObject({ clientId: second.clientId });
+	});
+
+	it.each(['client', 'teacher'])('rejects reads, refresh and code exchange after suspending the %s', async (actor) => {
+		const scopes = 'modules:read offline_access';
+		const { clientId, token } = await grant(scopes, {}, undefined, { persistent: true });
+		const nextRequest = await requestConsent(clientId, scopes);
+		const nextDecision = await browserOAuth(auth, origin, new Headers({ cookie, origin }), '/oauth2/consent', {
+			oauth_query: nextRequest.search.slice(1),
+			scope: scopes,
+			accept: true
+		});
+		if (actor === 'client')
+			await client.execute({ sql: 'UPDATE oauth_client SET disabled = 1 WHERE client_id = ?', args: [clientId] });
+		else await client.execute({ sql: 'DELETE FROM passkey WHERE user_id = ?', args: [teacherId] });
+		await expect(authenticateMcp(auth, client, origin, bearer(origin, token.access_token))).rejects.toMatchObject({
+			status: 401
+		});
+		const requests: Record<string, string>[] = [
+			{ grant_type: 'refresh_token', refresh_token: token.refresh_token },
+			{
+				grant_type: 'authorization_code',
+				code: new URL(nextDecision.url).searchParams.get('code')!,
+				redirect_uri: callback,
+				code_verifier: verifier
+			}
+		];
+		for (const params of requests) {
+			const response = await call(
+				'/oauth2/token',
+				new URLSearchParams({ client_id: clientId, resource: origin + '/mcp', ...params }),
+				'',
+				true
+			);
+			expect(response.ok).toBe(false);
+		}
 	});
 
 	it('exchanges Node Fetch OAuth requests and preserves immediate consent revocation', async () => {
@@ -1495,8 +1627,8 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		);
 		expect(refresh.status).not.toBe(200);
 	});
-	it('fait tourner les refresh et refuse la réutilisation du jeton précédent', async () => {
-		const { token, clientId } = await grant();
+	it.each([false, true])('rejects refresh reuse and invalidates the family (persistent=%s)', async (persistent) => {
+		const { token, clientId } = await grant(undefined, {}, undefined, { persistent });
 		const form = new URLSearchParams({
 			grant_type: 'refresh_token',
 			refresh_token: token.refresh_token,
@@ -1505,11 +1637,15 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		});
 		const first = await call('/oauth2/token', form, '', true);
 		expect(first.status, await first.clone().text()).toBe(200);
-		const rotated = (await first.json()) as { refresh_token: string };
+		const rotated = (await first.json()) as typeof token;
 		expect(rotated.refresh_token).not.toBe(token.refresh_token);
 		expect((await call('/oauth2/token', form, '', true)).status).not.toBe(200);
 		form.set('refresh_token', rotated.refresh_token);
 		expect((await call('/oauth2/token', form, '', true)).status).not.toBe(200);
+		if (persistent)
+			await expect(authenticateMcp(auth, client, origin, bearer(origin, rotated.access_token))).rejects.toMatchObject({
+				status: 401
+			});
 	});
 	it('ne confond pas un JWT signé pour une autre audience ou un autre émetteur', async () => {
 		const { token } = await grant();

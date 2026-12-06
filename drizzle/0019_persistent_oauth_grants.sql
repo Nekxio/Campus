@@ -1,0 +1,1 @@
+ALTER TABLE `oauth_consent` ADD `grant_reference` text;

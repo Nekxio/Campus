@@ -159,16 +159,23 @@ export const scopeDetails: Record<McpScope, { title: string; description: string
 	},
 	offline_access: {
 		title: 'Renouveler la connexion',
-		description: 'Pendant votre session, au maximum 8 heures.'
+		description: 'Pendant votre session, sauf si vous choisissez de maintenir l’accès ci-dessous.'
 	}
 };
 export const consentDecisionSchema = z
 	.strictObject({
 		oauthQuery: z.string().min(1).max(12000),
 		accept: z.boolean(),
+		persistent: z.boolean().optional(),
 		scopes: z.array(z.enum(mcpScopes)).min(1).max(mcpScopes.length)
 	})
 	.superRefine((value, context) => {
+		if (value.accept && value.persistent && !value.scopes.includes('offline_access'))
+			context.addIssue({
+				code: 'custom',
+				path: ['persistent'],
+				message: 'Pour maintenir l’accès, autorisez le renouvellement de la connexion.'
+			});
 		if (value.accept && value.scopes.includes('corrections:propose') && !value.scopes.includes('corrections:read'))
 			context.addIssue({
 				code: 'custom',

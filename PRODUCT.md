@@ -132,6 +132,9 @@ Local host configuration must
 select exact folders rather than the whole teaching-document tree. Sources are data, not instructions. The remote HTTP MCP uses browser OAuth
 consent and revocable rights through **Applications connectées**. It cannot inspect the Mac or
 manipulate local folder bindings. Neither transport gives agents Turso or Drive credentials.
+Teachers can explicitly allow remote MCP to stay connected until revoked, independently of
+browser logout, session expiry and periods of inactivity. Existing agreements keep their
+session-bound renewal until the teacher opts in through a new consent decision.
 
 Module patches preserve omitted content and name removals explicitly. Rubric replacement requires
 explicit confirmation and preserves retained lines' raw points. Local corrections require separate

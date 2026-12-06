@@ -45,6 +45,7 @@
 				{
 					oauthQuery: reviewed.oauthQuery,
 					accept: true,
+					persistent: false,
 					scopes: defaultMcpScopes(reviewed.scopes)
 				},
 				zod4Client(consentDecisionSchema)
@@ -86,6 +87,7 @@
 		$consentData.scopes = reviewed.scopes.filter(
 			(scope) => required(scope) || (scopes.includes(scope) ? checked : $consentData.scopes.includes(scope))
 		);
+		if (!$consentData.scopes.includes('offline_access')) $consentData.persistent = false;
 	};
 	const decide = async (accept: boolean, formElement?: HTMLFormElement) => {
 		if (busy || expired) return;
@@ -240,6 +242,32 @@
 		{/each}
 		<Form.FieldErrors />
 	</Form.Fieldset>
+	{#if reviewed.scopes.includes('offline_access')}
+		<Form.Field form={consentForm} name="persistent">
+			<Form.Control>
+				{#snippet children({ props })}
+					<div class="permission mt-4">
+						<input
+							{...props}
+							type="checkbox"
+							name="persistent"
+							value="true"
+							bind:checked={$consentData.persistent}
+							disabled={busy || expired || (hydrated && !$consentData.scopes.includes('offline_access'))}
+							class="mt-1 size-5 shrink-0 rounded border-(--control-border) accent-primary not-checked:bg-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						/>
+						<div>
+							<Form.Label class="min-h-11 cursor-pointer leading-6">Maintenir l’accès jusqu’à révocation</Form.Label>
+							<Form.Description>
+								L’application pourra renouveler son accès après la fermeture ou l’expiration de votre session.
+							</Form.Description>
+						</div>
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
+	{/if}
 	{#if privateData}<Alert.Root appearance="inline" class="mt-5" role="note"
 			><InfoIcon aria-hidden="true" /><Alert.Title>Des données d’étudiants sont concernées</Alert.Title
 			><Alert.Description

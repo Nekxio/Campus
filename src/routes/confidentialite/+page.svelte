@@ -182,8 +182,13 @@
 			sont traitées pour permettre l’accès au service et protéger l’espace privé de l’enseignant.
 		</p>
 		<p>
-			La durée de validité d’une session de connexion est de huit heures. Cette durée ne correspond pas à la durée de
-			conservation des données du compte enseignant.
+			Une session de connexion à Campus dure huit heures. Les durées de conservation des données sont détaillées dans la
+			section « Durées de conservation ».
+		</p>
+		<p>
+			Si l’enseignant choisit de maintenir l’accès d’une application connectée, celle-ci peut renouveler son accès après
+			expiration ou déconnexion. Cet accès n’a pas d’échéance programmée et peut être révoqué à tout moment depuis «
+			Applications connectées ».
 		</p>
 	</section>
 	<section id="obligatoire">

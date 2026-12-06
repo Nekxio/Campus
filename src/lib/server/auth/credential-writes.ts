@@ -7,7 +7,8 @@ const credentialPaths = new Set([
 	'/api/auth/oauth2/authorize',
 	'/api/auth/oauth2/continue',
 	'/api/auth/oauth2/consent',
-	'/api/auth/oauth2/token'
+	'/api/auth/oauth2/token',
+	'/api/auth/oauth2/revoke'
 ]);
 
 type WriteScope = { transaction: Transaction; nextSavepoint: number };
