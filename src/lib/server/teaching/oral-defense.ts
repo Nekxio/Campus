@@ -1,3 +1,5 @@
+import type { ApprovalImpact } from '../mcp/approval-impact.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -30,6 +32,10 @@ import { getRubric, writeCorrection } from './grading.js';
 import { readOralSchedule, writeOralSchedule } from './oral-schedule.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'delete' | 'update'>;
+type OralApproval = {
+	guard: ApprovalGuard;
+	project: (tx: Pick<Database, 'transaction'>) => Promise<ApprovalImpact | null>;
+};
 const oralContext = async (db: Store, contextId: string, assessmentId: string) => {
 	const [context] = await db
 		.select({
@@ -164,7 +170,8 @@ const oralCommand = async <R extends OralGradeReceipt | OralScheduleReceipt>(
 	kind: 'grade' | 'schedule',
 	input: { requestId: string; contextRevision: number },
 	receiptSchema: z.ZodType<R>,
-	apply: (tx: Store, context: Awaited<ReturnType<typeof oralContext>>) => Promise<R>
+	apply: (tx: Store, context: Awaited<ReturnType<typeof oralContext>>) => Promise<R>,
+	approval?: OralApproval
 ): Promise<R> => {
 	const fingerprint = await importFingerprint({ kind, contextId, assessmentId, input });
 	return db.transaction(async (tx) => {
@@ -174,11 +181,13 @@ const oralCommand = async <R extends OralGradeReceipt | OralScheduleReceipt>(
 			.where(and(eq(oralReceipts.teacherId, teacherId), eq(oralReceipts.requestId, input.requestId)));
 		if (replay) {
 			if (replay.fingerprint !== fingerprint) error(409, 'Cette demande a déjà servi à un autre enregistrement.');
+			await approval?.guard.replay(tx);
 			return receiptSchema.parse(replay.receipt);
 		}
 		const context = await oralContext(tx, contextId, assessmentId);
 		if (context.revision !== input.contextRevision)
 			error(409, 'Le contexte de cette soutenance a changé. Actualisez-le pour rapprocher vos saisies.');
+		if (approval) await approval.guard.check(tx, () => approval.project(tx));
 		const receipt = await apply(tx, context);
 		await tx.insert(oralReceipts).values({ teacherId, requestId: input.requestId, contextId, fingerprint, receipt });
 		return receipt;
@@ -190,7 +199,8 @@ export const saveOralPassage = async (
 	teacherId: string,
 	contextId: string,
 	assessmentId: string,
-	value: unknown
+	value: unknown,
+	approval?: OralApproval
 ) => {
 	const input = validate(oralGradeCommandSchema, value);
 	return oralCommand(
@@ -228,7 +238,8 @@ export const saveOralPassage = async (
 				receipt[oralSaveOutcome(student.status, saved.previous)]++;
 			}
 			return receipt;
-		}
+		},
+		approval
 	);
 };
 
@@ -237,7 +248,8 @@ export const saveOralSchedule = async (
 	teacherId: string,
 	contextId: string,
 	assessmentId: string,
-	value: unknown
+	value: unknown,
+	approval?: OralApproval
 ) => {
 	const input = validate(oralScheduleCommandSchema, value);
 	return oralCommand(
@@ -248,6 +260,7 @@ export const saveOralSchedule = async (
 		'schedule',
 		input,
 		oralScheduleReceiptSchema,
-		(tx, context) => writeOralSchedule(tx, context, assessmentId, input)
+		(tx, context) => writeOralSchedule(tx, context, assessmentId, input),
+		approval
 	);
 };

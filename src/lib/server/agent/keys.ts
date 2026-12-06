@@ -99,7 +99,7 @@ export async function authenticateAgent(
 		.from(user)
 		.where(eq(user.id, verified.key.referenceId));
 	if (!teacher || teacher.role !== 'teacher') error(403, 'Accès enseignant requis.');
-	return { teacherId: teacher.id, permissions: verified.key.permissions };
+	return { teacherId: teacher.id, keyId: verified.key.id, permissions: verified.key.permissions };
 }
 export function requireRubricPermission(permissions: unknown) {
 	const parsed: unknown = typeof permissions === 'string' ? JSON.parse(permissions) : permissions;

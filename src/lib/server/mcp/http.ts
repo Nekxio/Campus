@@ -1,7 +1,7 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { isHttpError, json, error } from '@sveltejs/kit';
 import type { Client } from '@libsql/client/web';
-import { mcpScopes } from '../../domain/remote-mcp.js';
+import { basicMcpScopes } from '../../domain/remote-mcp.js';
 import type { Auth } from '../auth.js';
 import { createDatabase } from '../db/index.js';
 import { authenticateMcp } from './principal.js';
@@ -51,7 +51,7 @@ const boundMcpResponse = async (response: Response) => {
 	return new Response(body, { status: response.status, headers });
 };
 
-export const mcpChallenge = (origin: string, scopes: readonly string[] = mcpScopes, status = 401) => ({
+export const mcpChallenge = (origin: string, scopes: readonly string[] = basicMcpScopes, status = 401) => ({
 	status,
 	headers: {
 		'Cache-Control': 'private, no-store',
@@ -109,14 +109,20 @@ export async function handleRemoteMcp(
 				const params = envelope.params as Record<string, unknown>;
 				const required = requiredToolScopes(String(params.name), params.arguments);
 				if (!required.every((scope) => principal.scopes.includes(scope)))
-					return json({ error: 'insufficient_scope', failure: httpFailure(403) }, mcpChallenge(origin, required, 403));
+					return json(
+						{ error: 'insufficient_scope', failure: httpFailure(403) },
+						mcpChallenge(origin, [...new Set([...principal.scopes, ...required])], 403)
+					);
 			}
-			const handler = createMcpHandler(() => createRemoteMcp(createDatabase(client), principal, dependencies), {
-				legacy: 'stateless',
-				responseMode: 'json',
-				maxRequestBodySize: mcpHttpRequestBytes,
-				keepAliveMs: 0
-			});
+			const handler = createMcpHandler(
+				() => createRemoteMcp(createDatabase(client), principal, { ...dependencies, origin }),
+				{
+					legacy: 'stateless',
+					responseMode: 'json',
+					maxRequestBodySize: mcpHttpRequestBytes,
+					keepAliveMs: 0
+				}
+			);
 			try {
 				const response = await handler.fetch(
 					new Request(bounded.url, {

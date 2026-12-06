@@ -19,6 +19,23 @@ import {
 	unavailableFailure
 } from '../../mcp/failure.js';
 import { localMcpResponseBytes } from '../../mcp/limits.js';
+import {
+	ApprovalError,
+	approvalChallengeIdSchema,
+	approvalConfirmationSchema,
+	approvalHeaders
+} from '../../mcp/confirmation.js';
+import { withApproval, type ApprovalGuard } from '../mcp/confirmation.js';
+
+const agentRights = (permissions: unknown) => {
+	const value: unknown = typeof permissions === 'string' ? JSON.parse(permissions) : permissions;
+	if (!value || typeof value !== 'object') return [];
+	return Object.entries(value).flatMap(([resource, actions]) =>
+		Array.isArray(actions)
+			? actions.filter((action) => typeof action === 'string').map((action) => resource + ':' + action)
+			: []
+	);
+};
 
 const agentResponse = (body: unknown, status = 200) => {
 	const bytes = new TextEncoder().encode(JSON.stringify(body));
@@ -64,6 +81,11 @@ async function handleAgent(
 			return result instanceof Response ? result : agentResponse(result);
 		});
 	} catch (cause) {
+		if (cause instanceof ApprovalError)
+			return agentResponse(
+				{ message: cause.message, failure: { code: cause.code }, ...(cause.review ? { review: cause.review } : {}) },
+				cause.code === 'APPROVAL_RESPONSE_TOO_LARGE' ? 413 : 409
+			);
 		if (cause instanceof McpOperationError && cause.failure.code === 'RATE_LIMITED') {
 			const { failure } = cause;
 			const headers = new Headers({ 'Cache-Control': 'private, no-store' });
@@ -85,7 +107,8 @@ export function agentRead(
 export function agentWrite<S extends z.ZodType>(
 	action: 'create' | 'update' | 'proposal_create' | 'quiz_write' | RosterAgentAction,
 	schema: S,
-	operation: (db: Database, teacherId: string, input: z.output<S>) => Promise<unknown>
+	operation: (db: Database, teacherId: string, input: z.output<S>, approval?: ApprovalGuard) => Promise<unknown>,
+	approvalAction?: string | ((input: z.output<S>) => string)
 ) {
 	return (event: RequestEvent) =>
 		handleAgent(event, action, async (db, principal) => {
@@ -105,6 +128,34 @@ export function agentWrite<S extends z.ZodType>(
 				['assessments', 'groups', 'lines', 'results', 'deadlineAssessments'].some((key) => key in removals)
 			)
 				requireRubricPermission(principal.permissions);
-			return operation(db, principal.teacherId, parsed.data);
+			const headers = event.request.headers;
+			const challenge = headers.get(approvalHeaders.challenge);
+			const answer = headers.get(approvalHeaders.answer);
+			const invocation = headers.get(approvalHeaders.invocation);
+			if (!approvalAction) {
+				if (challenge !== null || answer !== null || invocation !== null)
+					error(422, 'Cette commande ne reçoit pas de confirmation.');
+				return operation(db, principal.teacherId, parsed.data);
+			}
+			const confirmation =
+				challenge !== null || answer !== null ? approvalConfirmationSchema.safeParse({ challenge, answer }) : undefined;
+			if (confirmation && !confirmation.success) error(422, 'Confirmation invalide.');
+			if (invocation !== null && !approvalChallengeIdSchema.safeParse(invocation).success)
+				error(422, 'Empreinte d’appel invalide.');
+			return withApproval(
+				db,
+				{
+					teacherId: principal.teacherId,
+					authority: { kind: 'agent', id: principal.keyId },
+					rights: agentRights(principal.permissions),
+					action: typeof approvalAction === 'string' ? approvalAction : approvalAction(parsed.data),
+					arguments: { params: event.params, input: parsed.data, invocation }
+				},
+				confirmation?.data,
+				(approval) => operation(db, principal.teacherId, parsed.data, approval),
+				{
+					maxResponseBytes: localMcpResponseBytes
+				}
+			);
 		});
 }

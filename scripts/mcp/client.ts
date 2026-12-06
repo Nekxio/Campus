@@ -12,6 +12,15 @@ import type { ModulePatchImport } from '../../src/lib/domain/module-patch.js';
 import { importContextSchema, importReceiptSchema, type ModuleImport } from '../../src/lib/domain/module-import.js';
 import { httpFailure, McpOperationError, responseTooLarge, unavailableFailure } from '../../src/lib/mcp/failure.js';
 import { localMcpResponseBytes, mcpHttpRequestBytes } from '../../src/lib/mcp/limits.js';
+import {
+	ApprovalError,
+	approvalChallengeSchema,
+	approvalErrorCodeSchema,
+	approvalHeaders,
+	type ApprovalConfirmation
+} from '../../src/lib/mcp/confirmation.js';
+
+type ApprovalSubmission = { invocation: string; confirmation?: ApprovalConfirmation };
 
 export const agentConnectionSchema = z
 	.strictObject({
@@ -64,7 +73,7 @@ const throwNetworkFailure = (cause: unknown): never => {
 export function agentClient(config: AgentConnection, fetcher: typeof fetch = fetch) {
 	const checked = agentConnectionSchema.parse(config);
 	const origin = new URL(checked.origin).origin;
-	async function request(path: string, method = 'GET', body?: unknown) {
+	async function request(path: string, method = 'GET', body?: unknown, approval?: ApprovalSubmission) {
 		if (Date.parse(checked.expiresAt) <= Date.now())
 			throw new McpOperationError(
 				httpFailure(401),
@@ -80,7 +89,14 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 			headers: {
 				Authorization: 'Bearer ' + checked.key,
 				Accept: 'application/json',
-				...(payload === undefined ? {} : { 'Content-Type': 'application/json' })
+				...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
+				...(approval ? { [approvalHeaders.invocation]: approval.invocation } : {}),
+				...(approval?.confirmation
+					? {
+							[approvalHeaders.challenge]: approval.confirmation.challenge,
+							[approvalHeaders.answer]: approval.confirmation.answer
+						}
+					: {})
 			},
 			body: payload
 		}).catch(throwNetworkFailure);
@@ -117,6 +133,20 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 					: 'Campus refused this operation.';
 			const failure = parsed && typeof parsed === 'object' && 'failure' in parsed ? parsed.failure : null;
 			const code = failure && typeof failure === 'object' && 'code' in failure ? failure.code : null;
+			const approvalCode = approvalErrorCodeSchema.safeParse(code);
+			if (approvalCode.success) {
+				const review =
+					parsed && typeof parsed === 'object' && 'review' in parsed
+						? approvalChallengeSchema.safeParse(parsed.review)
+						: undefined;
+				if (response.status === 409 && approvalCode.data === 'APPROVAL_REQUIRED' && review?.success)
+					throw new ApprovalError(approvalCode.data, review.data);
+				if (
+					response.status === (approvalCode.data === 'APPROVAL_RESPONSE_TOO_LARGE' ? 413 : 409) &&
+					approvalCode.data !== 'APPROVAL_REQUIRED'
+				)
+					throw new ApprovalError(approvalCode.data);
+			}
 			if (response.status === 413 && code === responseTooLarge.code) throw new McpOperationError(responseTooLarge);
 			const internalFailure = response.status === 503 && code === 'INTERNAL_ERROR';
 			throw new AgentApiError(response.status, message, response.headers.get('retry-after'), internalFailure);
@@ -155,9 +185,9 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 		async createQuiz(input: QuizDraftWrite) {
 			return quizDraftReceiptSchema.parse(await request('/api/agent/quizzes', 'POST', input));
 		},
-		async patchQuiz(input: AgentQuizPatch) {
+		async patchQuiz(input: AgentQuizPatch, approval?: ApprovalSubmission) {
 			return quizDraftReceiptSchema.parse(
-				await request('/api/agent/quizzes/' + encodeURIComponent(input.id), 'PATCH', input)
+				await request('/api/agent/quizzes/' + encodeURIComponent(input.id), 'PATCH', input, approval)
 			);
 		},
 		async context(moduleId?: string) {
@@ -176,12 +206,13 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 		async propose(input: CreateProposal) {
 			return proposalReceiptSchema.parse(await request('/api/agent/proposals', 'POST', input));
 		},
-		async import(action: 'create' | 'update', input: ModuleImport | ModulePatchImport) {
+		async import(action: 'create' | 'update', input: ModuleImport | ModulePatchImport, approval?: ApprovalSubmission) {
 			return importReceiptSchema.parse(
 				await request(
 					'/api/agent/modules' + (action === 'update' ? '/' + input.moduleId : ''),
 					action === 'create' ? 'POST' : 'PATCH',
-					input
+					input,
+					approval
 				)
 			);
 		}

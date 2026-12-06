@@ -1,4 +1,5 @@
 import { POST as createAgentClass } from '../../../routes/api/agent/classes/+server.js';
+import { PATCH as patchAgentModule } from '../../../routes/api/agent/modules/[moduleId]/+server.js';
 import { GET as readRoster, POST as addRoster } from '../../../routes/api/agent/roster/+server.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
@@ -7,7 +8,8 @@ import { migrate } from 'drizzle-orm/libsql/migrator';
 import type { RequestEvent } from '@sveltejs/kit';
 import { z } from 'zod';
 import { createDatabase, createTursoClient } from '../db/index.js';
-import { user, apikey } from '../db/schema.js';
+import { user, apikey, modules, resources } from '../db/schema.js';
+import { approvalChallengeSchema, approvalHeaders } from '../../mcp/confirmation.js';
 import { eq } from 'drizzle-orm';
 import { createAuth, type Auth } from '../auth.js';
 import { issueAgentKey, revokeAgentKey } from './keys.js';
@@ -179,6 +181,47 @@ describe('Agent HTTP boundary', () => {
 		expect((await endpoint(authorized('{"title":"Demo","rubric":{}}'))).status).toBe(403);
 		expect(operation).not.toHaveBeenCalled();
 		expect((await endpoint(authorized())).status).toBe(200);
+	});
+	it('returns a written approval challenge through the auth runtime before removing a resource', async () => {
+		const db = createDatabase(client);
+		const moduleId = crypto.randomUUID();
+		const resourceId = crypto.randomUUID();
+		await db.insert(modules).values({ id: moduleId, title: 'Fictional module' });
+		await db.insert(resources).values({
+			id: resourceId,
+			moduleId,
+			label: 'Fictional resource',
+			url: 'https://resource.example.test',
+			kind: 'course'
+		});
+		const body = JSON.stringify({
+			version: 2,
+			requestId: crypto.randomUUID(),
+			moduleId,
+			expectedRevision: 1,
+			patch: {},
+			remove: { resources: [resourceId] }
+		});
+		const url = new URL(origin + '/api/agent/modules/' + moduleId);
+		const send = (headers: Record<string, string> = {}) => {
+			const base = authorized(body, headers);
+			const request = new Request(url, { method: 'PATCH', body, headers: base.request.headers });
+			return patchAgentModule({ ...base, request, url, params: { moduleId } } as Parameters<
+				typeof patchAgentModule
+			>[0]);
+		};
+
+		const pending = await send();
+		expect(pending.status).toBe(409);
+		const payload = await pending.json();
+		expect(payload).toMatchObject({ failure: { code: 'APPROVAL_REQUIRED' } });
+		const { review } = z.object({ review: approvalChallengeSchema }).parse(payload);
+		expect(review.question).toContain('Fictional resource');
+		expect(await db.select().from(resources).where(eq(resources.id, resourceId))).toHaveLength(1);
+
+		const confirmed = await send({ [approvalHeaders.challenge]: review.challenge, [approvalHeaders.answer]: 'Oui' });
+		expect(confirmed.status).toBe(200);
+		expect(await db.select().from(resources).where(eq(resources.id, resourceId))).toHaveLength(0);
 	});
 	it('rejects revoked keys before reads and writes', async () => {
 		await revokeAgentKey(client, 'teacher@example.test', key.id);

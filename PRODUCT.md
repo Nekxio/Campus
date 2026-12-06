@@ -154,16 +154,17 @@ session-bound renewal until the teacher opts in through a new consent decision.
 Module patches preserve omitted content and name removals explicitly. Rubric replacement requires
 explicit confirmation and preserves retained lines' raw points. Local corrections require separate
 rights and produce private proposals anchored to current records; local keys cannot decide them.
-The remote OAuth interface also supports explicitly delegated saved grading, proposal decisions,
-publication, annual lifecycle, calendar and roster changes. Sensitive operations require their own
-consented scopes and retain the application's identities, revisions, confirmations and retry receipts.
-Point and comment decisions remain independent; draft imports never publish automatically.
+Remote OAuth supports teacher operations for saved grading, proposals, oral defenses, publication,
+final PDF exports, the academic year, calendar, roster, quizzes, live rooms and the teacher's own profile
+and existing credentials. Each capability uses the consented rights and the same checked services,
+identities, revisions and retry receipts as Campus. A teacher answers in writing before destructive
+operations. Point and comment decisions remain independent; draft imports never publish automatically.
 
-Quiz draft tools require explicit quiz rights. Draft import tools mark content for review; the remote
-review tool can save reviewed content with its additional scope. Room opening, retakes and lifecycle
-commands remain manual teacher actions in the interface, outside MCP. See
-[MCP-COVERAGE.md](MCP-COVERAGE.md) for the precise remote authorization boundary and
-[README.md](README.md#local-module-mcp) for local imports and proposals.
+Quiz draft imports mark content for review. A separately authorized teacher can save reviewed content,
+open live rooms and retakes, and operate the live room. Students use the dedicated participant protocol.
+Passkey enrollment remains manual through reinvitation to the existing teacher account and personal
+verification on an authenticator. OAuth consent remains a decision in Campus. See
+[MCP-COVERAGE.md](MCP-COVERAGE.md) and [README.md](README.md#local-module-mcp).
 
 ### School calendar
 

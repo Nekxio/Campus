@@ -24,6 +24,7 @@ import { getQuizDraft } from '../teaching/quizzes.js';
 import { quizContextSchema } from '../../domain/quiz-agent.js';
 import * as modulePatch from '../agent/patch.js';
 import * as teachingService from '../teaching/service.js';
+import { toolScopes } from './tools.js';
 import { mcpScopes, defaultMcpScopes, isMcpScope } from '../../domain/remote-mcp.js';
 import type { GradeGridData } from '../../domain/grading.js';
 import type { PublicationReviewData, PublicModuleData } from '../../domain/publication.js';
@@ -90,6 +91,13 @@ const quizRpc = async (
 		origin,
 		dependencies
 	);
+const reviewProof = (response: unknown) => {
+	const saved = response as { result?: { structuredContent?: { review?: { challenge: string } } } };
+	const review = saved.result?.structuredContent?.review;
+	expect(review?.challenge).toMatch(/^[a-f0-9]{64}$/);
+	return { challenge: review!.challenge, answer: 'oui' };
+};
+
 async function call(path: string, body?: unknown, session = '', native = false, { auth, origin } = defaultServer()) {
 	return auth.handler(
 		new Request(origin + '/api/auth' + path, {
@@ -261,15 +269,17 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			}))
 		};
 		const calls = () => Number(/desc="(\d+) calls"/.exec(annualTiming.header())?.[1]);
+		const asked = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command });
+		const confirmation = reviewProof(await asked.json());
 		const start = calls();
-		const response = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command });
+		const response = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command, confirmation });
 		const cost = calls() - start;
 		expect(response.status).toBe(200);
 		const result = await response.json();
 		expect(result).toMatchObject({ result: { structuredContent: { action: 'purge', requestId: command.requestId } } });
 		expect(cost).toBeGreaterThan(0);
 		expect(cost).toBeLessThanOrEqual(40);
-		const replay = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command });
+		const replay = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command, confirmation });
 		expect(await replay.json()).toEqual(result);
 	});
 
@@ -473,6 +483,27 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		await revokeApplication(client, teacherId, application);
 		await expect(authenticateMcp(auth, client, origin, incoming)).rejects.toMatchObject({ status: 401 });
 	});
+	it('can request a larger grant explicitly after a limited first consent', async () => {
+		const initial = await grant('modules:read offline_access', {}, { auth, origin, cookie }, { persistent: true });
+		const { clientId } = initial;
+		const url = await requestConsent(clientId, mcpScopes.join(' '));
+		const reviewed = await readOAuthRequest(auth, client, url.search.slice(1), origin, teacherId);
+		expect(reviewed.selectedScopes).toEqual(['modules:read', 'offline_access']);
+		expect(reviewed.persistent).toBe(true);
+		const extended = await grant(mcpScopes.join(' '), {}, { auth, origin, cookie }, { clientId, persistent: true });
+		const principal = await authenticateMcp(
+			auth,
+			client,
+			origin,
+			new Request(origin + '/mcp', {
+				headers: { authorization: 'Bearer ' + extended.token.access_token }
+			})
+		);
+		expect(principal.scopes).toEqual([...mcpScopes]);
+		expect(principal.grant.reference).toMatch(/^persistent:/);
+		const denied = await quizRpc(initial.token.access_token, 'tools/list');
+		expect(denied.status).toBe(401);
+	});
 	it('keeps new teaching powers opt-in and outside existing account access', async () => {
 		const { token } = await grant('modules:read roster:manage');
 		for (const name of [
@@ -488,7 +519,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			const denied = await quizRpc(token.access_token, 'tools/call', name, {});
 			expect(denied.status, name).toBe(403);
 		}
-		expect(defaultMcpScopes(['modules:read', 'roster:manage'])).toEqual(['modules:read', 'roster:manage']);
+		expect(defaultMcpScopes(['modules:read', 'roster:manage'])).toEqual(['modules:read']);
 	});
 	it('lists class summaries until the caller selects a class and strips host paths from import context', async () => {
 		const db = createDatabase(client);
@@ -552,15 +583,39 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(await invoke('update_student', { ...identity, name: 'Renamed Student Demo' })).toMatchObject({
 			result: { structuredContent: { id: ids.students[0] } }
 		});
+		const command = { ...identity, expectedRevision: 2, classRevision: 3, confirm: true };
+		expect(await invoke('delete_student', { ...command, confirm: false })).toMatchObject({ result: { isError: true } });
+		const ask = async () => {
+			const review = await invoke('delete_student', command);
+			expect(review).toMatchObject({
+				result: {
+					isError: true,
+					structuredContent: {
+						error: { code: 'APPROVAL_REQUIRED' },
+						review: {
+							items: expect.arrayContaining([
+								expect.objectContaining({ name: expect.stringContaining('Renamed Student Demo') })
+							])
+						}
+					}
+				}
+			});
+			return (review.result.structuredContent.review as { challenge: string }).challenge;
+		};
+		const declined = await ask();
 		expect(
-			await invoke('delete_student', { ...identity, expectedRevision: 2, classRevision: 3, confirm: false })
-		).toMatchObject({ result: { isError: true } });
+			await invoke('delete_student', { ...command, confirmation: { challenge: declined, answer: 'Autre' } })
+		).toMatchObject({ result: { isError: true, structuredContent: { error: { code: 'APPROVAL_CANCELLED' } } } });
 		expect(
-			await invoke('delete_student', { ...identity, expectedRevision: 2, classRevision: 3, confirm: true })
-		).toMatchObject({ result: { structuredContent: { remaining: 0 } } });
-		expect(
-			await invoke('delete_student', { ...identity, expectedRevision: 2, classRevision: 3, confirm: true })
-		).toMatchObject({ result: { structuredContent: { remaining: 0 } } });
+			await invoke('delete_student', { ...command, confirmation: { challenge: declined, answer: 'oui' } })
+		).toMatchObject({ result: { isError: true, structuredContent: { error: { code: 'APPROVAL_INVALID' } } } });
+		const confirmation = { challenge: await ask(), answer: 'oui' };
+		expect(await invoke('delete_student', { ...command, classRevision: 4, confirmation })).toMatchObject({
+			result: { isError: true, structuredContent: { error: { code: 'APPROVAL_INVALID' } } }
+		});
+		const completed = await invoke('delete_student', { ...command, confirmation });
+		expect(completed).toMatchObject({ result: { structuredContent: { remaining: 0 } } });
+		expect(await invoke('delete_student', { ...command, confirmation })).toEqual(completed);
 		expect(await invoke('get_class_roster', { classId: ids.currentClass })).toMatchObject({
 			result: {
 				structuredContent: {
@@ -570,33 +625,31 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			}
 		});
 	});
-	it('advertises complete teacher operations without exposing account or participant commands', async () => {
-		const { token } = await grant(mcpScopes.join(' '));
-		const listed = (await (await quizRpc(token.access_token, 'tools/list')).json()) as {
-			result: { tools: { name: string }[] };
+	it('advertises only the tool catalogue allowed by each reviewed scope', async () => {
+		const full = await grant(mcpScopes.join(' '));
+		const basic = await grant('modules:read');
+		const names = async (token: string) => {
+			const result = (await (await quizRpc(token, 'tools/list')).json()) as {
+				result: { tools: { name: string }[] };
+			};
+			return result.result.tools.map((tool) => tool.name).sort();
 		};
-		const names = listed.result.tools.map((tool) => tool.name);
-		expect(names).toHaveLength(39);
-		for (const name of [
-			'get_teacher_home',
-			'get_classes',
-			'list_modules',
-			'get_grade_grid',
-			'get_proposal_review',
-			'get_class_grade_export',
-			'get_student_grade_export',
-			'get_publication_review',
-			'get_annual_data',
-			'get_annual_history',
-			'resume_annual_quiz_cleanup',
-			'get_calendar_settings',
-			'save_quiz_draft',
-			'get_public_module',
-			'get_public_class',
-			'attach_module'
-		])
-			expect(names).toContain(name);
-		expect(names.some((name) => /account|passkey|session|consent|participant|save_answers/.test(name))).toBe(false);
+		expect(await names(full.token.access_token)).toEqual(Object.keys(toolScopes).sort());
+		const baseNames = await names(basic.token.access_token);
+		expect(baseNames).toEqual(
+			Object.entries(toolScopes)
+				.filter(([, scopes]) => scopes.every((scope) => scope === 'modules:read'))
+				.map(([name]) => name)
+				.sort()
+		);
+		expect(baseNames).toContain('get_import_context');
+		expect(
+			(await names(full.token.access_token)).some((name) =>
+				/enrollment|registration|save_answers|student_credentials/.test(name)
+			)
+		).toBe(false);
+		for (const name of Object.keys(toolScopes).filter((item) => !baseNames.includes(item)))
+			expect((await quizRpc(basic.token.access_token, 'tools/call', name, {})).status, name).toBe(403);
 	});
 	it('copies an assigned module to the exact new class without its planning or student results', async () => {
 		const db = createDatabase(client);
@@ -866,7 +919,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(
 			(await db.select().from(schema.resultDefinitions)).filter(({ moduleId }) => moduleId === ids.module)
 		).toEqual(before.rules);
-		const restore = await invoke('patch_module_draft', {
+		const restoreCommand = {
 			version: 2,
 			requestId: crypto.randomUUID(),
 			moduleId: ids.module,
@@ -879,7 +932,10 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 				lessons: [lessonId],
 				resourceGroups: ['watch']
 			}
-		});
+		};
+		const pending = await invoke('patch_module_draft', restoreCommand);
+		const confirmation = reviewProof({ result: pending });
+		const restore = await invoke('patch_module_draft', { ...restoreCommand, confirmation });
 		expect(restore).toMatchObject({ structuredContent: { moduleId: ids.module } });
 		const restored = await read();
 		expect(restored.studentContent).toMatchObject({
@@ -953,8 +1009,8 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			expectedRevision: correction.revision,
 			rubricRevision: grid.rubric!.module.revision,
 			status: 'graded',
-			submissionUrl: null,
-			submittedAt: null,
+			submissionUrl: correction.submissionUrl,
+			submittedAt: correction.submittedAt,
 			latenessDecision: 'automatic',
 			scores: assessment.lines.map((line) => ({ lineId: line.id, points: 1 }))
 		};
@@ -962,6 +1018,12 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			result: { structuredContent: { id: input.studentId } }
 		});
 		expect(await invoke('save_correction', input)).toMatchObject({ result: { isError: true } });
+		const clearLink = { ...input, expectedRevision: correction.revision + 1, submissionUrl: null };
+		const approval = await invoke('save_correction', clearLink);
+		const confirmation = { ...clearLink, confirmation: reviewProof(approval) };
+		const cleared = await invoke('save_correction', confirmation);
+		expect(cleared).toMatchObject({ result: { structuredContent: { approved: true } } });
+		expect(await invoke('save_correction', confirmation)).toEqual(cleared);
 		expect(await invoke('save_correction', { ...input, contextId: ids.secondContext })).toMatchObject({
 			result: { isError: true }
 		});
@@ -1173,14 +1235,16 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(JSON.stringify(studentView)).not.toContain('Teacher-only preparation.');
 		const fresh = (await invoke('get_publication_review', { moduleId: ids.module, contextId: ids.currentContext }))
 			.result.structuredContent as PublicationReviewData;
-		expect(
-			await invoke('decide_publication', {
-				...command,
-				requestId: crypto.randomUUID(),
-				action: 'unpublish',
-				expectedRevision: fresh.selected!.publicationRevision
-			})
-		).toMatchObject({ result: { structuredContent: { unpublishedAt: expect.any(String) } } });
+		const unpublish = {
+			...command,
+			requestId: crypto.randomUUID(),
+			action: 'unpublish',
+			expectedRevision: fresh.selected!.publicationRevision
+		};
+		const confirmation = reviewProof(await invoke('decide_publication', unpublish));
+		expect(await invoke('decide_publication', { ...unpublish, confirmation })).toMatchObject({
+			result: { structuredContent: { unpublishedAt: expect.any(String) } }
+		});
 		expect(await invoke('get_public_module', { publicContextId: publicId })).toMatchObject({
 			result: { isError: true }
 		});
@@ -1272,20 +1336,13 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		});
 		expect(purgeQuizRun).toHaveBeenCalledExactlyOnceWith(pendingRoom);
 	});
-	it('excludes quiz rooms and their scope while preserving quiz preparation', async () => {
-		const { token } = await grant(mcpScopes.join(' '));
-		const listed = (await (await quizRpc(token.access_token, 'tools/list')).json()) as {
-			result: { tools: { name: string }[] };
-		};
-		const names = listed.result.tools.map((tool) => tool.name);
+	it('requests live room control and grade writing separately from quiz preparation', async () => {
+		const { token } = await grant('modules:read quizzes:read quizzes:write quiz-rooms:read quiz-rooms:control');
+		const scope = 'grades:write';
+		const result = await quizRpc(token.access_token, 'tools/call', 'command_quiz_room', { command: { type: 'close' } });
+		expect(result.status).toBe(403);
+		expect(result.headers.get('www-authenticate')).toContain(scope);
 		expect(isMcpScope('quizzes:run')).toBe(false);
-		for (const name of ['get_quiz_context', 'create_quiz_draft', 'patch_quiz_draft', 'save_quiz_draft'])
-			expect(names).toContain(name);
-		for (const name of ['list_quiz_rooms', 'get_quiz_room', 'open_quiz_room', 'command_quiz_room']) {
-			expect(names).not.toContain(name);
-			const response = await quizRpc(token.access_token, 'tools/call', name, {});
-			expect(await response.json()).toMatchObject({ error: { code: -32602 } });
-		}
 		expect(await createDatabase(client).select().from(schema.quizRuns)).toEqual([]);
 	});
 	it('reads calendar settings without a feed URL and keeps failed commands scoped to the current teacher', async () => {
@@ -2169,7 +2226,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 				expect(new URL(response.headers.get('location')!, origin).pathname).toBe('/connexion/application');
 		}
 	});
-	it.each(['GET', 'POST'])('offers every permission for anonymous %s connection discovery', async (method) => {
+	it.each(['GET', 'POST'])('offers only the basic permission for anonymous %s connection discovery', async (method) => {
 		const response = await handleRemoteMcp(
 			new Request(origin + '/mcp', { method, ...(method === 'POST' ? { body: '{bad' } : {}) }),
 			auth,
@@ -2178,7 +2235,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		);
 		expect(response.status).toBe(401);
 		expect(response.headers.get('WWW-Authenticate')).toContain('/.well-known/oauth-protected-resource/mcp');
-		expect(response.headers.get('WWW-Authenticate')).toContain(`scope="${mcpScopes.join(' ')}"`);
+		expect(response.headers.get('WWW-Authenticate')).toContain(`scope="modules:read"`);
 		const metadata = await auth.handler(new Request(origin + '/.well-known/oauth-protected-resource/mcp'));
 		expect(metadata.status).toBe(200);
 		expect(await metadata.json()).toMatchObject({
@@ -2407,6 +2464,50 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		).rejects.toMatchObject({ status: 409 });
 		expect(await listApplications(client, teacherId)).toHaveLength(1);
 	});
+	it('commits an approved self-revocation before rejecting subsequent calls', async () => {
+		const scopes = 'modules:read account:applications:read account:applications:revoke offline_access';
+		const { clientId, token } = await grant(scopes, {}, undefined, { persistent: true });
+		const invoke = (accessToken: string, args: unknown) =>
+			quizRpc(accessToken, 'tools/call', 'revoke_teacher_application', args);
+		const listed = await quizRpc(token.access_token, 'tools/call', 'list_teacher_applications', {});
+		const { applications } = (
+			(await listed.json()) as {
+				result: { structuredContent: { applications: { id: string; reviewedVersion: string }[] } };
+			}
+		).result.structuredContent;
+		const [{ id, reviewedVersion }] = applications;
+		const command = { id, reviewedVersion };
+		const pending = await invoke(token.access_token, command);
+		const approved = { ...command, confirmation: reviewProof(await pending.json()) };
+		const db = createDatabase(client);
+		const approvalStates = () => db.select({ state: schema.mcpApprovals.state }).from(schema.mcpApprovals);
+		expect(await approvalStates()).toEqual([{ state: 'pending' }]);
+		expect(await listApplications(client, teacherId)).toHaveLength(1);
+
+		const revoked = await invoke(token.access_token, approved);
+		expect(await revoked.json()).toMatchObject({ result: { structuredContent: { id, revoked: true } } });
+		expect(await approvalStates()).toEqual([{ state: 'completed' }]);
+		expect(await listApplications(client, teacherId)).toEqual([]);
+		expect((await invoke(token.access_token, approved)).status).toBe(401);
+		const refresh = await call(
+			'/oauth2/token',
+			new URLSearchParams({
+				grant_type: 'refresh_token',
+				client_id: clientId,
+				refresh_token: token.refresh_token,
+				resource: origin + '/mcp'
+			}),
+			'',
+			true
+		);
+		expect(await refresh.json()).toMatchObject({ error: 'invalid_grant' });
+
+		const replacement = await grant(scopes, {}, undefined, { clientId, persistent: true });
+		const replay = await invoke(replacement.token.access_token, approved);
+		expect(await replay.json()).toMatchObject({ result: { isError: true } });
+		expect(await approvalStates()).toEqual([{ state: 'completed' }]);
+		expect(await listApplications(client, teacherId)).toHaveLength(1);
+	});
 	it('ne réactive pas un ancien JWT après révocation puis nouvel accord', async () => {
 		const { clientId, token } = await grant();
 		const [application] = await listApplications(client, teacherId);
@@ -2433,7 +2534,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(metadata.issuer).toBe(origin + '/api/auth');
 		expect(metadata.code_challenge_methods_supported).toEqual(['S256']);
 		expect(metadata.scopes_supported).toEqual([...mcpScopes]);
-		expect(defaultMcpScopes(mcpScopes)).toEqual([...mcpScopes]);
+		expect(defaultMcpScopes(mcpScopes)).toEqual(['modules:read']);
 		const { token } = await grant();
 		expect(token.expires_in).toBe(600);
 		expect(token.refresh_token).toBeTruthy();

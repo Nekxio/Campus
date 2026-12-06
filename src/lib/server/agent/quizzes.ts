@@ -13,6 +13,8 @@ import {
 } from '../../domain/quiz-agent.js';
 import type { QuizDraftWrite } from '../../domain/quiz-content.js';
 import { getQuizDraft, patchQuizDraft, saveQuizDraft } from '../teaching/quizzes.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewAgentQuizPatch } from '../mcp/draft-impact.js';
 
 export const readQuizContext = async (db: Database, value: QuizContextRequest): Promise<QuizContext> => {
 	const input = quizContextRequestSchema.parse(value);
@@ -114,9 +116,16 @@ export const readQuizContext = async (db: Database, value: QuizContextRequest): 
 export const createAgentQuizDraft = async (db: Database, teacherId: string, value: QuizDraftWrite) =>
 	saveQuizDraft(db, teacherId, createAgentQuizSchema.parse(value), { markForReview: true });
 
-export const patchAgentQuizDraft = async (db: Database, teacherId: string, value: AgentQuizPatch) => {
+export const patchAgentQuizDraft = async (
+	db: Database,
+	teacherId: string,
+	value: AgentQuizPatch,
+	approval?: ApprovalGuard
+) => {
 	const { moduleId, ...input } = patchAgentQuizSchema.parse(value);
-	const quiz = await getQuizDraft(db, input.id);
-	if (quiz.moduleId !== moduleId) error(404, 'Ce quiz est indisponible.');
-	return patchQuizDraft(db, teacherId, input, { markForReview: true });
+	return patchQuizDraft(db, teacherId, input, {
+		markForReview: true,
+		expectedModuleId: moduleId,
+		approval: approval && { guard: approval, project: (tx) => reviewAgentQuizPatch(tx, { moduleId, ...input }) }
+	});
 };

@@ -312,6 +312,51 @@ test('a cold room reads original v1 JSON and keeps its absolute deadline on the 
 	}
 });
 
+test('a delegated command checks the current answers and replays its durable receipt after restarting', async () => {
+	const persist = await mkdtemp(join(tmpdir(), 'campus-delegated-quiz-room-'));
+	let runtime = await createRoomRuntime(persist);
+	const owner = 'b'.repeat(64);
+	const command = { type: 'close', requestId: crypto.randomUUID() };
+	const call = (value) => callRoom(runtime, 'rpc', value);
+	const close = (expectedRevision, executeBefore) =>
+		call({ method: 'command', actor: teacher, command, delegated: { owner, expectedRevision, executeBefore } });
+	try {
+		await callRoom(runtime, 'initialize', { ...input, createdAt: Date.now() });
+		await issue(runtime, actor, { type: 'join' });
+		const reviewed = await call({ method: 'teacherState' });
+		await issue(runtime, teacher, {
+			type: 'start',
+			review: { revision: reviewed.value.rosterRevision, participantIds: [participantId] }
+		});
+		const before = await call({ method: 'teacherState' });
+		assert.equal(before.value.status, 'running');
+		await issue(runtime, actor, {
+			type: 'save_answers',
+			version: 1,
+			answers: [{ questionId, optionIds: [correctOptionId] }]
+		});
+		const lease = Date.now() + 60_000;
+		assert.equal((await close(before.value.revision, lease)).error.code, 'version_conflict');
+		const updated = await call({ method: 'teacherState' });
+		assert.equal(updated.value.participants[0].answerVersion, 1);
+		assert.equal((await close(updated.value.revision, Date.now() - 1)).error.code, 'version_conflict');
+		const committed = await close(updated.value.revision, lease);
+		assert.equal(committed.value.view.participants[0].points, 1);
+		assert.equal(committed.value.view.status, 'closed');
+		await runtime.dispose();
+		runtime = await createRoomRuntime(persist);
+
+		assert.deepEqual((await close(before.value.revision, Date.now() - 1)).value.receipt, committed.value.receipt);
+		assert.deepEqual((await call({ method: 'replayTeacherCommand', command, owner })).value, committed.value.receipt);
+		assert.equal(
+			(await call({ method: 'replayTeacherCommand', command, owner: 'c'.repeat(64) })).error.code,
+			'request_conflict'
+		);
+	} finally {
+		await runtime.dispose();
+	}
+});
+
 test('quiz RPC preserves safe business error codes across the Worker boundary', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-rpc-'));
 	const runtime = await createRoomRuntime(directory);

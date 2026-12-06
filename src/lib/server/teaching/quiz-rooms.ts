@@ -7,6 +7,7 @@ import { importFingerprint } from '../../domain/module-import.js';
 import { quizRoomOpenSchema } from '../../domain/quiz-session.js';
 import type {
 	QuizRetakeCreate,
+	QuizDelegatedRoomGuard,
 	QuizSessionActor,
 	QuizSessionCommand,
 	QuizSessionCreate,
@@ -27,7 +28,8 @@ type QuizRoomPort = {
 	teacherState: () => Promise<QuizTeacherProjection>;
 	command: (
 		actor: QuizSessionActor,
-		command: QuizSessionCommand
+		command: QuizSessionCommand,
+		delegated?: QuizDelegatedRoomGuard
 	) => Promise<{
 		receipt: QuizSessionReceipt;
 		view: unknown;
@@ -121,6 +123,26 @@ export const getQuizRoomCandidates = async (db: Database, runId: string, teacher
 	if (source.status !== 'closed') conflict();
 	const candidates = await followUpCandidates(db, source, await getQuizGradeBaselines(db, source.quizId));
 	return candidates.map(({ baseline, kind }) => ({ id: baseline.studentId, name: baseline.name, kind }));
+};
+
+export const getQuizRoomMetadata = async (db: Pick<Database, 'select'>, run: QuizRun) => {
+	const quiz = await getQuizDraft(db, run.quizId);
+	const [context] = await db.select().from(teachingContexts).where(eq(teachingContexts.id, run.contextId));
+	if (!context) conflict();
+	const [link] = await db
+		.select({ id: publicModuleLinks.id })
+		.from(publicModuleLinks)
+		.where(eq(publicModuleLinks.contextId, context.id));
+	return {
+		run: { id: run.id, quizId: run.quizId, contextId: run.contextId, sourceRunId: run.sourceRunId },
+		quiz: { id: quiz.id, title: quiz.content.title, moduleId: quiz.moduleId, lessonId: quiz.lessonId },
+		context: {
+			id: context.id,
+			publicContextId: link?.id ?? context.id,
+			className: context.className,
+			academicYear: context.academicYear
+		}
+	};
 };
 
 export const openQuizRoom = async (
@@ -251,16 +273,10 @@ const participantGrade = (
 	};
 };
 
-export const reportQuizRoomGrade = async (
-	db: Database,
-	teacherId: string,
-	view: QuizTeacherProjection,
-	input: QuizGradeWrite
-) => {
+const requireFrozenGrade = (run: QuizRun, view: QuizTeacherProjection, input: QuizGradeWrite) => {
 	if (view.id !== input.runId || view.status !== 'closed') conflict();
 	const participant = view.participants.find((entry) => entry.id === input.studentId);
 	if (!participant) conflict();
-	const run = await requireQuizRun(db, input.runId, teacherId);
 	const expected = participantGrade(run, participant);
 	if (
 		!expected ||
@@ -271,8 +287,31 @@ export const reportQuizRoomGrade = async (
 		expected.source !== input.source
 	)
 		conflict();
+};
+
+export const reportQuizRoomGrade = async (
+	db: Database,
+	teacherId: string,
+	view: QuizTeacherProjection,
+	input: QuizGradeWrite
+) => {
+	const run = await requireQuizRun(db, input.runId, teacherId);
+	requireFrozenGrade(run, view, input);
 	return applyQuizGrade(db, teacherId, input);
 };
+
+export const reportDelegatedQuizRoomGrade = (
+	db: Database,
+	teacherId: string,
+	readView: () => QuizTeacherProjection,
+	input: QuizGradeWrite,
+	authorize: (tx: Pick<Database, 'select'>) => Promise<void>
+) =>
+	applyQuizGrade(db, teacherId, input, async (tx) => {
+		await authorize(tx);
+		const run = await requireQuizRun(tx, input.runId, teacherId);
+		requireFrozenGrade(run, readView(), input);
+	});
 
 export const synchronizeQuizGrades = async (
 	db: Database,
@@ -379,7 +418,8 @@ export const commandQuizRoom = async (
 	roomFor: QuizRoomResolver,
 	teacherId: string,
 	runId: string,
-	command: QuizSessionCommand
+	command: QuizSessionCommand,
+	delegated?: QuizDelegatedRoomGuard
 ) => {
 	let run = await requireQuizRun(db, runId, teacherId);
 	if (
@@ -414,16 +454,26 @@ export const commandQuizRoom = async (
 			}
 		}
 	}
-	const result = await roomFor(run.id).command({ kind: 'teacher' }, command);
+	const result = await roomFor(run.id).command({ kind: 'teacher' }, command, delegated);
+	return completeQuizRoomCommand(db, roomFor, run, result.receipt, !delegated || command.type === 'close');
+};
+
+export const completeQuizRoomCommand = async (
+	db: Database,
+	roomFor: QuizRoomResolver,
+	run: QuizRun,
+	receipt: QuizSessionReceipt,
+	syncClosedGrades: boolean
+) => {
 	const view = await roomFor(run.id).teacherState();
-	if (view.status === 'closed') {
-		const grades = await synchronizeQuizGrades(db, roomFor, teacherId, runId);
-		return { receipt: result.receipt, view, grades };
+	if (view.status === 'closed' && syncClosedGrades) {
+		const grades = await synchronizeQuizGrades(db, roomFor, run.teacherId, run.id);
+		return { receipt, view, grades };
 	}
 	if (view.status === 'running')
 		await db
 			.update(quizRuns)
 			.set({ status: 'running' })
 			.where(and(eq(quizRuns.id, run.id), ne(quizRuns.status, 'closed')));
-	return { receipt: result.receipt, view };
+	return { receipt, view };
 };

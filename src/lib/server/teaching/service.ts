@@ -1,3 +1,5 @@
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewStudentErasure } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
 import type { z } from 'zod';
 import { and, asc, desc, eq, gte, gt, lt, inArray, isNull, ne, notInArray, sql, count } from 'drizzle-orm';
@@ -394,7 +396,8 @@ export const changeStudent = async (
 	classId: string,
 	studentId: string,
 	input: { expectedRevision: number; classRevision: number; name?: string; confirm?: true },
-	cleanup?: QuizParticipantCleanup
+	cleanup?: QuizParticipantCleanup,
+	approval?: ApprovalGuard
 ) => {
 	const filter = and(
 		eq(students.id, studentId),
@@ -415,8 +418,12 @@ export const changeStudent = async (
 			const previous = await findStudentErasure(tx, target);
 			if (previous) {
 				if (previous.classId !== classId || previous.commandFingerprint !== commandFingerprint) conflict();
+				await approval?.replay(tx);
 				return previous;
 			}
+			await approval?.check(tx, () =>
+				reviewStudentErasure(tx, { classId, studentId, input: { ...input, confirm: true } })
+			);
 			await claimClass(tx, classId, input.classRevision);
 			const [student] = await tx.select({ id: students.id }).from(students).where(filter);
 			if (!student) conflict();

@@ -53,7 +53,9 @@ export function remoteOAuth(origin: string) {
 		storeClientSecret: 'hashed',
 		allowDynamicClientRegistration: true,
 		allowUnauthenticatedClientRegistration: true,
-		clientRegistrationDefaultScopes: ['modules:read'],
+		// Registration describes what this public client may request. Only the
+		// signed authorization request and teacher consent can grant those rights.
+		clientRegistrationDefaultScopes: [...mcpScopes],
 		clientRegistrationAllowedScopes: [...mcpScopes],
 		clientPrivileges: () => false,
 		validateRedirectUri: (uri, registered, valid) =>

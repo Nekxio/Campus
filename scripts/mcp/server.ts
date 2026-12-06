@@ -20,6 +20,13 @@ import {
 	validationFailure
 } from '../../src/lib/mcp/failure.js';
 import { localMcpResponseBytes } from '../../src/lib/mcp/limits.js';
+import {
+	ApprovalError,
+	approvalConfirmationSchema,
+	approvalToolResult,
+	type ApprovalConfirmation
+} from '../../src/lib/mcp/confirmation.js';
+import { withStdioApproval } from './confirmation.js';
 
 export function createModuleMcp(operations: ReturnType<typeof moduleOperations>) {
 	const server = new McpServer({ name: 'campus', version: '1.0.0' });
@@ -28,10 +35,12 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 		.min(1)
 		.max(2000)
 		.describe('Absolute path to the selected local module folder, inside an allowed course root.');
-	const handler = <T, Result extends Record<string, unknown>>(operation: (input: T) => Promise<Result>) => {
-		return async (input: T) => {
+	const handler = <T, Result extends Record<string, unknown>>(
+		operation: (input: T, signal: AbortSignal) => Promise<Result>
+	) => {
+		return async (input: T, { signal }: { signal: AbortSignal }) => {
 			try {
-				const data = await operation(input);
+				const data = await operation(input, signal);
 				const text = JSON.stringify(data);
 				if (text.length * 2 > localMcpResponseBytes) return toolFailure(responseTooLarge);
 				return {
@@ -39,6 +48,7 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 					structuredContent: data
 				};
 			} catch (cause) {
+				if (cause instanceof ApprovalError) return approvalToolResult(cause);
 				return toolFailure(
 					cause instanceof McpOperationError
 						? cause.failure
@@ -49,6 +59,13 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 			}
 		};
 	};
+	const reviewedHandler = <T extends { confirmation?: ApprovalConfirmation }, Result extends Record<string, unknown>>(
+		operation: (input: Omit<T, 'confirmation'>, proof?: ApprovalConfirmation) => Promise<Result>
+	) =>
+		handler(({ confirmation, ...input }: T, signal) =>
+			withStdioApproval(server.server, signal, confirmation, (proof) => operation(input, proof))
+		);
+	const confirmation = approvalConfirmationSchema.optional();
 	const read = {
 		readOnlyHint: true,
 		destructiveHint: false,
@@ -65,7 +82,8 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 				expectedRevision: patchModuleImportSchema.shape.expectedRevision,
 				patch: patchModuleImportSchema.shape.patch,
 				rubric: patchModuleImportSchema.shape.rubric,
-				remove: patchModuleImportSchema.shape.remove
+				remove: patchModuleImportSchema.shape.remove,
+				confirmation
 			},
 			annotations: {
 				readOnlyHint: false,
@@ -74,8 +92,8 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 				openWorldHint: true
 			}
 		},
-		handler(({ folder, ...value }: { folder: string } & Parameters<typeof operations.patch>[1]) =>
-			operations.patch(folder, value)
+		reviewedHandler(({ folder, ...value }: { folder: string } & Parameters<typeof operations.patch>[1], proof) =>
+			operations.patch(folder, value, proof)
 		)
 	);
 	server.registerTool(
@@ -149,7 +167,8 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 				folder,
 				draft: localModuleUpdateSchema,
 				expectedRevision: revisionSchema,
-				confirmRubricReplacement: z.boolean().default(false)
+				confirmRubricReplacement: z.boolean().default(false),
+				confirmation
 			},
 			annotations: {
 				readOnlyHint: false,
@@ -158,18 +177,21 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 				openWorldHint: true
 			}
 		},
-		handler(
-			({
-				folder,
-				draft,
-				expectedRevision,
-				confirmRubricReplacement
-			}: {
-				folder: string;
-				draft: z.infer<typeof localModuleUpdateSchema>;
-				expectedRevision: number;
-				confirmRubricReplacement: boolean;
-			}) => operations.import('update', folder, draft, expectedRevision, confirmRubricReplacement)
+		reviewedHandler(
+			(
+				{
+					folder,
+					draft,
+					expectedRevision,
+					confirmRubricReplacement
+				}: {
+					folder: string;
+					draft: z.infer<typeof localModuleUpdateSchema>;
+					expectedRevision: number;
+					confirmRubricReplacement: boolean;
+				},
+				proof
+			) => operations.import('update', folder, draft, expectedRevision, confirmRubricReplacement, proof)
 		)
 	);
 	server.registerTool(
@@ -233,7 +255,7 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 		{
 			description:
 				'Patch the linked private quiz with exact IDs and current revision. Omitted fields, questions and options survive; removals are explicit. New UUIDs need complete fields. A quiz is frozen once any room exists. Reuse the IDENTICAL command and requestId after a lost response; reread after HTTP409. Marks teacher review; never opens rooms, publishes or writes grades. Requires quiz-drafts write permission; no quiz body is stored in .coursely.json.',
-			inputSchema: { folder, command: patchAgentQuizSchema },
+			inputSchema: { folder, command: patchAgentQuizSchema, confirmation },
 			annotations: {
 				readOnlyHint: false,
 				destructiveHint: true,
@@ -241,7 +263,9 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 				openWorldHint: true
 			}
 		},
-		handler(({ folder, command }: { folder: string; command: AgentQuizPatch }) => operations.patchQuiz(folder, command))
+		reviewedHandler(({ folder, command }: { folder: string; command: AgentQuizPatch }, proof) =>
+			operations.patchQuiz(folder, command, proof)
+		)
 	);
 	server.registerTool(
 		'get_class_roster',

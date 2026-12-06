@@ -1,3 +1,4 @@
+import { basicMcpScopes } from '../domain/remote-mcp.js';
 import { jwt } from 'better-auth/plugins/jwt';
 import { remoteOAuth, teachingOAuthClaims, nativeOAuthPaths, loopbackRedirect } from './mcp/oauth.js';
 import { loopbackSigning } from './mcp/loopback-signing.js';
@@ -122,6 +123,8 @@ export async function createAuth(settings: AuthSettings, databaseClient: Client)
 					}
 				}
 				if (ctx.path === '/oauth2/register') await cleanupUnusedOAuthClients(client);
+				if (ctx.path === '/oauth2/authorize' && ctx.query && !ctx.query.scope)
+					return { context: { query: { ...ctx.query, scope: basicMcpScopes.join(' ') } } };
 				if (ctx.path !== '/update-user') return;
 				const parsed = profileSchema.safeParse(ctx.body);
 				if (!parsed.success)

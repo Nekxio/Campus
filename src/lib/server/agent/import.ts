@@ -6,6 +6,7 @@ import { agentImports, classes, modules } from '../db/schema.js';
 import { createModule, getModule, listModules, updateModule } from '../teaching/service.js';
 import { getRubric, getRubricForWrite, replaceRubric } from '../teaching/grading.js';
 import { patchModule } from './patch.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
 import {
 	createModuleImportSchema,
 	updateModuleImportSchema,
@@ -56,7 +57,8 @@ export async function importModule(
 	db: Database,
 	teacherId: string,
 	action: 'create' | 'update',
-	value: ModuleImport
+	value: ModuleImport,
+	approval?: ApprovalGuard
 ): Promise<ImportReceipt> {
 	const parsed = (action === 'create' ? createModuleImportSchema : updateModuleImportSchema).safeParse(value);
 	if (!parsed.success) error(422, 'Import invalide. Vérifiez les informations du module.');
@@ -68,15 +70,23 @@ export async function importModule(
 			.select()
 			.from(agentImports)
 			.where(and(eq(agentImports.teacherId, teacherId), eq(agentImports.requestId, update.requestId)));
-		if (legacy?.fingerprint === legacyFingerprint) return importReceiptSchema.parse(legacy.receipt);
-		return patchModule(db, teacherId, {
-			version: 2,
-			requestId: update.requestId,
-			moduleId: update.moduleId,
-			expectedRevision: update.expectedRevision,
-			patch: update.draft,
-			rubric: update.rubric
-		});
+		if (legacy?.fingerprint === legacyFingerprint) {
+			await approval?.replay(db);
+			return importReceiptSchema.parse(legacy.receipt);
+		}
+		return patchModule(
+			db,
+			teacherId,
+			{
+				version: 2,
+				requestId: update.requestId,
+				moduleId: update.moduleId,
+				expectedRevision: update.expectedRevision,
+				patch: update.draft,
+				rubric: update.rubric
+			},
+			approval
+		);
 	}
 	const fingerprint = await importFingerprint({ action, input });
 	return db.transaction(async (tx) => {

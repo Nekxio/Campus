@@ -1,3 +1,5 @@
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewAnnualAction } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray, or, sql, isNull, ne, type SQLWrapper } from 'drizzle-orm';
 import { batchTransaction, type Database } from '../db/index.js';
@@ -730,7 +732,8 @@ export async function decideAnnualYear(
 	db: Pick<Database, 'transaction' | 'select' | 'update'>,
 	teacherId: string,
 	value: AnnualAction,
-	quizCleanup?: AnnualQuizCleanup
+	quizCleanup?: AnnualQuizCleanup,
+	approval?: ApprovalGuard
 ): Promise<AnnualReceipt> {
 	const parsed = annualActionSchema.safeParse(value);
 	if (!parsed.success) error(422, 'Vérifiez la confirmation de l’année et les PDF nécessaires.');
@@ -744,8 +747,10 @@ export async function decideAnnualYear(
 			.where(and(eq(t.annualReceipts.teacherId, teacherId), eq(t.annualReceipts.requestId, input.requestId)));
 		if (previous) {
 			if (previous.fingerprint !== fingerprint) conflict();
+			await approval?.replay(tx);
 			return previous;
 		}
+		await approval?.check(tx, () => reviewAnnualAction(tx, teacherId, input));
 		const source = await snapshot(tx, input.academicYear, teacherId);
 		if (source.token !== input.reviewToken || source.state?.purgedAt) conflict();
 		if (input.action === 'reopen' && !source.state?.archivedAt) conflict();

@@ -1,3 +1,5 @@
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewPublication } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, desc, eq, isNull, inArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
@@ -391,7 +393,8 @@ export async function decidePublication(
 	teacherId: string,
 	moduleId: string,
 	raw: PublicationDecision,
-	now = new Date()
+	now = new Date(),
+	approval?: ApprovalGuard
 ) {
 	const input = publicationDecisionSchema.parse(raw);
 	const fingerprint = await importFingerprint({ moduleId, input });
@@ -402,8 +405,10 @@ export async function decidePublication(
 			.where(and(eq(publicationReceipts.teacherId, teacherId), eq(publicationReceipts.requestId, input.requestId)));
 		if (replay) {
 			if (replay.fingerprint !== fingerprint) conflict();
+			await approval?.replay(tx);
 			return publicationReceiptSchema.parse(replay.receipt);
 		}
+		await approval?.check(tx, () => reviewPublication(tx, moduleId, input));
 		const { module, context, annualClass } = await sourceContext(tx, moduleId, input.contextId);
 		let [current] = await tx.select().from(modulePublications).where(eq(modulePublications.contextId, context.id));
 		if ((current?.revision ?? 0) !== input.expectedRevision) conflict();

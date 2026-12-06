@@ -12,6 +12,7 @@ export type McpPrincipal = {
 	teacherId: string;
 	clientId: string;
 	scopes: McpScope[];
+	grant: { consentId: string; reference: string | null; sessionId: string | null; expiresAt: number };
 };
 export async function authenticateMcp(
 	auth: Auth,
@@ -61,6 +62,12 @@ export async function authenticateMcp(
 	return {
 		teacherId: payload.sub,
 		clientId: payload.client_id,
-		scopes
+		scopes,
+		grant: {
+			consentId: bound.id,
+			reference: bound.reference,
+			sessionId: typeof payload.sid === 'string' ? payload.sid : null,
+			expiresAt: payload.exp * 1000
+		}
 	};
 }

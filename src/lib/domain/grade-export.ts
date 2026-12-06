@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { GradeGridData } from './grading.js';
-import { calculateStudent } from './grade-calculation.js';
+import { calculateResult, calculateStudent, type CalculatedGrade } from './grade-calculation.js';
 import type { RubricAssessment, RubricResult } from './grading.js';
 
 export function sectionWeight(assessment: RubricAssessment, result: RubricResult, assessments: RubricAssessment[]) {
@@ -78,7 +78,9 @@ export const finalGradeExportSchema = z
 	});
 export type FinalGradeExport = z.infer<typeof finalGradeExportSchema>;
 
-export function gradeExportStatus(grid: GradeGridData) {
+type GradeExportSource = Pick<GradeGridData, 'contextId' | 'rubric' | 'students'>;
+
+export function gradeExportStatus(grid: GradeExportSource) {
 	const context = grid.rubric?.contexts.find((item) => item.id === grid.contextId);
 	const calculated = grid.students.map((student) => ({
 		student,
@@ -102,6 +104,38 @@ export function gradeExportStatus(grid: GradeGridData) {
 						: '';
 	return { ready: reason === '', complete, total: grid.students.length, reason, calculated };
 }
+
+export const firstBlockingCorrection = (grid: GradeExportSource, status: ReturnType<typeof gradeExportStatus>) => {
+	const rubric = grid.rubric;
+	const first = status.calculated[0];
+	if (status.ready || !first || !rubric?.results.length || !rubric.contexts.some(({ id }) => id === grid.contextId))
+		return null;
+	const required = new Set(
+		rubric.results.flatMap(({ rule }) =>
+			rule.kind === 'weighted' ? rule.components.flatMap(({ assessmentIds }) => assessmentIds) : rule.assessmentIds
+		)
+	);
+	const readyGrades: Record<string, CalculatedGrade> = {};
+	// Let the existing result calculator validate the shared rules with every required grade satisfied.
+	for (const id of required) {
+		const grade = first.calculation.assessments[id];
+		if (!grade?.maxPoints) return null;
+		readyGrades[id] = { ...grade, state: 'ready', mark: 0 };
+	}
+	if (rubric.results.some((result) => calculateResult(result, rubric.assessments, readyGrades).state !== 'ready'))
+		return null;
+	for (const { student, calculation } of status.calculated) {
+		if (calculation.complete) continue;
+		const justified = new Set(
+			student.corrections.filter(({ status }) => status === 'absent_justified').map(({ assessmentId }) => assessmentId)
+		);
+		const assessment = rubric.assessments.find(
+			({ id }) => required.has(id) && calculation.assessments[id].state !== 'ready' && !justified.has(id)
+		);
+		if (assessment) return { studentId: student.id, name: student.name, assessmentId: assessment.id };
+	}
+	return null;
+};
 
 // Only names and final marks may leave the grading service for the school document.
 export function projectFinalGradeExport(grid: GradeGridData, exportedAt: Date): FinalGradeExport | null {

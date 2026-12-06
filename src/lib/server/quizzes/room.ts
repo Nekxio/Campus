@@ -10,9 +10,13 @@ import {
 	retireEmptyQuizLobby,
 	projectQuizSessionForParticipant,
 	projectQuizSessionForTeacher,
+	quizDelegatedRoomCommandSchema,
+	quizDelegatedRoomGuardSchema,
 	quizSessionActorSchema,
 	quizSessionCommandSchema,
 	QuizSessionError,
+	replayDelegatedQuizRoomCommand,
+	type QuizDelegatedRoomGuard,
 	type QuizRetakeCreate,
 	type QuizLobbyRetirement,
 	type QuizSessionActor,
@@ -26,17 +30,20 @@ import {
 	quizRoomErrorCodeSchema,
 	quizRoomRpcErrorSchema,
 	quizRoomRpcInputSchema,
+	quizDelegatedGradeTransferSchema,
+	quizDelegatedRoomReplaySchema,
 	quizGradeTransferSchema,
 	type QuizRoomRpcResult
 } from './rpc.js';
 import { z } from 'zod';
 import { quizTeacherIdentitySchema } from './rpc.js';
 import type { QuizAuthorization } from './authorization-worker.js';
-import { createDatabase, createTursoClient } from '../db/index.js';
+import { createDatabase, createTursoClient, type Database } from '../db/index.js';
 import { isQuizTeacherAuthorized } from './teacher-authorization.js';
 import { reportQuizRoomGrade } from '../teaching/quiz-rooms.js';
 import { privateFailureReason } from '../auth/failure-reason.js';
 import { readQuizConnectionExpiry } from './connection-lease.js';
+import { reportGrantQuizRoomGrade } from './room-grant.js';
 
 type QuizRoomInput = Parameters<typeof createQuizSession>[0];
 type ParticipantActor = Extract<QuizSessionActor, { kind: 'participant' }>;
@@ -144,11 +151,23 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 						method: input.method,
 						value: await this.reportGrade({ teacher: input.teacher, input: input.input })
 					};
+				case 'reportDelegatedGrade':
+					return {
+						ok: true,
+						method: input.method,
+						value: await this.reportDelegatedGrade({ principal: input.principal, input: input.input })
+					};
+				case 'replayTeacherCommand':
+					return {
+						ok: true,
+						method: input.method,
+						value: this.replayTeacherCommand({ command: input.command, owner: input.owner })
+					};
 				case 'command':
 					return {
 						ok: true,
 						method: input.method,
-						value: await this.command(input.actor, input.command)
+						value: await this.command(input.actor, input.command, input.delegated)
 					};
 				case 'createRetake':
 					return { ok: true, method: input.method, value: await this.createRetake(input.input) };
@@ -294,10 +313,23 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		return retirement || retired ? { retired } : null;
 	}
 
-	async command(actor: QuizSessionActor, command: QuizSessionCommand) {
-		const response = await this.#execute(actor, command);
+	async command(actor: QuizSessionActor, command: QuizSessionCommand, delegated?: QuizDelegatedRoomGuard) {
+		if (
+			delegated &&
+			(actor.kind !== 'teacher' ||
+				!quizDelegatedRoomGuardSchema.safeParse(delegated).success ||
+				!quizDelegatedRoomCommandSchema.safeParse(command).success)
+		)
+			error(422, 'Cette commande ne relève pas du pilotage enseignant.');
+		const response = await this.#execute(actor, command, false, delegated);
 		await this.#broadcast(actor.kind === 'participant' ? actor.participantId : undefined);
 		return response;
+	}
+
+	replayTeacherCommand(value: unknown) {
+		const checked = quizDelegatedRoomReplaySchema.safeParse(value);
+		if (!checked.success) error(422, 'La commande de quiz est invalide.');
+		return replayDelegatedQuizRoomCommand(this.#load(), checked.data.command, checked.data.owner);
 	}
 
 	async teacherState() {
@@ -309,23 +341,32 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		const checked = quizGradeTransferSchema.safeParse(value);
 		if (!checked.success) error(422, 'Le transfert de note est invalide.');
 		const { teacher, input } = checked.data;
+		return this.#withGradeDatabase(input.runId, async (db) => {
+			if (!(await isQuizTeacherAuthorized(db, { ...teacher, runId: input.runId }))) error(403, 'Accès refusé.');
+			return reportQuizRoomGrade(db, teacher.teacherId, projectQuizSessionForTeacher(this.#load(), Date.now()), input);
+		});
+	}
+
+	async reportDelegatedGrade(value: unknown) {
+		const checked = quizDelegatedGradeTransferSchema.safeParse(value);
+		if (!checked.success) error(422, 'Le transfert de note est invalide.');
+		const { principal, input } = checked.data;
+		return this.#withGradeDatabase(input.runId, (db) =>
+			reportGrantQuizRoomGrade(db, principal, () => projectQuizSessionForTeacher(this.#load(), Date.now()), input)
+		);
+	}
+
+	#withGradeDatabase = async <T>(runId: string, operation: (db: Database) => Promise<T>): Promise<T> => {
 		const state = this.#load();
 		const rooms = this.env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom>;
-		if (state.status !== 'closed' || state.id !== input.runId || !rooms.idFromName(input.runId).equals(this.ctx.id))
+		if (state.status !== 'closed' || state.id !== runId || !rooms.idFromName(runId).equals(this.ctx.id))
 			error(409, 'La salle ou les notes ont changé. Actualisez avant de réessayer.');
 		const settings = z.object({ TURSO_DATABASE_URL: z.string(), TURSO_AUTH_TOKEN: z.string() }).safeParse(this.env);
 		if (!settings.success) error(503, 'Le transfert des notes doit être configuré.');
 		let client: ReturnType<typeof createTursoClient> | undefined;
 		try {
 			client = createTursoClient(settings.data.TURSO_DATABASE_URL, settings.data.TURSO_AUTH_TOKEN);
-			const db = createDatabase(client);
-			if (!(await isQuizTeacherAuthorized(db, { ...teacher, runId: state.id }))) error(403, 'Accès refusé.');
-			return await reportQuizRoomGrade(
-				db,
-				teacher.teacherId,
-				projectQuizSessionForTeacher(this.#load(), Date.now()),
-				input
-			);
+			return await operation(createDatabase(client));
 		} catch (cause) {
 			if (isHttpError(cause)) throw cause;
 			console.error(
@@ -335,7 +376,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		} finally {
 			client?.close();
 		}
-	}
+	};
 
 	admissionState(actor: ParticipantActor) {
 		const parsed = quizSessionActorSchema.parse(actor);
@@ -538,7 +579,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		this.ctx.storage.kv.put(key, serialized);
 	};
 
-	#execute = async (actor: QuizSessionActor, command: QuizSessionCommand, socketValidated = false) => {
+	#execute = async (
+		actor: QuizSessionActor,
+		command: QuizSessionCommand,
+		socketValidated = false,
+		delegated?: QuizDelegatedRoomGuard
+	) => {
 		const parsedActor = quizSessionActorSchema.parse(actor);
 		let parsedCommand = quizSessionCommandSchema.parse(command);
 		const rosterKeys =
@@ -553,7 +599,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 					...parsedCommand,
 					roster: parsedCommand.roster.filter((_, index) => !this.ctx.storage.kv.get(rosterKeys[index]))
 				};
-			const transition = applyQuizSessionCommand(previous, parsedActor, parsedCommand, now);
+			const transition = applyQuizSessionCommand(previous, parsedActor, parsedCommand, now, delegated);
 			// HTTP admission claims an identity, not a working realtime connection.
 			if (parsedActor.kind === 'participant' && ['join', 'reconnect'].includes(parsedCommand.type)) {
 				const participants = transition.state.participants.map((entry) =>

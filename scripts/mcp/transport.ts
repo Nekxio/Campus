@@ -14,8 +14,13 @@ type StdioMessage = JSONRPCMessage | (Omit<JSONRPCError, 'id'> & { id: string | 
 const serializeFrame = (message: StdioMessage) => JSON.stringify(message) + '\n';
 
 export class ModuleStdioTransport extends StdioServerTransport {
+	private closed = false;
+	private readonly end = () => {
+		void this.close().catch((cause) => this.onerror?.(cause));
+	};
+
 	constructor(
-		input: Readable = process.stdin,
+		private readonly input: Readable = process.stdin,
 		private readonly output: Writable = process.stdout
 	) {
 		super(input, output, { maxBufferSize: localMcpResponseBytes });
@@ -34,7 +39,17 @@ export class ModuleStdioTransport extends StdioServerTransport {
 			}
 			receive?.(message);
 		};
+		this.input.once('end', this.end);
+		this.input.once('close', this.end);
 		return super.start();
+	}
+
+	override async close(): Promise<void> {
+		if (this.closed) return;
+		this.closed = true;
+		this.input.off('end', this.end);
+		this.input.off('close', this.end);
+		await super.close();
 	}
 
 	override send(message: StdioMessage): Promise<void> {

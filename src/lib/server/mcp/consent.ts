@@ -4,19 +4,26 @@ import { and, eq } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import type { Client } from '@libsql/client/web';
 import type { Auth } from '../auth.js';
-import { batchTransaction, createDatabase } from '../db/index.js';
+import { batchTransaction, createDatabase, type Database } from '../db/index.js';
 import { oauthConsent, oauthClient, oauthRefreshToken, oauthAccessToken } from '../db/schema.js';
-import { isMcpScope, type ConsentDecision, type RevokeConsent } from '../../domain/remote-mcp.js';
+import {
+	defaultMcpScopes,
+	isMcpScope,
+	missingScopeDependencies,
+	scopeDetails,
+	type ConsentDecision,
+	type RevokeConsent
+} from '../../domain/remote-mcp.js';
 import { stringArray } from './values.js';
 import { loopbackRedirect } from './oauth.js';
-import { consentPersistence } from './grant.js';
+import { consentPersistence, isPersistentGrant } from './grant.js';
 
 const reviewedVersion = (consent: Pick<typeof oauthConsent.$inferSelect, 'updatedAt' | 'scopes' | 'grantReference'>) =>
 	[consent.updatedAt.toISOString(), stringArray(consent.scopes).join(' '), consent.grantReference]
 		.filter((part) => part !== null)
 		.join(':');
 
-export async function readOAuthRequest(auth: Auth, client: Client, query: string, origin: string) {
+export async function readOAuthRequest(auth: Auth, client: Client, query: string, origin: string, teacherId?: string) {
 	if (!query || query.length > 12000 || !(await verifyOAuthQueryParams(query, (await auth.$context).secret)))
 		error(400, 'La demande a expiré ou a été modifiée. Reprenez depuis Codex.');
 	const params = new URLSearchParams(query);
@@ -49,10 +56,20 @@ export async function readOAuthRequest(auth: Auth, client: Client, query: string
 		})
 	)
 		error(400, 'Application indisponible. Reprenez depuis Codex.');
+	const [previous] = teacherId
+		? await createDatabase(client)
+				.select({ scopes: oauthConsent.scopes, grantReference: oauthConsent.grantReference })
+				.from(oauthConsent)
+				.where(and(eq(oauthConsent.userId, teacherId), eq(oauthConsent.clientId, application.clientId)))
+		: [];
+	const scopes = [...new Set(requested)];
+	const selectedScopes = defaultMcpScopes(scopes, stringArray(previous?.scopes ?? []).filter(isMcpScope));
 	return {
 		clientId: application.clientId,
 		name: application.name || 'Application sans nom',
-		scopes: [...new Set(requested)],
+		scopes,
+		selectedScopes,
+		persistent: selectedScopes.includes('offline_access') && isPersistentGrant(previous?.grantReference),
 		oauthQuery: query
 	};
 }
@@ -64,24 +81,29 @@ export async function decideOAuth(
 	command: ConsentDecision
 ) {
 	const request = await readOAuthRequest(auth, client, command.oauthQuery, origin);
-	if (!command.scopes.includes('modules:read') || !command.scopes.every((s) => request.scopes.includes(s)))
+	const scopes = command.accept && command.allRequested ? request.scopes : command.scopes;
+	if (!scopes.includes('modules:read') || !scopes.every((scope) => request.scopes.includes(scope)))
 		error(422, 'Choisissez uniquement les droits demandés.');
-	if (command.accept && command.scopes.includes('corrections:propose') && !command.scopes.includes('corrections:read'))
-		error(422, 'La proposition nécessite la lecture des corrections.');
-	if (command.accept && command.scopes.includes('quizzes:write') && !command.scopes.includes('quizzes:read'))
-		error(422, 'La préparation nécessite la lecture des quiz.');
-	if (command.accept && command.persistent && !command.scopes.includes('offline_access'))
+	const missing = missingScopeDependencies(scopes);
+	if (command.accept && missing.length)
+		error(
+			422,
+			'Ajoutez les droits nécessaires : ' + missing.map((scope) => scopeDetails[scope].title).join(', ') + '.'
+		);
+	if (command.accept && command.persistent && !scopes.includes('offline_access'))
 		error(422, 'Pour maintenir l’accès, autorisez le renouvellement de la connexion.');
 	return consentPersistence.run(command.accept && command.persistent === true, () =>
 		browserOAuth(auth, origin, headers, '/oauth2/consent', {
 			accept: command.accept,
-			scope: command.scopes.join(' '),
+			scope: scopes.join(' '),
 			oauth_query: command.oauthQuery
 		})
 	);
 }
-export async function listApplications(client: Client, teacherId: string) {
-	const rows = await createDatabase(client)
+export const listApplications = (client: Client, teacherId: string) =>
+	readApplications(createDatabase(client), teacherId);
+export async function readApplications(db: Pick<Database, 'select'>, teacherId: string) {
+	const rows = await db
 		.select({
 			id: oauthConsent.id,
 			clientId: oauthConsent.clientId,
@@ -103,8 +125,14 @@ export async function listApplications(client: Client, teacherId: string) {
 		reviewedVersion: reviewedVersion(row)
 	}));
 }
-export async function revokeApplication(client: Client, teacherId: string, command: RevokeConsent) {
-	return createDatabase(client).transaction(async (tx) => {
+export const revokeApplication = (client: Client, teacherId: string, command: RevokeConsent) =>
+	revokeApplicationInDatabase(createDatabase(client), teacherId, command);
+export const revokeApplicationInDatabase = (
+	db: Pick<Database, 'transaction'>,
+	teacherId: string,
+	command: RevokeConsent
+) =>
+	db.transaction(async (tx) => {
 		const [consent] = await tx
 			.select()
 			.from(oauthConsent)
@@ -126,7 +154,6 @@ export async function revokeApplication(client: Client, teacherId: string, comma
 		]);
 		return { revoked: true };
 	});
-}
 
 export async function browserOAuth(
 	auth: Auth,

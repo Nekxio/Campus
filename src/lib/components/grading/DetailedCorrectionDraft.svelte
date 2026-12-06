@@ -52,13 +52,23 @@
 		student,
 		onreload
 	}: { data: DetailedCorrectionData; student: StudentGrading; onreload: () => Promise<void> } = $props();
-	// This inner editor is keyed by context and student, never by refreshed route data.
-	const initial = untrack(() => ({ rubric: data.rubric, student, contextId: data.contextId }));
+	// Copy the rubric and initial selection once so a data refresh cannot replace a draft.
+	const initial = untrack(() => ({
+		rubric: data.rubric,
+		student,
+		contextId: data.contextId,
+		requestedAssessmentId: data.requestedAssessmentId
+	}));
 	const rubric = initial.rubric;
 	const context = rubric.contexts.find((item) => item.id === initial.contextId);
 	let savedStudent = $state.raw(initial.student);
 	let savedDates = submissionMetadata(initial.student);
-	let selectedIndex = $state(0);
+	let selectedIndex = $state(
+		Math.max(
+			0,
+			rubric.assessments.findIndex(({ id }) => id === initial.requestedAssessmentId)
+		)
+	);
 	let groupSelections = $state<Record<string, string>>({});
 	const schema = makeCorrectionSchema(
 		rubric,

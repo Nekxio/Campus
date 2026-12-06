@@ -17,6 +17,8 @@ import {
 import { emptyStudentContent, studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
 import type { z } from 'zod';
 import { sectionPointsRule } from '../../domain/rubric-points.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewModulePatch } from '../mcp/draft-impact.js';
 
 function checked<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
 	const parsed = schema.safeParse(value);
@@ -93,7 +95,8 @@ const patchStudentContent = (
 export async function patchModule(
 	db: Pick<Database, 'transaction'>,
 	teacherId: string,
-	value: ModulePatchImport
+	value: ModulePatchImport,
+	approval?: ApprovalGuard
 ): Promise<ImportReceipt> {
 	const input = patchModuleImportSchema.parse(value);
 	const fingerprint = await importFingerprint({ action: 'patch', input });
@@ -105,8 +108,10 @@ export async function patchModule(
 		if (replay) {
 			if (replay.teacherId !== teacherId || replay.fingerprint !== fingerprint)
 				error(409, 'Cette demande a déjà servi pour un autre contenu.');
+			await approval?.replay(tx);
 			return replay.receipt;
 		}
+		await approval?.check(tx, () => reviewModulePatch(tx, input));
 		const original = await getModule(tx, input.moduleId);
 		const patch = input.patch;
 		const remove = input.remove ?? {};

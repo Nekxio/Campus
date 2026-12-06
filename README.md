@@ -389,18 +389,20 @@ encrypted under a separate identifier in the existing authentication database an
 local restarts. Use a separate teacher passkey for the local origin.
 
 See [the complete operation inventory and MCP comparison](MCP-COVERAGE.md) for HTTP methods, page
-reads, form actions, permissions and verification limits. Account management is excluded.
-The grading, publication, annual lifecycle, calendar, roster update/deletion and quiz review
-permissions require explicit consent; existing connections retain their original rights.
+reads, form actions, permissions and written approval. The first connection requests basic module
+read access. Clients can request additional rights through a new OAuth consent. Existing
+connections retain their granted rights. A new teacher passkey is added manually by reinviting
+the same teacher email and using the invitation with their authenticator.
 To keep remote MCP connected after logging out of Campus or after the teacher session expires,
 select **Maintenir l’accès jusqu’à révocation** on the consent screen. The application rotates
 refresh credentials and receives ten-minute access tokens. Persistent grants have no scheduled
 application expiry and can be withdrawn in **Applications connectées**. Existing connections
 need a new consent decision to use this option. Better Auth requires a refresh expiry timestamp,
 so Campus stores December 31, 9999 for persistent credentials.
-Quiz rooms remain under manual teacher control in the interface and are excluded from MCP.
-Draft imports never publish. Explicit teacher-delegated decisions
-reuse the application's checked services, revisions, confirmations and retry receipts.
+Delegated operations include live quiz rooms, oral defenses and final PDF exports. Draft imports
+never publish. Destructive operations require a written answer to a Campus question, in the MCP
+form when available or relayed from the teacher’s terminal conversation. Remote tools reuse the
+application’s services, revisions and retry receipts.
 
 ### Local Module MCP
 

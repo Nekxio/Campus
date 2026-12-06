@@ -75,7 +75,9 @@ for (const hydrateConflict of [false, true]) {
 				'corrections:propose',
 				'offline_access'
 			])
-				await expect(nativePage.locator('input[type="checkbox"][name="scopes"][value="' + scope + '"]')).toBeChecked();
+				await expect(nativePage.locator('input[type="checkbox"][name="scopes"][value="' + scope + '"]')).toBeChecked({
+					checked: scope === 'modules:read'
+				});
 			await nativePage.locator('summary', { hasText: 'Modules et barèmes' }).click();
 			await nativePage.locator('summary', { hasText: 'Notes et corrections' }).click();
 			await nativePage.getByRole('checkbox', { name: 'Modifier les brouillons (optionnel)', exact: true }).uncheck();
@@ -89,7 +91,7 @@ for (const hydrateConflict of [false, true]) {
 			await proposalScope.check();
 			await nativePage.getByRole('button', { name: 'Autoriser Native fixture', exact: true }).click();
 			await expect(
-				nativePage.getByText('La proposition nécessite la lecture des corrections.', { exact: true })
+				nativePage.getByText('Ajoutez les droits nécessaires : Lire les corrections sélectionnées.', { exact: true })
 			).toBeVisible();
 			await expect(proposalScope).toBeChecked();
 			await expect(

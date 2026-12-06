@@ -19,10 +19,8 @@ import {
 	type QuizSessionCommand,
 	type QuizSessionCreate
 } from '../../domain/quiz-session.js';
-import type { QuizRoom } from './room.js';
-import { env } from 'cloudflare:workers';
-import { quizRoomRpcErrorSchema, type QuizRoomRpcInput, type QuizRoomRpcValues } from './rpc.js';
 import { isQuizTeacherAuthorized } from './teacher-authorization.js';
+import { quizRoomTransport } from './transport.js';
 
 const headers = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' };
 export const quizJson = (value: unknown, status = 200) => json(value, { status, headers });
@@ -65,23 +63,7 @@ export const quizTeacherWrite = <S extends z.ZodType>(
 	});
 
 export const quizRoomStub = (event: RequestEvent, runId: string) => {
-	const binding = env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom> | undefined;
-	if (!binding) error(503, 'Le service de quiz en direct est indisponible.');
-	const stub = binding.get(binding.idFromName(teachingId(runId)));
-	const rpc = async <Method extends keyof QuizRoomRpcValues>(
-		input: Extract<QuizRoomRpcInput, { method: Method }>
-	): Promise<QuizRoomRpcValues[Method]> => {
-		const result = await stub.rpc(input);
-		if (result.ok !== true) {
-			if (result.ok !== false) throw new Error('Invalid quiz RPC result.');
-			const failure = quizRoomRpcErrorSchema.parse(result.error);
-			if (failure.kind === 'http') error(failure.status, failure.message);
-			if (failure.kind === 'domain' || failure.kind === 'invalid_input') error(409, failure.message);
-			throw new Error(failure.code);
-		}
-		if (result.method !== input.method) throw new Error('Mismatched quiz RPC result.');
-		return result.value as QuizRoomRpcValues[Method];
-	};
+	const { rpc, fetch } = quizRoomTransport(runId);
 	return {
 		initialize: (input: QuizSessionCreate) => rpc({ method: 'initialize', input }),
 		teacherState: () => rpc({ method: 'teacherState' }),
@@ -106,7 +88,7 @@ export const quizRoomStub = (event: RequestEvent, runId: string) => {
 		purge: () => rpc({ method: 'purge' }),
 		eraseParticipant: (participantId: string, retirement?: QuizLobbyRetirement) =>
 			rpc({ method: 'eraseParticipant', participantId, retirement }),
-		fetch: (request: Request) => stub.fetch(request)
+		fetch
 	};
 };
 

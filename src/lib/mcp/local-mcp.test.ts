@@ -16,6 +16,7 @@ import {
 import { createRequire } from 'node:module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { CallToolResultSchema, ElicitRequestSchema, type ClientCapabilities } from '@modelcontextprotocol/sdk/types.js';
 import { createDatabase, type Database } from '../server/db/index.js';
 import { seedFoundationFixtures } from '../server/db/testing/fixtures.js';
 import { createAuth, type Auth } from '../server/auth.js';
@@ -34,13 +35,23 @@ import { GET as correctionContextGet } from '../../routes/api/agent/correction-c
 import { POST as proposalPost } from '../../routes/api/agent/proposals/+server.js';
 import { correctionContextSchema } from '../domain/proposals.js';
 import { getGradeGrid } from '../server/teaching/grading.js';
-import { correctionProposals, assessments, modules, rubricGroups, rubricLines } from '../server/db/schema.js';
+import {
+	correctionProposals,
+	assessments,
+	lessons,
+	modules,
+	quizDrafts,
+	rubricGroups,
+	rubricLines
+} from '../server/db/schema.js';
 import { eq } from 'drizzle-orm';
 import { quizContextSchema } from '../domain/quiz-agent.js';
 import { GET as quizContextGet } from '../../routes/api/agent/quizzes/context/+server.js';
 import { POST as quizPost } from '../../routes/api/agent/quizzes/+server.js';
 import { PATCH as quizPatch } from '../../routes/api/agent/quizzes/[quizId]/+server.js';
 import { PATCH } from '../../routes/api/agent/modules/[moduleId]/+server.js';
+import { ApprovalError, approvalChallengeSchema, approvalHeaders } from './confirmation.js';
+import { seedNativeQuizFixtures } from '../server/db/testing/quiz-fixtures.js';
 
 let sql: SqlClient, db: Database, auth: Auth, ids: Awaited<ReturnType<typeof seedFoundationFixtures>>;
 let temp: string, folder: string, config: AgentConnection, apiServer: Server;
@@ -158,6 +169,252 @@ function transportEnvironment(values: Record<string, string>) {
 	childEnvironments.push(environment);
 	return environment.env;
 }
+
+const connectedFixtureClient = async (capabilities?: ClientCapabilities) => {
+	const privateFile = join(temp, 'approval-connection.json');
+	await writeFile(privateFile, JSON.stringify(config), { mode: 0o600 });
+	const require = createRequire(import.meta.url);
+	const transport = new StdioClientTransport({
+		command: process.execPath,
+		args: [resolve(require.resolve('tsx/package.json'), '../dist/cli.mjs'), resolve('scripts/campus-mcp.ts')],
+		cwd: process.cwd(),
+		env: transportEnvironment({ CAMPUS_MODULE_ROOTS: folder, CAMPUS_AGENT_CONFIG_FILE: privateFile }),
+		stderr: 'pipe'
+	});
+	transports.push(transport);
+	const client = new Client({ name: 'fictional-approval-client', version: '1' }, { capabilities });
+	await connectTransport(client, transport);
+	return { client, transport };
+};
+
+const pendingReview = async (operation: Promise<unknown>) => {
+	try {
+		await operation;
+		throw new Error('Review was bypassed');
+	} catch (cause) {
+		expect(cause).toBeInstanceOf(ApprovalError);
+		return approvalChallengeSchema.parse((cause as ApprovalError).review);
+	}
+};
+
+describe('Written approval over local agent HTTP and stdio', () => {
+	it('authenticates raw keys and binds the exact pending patch, including on receipt replay', async () => {
+		const api = agentClient(config, bridge);
+		const input = {
+			version: 2 as const,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: 1,
+			patch: {},
+			remove: { resources: [ids.resource] }
+		};
+		const preview = await pendingReview(api.import('update', input));
+		expect(preview.question).toContain('Demo · Course PDF');
+		expect(preview.question).not.toContain('https://');
+		const approval = {
+			invocation: 'a'.repeat(64),
+			confirmation: { challenge: preview.challenge, answer: 'oui' as const }
+		};
+		const raw = (command: unknown, key = config.key, headers: HeadersInit = {}, target = ids.module) =>
+			dispatch(
+				new Request(config.origin + '/api/agent/modules/' + target, {
+					method: 'PATCH',
+					headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json', ...headers },
+					body: JSON.stringify(command)
+				})
+			);
+		const yes = {
+			[approvalHeaders.challenge]: approval.confirmation.challenge,
+			[approvalHeaders.answer]: 'Oui'
+		};
+		expect((await raw({ ...input, confirmation: true })).status).toBe(422);
+		expect((await raw(input, config.key, { [approvalHeaders.answer]: 'true' })).status).toBe(422);
+		await expect(api.import('update', input, approval)).rejects.toMatchObject({ code: 'APPROVAL_INVALID' });
+		const different = await issueAgentKey(auth, sql, 'teacher@example.test', 'Replacement', 1);
+		expect(await (await raw(input, different.key, yes)).json()).toMatchObject({
+			failure: { code: 'APPROVAL_INVALID' }
+		});
+		expect(
+			await (await raw({ ...input, patch: { title: 'Une autre commande' } }, config.key, yes)).json()
+		).toMatchObject({ failure: { code: 'APPROVAL_INVALID' } });
+		const wrongRoute = await raw(input, config.key, { ...yes, [approvalHeaders.answer]: 'Autre' }, crypto.randomUUID());
+		expect(await wrongRoute.json()).toMatchObject({ failure: { code: 'APPROVAL_INVALID' } });
+		expect((await getModule(db, ids.module)).resources).toHaveLength(1);
+		const saved = await raw(input, config.key, yes);
+		expect(saved.status).toBe(200);
+		const receipt = await saved.json();
+		expect((await getModule(db, ids.module)).resources).toEqual([]);
+		expect(await (await raw(input, config.key, yes)).json()).toEqual(receipt);
+		expect(await (await raw(input, different.key, yes)).json()).toMatchObject({
+			failure: { code: 'APPROVAL_INVALID' }
+		});
+		expect(await revokeAgentKey(sql, 'teacher@example.test', config.keyId)).toBe(true);
+		expect((await raw(input, config.key, yes)).status).toBe(401);
+	});
+
+	it('keeps the legacy import IDs and receipt through approval and a lost response', async () => {
+		const draft = sampleLocalModule(ids.currentClass);
+		const created = await operations.import('create', folder, draft);
+		const remote = await operations.context(folder);
+		const updated = {
+			...draft,
+			rubric: undefined,
+			resources: draft.resources.map((resource) => ({ ...resource, url: 'https://example.test/replacement' })),
+			contexts: draft.contexts.map((context, index) => ({
+				...context,
+				expectedRevision: remote.module!.contexts[index].expectedRevision
+			}))
+		};
+		const review = await pendingReview(operations.import('update', folder, updated, created.revision));
+		const pending = await readBinding(folder);
+		expect(review.question).toContain(draft.resources[0].label);
+		expect((await getModule(db, created.moduleId)).resources[0].url).toBe(draft.resources[0].url);
+		const yes = { challenge: review.challenge, answer: 'oui' as const };
+		const unreliable = moduleOperations(
+			[folder],
+			async () => config,
+			async (request, init) => {
+				const response = await bridge(request, init);
+				expect(response.status).toBe(200);
+				throw new Error('Response lost after commit');
+			}
+		);
+		await expect(unreliable.import('update', folder, updated, created.revision, false, yes)).rejects.toThrow('network');
+		expect(await readBinding(folder)).toEqual(pending);
+		const saved = await operations.import('update', folder, updated, created.revision, false, yes);
+		expect(saved.requestId).toBe(pending?.lastOperation?.requestId);
+		expect((await readBinding(folder))?.ids).toEqual(pending?.ids);
+		expect(await operations.import('update', folder, updated, created.revision)).toEqual(saved);
+	});
+
+	it('reviews replacements of correct options through the raw quiz endpoint', async () => {
+		await db.insert(lessons).values({
+			contextId: ids.currentContext,
+			title: 'Fictional lesson',
+			startsAt: new Date('2026-10-12T08:00:00Z'),
+			endsAt: new Date('2026-10-12T09:00:00Z')
+		});
+		const fixture = await seedNativeQuizFixtures(db, {
+			teacher: ids.teacher,
+			publicationModule: ids.module,
+			publicationContext: ids.currentContext
+		});
+		const question = { ...fixture.content.questions[0], prompt: 'Question fictive '.repeat(11) + 'fin du libellé' };
+		await db
+			.update(quizDrafts)
+			.set({ content: { ...fixture.content, questions: [question, ...fixture.content.questions.slice(1)] } })
+			.where(eq(quizDrafts.id, fixture.quizId));
+		const command = {
+			id: fixture.quizId,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: fixture.quizRevision,
+			patch: { questions: [{ id: question.id, correctOptionIds: [question.options[1].id] }] }
+		};
+		const api = agentClient(config, bridge);
+		const submission = { invocation: 'b'.repeat(64) };
+		const review = await pendingReview(api.patchQuiz(command, submission));
+		expect(review.question).toContain(question.prompt);
+		expect(review.question).not.toContain(question.code);
+		const read = () => api.quizContext({ moduleId: ids.module, quizId: fixture.quizId });
+		expect((await read()).quiz?.content.questions[0].correctOptionIds).toEqual(question.correctOptionIds);
+		await expect(
+			api.patchQuiz(command, {
+				...submission,
+				confirmation: { challenge: review.challenge, answer: 'oui' }
+			})
+		).resolves.toMatchObject({ revision: fixture.quizRevision + 1 });
+		expect((await read()).quiz?.content.questions[0].correctOptionIds).toEqual([question.options[1].id]);
+	});
+
+	it('negotiates the native form over real stdio, cancels and then executes a fresh explicit Oui once', async () => {
+		const draft = sampleLocalModule(ids.currentClass);
+		const created = await operations.import('create', folder, draft);
+		const resource = (await getModule(db, created.moduleId)).resources[0];
+		const { client } = await connectedFixtureClient({ elicitation: { form: {} } });
+		const ask = vi.fn(async () => {
+			expect((await getModule(db, created.moduleId)).resources[0].id).toBe(resource.id);
+			return ask.mock.calls.length === 1
+				? { action: 'cancel' as const }
+				: { action: 'accept' as const, content: { answer: 'Oui' } };
+		});
+		client.setRequestHandler(ElicitRequestSchema, async ({ params }) => {
+			expect(params.mode).toBe('form');
+			expect(params.message).toContain(resource.label);
+			expect(params.message).toContain(resource.id);
+			expect(params).toMatchObject({
+				requestedSchema: {
+					properties: {
+						answer: { enum: ['Oui', 'Non', 'Autre'] }
+					}
+				}
+			});
+			expect(JSON.stringify(params)).not.toContain('"default"');
+			return ask();
+		});
+		const request = {
+			name: 'patch_module_draft',
+			arguments: { folder, expectedRevision: created.revision, patch: {}, remove: { resources: [resource.id] } }
+		};
+		expect((await client.callTool(request)).structuredContent).toEqual({ error: { code: 'APPROVAL_CANCELLED' } });
+		const pending = await readBinding(folder);
+		const accepted = await client.callTool(request);
+		expect(accepted.isError, JSON.stringify(accepted.content)).not.toBe(true);
+		expect(accepted.structuredContent).toMatchObject({ requestId: pending?.lastOperation?.requestId });
+		expect((await client.callTool(request)).structuredContent).toEqual(accepted.structuredContent);
+		expect(ask).toHaveBeenCalledTimes(2);
+		expect((await getModule(db, created.moduleId)).resources).toEqual([]);
+	}, 30_000);
+
+	it('returns a terminal review with no form capability and relays the same written choice', async () => {
+		const draft = sampleLocalModule(ids.currentClass);
+		const created = await operations.import('create', folder, draft);
+		const resource = (await getModule(db, created.moduleId)).resources[0];
+		const { client } = await connectedFixtureClient();
+		const name = 'patch_module_draft';
+		const args = { folder, expectedRevision: created.revision, patch: {}, remove: { resources: [resource.id] } };
+		const first = await client.callTool({ name, arguments: args });
+		expect(first.isError).toBe(true);
+		const { content } = CallToolResultSchema.parse(first);
+		const text = content.find((item) => item.type === 'text')?.text ?? '';
+		expect(text).toContain(resource.label);
+		const challenge = text.match(/^confirmation\.challenge=([a-f0-9]{64})$/m)?.[1];
+		expect(challenge).toBeDefined();
+		expect((await getModule(db, created.moduleId)).resources).toHaveLength(1);
+		const approvedRequest = {
+			name,
+			arguments: { ...args, confirmation: { challenge, answer: 'oui' } }
+		};
+		const second = await client.callTool(approvedRequest);
+		expect(second.isError, JSON.stringify(second.content)).not.toBe(true);
+		expect((await client.callTool(approvedRequest)).structuredContent).toEqual(second.structuredContent);
+		expect(await getModule(db, created.moduleId)).toMatchObject({ resources: [], revision: created.revision + 1 });
+	}, 30_000);
+
+	it('preserves the module and pending IDs when the native host disconnects during review', async () => {
+		const created = await operations.import('create', folder, sampleLocalModule(ids.currentClass));
+		const resource = (await getModule(db, created.moduleId)).resources[0];
+		const { client } = await connectedFixtureClient({ elicitation: { form: {} } });
+		const formShown = Promise.withResolvers<void>();
+		const answer = Promise.withResolvers<{ action: 'accept'; content: { answer: 'Oui' } }>();
+		client.setRequestHandler(ElicitRequestSchema, async () => {
+			formShown.resolve();
+			return answer.promise;
+		});
+		const request = {
+			name: 'patch_module_draft',
+			arguments: { folder, expectedRevision: created.revision, patch: {}, remove: { resources: [resource.id] } }
+		};
+		const stopped = expect(client.callTool(request)).rejects.toThrow('Connection closed');
+		await formShown.promise;
+		const pending = await readBinding(folder);
+		await client.close();
+		answer.resolve({ action: 'accept', content: { answer: 'Oui' } });
+		await stopped;
+		expect(await readBinding(folder)).toEqual(pending);
+		expect(await getModule(db, created.moduleId)).toMatchObject({ resources: [resource], revision: created.revision });
+	}, 30_000);
+});
 
 describe('Local folder import workflow', () => {
 	it('lists documents without reading sources, hidden secrets or instruction files', async () => {

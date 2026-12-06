@@ -17,7 +17,9 @@
 	import { getInitials } from '#lib/profile.js';
 	import {
 		consentDecisionSchema,
-		defaultMcpScopes,
+		adjustMcpScopes,
+		missingScopeDependencies,
+		mcpScopes,
 		groupMcpScopes,
 		isStudentDataScope,
 		scopeDetails,
@@ -45,8 +47,8 @@
 				{
 					oauthQuery: reviewed.oauthQuery,
 					accept: true,
-					persistent: false,
-					scopes: defaultMcpScopes(reviewed.scopes)
+					persistent: reviewed.persistent,
+					scopes: reviewed.selectedScopes
 				},
 				zod4Client(consentDecisionSchema)
 			),
@@ -71,11 +73,14 @@
 	onMount(() => {
 		hydrated = true;
 	});
-	const privateData = $derived($consentData.scopes.some(isStudentDataScope));
+	const allAvailable = $derived(reviewed.scopes.length > 1 && missingScopeDependencies(reviewed.scopes).length === 0);
+	const privateData = $derived(reviewed.scopes.some(isStudentDataScope));
 	const groups = $derived(
 		groupMcpScopes(reviewed.scopes).map((group) => ({
 			...group,
-			selected: group.scopes.filter((scope) => $consentData.scopes.includes(scope)).length
+			selected: $consentData.allRequested
+				? group.scopes.length
+				: group.scopes.filter((scope) => $consentData.scopes.includes(scope)).length
 		}))
 	);
 	const showInitialErrors = untrack(() => Boolean(initialForm?.errors.scopes));
@@ -84,9 +89,9 @@
 	);
 	const required = (scope: McpScope) => scope === 'modules:read';
 	const toggleScopes = (scopes: McpScope[], checked: boolean) => {
-		$consentData.scopes = reviewed.scopes.filter(
-			(scope) => required(scope) || (scopes.includes(scope) ? checked : $consentData.scopes.includes(scope))
-		);
+		const selected = $consentData.allRequested ? reviewed.scopes : $consentData.scopes;
+		$consentData.allRequested = false;
+		$consentData.scopes = adjustMcpScopes(reviewed.scopes, selected, scopes, checked);
 		if (!$consentData.scopes.includes('offline_access')) $consentData.persistent = false;
 	};
 	const decide = async (accept: boolean, formElement?: HTMLFormElement) => {
@@ -130,7 +135,7 @@
 	{refused ? 'Demande refusée' : 'Autoriser ' + reviewed.name}
 </h1>
 <p class="mb-4 text-sm leading-normal text-muted-foreground">
-	Les droits demandés sont déjà cochés. Ajustez-les par rubrique ou dans le détail.
+	Choisissez les droits à accorder. La lecture des modules est le droit de base.
 </p>
 <div class="consent-parties">
 	<div class="consent-identity">
@@ -173,7 +178,7 @@
 							type="checkbox"
 							aria-labelledby={'consent-group-' + group.id}
 							aria-describedby={'consent-group-count-' + group.id}
-							checked={group.selected === group.scopes.length}
+							checked={$consentData.allRequested || group.selected === group.scopes.length}
 							{@attach (element) => {
 								element.indeterminate = group.selected > 0 && group.selected < group.scopes.length;
 							}}
@@ -219,7 +224,7 @@
 												.join(' ')}
 											name="scopes"
 											value={scope}
-											checked={$consentData.scopes.includes(scope)}
+											checked={$consentData.allRequested || $consentData.scopes.includes(scope)}
 											onchange={(event) => toggleScopes([scope], event.currentTarget.checked)}
 											class="mt-1 size-5 shrink-0 rounded border-(--control-border) accent-primary not-checked:bg-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 											disabled={required(scope)}
@@ -242,6 +247,19 @@
 		{/each}
 		<Form.FieldErrors />
 	</Form.Fieldset>
+	{#if allAvailable}
+		<label class="mt-4 flex min-h-11 items-center gap-3 text-sm font-medium">
+			<input
+				type="checkbox"
+				name="allRequested"
+				value="true"
+				bind:checked={$consentData.allRequested}
+				disabled={busy || expired}
+				class="size-5 shrink-0 rounded border-(--control-border) accent-primary not-checked:bg-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+			/>
+			Tout autoriser{reviewed.scopes.length === mcpScopes.length ? '' : ' parmi les droits demandés'}
+		</label>
+	{/if}
 	{#if reviewed.scopes.includes('offline_access')}
 		<Form.Field form={consentForm} name="persistent">
 			<Form.Control>
@@ -253,7 +271,9 @@
 							name="persistent"
 							value="true"
 							bind:checked={$consentData.persistent}
-							disabled={busy || expired || (hydrated && !$consentData.scopes.includes('offline_access'))}
+							disabled={busy ||
+								expired ||
+								(hydrated && !$consentData.allRequested && !$consentData.scopes.includes('offline_access'))}
 							class="mt-1 size-5 shrink-0 rounded border-(--control-border) accent-primary not-checked:bg-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 						/>
 						<div>
@@ -271,7 +291,7 @@
 	{#if privateData}<Alert.Root appearance="inline" class="mt-5" role="note"
 			><InfoIcon aria-hidden="true" /><Alert.Title>Des données d’étudiants sont concernées</Alert.Title
 			><Alert.Description
-				>Les droits cochés donnent accès à des données privées. Vérifiez les conditions de l’application.
+				>Certains droits demandés donnent accès à des données privées. Vérifiez les conditions de l’application.
 				<a
 					class="underline underline-offset-4"
 					href={resolve('/confidentialite#destinataires')}

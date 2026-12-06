@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { idSchema } from '../../domain/contracts.js';
 import { quizGradeWriteSchema, type QuizGradeReceipt } from '../../domain/quiz-content.js';
 import {
+	quizDelegatedRoomCommandSchema,
+	quizDelegatedRoomGuardSchema,
 	quizRetakeCreateSchema,
 	quizLobbyRetirementSchema,
 	quizParticipantActorSchema,
@@ -24,15 +26,38 @@ export const quizGradeTransferSchema = z.strictObject({
 	teacher: quizTeacherIdentitySchema,
 	input: quizGradeWriteSchema
 });
+const authorityId = z.string().min(1).max(256);
+export const quizRoomPrincipalSchema = z.strictObject({
+	teacherId: authorityId,
+	clientId: authorityId,
+	scopes: z.array(z.string().min(1).max(100)).max(100),
+	grant: z.strictObject({
+		consentId: authorityId,
+		reference: authorityId.nullable(),
+		sessionId: authorityId.nullable(),
+		expiresAt: z.int().positive()
+	})
+});
+export const quizDelegatedGradeTransferSchema = z.strictObject({
+	principal: quizRoomPrincipalSchema,
+	input: quizGradeWriteSchema
+});
+export const quizDelegatedRoomReplaySchema = z.strictObject({
+	command: quizDelegatedRoomCommandSchema,
+	owner: quizDelegatedRoomGuardSchema.shape.owner
+});
 
 export const quizRoomRpcInputSchema = z.discriminatedUnion('method', [
 	z.strictObject({ method: z.literal('initialize'), input: quizSessionCreateSchema }),
 	z.strictObject({ method: z.literal('teacherState') }),
 	quizGradeTransferSchema.extend({ method: z.literal('reportGrade') }),
+	quizDelegatedGradeTransferSchema.extend({ method: z.literal('reportDelegatedGrade') }),
+	quizDelegatedRoomReplaySchema.extend({ method: z.literal('replayTeacherCommand') }),
 	z.strictObject({
 		method: z.literal('command'),
 		actor: quizSessionActorSchema,
-		command: quizSessionCommandSchema
+		command: quizSessionCommandSchema,
+		delegated: quizDelegatedRoomGuardSchema.optional()
 	}),
 	z.strictObject({ method: z.literal('createRetake'), input: quizRetakeCreateSchema }),
 	z.strictObject({
@@ -91,6 +116,8 @@ export type QuizRoomRpcValues = {
 	initialize: QuizTeacherProjection;
 	teacherState: QuizTeacherProjection;
 	reportGrade: QuizGradeReceipt;
+	reportDelegatedGrade: QuizGradeReceipt;
+	replayTeacherCommand: QuizSessionReceipt | null;
 	command: {
 		receipt: QuizSessionReceipt;
 		view: QuizTeacherProjection | QuizParticipantProjection;

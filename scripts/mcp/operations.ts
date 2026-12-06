@@ -24,6 +24,7 @@ import {
 import { patchModuleImportSchema, type ModulePatchImport } from '../../src/lib/domain/module-patch.js';
 
 import { httpFailure, McpOperationError, validationFailure } from '../../src/lib/mcp/failure.js';
+import { ApprovalError, type ApprovalConfirmation } from '../../src/lib/mcp/confirmation.js';
 
 export function moduleOperations(roots: string[], connection: () => Promise<AgentConnection>, fetcher?: typeof fetch) {
 	async function client() {
@@ -75,7 +76,7 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				);
 			return api.createQuiz(input);
 		},
-		async patchQuiz(folder: string, value: AgentQuizPatch) {
+		async patchQuiz(folder: string, value: AgentQuizPatch, confirmation?: ApprovalConfirmation) {
 			const path = await allowedFolder(folder, roots);
 			const binding = await readBinding(path);
 			const api = await client();
@@ -86,9 +87,14 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 					validationFailure,
 					'The quiz must concern the module explicitly linked to this folder.'
 				);
-			return api.patchQuiz(input);
+			const invocation = await importFingerprint({ folder: path, command: input });
+			return api.patchQuiz(input, { invocation, confirmation });
 		},
-		async patch(folder: string, value: Omit<ModulePatchImport, 'moduleId' | 'requestId' | 'version'>) {
+		async patch(
+			folder: string,
+			value: Omit<ModulePatchImport, 'moduleId' | 'requestId' | 'version'>,
+			confirmation?: ApprovalConfirmation
+		) {
 			const path = await allowedFolder(folder, roots);
 			return withFolderLock(path, async () => {
 				const api = await client();
@@ -97,10 +103,9 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				if (!binding?.linked)
 					throw new McpOperationError(validationFailure, 'Bind this folder explicitly before patching a module.');
 				const fingerprint = await importFingerprint({ patch: value });
-				const requestId =
-					binding.lastOperation?.action === 'update' && binding.lastOperation.fingerprint === fingerprint
-						? binding.lastOperation.requestId
-						: crypto.randomUUID();
+				const replay = binding.lastOperation?.action === 'update' && binding.lastOperation.fingerprint === fingerprint;
+				if (confirmation && !replay) throw new ApprovalError('APPROVAL_INVALID');
+				const requestId = replay ? binding.lastOperation!.requestId : crypto.randomUUID();
 				const input = patchModuleImportSchema.parse({
 					...value,
 					version: 2,
@@ -109,7 +114,8 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				});
 				binding.lastOperation = { action: 'update', requestId, fingerprint };
 				await saveBinding(path, binding);
-				const receipt = await api.import('update', input);
+				const invocation = await importFingerprint({ folder: path, fingerprint });
+				const receipt = await api.import('update', input, { invocation, confirmation });
 				binding.revision = receipt.revision;
 				await saveBinding(path, binding);
 				return { ...receipt, editorUrl: api.origin + receipt.editorPath };
@@ -196,7 +202,8 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			folder: string,
 			value: LocalModule,
 			expectedRevision?: number,
-			confirmRubricReplacement = false
+			confirmRubricReplacement = false,
+			confirmation?: ApprovalConfirmation
 		) {
 			const path = await allowedFolder(folder, roots);
 			return withFolderLock(path, async () => {
@@ -225,6 +232,7 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				};
 				const fingerprint = await importFingerprint({ action, base });
 				const replay = binding.lastOperation?.action === action && binding.lastOperation.fingerprint === fingerprint;
+				if (confirmation && !replay) throw new ApprovalError('APPROVAL_INVALID');
 				if (action === 'create' && binding.linked && !replay)
 					throw new McpOperationError(
 						validationFailure,
@@ -238,7 +246,13 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				binding.lastOperation = { action, requestId, fingerprint };
 				// Persist identities and retry key before any network write, including a lost response.
 				await saveBinding(path, binding);
-				const receipt = await api.import(action, input);
+				const receipt = await api.import(
+					action,
+					input,
+					action === 'update'
+						? { invocation: await importFingerprint({ folder: path, fingerprint }), confirmation }
+						: undefined
+				);
 				binding.linked = true;
 				binding.revision = receipt.revision;
 				await saveBinding(path, binding);

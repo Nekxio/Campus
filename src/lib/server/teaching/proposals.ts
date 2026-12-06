@@ -1,3 +1,5 @@
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewProposalDecision } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
@@ -300,7 +302,8 @@ export async function createCorrectionProposal(
 export async function decideCorrectionProposal(
 	db: Pick<Database, 'transaction'>,
 	proposalId: string,
-	value: ProposalDecision
+	value: ProposalDecision,
+	approval?: ApprovalGuard
 ): Promise<ProposalDecisionReceipt> {
 	const parsed = proposalDecisionSchema.safeParse(value);
 	if (!parsed.success) error(422, 'Vérifiez les champs de la décision.');
@@ -313,8 +316,10 @@ export async function decideCorrectionProposal(
 			.where(and(eq(proposalDecisions.proposalId, proposalId), eq(proposalDecisions.requestId, input.requestId)));
 		if (replay) {
 			if (replay.fingerprint !== fingerprint) conflict();
+			await approval?.replay(tx);
 			return replay.receipt;
 		}
+		await approval?.check(tx, () => reviewProposalDecision(tx, { proposalId, decision: input }));
 		const current = await selection(tx, proposalId);
 		const { proposal, student, rubric, contextId, assessmentId } = current;
 		if (proposal.revision !== input.expectedRevision) conflict();
