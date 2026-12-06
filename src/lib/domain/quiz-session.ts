@@ -366,13 +366,18 @@ export const expireQuizSession = (state: QuizSessionState, now: number): QuizSes
 		)
 	)
 		return state;
-	const expired = structuredClone(state);
-	for (const participant of expired.participants)
-		if (participant.status === 'active' && participant.deadlineAt !== null && participant.deadlineAt <= at)
-			finishParticipant(expired, participant, 'expired', participant.deadlineAt);
-	expired.revision++;
-	expired.updatedAt = at;
-	return expired;
+	return {
+		...state,
+		revision: state.revision + 1,
+		updatedAt: at,
+		participants: state.participants.map((participant) => {
+			if (participant.status !== 'active' || participant.deadlineAt === null || participant.deadlineAt > at)
+				return participant;
+			const expired = { ...participant };
+			finishParticipant(state, expired, 'expired', participant.deadlineAt);
+			return expired;
+		})
+	};
 };
 
 export const getQuizSessionDeadline = (state: QuizSessionState): number | null => {
@@ -637,6 +642,31 @@ const applyParticipantCommand = (
 	return undefined;
 };
 
+const copyForCommand = (
+	state: QuizSessionState,
+	actor: QuizSessionActor,
+	command: QuizSessionCommand
+): QuizSessionState => {
+	const targetId =
+		actor.kind === 'participant' ? actor.participantId : 'participantId' in command ? command.participantId : null;
+	return {
+		...state,
+		participants: state.participants.map((participant) =>
+			targetId !== null && participant.id !== targetId
+				? participant
+				: {
+						...participant,
+						incidents: { ...participant.incidents },
+						review: participant.review && { ...participant.review }
+					}
+		),
+		excludedParticipants: [...state.excludedParticipants],
+		revokedCredentialHashes:
+			actor.kind === 'teacher' ? [...state.revokedCredentialHashes] : state.revokedCredentialHashes,
+		receipts: [...state.receipts]
+	};
+};
+
 export const applyQuizSessionCommand = (
 	state: QuizSessionState,
 	actorValue: QuizSessionActor,
@@ -686,7 +716,7 @@ export const applyQuizSessionCommand = (
 				receipt: { ...participant.lastAnswerReceipt, requestId: command.requestId }
 			};
 	}
-	const updated = structuredClone(expired);
+	const updated = copyForCommand(expired, actor, command);
 	let review: QuizSessionReview | undefined;
 	if (actor.kind === 'teacher') applyTeacherCommand(updated, command, at);
 	else review = applyParticipantCommand(updated, actor, command, at);

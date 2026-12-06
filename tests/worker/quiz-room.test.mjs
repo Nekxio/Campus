@@ -56,7 +56,25 @@ const createRoomRuntime = async (persistDirectory) => {
 			contents: `
 import { QuizRoom as BaseRoom } from './src/lib/server/quizzes/room.ts';
 import { WorkerEntrypoint } from 'cloudflare:workers';
-export class QuizRoom extends BaseRoom { async socketsForTest() { return this.ctx.getWebSockets().map(s => ({ready:s.readyState, connectionId:s.deserializeAttachment()?.actor.connectionId})); } }
+export class QuizRoom extends BaseRoom {
+	cost = { keysRead: 0, participantsSerialized: 0, bytesSerialized: 0 };
+	observeRoomStorage = (operation, key, bytes) => {
+		if (operation === 'read') this.cost.keysRead++;
+		else {
+			this.cost.bytesSerialized += bytes;
+			if (key.startsWith('quiz-participant:')) this.cost.participantsSerialized++;
+		}
+	};
+	async costForTest(reset) {
+		if (reset) this.cost = { keysRead: 0, participantsSerialized: 0, bytesSerialized: 0 };
+		return this.cost;
+	}
+	async restoreV1ForTest(values) {
+		for (const [key, value] of Object.entries(values)) this.ctx.storage.kv.put(key, JSON.stringify(value));
+		await this.ctx.storage.sync();
+	}
+	async socketsForTest() { return this.ctx.getWebSockets().map(s => ({ready:s.readyState, connectionId:s.deserializeAttachment()?.actor.connectionId})); }
+}
 export class QuizAuthorization extends WorkerEntrypoint {
 	async canReadTeacher(identity) {
 		return identity.teacherId === 'fictional-teacher' && identity.sessionId === 'fictional-session' && identity.runId === '${sessionId}';
@@ -71,6 +89,8 @@ export default {
 		if (action === 'sockets-for-test') return Response.json(await room.socketsForTest());
 		try {
 			const body = await request.json();
+			if (action === 'cost-for-test') return Response.json(await room.costForTest(body.reset));
+			if (action === 'restore-v1-for-test') { await room.restoreV1ForTest(body); return Response.json(null); }
 			if (action === 'rpc') return Response.json(await room.rpc(body));
 			if (action === 'initialize') return Response.json(await room.initialize(body));
 			if (action === 'command') return Response.json(await room.command(body.actor, body.command));
@@ -167,6 +187,128 @@ const openSocket = async (runtime, issuingActor) => {
 	assert.doesNotMatch(JSON.stringify(initial), /correctOptionIds|credentialHash/);
 	return socket;
 };
+
+test('warm answer ACK and teacher broadcast persist one participant at every supported cohort size', async (t) => {
+	const samples = [];
+	for (const size of [1, 25, 40, 200]) {
+		const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-cost-'));
+		const runtime = await createRoomRuntime(directory);
+		try {
+			const roster = [
+				...input.roster,
+				...Array.from({ length: size - 1 }, (_, index) => ({
+					id: crypto.randomUUID(),
+					name: `Fictional peer ${index}`
+				}))
+			];
+			await callRoom(runtime, 'initialize', { ...input, roster });
+			await issue(runtime, actor, { type: 'join' });
+			await issue(runtime, teacher, { type: 'start' });
+			const studentSocket = await openSocket(runtime, actor);
+			const teacherSocket = await openSocket(runtime, teacher);
+			await callRoom(runtime, 'cost-for-test', { reset: true });
+			const observed = nextMessage(teacherSocket, (message) => message.view.participants[0].answeredCount === 1);
+			const ack = nextMessage(studentSocket, (message) => message.type === 'ack');
+			const startedAt = performance.now();
+			studentSocket.send(
+				JSON.stringify({
+					type: 'save_answers',
+					requestId: crypto.randomUUID(),
+					version: 1,
+					answers: [{ questionId, optionIds: [correctOptionId] }]
+				})
+			);
+			assert.equal((await ack).receipt.answerVersion, 1);
+			const ackMs = performance.now() - startedAt;
+			const notification = await observed;
+			assert.equal(notification.view.participants.length, size);
+			assert.doesNotMatch(JSON.stringify(notification), /correctOptionIds|credentialHash|"answers"/);
+			const cost = await callRoom(runtime, 'cost-for-test', {});
+			t.diagnostic(JSON.stringify({ size, ...cost, ackMs: Number(ackMs.toFixed(2)) }));
+			samples.push(cost);
+			studentSocket.close();
+			teacherSocket.close();
+		} finally {
+			await runtime.dispose();
+		}
+	}
+	for (const cost of samples) {
+		assert.equal(cost.keysRead, 0);
+		assert.equal(cost.participantsSerialized, 1);
+		assert.ok(cost.bytesSerialized > 0 && cost.bytesSerialized < 20_000);
+	}
+});
+
+test('a cold room reads original v1 JSON and keeps its absolute deadline on the next answer', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-v1-'));
+	let runtime = await createRoomRuntime(directory);
+	const startedAt = Date.now();
+	const deadlineAt = startedAt + 60_000;
+	const answers = [{ questionId, optionIds: [correctOptionId] }];
+	try {
+		await callRoom(runtime, 'restore-v1-for-test', {
+			'quiz-session': {
+				storageVersion: 1,
+				participantIds: [participantId],
+				excludedParticipantIds: [],
+				state: {
+					version: 1,
+					id: sessionId,
+					sourceSessionId: null,
+					status: 'running',
+					revision: 3,
+					createdAt: startedAt,
+					startedAt,
+					updatedAt: startedAt,
+					closedAt: null,
+					revokedCredentialHashes: [],
+					receipts: []
+				}
+			},
+			'quiz-content': input.content,
+			[`quiz-participant:${participantId}`]: {
+				id: participantId,
+				name: input.roster[0].name,
+				status: 'active',
+				credentialHash: actor.credentialHash,
+				connectionId: actor.connectionId,
+				connected: false,
+				startedAt,
+				deadlineAt,
+				extraSeconds: 0,
+				submittedAt: null,
+				answerVersion: 1,
+				answers,
+				lastAnswerReceipt: null,
+				lastSubmissionReceipt: null,
+				points: null,
+				questionOrder: [questionId],
+				optionOrder: { [questionId]: [incorrectOptionId, correctOptionId] },
+				incidents: { focus: 0, fullscreen: 0 },
+				review: null
+			}
+		});
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		const legacy = await callRoom(runtime, 'participant', actor);
+		assert.equal(legacy.revision, 3);
+		assert.equal(legacy.participant.deadlineAt, deadlineAt);
+		assert.deepEqual(legacy.participant.answers, answers);
+		assert.deepEqual(
+			legacy.questions[0].options.map(({ id }) => id),
+			[incorrectOptionId, correctOptionId]
+		);
+		const updated = await issue(runtime, actor, {
+			type: 'save_answers',
+			version: 2,
+			answers: [{ questionId, optionIds: [incorrectOptionId] }]
+		});
+		assert.equal(updated.receipt.answerVersion, 2);
+		assert.equal(updated.view.participant.deadlineAt, deadlineAt);
+	} finally {
+		await runtime.dispose();
+	}
+});
 
 test('quiz RPC preserves safe business error codes across the Worker boundary', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-rpc-'));

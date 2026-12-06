@@ -346,8 +346,9 @@ it.each([
 			expect(student.closed).toBe(false);
 			expect(student.messages.filter((message) => message.type === 'ack')).toHaveLength(2);
 			expect(context.commits).toBeGreaterThan(commitsBefore);
+			const restoredRoom = new QuizRoom(context as unknown as DurableObjectState, {} as Cloudflare.Env);
 			expect(
-				(await room.teacherState()).participants.find((participant) => participant.id === ids.students[0])
+				(await restoredRoom.teacherState()).participants.find((participant) => participant.id === ids.students[0])
 			).toMatchObject({ points: 1, status: 'submitted' });
 			const rejected = await resumedRoom.fetch(
 				new Request('https://quiz-room.internal/socket', {
