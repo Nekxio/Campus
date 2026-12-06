@@ -46,6 +46,27 @@ Granted rights can be revoked through the connected-applications UI. Connecting 
 migrate or rewrite teaching records. Deployment rollback and migration decisions remain operator
 procedures; they do not replace per-operation authorization.
 
+### MCP failure codes
+
+Tool failures keep `isError: true` and a French message in `content`. Read the machine contract from
+`structuredContent.error`, which contains `code`, `recovery`, and `retryAfterSeconds` when available.
+HTTP failures keep their status and expose the same fields under `failure`. OAuth challenges still
+use `WWW-Authenticate`. When the request limiter provides a delay, HTTP 429 also carries that value
+in `Retry-After`, expressed in seconds.
+
+| Code                                           | Recovery                                                                                                                                  |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `VALIDATION`, `NOT_FOUND`, `REQUEST_TOO_LARGE` | `CORRECT_INPUT` before sending a new command.                                                                                             |
+| `CONFLICT`                                     | `REREAD` the current state and reconcile before issuing a new command.                                                                    |
+| `UNAUTHORIZED`, `FORBIDDEN`                    | `AUTHORIZE` with the appropriate connection and grant.                                                                                    |
+| `RATE_LIMITED`                                 | `RETRY_IDENTICAL` after the quota permits it.                                                                                             |
+| `UNAVAILABLE`                                  | `RETRY_IDENTICAL` for reads and idempotent commands after a transient failure. For other writes, `REREAD` before issuing another command. |
+| `INTERNAL_ERROR`                               | `REREAD` after an uncertain non-idempotent write. `NONE` gives no automatic recovery instruction.                                         |
+
+`RETRY_IDENTICAL` preserves every argument and the same business `requestId`, when required. An HTTP
+JSON-RPC ID is separate from that business UUID. Send a safe integer or a nonempty string of up to
+128 UTF-8 bytes. Invalid IDs receive an HTTP 400 JSON-RPC error with `id: null`.
+
 ## Verification limits
 
 Integration tests use real OAuth and MCP calls against isolated migrated SQLite databases. Tests verify that room tools and room-control scopes are absent, including direct tool calls, while quiz preparation remains available. Existing application tests cover manual room lifecycle operations; they do not establish production Durable Object/network behavior. PDF tools return validated document data rather than PDF bytes. Production smoke checks must not publish modules, delete students or open rooms merely to verify installation.

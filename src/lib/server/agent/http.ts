@@ -10,6 +10,7 @@ import { agentBearer, authenticateAgent, requireRubricPermission } from './keys.
 import { readTeachingJson } from '../teaching/http.js';
 import { validationFields } from '../../domain/teaching.js';
 import type { AgentAction } from '../../domain/module-import.js';
+import { failureMessages, httpFailure, McpOperationError, unavailableFailure } from '../../mcp/failure.js';
 
 function agentResponse(body: unknown, status = 200) {
 	return json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
@@ -33,13 +34,15 @@ async function handleAgent(
 			return result instanceof Response ? result : agentResponse(result);
 		});
 	} catch (cause) {
-		if (isHttpError(cause)) return agentResponse({ message: cause.body.message }, cause.status);
-		return agentResponse(
-			{
-				message: 'Import indisponible. Conservez votre dossier et réessayez avec la même clé d’import.'
-			},
-			503
-		);
+		if (cause instanceof McpOperationError && cause.failure.code === 'RATE_LIMITED') {
+			const { failure } = cause;
+			const headers = new Headers({ 'Cache-Control': 'private, no-store' });
+			if (failure.retryAfterSeconds !== undefined) headers.set('Retry-After', String(failure.retryAfterSeconds));
+			return json({ message: failureMessages[failure.code], failure }, { status: 429, headers });
+		}
+		if (isHttpError(cause))
+			return agentResponse({ message: cause.body.message, failure: httpFailure(cause.status) }, cause.status);
+		return agentResponse({ message: failureMessages.INTERNAL_ERROR, failure: unavailableFailure(true, false) }, 503);
 	}
 }
 export function agentRead(

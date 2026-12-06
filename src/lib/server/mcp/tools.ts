@@ -3,7 +3,7 @@ import { createAgentClass, addAgentStudents, readClassRoster } from '../agent/ro
 import { McpServer } from '@modelcontextprotocol/server';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
 import { z } from 'zod';
-import { error, isHttpError } from '@sveltejs/kit';
+import { isHttpError } from '@sveltejs/kit';
 import type { Database } from '../db/index.js';
 import type { McpPrincipal } from './principal.js';
 import type { McpScope } from '../../domain/remote-mcp.js';
@@ -18,6 +18,23 @@ import { createAgentQuizSchema, patchAgentQuizSchema, quizContextRequestSchema }
 import { readQuizContext, createAgentQuizDraft, patchAgentQuizDraft } from '../agent/quizzes.js';
 import { privateFailureReason, privateFailureShape } from '../auth/failure-reason.js';
 import { teachingToolScopes, registerTeachingTools, type TeachingToolDependencies } from './teaching-tools.js';
+import {
+	httpFailure,
+	McpOperationError,
+	toolFailure,
+	unavailableFailure,
+	validationFailure
+} from '../../mcp/failure.js';
+
+const transientReasons = new Set([
+	'TIMEOUT',
+	'SQLITE_BUSY',
+	'SQLITE_LOCKED',
+	'SERVER_ERROR',
+	'FETCH_ERROR',
+	'HTTP_SERVER_ERROR',
+	'HRANA_WEBSOCKET_ERROR'
+]);
 
 export const toolScopes = {
 	...teachingToolScopes,
@@ -84,7 +101,13 @@ export function createRemoteMcp(db: Database, principal: McpPrincipal, dependenc
 			name,
 			{
 				description,
-				inputSchema: z.strictObject(schema.shape),
+				inputSchema: {
+					'~standard': {
+						...schema['~standard'],
+						// Validate in the handler so SDK validation never exposes raw input diagnostics.
+						validate: (value: unknown) => ({ value })
+					}
+				},
 				annotations: readOnly
 					? read
 					: {
@@ -95,45 +118,37 @@ export function createRemoteMcp(db: Database, principal: McpPrincipal, dependenc
 						}
 			},
 			async (input) => {
+				if (!requiredToolScopes(name, input).every((scope) => principal.scopes.includes(scope)))
+					return toolFailure(httpFailure(403));
 				let phase: 'validation' | 'operation' | 'response' = 'validation';
 				try {
-					if (!requiredToolScopes(name, input).every((scope) => principal.scopes.includes(scope)))
-						error(403, 'Droit supplémentaire requis.');
-					const parsed = schema.parse(input);
+					const parsed = schema.safeParse(input);
+					if (!parsed.success) return toolFailure(validationFailure);
 					phase = 'operation';
-					const value = await operation(parsed);
+					const value = await operation(parsed.data);
 					phase = 'response';
 					const text = JSON.stringify(value);
-					if (new TextEncoder().encode(text).byteLength > 4 * 1024 * 1024) error(413, 'Réduisez le périmètre demandé.');
+					if (new TextEncoder().encode(text).byteLength > 4 * 1024 * 1024)
+						return toolFailure({ code: 'RESPONSE_TOO_LARGE', recovery: idempotent ? 'CORRECT_INPUT' : 'REREAD' });
 					const structuredContent = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
 					return {
 						content: [{ type: 'text' as const, text }],
 						structuredContent
 					};
 				} catch (cause) {
-					if (!isHttpError(cause)) {
-						const reason = privateFailureReason(cause);
-						console.error(
-							JSON.stringify({
-								event: 'campus.mcp.tool.unavailable',
-								tool: name,
-								phase,
-								reason,
-								...(reason === 'UNCLASSIFIED' ? { frames: privateFailureShape(cause) } : {})
-							})
-						);
-					}
-					return {
-						isError: true,
-						content: [
-							{
-								type: 'text' as const,
-								text: isHttpError(cause)
-									? (cause.body.message ?? 'Opération refusée.')
-									: 'Opération indisponible. Conservez les identifiants et réessayez la même commande.'
-							}
-						]
-					};
+					if (cause instanceof McpOperationError) return toolFailure(cause.failure);
+					if (isHttpError(cause)) return toolFailure(httpFailure(cause.status, idempotent));
+					const reason = privateFailureReason(cause);
+					console.error(
+						JSON.stringify({
+							event: 'campus.mcp.tool.unavailable',
+							tool: name,
+							phase,
+							reason,
+							...(reason === 'UNCLASSIFIED' ? { frames: privateFailureShape(cause) } : {})
+						})
+					);
+					return toolFailure(unavailableFailure(idempotent, transientReasons.has(reason)));
 				}
 			}
 		);

@@ -10,6 +10,7 @@ import { quizContextSchema, type QuizContextRequest, type AgentQuizPatch } from 
 import { quizDraftReceiptSchema, type QuizDraftWrite } from '../../src/lib/domain/quiz-content.js';
 import type { ModulePatchImport } from '../../src/lib/domain/module-patch.js';
 import { importContextSchema, importReceiptSchema, type ModuleImport } from '../../src/lib/domain/module-import.js';
+import { httpFailure, McpOperationError, unavailableFailure } from '../../src/lib/mcp/failure.js';
 
 export const agentConnectionSchema = z
 	.strictObject({
@@ -38,12 +39,20 @@ export const agentConnectionSchema = z
 			});
 	});
 export type AgentConnection = z.infer<typeof agentConnectionSchema>;
-export class AgentApiError extends Error {
+export class AgentApiError extends McpOperationError {
 	constructor(
 		public readonly status: number,
-		message: string
+		message: string,
+		retryAfter?: string | null,
+		internalFailure = false
 	) {
-		super(message);
+		const delay = Number(retryAfter);
+		super(
+			internalFailure
+				? unavailableFailure(true, false)
+				: httpFailure(status, true, Number.isSafeInteger(delay) && delay > 0 ? delay : undefined),
+			message
+		);
 	}
 }
 export function agentClient(config: AgentConnection, fetcher: typeof fetch = fetch) {
@@ -51,7 +60,10 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 	const origin = new URL(checked.origin).origin;
 	async function request(path: string, method = 'GET', body?: unknown) {
 		if (Date.parse(checked.expiresAt) <= Date.now())
-			throw new Error('The agent key has expired. Issue a replacement through the operator command.');
+			throw new McpOperationError(
+				httpFailure(401),
+				'The agent key has expired. Issue a replacement through the operator command.'
+			);
 		const response = await fetcher(origin + path, {
 			method,
 			redirect: 'error',
@@ -62,6 +74,8 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
 			},
 			...(body === undefined ? {} : { body: JSON.stringify(body) })
+		}).catch((cause: unknown) => {
+			throw new McpOperationError(unavailableFailure(true, true), 'Campus network request failed.', { cause });
 		});
 		const reader = response.body?.getReader();
 		if (!reader) throw new Error('Campus returned an empty response.');
@@ -98,7 +112,14 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 				parsed && typeof parsed === 'object' && 'message' in parsed && typeof parsed.message === 'string'
 					? parsed.message.replaceAll(checked.key, '[redacted]').slice(0, 1000)
 					: 'Campus refused this operation.';
-			throw new AgentApiError(response.status, message);
+			const failure = parsed && typeof parsed === 'object' && 'failure' in parsed ? parsed.failure : null;
+			const internalFailure =
+				response.status === 503 &&
+				!!failure &&
+				typeof failure === 'object' &&
+				'code' in failure &&
+				failure.code === 'INTERNAL_ERROR';
+			throw new AgentApiError(response.status, message, response.headers.get('retry-after'), internalFailure);
 		}
 		return parsed;
 	}

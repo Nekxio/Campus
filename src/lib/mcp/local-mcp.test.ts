@@ -334,9 +334,34 @@ describe('Local folder import workflow', () => {
 			arguments: { folder }
 		});
 		expect(unavailable.isError).toBe(true);
-		expect(JSON.stringify(unavailable.content)).toContain('Agent setup is required');
+		expect(unavailable.structuredContent).toEqual({ error: { code: 'UNAUTHORIZED', recovery: 'AUTHORIZE' } });
+		const invalid = await client.callTool({ name: 'inspect_module_folder', arguments: { folder: 123 } });
+		expect(invalid.isError).toBe(true);
+		expect(invalid.structuredContent).toEqual({ error: { code: 'VALIDATION', recovery: 'CORRECT_INPUT' } });
 		await client.close();
 	}, 20000);
+	it('uses the API-key limiter delay in the HTTP response and local client classification', async () => {
+		const now = new Date();
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(now);
+		try {
+			await sql.execute({
+				sql: 'UPDATE apikey SET request_count = rate_limit_max, last_request = ? WHERE id = ?',
+				args: [now.getTime() - 38001, config.keyId]
+			});
+			const request = new Request(config.origin + '/api/agent/context', {
+				headers: { authorization: 'Bearer ' + config.key }
+			});
+			const response = await dispatch(request);
+			expect(response.status).toBe(429);
+			expect(response.headers.get('retry-after')).toBe('22');
+			await expect(agentClient(config, bridge).context()).rejects.toMatchObject({
+				failure: { code: 'RATE_LIMITED', recovery: 'RETRY_IDENTICAL', retryAfterSeconds: 22 }
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it('runs authoring and proposal tools over real stdio and HTTP, preserving private drafts and scores', async () => {
 		const privateFile = join(temp, 'agent-test.json');
 		await writeFile(privateFile, JSON.stringify(config), { mode: 0o600 });

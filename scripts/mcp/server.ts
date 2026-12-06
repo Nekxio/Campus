@@ -12,6 +12,7 @@ import type { moduleOperations } from './operations.js';
 import { patchModuleImportSchema } from '../../src/lib/domain/module-patch.js';
 import { createAgentQuizSchema, patchAgentQuizSchema, type AgentQuizPatch } from '../../src/lib/domain/quiz-agent.js';
 import type { QuizDraftWrite } from '../../src/lib/domain/quiz-content.js';
+import { McpOperationError, toolFailure, unavailableFailure, validationFailure } from '../../src/lib/mcp/failure.js';
 
 export function createModuleMcp(operations: ReturnType<typeof moduleOperations>) {
 	const server = new McpServer({ name: 'campus', version: '1.0.0' });
@@ -29,13 +30,13 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 					structuredContent: data
 				};
 			} catch (cause) {
-				const message =
-					cause instanceof z.ZodError
-						? 'Invalid import: ' + cause.issues.map((i) => i.path.join('.') + ': ' + i.message).join('; ')
-						: cause instanceof Error && !/fetch|network|abort|socket|timeout/i.test(cause.message)
-							? cause.message
-							: 'Campus could not be reached. Retry the same operation; its local identities and retry key are retained.';
-				return { isError: true, content: [{ type: 'text' as const, text: message }] };
+				return toolFailure(
+					cause instanceof McpOperationError
+						? cause.failure
+						: cause instanceof z.ZodError
+							? validationFailure
+							: unavailableFailure(true, false)
+				);
 			}
 		};
 	};

@@ -8,6 +8,14 @@ import { authenticateMcp } from './principal.js';
 import { createRemoteMcp, requiredToolScopes } from './tools.js';
 import { withBoundedAuthRequest } from '../auth/request-body.js';
 import type { TeachingToolDependencies } from './teaching-tools.js';
+import {
+	failureMessages,
+	httpFailure,
+	isMcpRequestId,
+	McpOperationError,
+	unavailableFailure,
+	validationFailure
+} from '../../mcp/failure.js';
 
 export const mcpChallenge = (origin: string, scopes: readonly string[] = mcpScopes, status = 401) => ({
 	status,
@@ -44,6 +52,15 @@ export async function handleRemoteMcp(
 			}
 			if (!message || typeof message !== 'object' || Array.isArray(message)) error(400, 'Requête MCP invalide.');
 			const envelope = message as Record<string, unknown>;
+			if (Object.hasOwn(envelope, 'id') && !isMcpRequestId(envelope.id))
+				return json(
+					{
+						jsonrpc: '2.0',
+						id: null,
+						error: { code: -32600, message: 'Identifiant MCP invalide.', data: validationFailure }
+					},
+					{ status: 400, headers: { 'Cache-Control': 'private, no-store' } }
+				);
 			if (envelope.method === 'subscriptions/listen')
 				return json(
 					{
@@ -57,7 +74,7 @@ export async function handleRemoteMcp(
 				const params = envelope.params as Record<string, unknown>;
 				const required = requiredToolScopes(String(params.name), params.arguments);
 				if (!required.every((scope) => principal.scopes.includes(scope)))
-					return json({ error: 'insufficient_scope' }, mcpChallenge(origin, required, 403));
+					return json({ error: 'insufficient_scope', failure: httpFailure(403) }, mcpChallenge(origin, required, 403));
 			}
 			const handler = createMcpHandler(() => createRemoteMcp(createDatabase(client), principal, dependencies), {
 				legacy: 'stateless',
@@ -107,12 +124,17 @@ export async function handleRemoteMcp(
 			}
 		});
 	} catch (cause) {
-		const status = isHttpError(cause) ? cause.status : 503;
-		return json(
-			{
-				message: isHttpError(cause) ? cause.body.message : 'Connexion de l’application indisponible.'
-			},
-			status === 401 ? mcpChallenge(origin) : { status, headers: { 'Cache-Control': 'private, no-store' } }
-		);
+		const limited = cause instanceof McpOperationError && cause.failure.code === 'RATE_LIMITED';
+		const status = limited ? 429 : isHttpError(cause) ? cause.status : 503;
+		const failure = limited
+			? cause.failure
+			: isHttpError(cause)
+				? httpFailure(status)
+				: unavailableFailure(true, false);
+		const options =
+			status === 401 ? mcpChallenge(origin) : { status, headers: { 'Cache-Control': 'private, no-store' } };
+		const headers = new Headers(options.headers);
+		if (failure.retryAfterSeconds !== undefined) headers.set('Retry-After', String(failure.retryAfterSeconds));
+		return json({ message: failureMessages[failure.code], failure }, { status, headers });
 	}
 }

@@ -23,13 +23,18 @@ import {
 } from '../../src/lib/domain/module-import.js';
 import { patchModuleImportSchema, type ModulePatchImport } from '../../src/lib/domain/module-patch.js';
 
+import { httpFailure, McpOperationError, validationFailure } from '../../src/lib/mcp/failure.js';
+
 export function moduleOperations(roots: string[], connection: () => Promise<AgentConnection>, fetcher?: typeof fetch) {
 	async function client() {
 		return agentClient(await connection(), fetcher);
 	}
 	function sameOrigin(binding: FolderBinding | null, origin: string) {
 		if (binding && new URL(binding.origin).origin !== origin)
-			throw new Error('This folder is linked to another Campus origin. Its binding has not been changed.');
+			throw new McpOperationError(
+				validationFailure,
+				'This folder is linked to another Campus origin. Its binding has not been changed.'
+			);
 	}
 	return {
 		async createClass(input: z.infer<typeof createAgentClassSchema>) {
@@ -46,7 +51,11 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			const binding = await readBinding(path);
 			const api = await client();
 			sameOrigin(binding, api.origin);
-			if (!binding?.linked) throw new Error('Explicitly link this folder to a module before reading its quizzes.');
+			if (!binding?.linked)
+				throw new McpOperationError(
+					validationFailure,
+					'Explicitly link this folder to a module before reading its quizzes.'
+				);
 			return api.quizContext({
 				moduleId: binding.moduleId,
 				...(contextId ? { contextId } : {}),
@@ -60,7 +69,10 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			sameOrigin(binding, api.origin);
 			const input = createAgentQuizSchema.parse(value);
 			if (!binding?.linked || input.moduleId !== binding.moduleId)
-				throw new Error('The quiz must concern the module explicitly linked to this folder.');
+				throw new McpOperationError(
+					validationFailure,
+					'The quiz must concern the module explicitly linked to this folder.'
+				);
 			return api.createQuiz(input);
 		},
 		async patchQuiz(folder: string, value: AgentQuizPatch) {
@@ -70,7 +82,10 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			sameOrigin(binding, api.origin);
 			const input = patchAgentQuizSchema.parse(value);
 			if (!binding?.linked || input.moduleId !== binding.moduleId)
-				throw new Error('The quiz must concern the module explicitly linked to this folder.');
+				throw new McpOperationError(
+					validationFailure,
+					'The quiz must concern the module explicitly linked to this folder.'
+				);
 			return api.patchQuiz(input);
 		},
 		async patch(folder: string, value: Omit<ModulePatchImport, 'moduleId' | 'requestId' | 'version'>) {
@@ -79,7 +94,8 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				const api = await client();
 				const binding = await readBinding(path);
 				sameOrigin(binding, api.origin);
-				if (!binding?.linked) throw new Error('Bind this folder explicitly before patching a module.');
+				if (!binding?.linked)
+					throw new McpOperationError(validationFailure, 'Bind this folder explicitly before patching a module.');
 				const fingerprint = await importFingerprint({ patch: value });
 				const requestId =
 					binding.lastOperation?.action === 'update' && binding.lastOperation.fingerprint === fingerprint
@@ -115,7 +131,7 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			const api = await client();
 			sameOrigin(binding, api.origin);
 			if (binding?.linked && moduleId && moduleId !== binding.moduleId)
-				throw new Error('The requested module differs from this folder binding.');
+				throw new McpOperationError(validationFailure, 'The requested module differs from this folder binding.');
 			return api.context(moduleId ?? (binding?.linked ? binding.moduleId : undefined));
 		},
 		async correctionContext(folder: string, contextId: string, studentId?: string) {
@@ -123,7 +139,11 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			const binding = await readBinding(path);
 			const api = await client();
 			sameOrigin(binding, api.origin);
-			if (!binding?.linked) throw new Error('Explicitly link this folder to a module before reading corrections.');
+			if (!binding?.linked)
+				throw new McpOperationError(
+					validationFailure,
+					'Explicitly link this folder to a module before reading corrections.'
+				);
 			return api.correctionContext(binding.moduleId, contextId, studentId);
 		},
 		async propose(folder: string, value: CreateProposal) {
@@ -133,7 +153,10 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 			sameOrigin(binding, api.origin);
 			const input = createProposalSchema.parse(value);
 			if (!binding?.linked || input.payload.moduleId !== binding.moduleId)
-				throw new Error('The proposal must concern the module explicitly linked to this folder.');
+				throw new McpOperationError(
+					validationFailure,
+					'The proposal must concern the module explicitly linked to this folder.'
+				);
 			// Proposal retry IDs are supplied explicitly; no student data is written to the folder binding.
 			const receipt = await api.propose(input);
 			return { ...receipt, editorUrl: api.origin + receipt.editorPath };
@@ -145,14 +168,18 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				const old = await readBinding(path);
 				sameOrigin(old, api.origin);
 				if (old && old.moduleId !== moduleId)
-					throw new Error('This folder already has a durable module identity. Use its existing module.');
+					throw new McpOperationError(
+						validationFailure,
+						'This folder already has a durable module identity. Use its existing module.'
+					);
 				const remote = await api.context(moduleId);
 				validateMappings(ids, remote);
 				const binding = old ?? { ...newFolderBinding(api.origin), moduleId };
 				for (const type of Object.keys(ids) as (keyof typeof ids)[]) {
 					for (const [key, id] of Object.entries(ids[type])) {
 						if (Object.hasOwn(binding.ids[type], key) && binding.ids[type][key] !== id)
-							throw new Error(
+							throw new McpOperationError(
+								validationFailure,
 								'An existing local key cannot be reassigned to another entity. Use a new key for a new entity.'
 							);
 						binding.ids[type][key] = id;
@@ -177,7 +204,10 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				const binding = (await readBinding(path)) ?? newFolderBinding(api.origin);
 				sameOrigin(binding, api.origin);
 				if (action === 'update' && !binding.linked)
-					throw new Error('Create the draft or explicitly bind an existing module before updating it.');
+					throw new McpOperationError(
+						validationFailure,
+						'Create the draft or explicitly bind an existing module before updating it.'
+					);
 				const resolved = resolveLocalModule(
 					(action === 'create' ? localModuleSchema : localModuleUpdateSchema).parse(value),
 					binding,
@@ -196,7 +226,10 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 				const fingerprint = await importFingerprint({ action, base });
 				const replay = binding.lastOperation?.action === action && binding.lastOperation.fingerprint === fingerprint;
 				if (action === 'create' && binding.linked && !replay)
-					throw new Error('This folder already created a module. Use update_module_draft to change it.');
+					throw new McpOperationError(
+						validationFailure,
+						'This folder already created a module. Use update_module_draft to change it.'
+					);
 				const requestId = replay ? binding.lastOperation!.requestId : crypto.randomUUID();
 				const input = (action === 'create' ? createModuleImportSchema : updateModuleImportSchema).parse({
 					...base,
@@ -219,7 +252,8 @@ export function moduleOperations(roots: string[], connection: () => Promise<Agen
 	};
 }
 function validateMappings(ids: FolderBinding['ids'], remote: ImportContext) {
-	if (!remote.module || !remote.rubric) throw new Error('The existing module could not be read.');
+	if (!remote.module || !remote.rubric)
+		throw new McpOperationError(httpFailure(404), 'The existing module could not be read.');
 	const allowed = {
 		resources: remote.module.resources.map((r) => r.id),
 		contexts: remote.module.contexts.map((c) => c.id),
@@ -231,11 +265,14 @@ function validateMappings(ids: FolderBinding['ids'], remote: ImportContext) {
 	};
 	for (const type of Object.keys(ids) as (keyof typeof ids)[]) {
 		if (Object.values(ids[type]).some((id) => !allowed[type].includes(id)))
-			throw new Error('Mappings must use identities returned for this exact module, never another module.');
+			throw new McpOperationError(
+				validationFailure,
+				'Mappings must use identities returned for this exact module, never another module.'
+			);
 	}
 	for (const [classId, id] of Object.entries(ids.contexts)) {
 		if (!remote.module.contexts.some((c) => c.classId === classId && c.id === id))
-			throw new Error('Context mappings are keyed by the exact class ID.');
+			throw new McpOperationError(validationFailure, 'Context mappings are keyed by the exact class ID.');
 	}
 	// Reuse the public binding validator for map shape/UUID constraints.
 	folderBindingSchema.shape.ids.parse(ids);

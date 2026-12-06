@@ -23,6 +23,7 @@ import { unusedClientLimit, unusedClientRetentionMs } from './registration.js';
 import { getQuizDraft } from '../teaching/quizzes.js';
 import { quizContextSchema } from '../../domain/quiz-agent.js';
 import * as modulePatch from '../agent/patch.js';
+import * as teachingService from '../teaching/service.js';
 import { mcpScopes, defaultMcpScopes, isMcpScope } from '../../domain/remote-mcp.js';
 import type { GradeGridData } from '../../domain/grading.js';
 import type { PublicationReviewData, PublicModuleData } from '../../domain/publication.js';
@@ -56,7 +57,8 @@ const quizRpc = async (
 	method: 'tools/list' | 'tools/call',
 	name?: string,
 	args?: unknown,
-	dependencies?: TeachingToolDependencies
+	dependencies?: TeachingToolDependencies,
+	requestId: unknown = 1
 ) =>
 	handleRemoteMcp(
 		new Request(origin + '/mcp', {
@@ -71,7 +73,7 @@ const quizRpc = async (
 			},
 			body: JSON.stringify({
 				jsonrpc: '2.0',
-				id: 1,
+				id: requestId,
 				method,
 				params: {
 					...(name ? { name, arguments: args } : {}),
@@ -1113,6 +1115,97 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			})
 		).toMatchObject({ result: { isError: true } });
 	});
+	it('returns sanitized validation for constrained request IDs and semantic refinements', async () => {
+		const { token } = await grant('modules:read modules:update');
+		const operation = vi.spyOn(modulePatch, 'patchModule');
+		const id = crypto.randomUUID();
+		const args = { version: 2, moduleId: id, requestId: id, expectedRevision: 1, patch: {} };
+		for (const input of [
+			{ ...args, requestId: 'PRIVATE_INPUT_MARKER' },
+			{ ...args, remove: { resources: [id, id] } }
+		]) {
+			const response = await quizRpc(token.access_token, 'tools/call', 'patch_module_draft', input);
+			expect(response.status).toBe(200);
+			const body = await response.text();
+			expect(JSON.parse(body)).toMatchObject({
+				result: { isError: true, structuredContent: { error: { code: 'VALIDATION', recovery: 'CORRECT_INPUT' } } }
+			});
+			expect(body).not.toContain('PRIVATE_INPUT_MARKER');
+		}
+		for (const rpcId of [false, Number.MAX_SAFE_INTEGER + 1, 'é'.repeat(65)]) {
+			const response = await quizRpc(token.access_token, 'tools/call', 'patch_module_draft', args, undefined, rpcId);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({ id: null, error: { code: -32600, data: { code: 'VALIDATION' } } });
+		}
+		expect(operation).not.toHaveBeenCalled();
+	});
+	it('distinguishes known transient failures from unknown writes, using receipt guarantees for retries', async () => {
+		const { token } = await grant('modules:read modules:update roster:update');
+		const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const transient = new Error('PRIVATE_TIMEOUT_MARKER', {
+			cause: new DOMException('PRIVATE_MARKER', 'TimeoutError')
+		});
+		const unavailable = Object.assign(new Error('PRIVATE_STORAGE_MARKER'), { code: 'HTTP_SERVER_ERROR' });
+		const patch = vi.spyOn(modulePatch, 'patchModule');
+		const update = vi.spyOn(teachingService, 'updateClass');
+		const id = crypto.randomUUID();
+		const readError = async (tool: string, args: unknown) => {
+			const response = await quizRpc(token.access_token, 'tools/call', tool, args);
+			expect(response.status).toBe(200);
+			const body = await response.text();
+			expect(body).not.toContain('PRIVATE_');
+			return JSON.parse(body).result;
+		};
+		for (const failure of [transient, unavailable]) {
+			patch.mockRejectedValueOnce(failure);
+			expect(
+				await readError('patch_module_draft', {
+					version: 2,
+					moduleId: id,
+					requestId: id,
+					expectedRevision: 1,
+					patch: {}
+				})
+			).toMatchObject({
+				isError: true,
+				structuredContent: { error: { code: 'UNAVAILABLE', recovery: 'RETRY_IDENTICAL' } }
+			});
+		}
+		const rename = { classId: id, name: 'Fictional group', academicYear: '2026-2027', expectedRevision: 1 };
+		update.mockRejectedValueOnce(transient).mockRejectedValueOnce(new Error('PRIVATE_UNKNOWN_MARKER'));
+		for (const code of ['UNAVAILABLE', 'INTERNAL_ERROR']) {
+			expect(await readError('update_class', rename)).toMatchObject({
+				isError: true,
+				structuredContent: { error: { code, recovery: 'REREAD' } }
+			});
+		}
+		expect(JSON.stringify(logger.mock.calls)).not.toContain('PRIVATE_');
+	});
+	it('keeps insufficiency challenges and returns Retry-After from the actual MCP quota window', async () => {
+		const { token, clientId } = await grant('modules:read');
+		const forbidden = await quizRpc(token.access_token, 'tools/call', 'get_classes', {});
+		expect(forbidden.status).toBe(403);
+		expect(forbidden.headers.get('www-authenticate')).toContain('error="insufficient_scope"');
+		expect(await forbidden.json()).toMatchObject({
+			error: 'insufficient_scope',
+			failure: { code: 'FORBIDDEN', recovery: 'AUTHORIZE' }
+		});
+		const now = Date.now();
+		vi.spyOn(Date, 'now').mockReturnValue(now);
+		const key = createHash('sha256')
+			.update('mcp:' + teacherId + ':' + clientId)
+			.digest('hex');
+		await client.execute({
+			sql: 'UPDATE auth_rate_limit SET count = 60, started_at = ? WHERE key = ?',
+			args: [now - 38001, key]
+		});
+		const response = await quizRpc(token.access_token, 'tools/list');
+		expect(response.status).toBe(429);
+		expect(response.headers.get('retry-after')).toBe('22');
+		expect(await response.json()).toMatchObject({
+			failure: { code: 'RATE_LIMITED', recovery: 'RETRY_IDENTICAL', retryAfterSeconds: 22 }
+		});
+	});
 	it('records only allowlisted error shape when no failure code is recognized', async () => {
 		const { token } = await grant('modules:read modules:update modules:rubric');
 		const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1184,7 +1277,9 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		});
 		expect(response.status).toBe(200);
 		const body = await response.text();
-		expect(body).toContain('Opération indisponible.');
+		expect(JSON.parse(body)).toMatchObject({
+			result: { isError: true, structuredContent: { error: { code: 'INTERNAL_ERROR', recovery: 'NONE' } } }
+		});
 		expect(body).not.toContain('PRIVATE_');
 		expect(logger).toHaveBeenCalledExactlyOnceWith(
 			JSON.stringify({
@@ -1196,7 +1291,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		);
 		expect(JSON.stringify(logger.mock.calls)).not.toContain('PRIVATE_');
 		logger.mockClear();
-		vi.mocked(modulePatch.patchModule).mockImplementationOnce(async () => error(409, 'Fixture revision conflict'));
+		vi.mocked(modulePatch.patchModule).mockImplementationOnce(async () => error(409, 'PRIVATE_CONFLICT_MARKER'));
 		const conflict = await quizRpc(token.access_token, 'tools/call', 'patch_module_draft', {
 			version: 2,
 			moduleId: crypto.randomUUID(),
@@ -1205,7 +1300,12 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			patch: {},
 			rubric: {}
 		});
-		expect(await conflict.text()).toContain('Fixture revision conflict');
+		const conflictBody = await conflict.text();
+		expect(conflict.status).toBe(200);
+		expect(JSON.parse(conflictBody)).toMatchObject({
+			result: { isError: true, structuredContent: { error: { code: 'CONFLICT', recovery: 'REREAD' } } }
+		});
+		expect(conflictBody).not.toContain('PRIVATE_');
 		expect(logger).not.toHaveBeenCalled();
 	});
 	it.each([

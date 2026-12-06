@@ -6,6 +6,7 @@ import { createDatabase } from '../db/index.js';
 import { consumeRateLimit } from '../auth/rate-limit.js';
 import { isMcpScope, type McpScope } from '../../domain/remote-mcp.js';
 import { hasLiveSession, isPersistentGrant, readOAuthGrant } from './grant.js';
+import { httpFailure, McpOperationError } from '../../mcp/failure.js';
 
 export type McpPrincipal = {
 	teacherId: string;
@@ -56,7 +57,7 @@ export async function authenticateMcp(
 		window: 60,
 		max: 60
 	});
-	if (!limit.allowed) error(429, 'Trop de requêtes. Réessayez dans une minute.');
+	if (!limit.allowed) throw new McpOperationError(httpFailure(429, true, limit.retryAfter));
 	return {
 		teacherId: payload.sub,
 		clientId: payload.client_id,
