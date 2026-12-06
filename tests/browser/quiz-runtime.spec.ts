@@ -24,7 +24,8 @@ type WireMessage = {
 test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries and one personal review', async ({
 	app,
 	page,
-	context
+	context,
+	request
 }) => {
 	await activate(page, app);
 	const fixture = await app.call<NativeQuizFixture>('native-quiz');
@@ -56,6 +57,19 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 		}
 	});
 	expect(opened.status()).toBe(200);
+	const catalogue = await request.get(`${app.origin}/api/quizzes/${fixture.contextId}`);
+	expect(catalogue.status()).toBe(200);
+	expect(catalogue.headers()['cache-control']).toBe('private, no-store');
+	expect(await catalogue.json()).toEqual([
+		{
+			id: fixture.quizId,
+			title: fixture.content.title,
+			lessonId: expect.any(String),
+			durationSeconds: fixture.content.durationSeconds,
+			status: 'lobby',
+			runId: fixture.runId
+		}
+	]);
 	const available = await context.request.get(app.origin + publicPath);
 	expect(available.status()).toBe(200);
 	expect(await available.json()).toEqual({

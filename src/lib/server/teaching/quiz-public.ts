@@ -34,18 +34,33 @@ const publicQuizContext = async (db: Store, publicId: string) => {
 
 export const listPublicQuizzes = async (db: Store, publicId: string) => {
 	const context = await publicQuizContext(db, publicId);
+	const rankedRuns = db
+		.select({
+			id: quizRuns.id,
+			quizId: quizRuns.quizId,
+			status: quizRuns.status,
+			rank: sql<number>`row_number() over (partition by ${quizRuns.quizId} order by ${desc(quizRuns.createdAt)}, ${desc(quizRuns.id)})`.as(
+				'run_rank'
+			)
+		})
+		.from(quizRuns)
+		.where(eq(quizRuns.contextId, context.id))
+		.as('ranked_runs');
 	const quizzes = await db
 		.select({
 			id: quizDrafts.id,
 			title: sql<string>`json_extract(${quizDrafts.content}, '$.title')`,
 			lessonId: lessons.id,
-			durationSeconds: sql<number>`json_extract(${quizDrafts.content}, '$.durationSeconds')`
+			durationSeconds: sql<number>`json_extract(${quizDrafts.content}, '$.durationSeconds')`,
+			runId: rankedRuns.id,
+			status: rankedRuns.status
 		})
 		.from(quizDrafts)
 		.innerJoin(lessons, and(eq(quizDrafts.lessonId, lessons.id), eq(lessons.contextId, quizDrafts.contextId)))
 		.innerJoin(assessments, eq(quizDrafts.assessmentId, assessments.id))
 		.innerJoin(rubricLines, eq(quizDrafts.lineId, rubricLines.id))
 		.innerJoin(rubricGroups, eq(rubricLines.groupId, rubricGroups.id))
+		.leftJoin(rankedRuns, and(eq(quizDrafts.id, rankedRuns.quizId), eq(rankedRuns.rank, 1)))
 		.where(and(eq(quizDrafts.contextId, context.id), eq(quizDrafts.archived, false), eq(quizDrafts.needsReview, false)))
 		.orderBy(
 			asc(lessons.startsAt),
@@ -55,22 +70,14 @@ export const listPublicQuizzes = async (db: Store, publicId: string) => {
 			asc(rubricLines.position),
 			asc(rubricLines.id)
 		);
-	const runs = await db
-		.select({ id: quizRuns.id, quizId: quizRuns.quizId, status: quizRuns.status })
-		.from(quizRuns)
-		.where(eq(quizRuns.contextId, context.id))
-		.orderBy(desc(quizRuns.createdAt), desc(quizRuns.id));
-	return quizzes.map((quiz) => {
-		const run = runs.find((entry) => entry.quizId === quiz.id);
-		return {
-			id: quiz.id,
-			title: quiz.title,
-			lessonId: quiz.lessonId,
-			durationSeconds: quiz.durationSeconds,
-			status: run?.status ?? 'locked',
-			runId: run?.id ?? null
-		};
-	});
+	return quizzes.map((quiz) => ({
+		id: quiz.id,
+		title: quiz.title,
+		lessonId: quiz.lessonId,
+		durationSeconds: quiz.durationSeconds,
+		status: quiz.status ?? 'locked',
+		runId: quiz.runId
+	}));
 };
 
 export const requirePublicQuizRun = async (db: Store, publicId: string, runId: string) => {

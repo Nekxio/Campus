@@ -41,6 +41,97 @@ const setDocumentVisible = async (page: Page, visible: boolean) =>
 		document.dispatchEvent(new Event('visibilitychange'));
 	}, visible);
 
+test('idle quiz listings stay within the ten-minute request budget', async ({ app, page }) => {
+	let requests = 0;
+	await page.addInitScript(() => (Math.random = () => 0));
+	await page.route(`**/api/quizzes/${app.ids.publicationContext}`, (route) => {
+		requests += 1;
+		return route.fulfill({ json: [] });
+	});
+	await page.clock.install();
+	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
+	await selectSection(page, 'Quiz');
+	await expect(page.getByText('Aucun quiz disponible pour le moment.', { exact: true })).toBeVisible();
+	const refresh = page.getByRole('button', { name: 'Actualiser les salles', exact: true });
+
+	await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+	await refresh.press('Enter');
+	await expect.poll(() => requests).toBe(2);
+	await expect(refresh).toBeEnabled();
+	for (let elapsed = 0; elapsed < 600_000; elapsed += 20_000) {
+		await page.clock.runFor(20_000);
+		await expect(refresh).toBeEnabled();
+	}
+
+	const waitingRequests = requests - 1;
+	console.info('Quiz listing requests for ten visible minutes including the initial lookup:', waitingRequests);
+	expect(waitingRequests).toBeGreaterThanOrEqual(9);
+	expect(waitingRequests).toBeLessThanOrEqual(13);
+});
+
+test('waiting rooms open promptly and unpublished or offline listings recover on a foreground lookup', async ({
+	app,
+	page
+}) => {
+	let requests = 0;
+	let response: 'waiting' | 'open' | 'unpublished' | 'offline' = 'waiting';
+	await page.addInitScript(() => (Math.random = () => 0));
+	await page.route(`**/api/quizzes/${app.ids.publicationContext}`, (route) => {
+		requests += 1;
+		if (response === 'offline') return route.abort('connectionfailed');
+		if (response === 'unpublished') return route.fulfill({ status: 404, json: {} });
+		return route.fulfill({
+			json: response === 'open' ? rooms : [{ ...rooms[0], status: 'locked', runId: null }]
+		});
+	});
+	await page.clock.install();
+	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
+	await selectSection(page, 'Quiz');
+	await expect(page.getByText('En attente d’ouverture', { exact: true })).toBeVisible();
+	const refresh = page.getByRole('button', { name: 'Actualiser les salles', exact: true });
+	const join = page.getByRole('link', { name: `Rejoindre ${rooms[0].title}` });
+	const problem = page.getByRole('status').filter({ hasText: 'Les salles de quiz sont indisponibles' });
+
+	await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+	for (const [delay, count] of [
+		[20_000, 2],
+		[30_000, 3]
+	]) {
+		await page.clock.runFor(delay);
+		await expect.poll(() => requests).toBe(count);
+		await expect(refresh).toBeEnabled();
+	}
+
+	response = 'open';
+	await page.clock.runFor(45_000);
+	await expect(join).toBeVisible();
+	expect(requests).toBe(4);
+
+	response = 'unpublished';
+	await refresh.press('Enter');
+	await expect(problem).toBeVisible();
+	await expect(join).toHaveCount(0);
+	expect(requests).toBe(5);
+
+	response = 'offline';
+	await page.clock.runFor(30_000);
+	await expect.poll(() => requests).toBe(6);
+	await expect(refresh).toBeEnabled();
+	await page.clock.runFor(59_999);
+	expect(requests).toBe(6);
+	await page.clock.runFor(1);
+	await expect.poll(() => requests).toBe(7);
+	await expect(refresh).toBeEnabled();
+
+	await setDocumentVisible(page, false);
+	response = 'open';
+	await page.clock.runFor(180_000);
+	expect(requests).toBe(7);
+	await setDocumentVisible(page, true);
+	await expect(join).toBeVisible();
+	expect(requests).toBe(8);
+});
+
 test('public quiz polling follows the active section and document visibility', async ({ app, page }) => {
 	let requests = 0;
 	await page.route(`**/api/quizzes/${app.ids.publicationContext}`, (route) => {
@@ -84,6 +175,11 @@ test('public quiz polling follows the active section and document visibility', a
 	await expect(page).toHaveURL(/\/classes\//);
 	await page.clock.runFor(45_000);
 	expect(requests).toBe(5);
+
+	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}?tab=quiz`);
+	await expect(section.getByRole('heading', { name: rooms[0].title, exact: true })).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	expect(requests).toBe(6);
 });
 
 test('wide quiz sections retain loaded rooms and do not overlap refreshes after repeated visits', async ({

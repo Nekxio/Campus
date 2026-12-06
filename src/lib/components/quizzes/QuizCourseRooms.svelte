@@ -23,29 +23,62 @@
 	let disposed = false;
 	let visibilityState = $state<DocumentVisibilityState>('hidden');
 	const canRefresh = $derived(active && visibilityState === 'visible');
+	const liveInterval = 20_000;
+	const waitingIntervals = [20_000, 30_000, 45_000];
+	const idleIntervals = [30_000, 45_000, 60_000];
+	const retryIntervals = [30_000, 60_000, 120_000];
+	let polling: ReturnType<typeof setTimeout> | undefined;
+	let lastListing: string | undefined;
+	let unchangedReads = 0;
+	let failedReads = 0;
+
+	const backoff = (intervals: number[], attempt: number) => {
+		const interval = intervals[Math.min(attempt, intervals.length - 1)];
+		return Math.round(interval * (1 - 0.1 * Math.random()));
+	};
+	const stopPolling = () => {
+		clearTimeout(polling);
+		polling = undefined;
+	};
 	const refresh = async () => {
 		if (!canRefresh || refreshing || disposed) return;
+		stopPolling();
 		refreshing = true;
+		let nextDelay = liveInterval;
 		try {
 			const loaded = await readPublicQuizzes(`/api/quizzes/${contextId}`);
-			if (!disposed) {
-				quizzes = loaded;
-				problem = '';
+			if (disposed) return;
+			const listing = JSON.stringify(loaded);
+			unchangedReads = listing === lastListing ? unchangedReads + 1 : 0;
+			lastListing = listing;
+			failedReads = 0;
+			quizzes = loaded;
+			problem = '';
+
+			if (!loaded.some(({ status }) => status === 'lobby' || status === 'running')) {
+				const intervals = loaded.some(({ status }) => status === 'locked') ? waitingIntervals : idleIntervals;
+				nextDelay = backoff(intervals, unchangedReads);
 			}
 		} catch {
-			if (!disposed) problem = 'Les salles de quiz sont indisponibles pour le moment.';
+			if (disposed) return;
+			lastListing = undefined;
+			unchangedReads = 0;
+			nextDelay = backoff(retryIntervals, failedReads);
+			failedReads += 1;
+			quizzes = [];
+			problem = 'Les salles de quiz sont indisponibles pour le moment.';
 		} finally {
 			if (!disposed) {
 				loading = false;
 				refreshing = false;
+				if (canRefresh) polling = setTimeout(() => void refresh(), nextDelay);
 			}
 		}
 	};
 	$effect(() => {
 		if (!canRefresh) return;
 		void untrack(refresh);
-		const polling = setInterval(() => void refresh(), 20_000);
-		return () => clearInterval(polling);
+		return stopPolling;
 	});
 	onDestroy(() => {
 		disposed = true;

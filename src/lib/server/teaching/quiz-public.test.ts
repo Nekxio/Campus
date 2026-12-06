@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createClient, type Client } from '@libsql/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient, type Client, type InArgs, type InStatement } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { eq, inArray } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
@@ -132,6 +132,64 @@ describe('public quiz availability', () => {
 			}
 		]);
 	});
+	it('returns only the latest room per quiz with a deterministic tie break and keeps quizzes without a room', async () => {
+		await publish();
+		const quizzes = await Promise.all(Array.from({ length: 10 }, () => createQuiz(ids.currentContext)));
+		const waiting = await createQuiz(ids.currentContext);
+		await db.delete(t.quizRuns).where(eq(t.quizRuns.id, waiting.runId));
+		const latest = new Date('2040-01-01T10:00:00Z').getTime();
+		const history = quizzes.flatMap(({ quizId }, quizIndex) =>
+			Array.from({ length: 29 }, (_, roomIndex) => ({
+				id: `00000000-0000-4000-8000-${String(quizIndex * 100 + roomIndex).padStart(12, '0')}`,
+				quizId,
+				contextId: ids.currentContext,
+				teacherId: ids.teacher,
+				createdAt: new Date(latest - Math.max(0, 27 - roomIndex) * 1000),
+				status: roomIndex === 28 ? ('running' as const) : ('closed' as const)
+			}))
+		);
+		await db.insert(t.quizRuns).values(history);
+		await db.insert(t.quizRuns).values({
+			id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+			quizId: quizzes[0].quizId,
+			contextId: ids.oldContext,
+			teacherId: ids.teacher,
+			createdAt: new Date(latest + 1000)
+		});
+
+		let roomRows = 0;
+		let roomBytes = 0;
+		const execute = client.execute.bind(client);
+		const measured = vi
+			.spyOn(client, 'execute')
+			.mockImplementation(async (stmt: InStatement | string, args?: InArgs) => {
+				const result = typeof stmt === 'string' ? await execute(stmt, args) : await execute(stmt);
+				const statement = typeof stmt === 'string' ? stmt : stmt.sql;
+				if (statement.includes('"quiz_run"')) {
+					roomRows += result.rows.length;
+					roomBytes += Buffer.byteLength(JSON.stringify(result.rows));
+				}
+				return result;
+			});
+		try {
+			const listing = await listPublicQuizzes(db, ids.currentContext);
+			expect(listing).toHaveLength(11);
+			expect(listing).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ id: waiting.quizId, status: 'locked', runId: null }),
+					...history
+						.filter(({ status }) => status === 'running')
+						.map(({ quizId, id }) => expect.objectContaining({ id: quizId, status: 'running', runId: id }))
+				])
+			);
+			console.info('Room catalogue rows and bytes read from the database:', { roomRows, roomBytes });
+			expect(roomRows).toBeGreaterThan(0);
+			expect(roomRows).toBeLessThanOrEqual(listing.length);
+		} finally {
+			measured.mockRestore();
+		}
+	});
+
 	it('rejects another course room before inspecting its private annual lifecycle', async () => {
 		await publish();
 		const { runId } = await createQuiz(ids.oldContext);

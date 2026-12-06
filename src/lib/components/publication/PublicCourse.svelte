@@ -306,7 +306,7 @@
 			contextId={data.contextId}
 			lessons={data.snapshot.lessonNotes}
 			{idPrefix}
-			active={selectedSection.id === 'quiz'}
+			active={hydrated && selectedSection.id === 'quiz'}
 		/>
 	{:else}
 		<ModuleCourseContent
