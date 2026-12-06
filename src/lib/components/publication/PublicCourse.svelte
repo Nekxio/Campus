@@ -13,7 +13,7 @@
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { formatCourseDeadline, selectRailDeadline, type CourseSupportSelection } from './course-presentation.js';
@@ -77,6 +77,7 @@
 	let sectionsOpen = $state(false);
 	let sectionFocus: string | null = null;
 	const renderedAt = Date.now();
+	let deadlineNow = $state(renderedAt);
 	const idPrefix = $derived(`${preview ? 'review' : 'cours'}-${data.contextId}`);
 	const externalNavigation = $derived(preview && navigation === 'external');
 	const currentUrl = $derived(page.shallow?.url ?? page.url);
@@ -119,9 +120,23 @@
 			.split(/\n[\t ]*\n/)
 			.filter(Boolean)
 	);
-	const railDeadline = $derived(selectRailDeadline(course.deadlines, renderedAt));
+	const railDeadline = $derived(selectRailDeadline(course.deadlines, deadlineNow));
 	const railDossier = $derived(course.dossiers.find((dossier) => dossier.id === railDeadline?.assessmentId));
-	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= renderedAt);
+	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= deadlineNow);
+	const refreshDeadlineTime = () => {
+		deadlineNow = Date.now();
+	};
+	const refreshDeadlineInForeground = () => {
+		if (document.visibilityState === 'visible') refreshDeadlineTime();
+	};
+	onMount(refreshDeadlineInForeground);
+	$effect(() => {
+		if (!railDeadline || !upcomingDeadline) return;
+		// A deadline is still upcoming at the cutoff itself. Limit long waits to the browser's timer range.
+		const delay = Date.parse(railDeadline.dueAt) + 1 - Math.max(Date.now(), deadlineNow);
+		const timer = setTimeout(refreshDeadlineTime, Math.min(2 ** 31 - 1, Math.max(delay, 1)));
+		return () => clearTimeout(timer);
+	});
 	const anchorId = (anchor: string) => (preview ? `${idPrefix}-${anchor}` : anchor);
 	const href: CourseHref = (destination, options) =>
 		courseUrl(supportsFallbackUrl ?? currentUrl, destination, previewPrefix, options);
@@ -265,7 +280,8 @@
 	};
 </script>
 
-<svelte:window onresize={closeWideSections} />
+<svelte:window onresize={closeWideSections} onpageshow={refreshDeadlineInForeground} />
+<svelte:document onvisibilitychange={refreshDeadlineInForeground} />
 
 {#snippet sectionContent(sectionId: (typeof publicSections)[number]['id'] | 'objectives')}
 	{#if sectionId === 'objectives'}

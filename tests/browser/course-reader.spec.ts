@@ -993,6 +993,58 @@ test('standalone deadlines retain complete submission instructions', async ({ ap
 	}
 });
 
+test('the course deadline follows the Paris date through the cutoff and a return from background', async ({
+	app,
+	page,
+	request
+}) => {
+	const first = new Date('2099-01-23T22:59:00.000Z');
+	const second = new Date('2099-01-23T23:00:00.000Z');
+	const deadlines = [
+		{ assessmentId: s1, label: 'Premier dossier', dueAt: first.toISOString(), submissionInstructions: '' },
+		{ assessmentId: s2, label: 'Second dossier', dueAt: second.toISOString(), submissionInstructions: '' }
+	];
+	const url = await publishFixture(app, {
+		...baseSnapshot(),
+		rubric: deadlines.map(({ assessmentId, label }) => project(assessmentId, label, [])),
+		deadlines
+	});
+
+	const serverResponse = await request.get(url);
+	expect(serverResponse.ok()).toBe(true);
+	const html = await serverResponse.text();
+	expect(html).toContain('aria-label="Prochaine échéance"');
+	expect(html).toContain(first.toISOString());
+	expect(html).toContain('23 janvier 2099, 23 h 59');
+
+	await page.clock.install({ time: first.getTime() - 60_000 });
+	await page.goto(url);
+	await chooseTab(page, 'Ressources complémentaires');
+	await chooseTab(page, 'Supports du cours');
+	await page.clock.pauseAt(first.getTime() - 1_000);
+	const upcoming = page.getByRole('region', { name: 'Prochaine échéance', exact: true });
+	await expect(upcoming).toContainText('Premier dossier');
+	await expect(upcoming.locator('time')).toHaveAttribute('datetime', first.toISOString());
+
+	await page.clock.runFor(1_000);
+	await expect(upcoming).toContainText('Premier dossier');
+	await page.clock.runFor(1);
+	await expect(upcoming).toContainText('Second dossier', { timeout: 5000 });
+	await expect(upcoming.locator('time')).toHaveAttribute('datetime', second.toISOString());
+
+	const setVisible = (visible: boolean) =>
+		page.evaluate((value) => {
+			Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'visible' : 'hidden' });
+			document.dispatchEvent(new Event('visibilitychange'));
+		}, visible);
+	await setVisible(false);
+	await page.clock.setSystemTime(second.getTime() + 1);
+	await setVisible(true);
+	const previous = page.getByRole('region', { name: 'Dernière échéance', exact: true });
+	await expect(previous).toContainText('Second dossier · échéance passée');
+	await expect(previous.locator('time')).toHaveText('24 janvier 2099, 00 h 00');
+});
+
 test('bare Markdown anchors retain the workshop or lesson and focus the target', async ({ app, page }) => {
 	const snapshot = baseSnapshot();
 	const workshop = exercise(
