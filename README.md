@@ -51,15 +51,23 @@ bypass in this project.
 ### Production database migrations in CI
 
 An enabled production release push verifies the exact applied migration prefix (timestamps and SQL
-hashes) before deploying. If migrations are pending, CI reads a consistent database snapshot,
-rehearses its restoration in memory, encrypts it with AES-256-GCM, and persists the encrypted SQL
-backup as a GitHub Actions artifact for 30 days. Only after a successful upload does CI apply the
+hashes) before deploying. If migrations are pending, CI pages through a consistent read transaction
+and streams SQL into an AES-256-GCM backup. It rehearses the same statements against a temporary
+SQLite file, verifies the restored journal, integrity and foreign keys, checks the ciphertext by
+streaming it back, then persists the encrypted artifact for 30 days. Only after upload does CI apply the
 pending migrations. It then requires the complete journal and valid foreign keys, and rechecks the
 current main commit before deploying. A current database is checked without reapplying migrations
 or preparing a backup. The backup key is required only when migrations are pending. Divergent
 journals, missing configuration, backup failures and migration failures block deployment. CI
 reports which phase failed without logging driver errors or database details. Preview migrations
 remain an explicit operator action.
+
+A read page contains up to 32 rows with at most 48 KiB of estimated encoded data per row. Larger
+rows are fetched individually up to 2 MiB of estimated encoded data. Above that size, text and blob
+values are fetched in 256 KiB chunks and assembled during replay. Each schema statement has a
+64 KiB limit. Exceeding that limit fails preparation before upload or migration. The runner needs
+temporary disk space for the encrypted SQL, verification database and replay staging. These files
+are private to the runner and are removed after the check. Only the encrypted SQL is uploaded.
 
 Configure these repository settings before the next production release:
 
@@ -90,11 +98,22 @@ pnpm exec tsx scripts/production-migrations.ts decrypt-backup
 ```
 
 The command authenticates the encrypted file and creates the SQL file exclusively with mode 0600,
-without printing its contents. Restore it only to a new isolated SQLite database, then check its
-integrity, foreign keys, journal and application behavior before an explicitly authorized restore
-or cutover. The backup covers the Turso application database; quiz Durable Object storage and
-external files keep their separate recovery procedures. Writes after the snapshot are outside its
-recovery point. Extend backup retention through an explicit operator policy if 30 days is insufficient.
+without printing its contents. Existing `CAMPUS-BACKUP-1` artifacts use the same command. Replay the
+SQL into a new isolated UTF-8 SQLite database (the default encoding) and verify the journal prefix
+and application behavior before an explicitly authorized restore or cutover. Run `PRAGMA integrity_check`
+and `PRAGMA foreign_key_check` on the restored database. The backup covers the Turso application database.
+Keep later Turso writes and quiz Durable Object recovery separate from this recovery point. Reconcile
+live answer state with the restored grade and quiz journals before resuming rooms. External files
+retain their own recovery procedure. Extend backup retention through an explicit operator policy if needed.
+
+The local recovery rehearsal used 12,000 fictional rows with Unicode and embedded NULs, a 2 KiB blob
+per row, and a synthetic migration journal. On macOS arm64 with Node 26.13.0, the 48.1 MiB artifact
+took 0.85 s to prepare and verify, with 269 MiB peak process RSS. The same fixture previously used
+594 MiB peak RSS and took 25.4 s. Decrypting and replaying the streamed backup into a second empty
+SQLite database took 0.36 s. Integrity, foreign keys, journal, row count and blob sizes were checked
+locally. These measurements do not establish remote Turso throughput. To rerun the snapshot and
+format checks on local fixtures, use
+`pnpm test:unit --run src/lib/server/deployment/production-migrations.test.ts`.
 
 ### Dependency maintenance
 
