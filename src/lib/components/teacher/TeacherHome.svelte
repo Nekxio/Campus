@@ -70,14 +70,17 @@
 			{/if}
 		</section>
 		<aside class="home-calendar" aria-label="Calendrier des séances">
-			<LessonCalendar data={data.calendar} nextLesson={data.nextLesson} />
+			<details
+				class="calendar-disclosure"
+				onfocusin={(event) => {
+					// Keep the focused day visible when the layout switches to a disclosure.
+					if (event.target !== event.currentTarget.firstElementChild) event.currentTarget.open = true;
+				}}
+			>
+				<summary>Afficher le calendrier du mois</summary>
+				<LessonCalendar data={data.calendar} nextLesson={data.nextLesson} />
+			</details>
 		</aside>
-		<details class="mobile-calendar">
-			<summary>Afficher le calendrier du mois</summary><LessonCalendar
-				data={data.calendar}
-				nextLesson={data.nextLesson}
-			/>
-		</details>
 	</div>
 	{#if reviewModules.length}<Alert.Root role="region" aria-label="Brouillons à relire" class="mb-8"
 			><Alert.Title>Brouillons à relire avant publication</Alert.Title><Alert.Description
@@ -91,10 +94,7 @@
 </TeacherWorkspace>
 
 <style>
-	.mobile-calendar {
-		display: none;
-	}
-	.mobile-calendar summary {
+	.calendar-disclosure summary {
 		min-height: 44px;
 		padding-block: 0.75rem;
 		font-size: 0.875rem;
@@ -192,6 +192,16 @@
 			padding: 1rem;
 		}
 	}
+	@supports selector(details::details-content) {
+		@media (width > 55rem) {
+			.calendar-disclosure::details-content {
+				content-visibility: visible;
+			}
+			.calendar-disclosure summary {
+				display: none;
+			}
+		}
+	}
 	@media (max-width: 55rem) {
 		.home-stage {
 			grid-template-columns: 1fr;
@@ -202,12 +212,11 @@
 			border-radius: var(--radius-xl);
 		}
 		.home-calendar {
-			display: none;
-		}
-		.mobile-calendar {
-			display: block;
-			margin-top: 1rem;
 			grid-column: 1;
+			grid-row: auto;
+			margin-top: 1rem;
+			padding: 0;
+			background: transparent;
 		}
 		.home-heading {
 			align-items: start;

@@ -43,7 +43,7 @@ const data: HomeData = $derived({
 			for (const month of months) {
 				await page.goto(`${app.origin}/__calendar-containment?mois=${month.value}`);
 				await page.waitForLoadState('networkidle');
-				const disclosure = page.locator('.mobile-calendar:visible');
+				const disclosure = page.locator('.calendar-disclosure:has(> summary:visible)');
 				if (await disclosure.isVisible()) {
 					await disclosure.locator('summary').focus();
 					await page.keyboard.press('Enter');

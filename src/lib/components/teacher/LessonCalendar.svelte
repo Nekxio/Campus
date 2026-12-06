@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { parseDate, type DateValue } from '@internationalized/date';
+	import { tick } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -35,6 +36,7 @@
 		if (requested === data.month) return;
 		const destination = new SvelteURL(page.url.href);
 		destination.searchParams.set('mois', requested);
+		const focused = document.activeElement;
 		loading = true;
 		error = '';
 		try {
@@ -45,6 +47,15 @@
 			error = 'Ce mois n’a pas pu être chargé. Réessayez.';
 		} finally {
 			loading = false;
+			await tick();
+			// Native disabled controls may release keyboard focus during the month request.
+			if (
+				document.activeElement === document.body &&
+				focused instanceof HTMLElement &&
+				focused.isConnected &&
+				focused.closest('.lesson-calendar')
+			)
+				focused.focus({ preventScroll: true });
 		}
 	};
 </script>
