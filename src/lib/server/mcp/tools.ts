@@ -253,7 +253,7 @@ export function createRemoteMcp(
 	tool(
 		'propose_correction',
 		createProposalSchema,
-		'Créer une proposition privée depuis le contexte exact sélectionné, avec les révisions et UUID de requête conservés. Seul l’enseignant peut décider ; aucun score final n’est écrit par cet outil.',
+		'Créer une proposition privée depuis le contexte exact sélectionné, avec les révisions et UUID de requête conservés. Cet outil n’écrit aucun score final. L’enseignant ou une application autorisée à écrire les notes peut décider de la proposition séparément.',
 		(input) => createCorrectionProposal(db, principal.teacherId, input)
 	);
 	tool(

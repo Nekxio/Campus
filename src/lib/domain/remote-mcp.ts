@@ -176,7 +176,8 @@ export const scopeDetails: Record<McpScope, { title: string; description: string
 	},
 	'corrections:propose': {
 		title: 'Proposer des corrections',
-		description: 'Les propositions restent privées et attendent votre décision.'
+		description:
+			'Les propositions restent privées. L’enseignant ou une application autorisée à écrire les notes peut les accepter ou les refuser.'
 	},
 	'quizzes:read': {
 		title: 'Lire mes quiz',

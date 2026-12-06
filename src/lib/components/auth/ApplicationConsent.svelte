@@ -290,11 +290,13 @@
 	{/if}
 	{#if privateData}<Alert.Root appearance="inline" class="mt-5" role="note"
 			><InfoIcon aria-hidden="true" /><Alert.Title>Des données d’étudiants sont concernées</Alert.Title
-			><Alert.Description
-				>Certains droits demandés donnent accès à des données privées. Vérifiez les conditions de l’application.
+			><Alert.Description>
+				Certains droits demandés donnent accès à des données privées.
+				{#if reviewed.scopes.includes('grades:read')}La lecture des notes peut couvrir toute une classe.{/if}
+				Vérifiez les conditions de l’application.
 				<a
 					class="underline underline-offset-4"
-					href={resolve('/confidentialite#destinataires')}
+					href={resolve('/confidentialite#assistants-ia')}
 					target="_blank"
 					rel="noopener noreferrer">Données transmises aux applications (nouvel onglet)</a
 				>.</Alert.Description

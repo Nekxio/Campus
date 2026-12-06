@@ -53,6 +53,7 @@ test('first authorization starts small and allows explicit full access', async (
 	await openConsent(discoveredScopes);
 	await expect(page.locator('.permission-group')).toHaveCount(1);
 	await expect(page.getByRole('checkbox', { name: /Tout autoriser/ })).toHaveCount(0);
+	await expect(page.getByText('Des données d’étudiants sont concernées', { exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Autoriser Grouped fixture', exact: true }).click();
 	await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:47913\/callback\?/);
 	await openConsent(mcpScopes);
@@ -64,6 +65,11 @@ test('first authorization starts small and allows explicit full access', async (
 		});
 	await expect(page.getByText('Suppression d’étudiants', { exact: true })).toBeVisible();
 	await expect(page.getByText('Purge des données annuelles', { exact: true })).toBeVisible();
+	await expect(page.getByText('La lecture des notes peut couvrir toute une classe.', { exact: false })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Données transmises aux applications (nouvel onglet)' })).toHaveAttribute(
+		'href',
+		'/confidentialite#assistants-ia'
+	);
 	await expect(page.getByRole('button', { name: 'Autoriser Grouped fixture', exact: true })).toBeEnabled();
 	await page.screenshot({ path: info.outputPath('consent-groups.png'), fullPage: true });
 	await page.emulateMedia({ colorScheme: 'dark' });
@@ -117,6 +123,8 @@ test('first authorization starts small and allows explicit full access', async (
 	await expect(page.locator('input[type="checkbox"][name="scopes"]')).toHaveCount(3);
 	await expect(page.getByText('Suppression d’étudiants', { exact: true })).toHaveCount(0);
 	await expect(page.getByText('Purge des données annuelles', { exact: true })).toHaveCount(0);
+	await expect(page.getByText('Des données d’étudiants sont concernées', { exact: true })).toBeVisible();
+	await expect(page.getByText('La lecture des notes peut couvrir toute une classe.', { exact: false })).toHaveCount(0);
 	await expect(page.getByRole('checkbox', { name: 'Classes et étudiants', exact: true })).toBeChecked();
 	await page.getByRole('button', { name: 'Refuser', exact: true }).click();
 	await expect(page).toHaveURL(/error=access_denied/);
