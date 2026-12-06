@@ -171,6 +171,9 @@ export const assessments = sqliteTable(
 	},
 	(table) => [
 		uniqueIndex('assessment_id_module_unique').on(table.id, table.moduleId),
+		index('assessment_active_module_position_idx')
+			.on(table.moduleId, table.position)
+			.where(sql`${table.retiredAt} IS NULL`),
 		check('assessment_kind_allowed', sql`${table.kind} IN ('quiz', 'project', 'oral', 'other')`),
 		check('assessment_purpose_allowed', sql`${table.purpose} IN ('graded', 'formative')`),
 		check('assessment_revision_positive', sql`${table.rubricRevision} > 0`)
@@ -188,7 +191,12 @@ export const rubricGroups = sqliteTable(
 		position: integer('position').notNull().default(0),
 		retiredAt: timestamp('retired_at')
 	},
-	(table) => [uniqueIndex('rubric_group_id_assessment_unique').on(table.id, table.assessmentId)]
+	(table) => [
+		uniqueIndex('rubric_group_id_assessment_unique').on(table.id, table.assessmentId),
+		index('rubric_group_active_assessment_position_idx')
+			.on(table.assessmentId, table.position)
+			.where(sql`${table.retiredAt} IS NULL`)
+	]
 );
 
 export const rubricLines = sqliteTable(
@@ -207,6 +215,9 @@ export const rubricLines = sqliteTable(
 	},
 	(table) => [
 		uniqueIndex('rubric_line_id_assessment_unique').on(table.id, table.assessmentId),
+		index('rubric_line_active_assessment_position_idx')
+			.on(table.assessmentId, table.position)
+			.where(sql`${table.retiredAt} IS NULL`),
 		foreignKey({
 			columns: [table.groupId, table.assessmentId],
 			foreignColumns: [rubricGroups.id, rubricGroups.assessmentId]

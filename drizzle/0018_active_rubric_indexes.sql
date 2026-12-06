@@ -1,0 +1,3 @@
+CREATE INDEX `assessment_active_module_position_idx` ON `assessment` (`module_id`,`position`) WHERE "assessment"."retired_at" IS NULL;--> statement-breakpoint
+CREATE INDEX `rubric_group_active_assessment_position_idx` ON `rubric_group` (`assessment_id`,`position`) WHERE "rubric_group"."retired_at" IS NULL;--> statement-breakpoint
+CREATE INDEX `rubric_line_active_assessment_position_idx` ON `rubric_line` (`assessment_id`,`position`) WHERE "rubric_line"."retired_at" IS NULL;
