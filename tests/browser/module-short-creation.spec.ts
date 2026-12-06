@@ -83,8 +83,11 @@ for (const rejectEmptyFirst of [true, false]) {
 		const accessible = await page.locator('body').ariaSnapshot();
 		expect(accessible.match(/Brouillon créé\./g)).toHaveLength(1);
 		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
-		await save.focus();
-		await expect(save).toBeFocused();
+		await expect(save).toBeDisabled();
+		await title.focus();
+		await expect(title).toBeFocused();
+		await title.press('End');
+		await expect(title).toBeFocused();
 		await page.screenshot({
 			path: info.outputPath('single-creation-notice.png'),
 			fullPage: true,
@@ -141,12 +144,16 @@ test('optional values and originating class survive the short form, full editor 
 		'Test UX — Description conservée'
 	);
 	await openSection(page, 'preparation', 'Notes privées');
-	const framing = page.getByLabel('Cadrage pédagogique', { exact: true });
-	const nextSteps = page.getByLabel('Prochaines étapes', { exact: true });
-	const source = page.getByLabel('Dossier source local', { exact: true });
+	const framing = page.getByLabel('Cadrage pédagogique (optionnel)', { exact: true });
+	const nextSteps = page.getByLabel('Prochaines étapes (optionnel)', { exact: true });
+	const source = page.getByLabel('Dossier source local (optionnel)', { exact: true });
+	const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
+	await expect(framing).toBeVisible();
+	await expect(nextSteps).toBeVisible();
 	expect((await framing.boundingBox())!.height).toBeLessThanOrEqual(88);
 	expect((await nextSteps.boundingBox())!.height).toBeLessThanOrEqual(88);
-	await page.locator('summary').filter({ hasText: 'Dossier et références privées' }).click();
+	await references.click();
+	await expect(source).toBeVisible();
 	expect((await source.boundingBox())!.y).toBeGreaterThan((await nextSteps.boundingBox())!.y);
 	await source.fill('/fictional/test-ux/private-references');
 	const longText = Array.from(
@@ -157,23 +164,30 @@ test('optional values and originating class survive the short form, full editor 
 	await nextSteps.fill('Test UX — Préparer les exemples');
 	await nextSteps.focus();
 	await expect(nextSteps).toBeFocused();
-	const submit = page.getByRole('button', { name: 'Créer le brouillon', exact: true });
+	const submit = page.locator('.editor-save-bar').getByRole('button', { name: 'Créer le brouillon', exact: true });
 	await submit.focus();
+	await expect(submit).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(new RegExp(`/enseignant/modules/[a-f\\d-]{36}\\?.*classe=${app.ids.currentClass}`));
 	expect(new URL(page.url()).searchParams.get('annee')).toBe('2026-2027');
 	await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
-	await page.reload();
+	await page.goto(app.origin + new URL(page.url()).pathname);
 	await readyNavigation(page);
-	await expect(page.getByText(/2026-2027/).first()).toBeVisible();
 	await expect(page.getByLabel('Description (optionnel)', { exact: true })).toHaveValue(
 		'Test UX — Description conservée'
 	);
 	await expect(page.getByLabel('Objectifs pédagogiques (optionnel)', { exact: true })).toHaveValue(
 		'Premier objectif\nDeuxième objectif'
 	);
+	await openSection(page, 'planning', 'Classe et planning');
+	const associatedClass = page.getByRole('group', { name: 'Classe associée', exact: true });
+	await expect(associatedClass.getByText(/^B2 Demo(?: · 2026-2027)?$/)).toBeVisible();
+	await expect(associatedClass.getByText('À enregistrer', { exact: true })).toHaveCount(0);
 	await openSection(page, 'preparation', 'Notes privées');
 	await expect(framing).toHaveValue(longText);
+	await expect(nextSteps).toHaveValue('Test UX — Préparer les exemples');
+	if (!(await source.isVisible())) await references.click();
+	await expect(source).toBeVisible();
 	await expect(source).toHaveValue('/fictional/test-ux/private-references');
 	expect((await framing.boundingBox())!.height).toBeGreaterThan(112);
 	await nextSteps.fill('Test UX — Étapes révisées');
@@ -192,6 +206,8 @@ test('optional values and originating class survive the short form, full editor 
 	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
 	await expect(page.getByText('Module enregistré.', { exact: true }).first()).toBeVisible();
 	await page.reload();
+	await readyNavigation(page);
+	await openSection(page, 'preparation', 'Notes privées');
 	await expect(nextSteps).toHaveValue('Test UX — Étapes révisées');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 });
