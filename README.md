@@ -108,15 +108,18 @@ Run `pnpm audit --prod` and `pnpm audit` when reviewing dependency changes; reco
 an earlier installation do not establish the current advisory status. Review compatibility before
 forcing transitive major versions, and keep development-tool findings visible.
 
-`patchedDependencies` applies the [upstream minimatch resource-limit fix](https://github.com/isaacs/minimatch/commit/77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8)
-to both distributions of 10.2.6 without forcing version 11 on its consumers. Keep the patch with
-the lockfile and run the dependency-patch regression tests after installation. Replace this
-BlueOak-1.0.0 backport when compatible parent releases resolve to an upstream fixed version.
-Version-based audits still report minimatch despite the local fix. They also still report
-deepmerge's [rejected CVE-2026-93753](https://www.cve.org/CVERecord?id=CVE-2026-93753);
-the rejection was verified on 2026-11-14. Its inspected use is trusted local Svelte configuration,
-with no identified untrusted runtime path; the rejected record does not justify a local fork.
-Neither advisory is suppressed in package-manager settings.
+ESLint and typescript-eslint use minimatch 11. Stryker's declared range still requires 10.2.x.
+Keep the BlueOak-1.0.0 [resource-limit backport](https://github.com/isaacs/minimatch/commit/77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8)
+for both Stryker distributions until its declared range admits a fixed upstream release. Version-based
+audits still report that copy for the resource-limit issue and the separate
+[escape advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4). The inspected Stryker callers
+match patterns from local mutation configuration and do not call `escape`. Keep both advisories
+visible and run the dependency regression tests on a clean frozen install if the resolved version or
+path differs from the lockfile.
+
+The previously reported deepmerge [CVE-2026-93753](https://www.cve.org/CVERecord?id=CVE-2026-93753)
+was rejected. The rejection was verified on 2026-11-14. Its inspected use is trusted local Svelte
+configuration, with no identified untrusted runtime path.
 
 ## Development and Validation
 
