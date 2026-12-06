@@ -1,25 +1,22 @@
 import { error } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
-import type { Database } from '../db/index.js';
+import { createDatabase, withReadTransactions, type Database } from '../db/index.js';
 import { teachingContexts } from '../db/schema.js';
-import { getGradeGrid } from './grading.js';
+import { getGradeGrid, getStudentGradeExportData } from './grading.js';
 import { gradeExportStatus, projectFinalGradeExport } from '../../domain/grade-export.js';
 import { projectStudentGradeExport } from '../../domain/student-export.js';
-import { requireRosterEntry } from './roster.js';
 
-export function getStudentGradeExport(db: Pick<Database, 'transaction'>, contextId: string, studentId: string) {
-	return db.transaction(async (tx) => {
-		const membership = await requireRosterEntry(tx, contextId, studentId);
-		const grid = await getGradeGrid(tx, membership.moduleId, contextId, true);
-		const document = projectStudentGradeExport(grid, studentId);
+export const getStudentGradeExport = (db: Pick<Database, '$client'>, contextId: string, studentId: string) =>
+	createDatabase(withReadTransactions(db.$client)).transaction(async (tx) => {
+		const data = await getStudentGradeExportData(tx, contextId, studentId);
+		const document = projectStudentGradeExport(data, studentId);
 		if (!document) error(409, 'Complétez les résultats requis de cet étudiant avant son PDF final.');
 		return document;
 	});
-}
 
-export function getFinalGradeExport(db: Pick<Database, 'transaction'>, contextId: string) {
-	// A single snapshot prevents rubric, roster and scores from belonging to different saves.
-	return db.transaction(async (tx) => {
+// A single snapshot prevents rubric, roster and scores from belonging to different saves.
+export const getFinalGradeExport = (db: Pick<Database, '$client'>, contextId: string) =>
+	createDatabase(withReadTransactions(db.$client)).transaction(async (tx) => {
 		const [context] = await tx
 			.select({ moduleId: teachingContexts.moduleId })
 			.from(teachingContexts)
@@ -30,4 +27,3 @@ export function getFinalGradeExport(db: Pick<Database, 'transaction'>, contextId
 		if (!document) error(409, gradeExportStatus(grid).reason);
 		return document;
 	});
-}

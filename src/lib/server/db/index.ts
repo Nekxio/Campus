@@ -6,6 +6,16 @@ export function createDatabase(client: Client) {
 	return drizzle(client, { schema });
 }
 
+// Drizzle's libSQL adapter ignores transaction configuration and defaults to write mode.
+export const withReadTransactions = (client: Client): Client =>
+	new Proxy(client, {
+		get: (target, key) => {
+			if (key === 'transaction') return () => target.transaction('read');
+			const member = Reflect.get(target, key, target);
+			return typeof member === 'function' ? member.bind(target) : member;
+		}
+	});
+
 export function validateTursoSettings(url: string, authToken: string) {
 	const parsed = new URL(url);
 	if (

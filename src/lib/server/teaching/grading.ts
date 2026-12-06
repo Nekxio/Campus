@@ -51,7 +51,12 @@ async function activeContext(db: Store, id: string, includeArchived = false) {
 	if (!row || !row.classId) unavailable();
 	return row;
 }
-export async function getRubric(db: Store, moduleId: string, includeArchived = false): Promise<RubricData> {
+export async function getRubric(
+	db: Pick<Store, 'select'>,
+	moduleId: string,
+	includeArchived = false,
+	contextId?: string
+): Promise<RubricData> {
 	const [module] = await db
 		.select({ id: modules.id, title: modules.title, revision: modules.revision })
 		.from(modules)
@@ -72,7 +77,11 @@ export async function getRubric(db: Store, moduleId: string, includeArchived = f
 			.select()
 			.from(teachingContexts)
 			.where(
-				and(eq(teachingContexts.moduleId, moduleId), ...(includeArchived ? [] : [isNull(teachingContexts.archivedAt)]))
+				and(
+					eq(teachingContexts.moduleId, moduleId),
+					contextId ? eq(teachingContexts.id, contextId) : undefined,
+					includeArchived ? undefined : isNull(teachingContexts.archivedAt)
+				)
 			)
 			.orderBy(desc(teachingContexts.academicYear), asc(teachingContexts.className))
 	]);
@@ -386,30 +395,31 @@ export async function replaceRubric(
 	});
 }
 
-async function readStudents(
-	db: Store,
+const readRosterGrades = async (
+	db: Pick<Store, 'select'>,
 	contextId: string,
-	studentId?: string,
-	includeArchived = false
-): Promise<StudentGrading[]> {
-	const context = await activeContext(db, contextId, includeArchived);
-	if (studentId) await requireRosterEntry(db, contextId, studentId);
-	const roster = await db
-		.select({ id: students.id, name: students.name })
-		.from(students)
-		.where(and(eq(students.classId, context.classId!), ...(studentId ? [eq(students.id, studentId)] : [])))
-		.orderBy(asc(students.position), asc(students.name));
+	roster: Pick<StudentGrading, 'id' | 'name'>[],
+	exportScope?: { activeAssessmentIds: string[] }
+): Promise<StudentGrading[]> => {
 	if (!roster.length) return [];
 	const ids = roster.map((v) => v.id);
 	const [records, comments] = await Promise.all([
 		db
 			.select()
 			.from(corrections)
-			.where(and(eq(corrections.contextId, contextId), inArray(corrections.studentId, ids))),
-		db
-			.select()
-			.from(semesterComments)
-			.where(and(eq(semesterComments.contextId, contextId), inArray(semesterComments.studentId, ids)))
+			.where(
+				and(
+					eq(corrections.contextId, contextId),
+					inArray(corrections.studentId, ids),
+					exportScope ? inArray(corrections.assessmentId, exportScope.activeAssessmentIds) : undefined
+				)
+			),
+		exportScope
+			? []
+			: db
+					.select()
+					.from(semesterComments)
+					.where(and(eq(semesterComments.contextId, contextId), inArray(semesterComments.studentId, ids)))
 	]);
 	const correctionIds = records.map((v) => v.id);
 	const allScores = correctionIds.length
@@ -418,7 +428,12 @@ async function readStudents(
 				.from(scores)
 				.innerJoin(rubricLines, eq(scores.lineId, rubricLines.id))
 				.innerJoin(assessments, eq(scores.assessmentId, assessments.id))
-				.where(inArray(scores.correctionId, correctionIds))
+				.where(
+					and(
+						inArray(scores.correctionId, correctionIds),
+						exportScope ? and(isNull(rubricLines.retiredAt), isNull(assessments.retiredAt)) : undefined
+					)
+				)
 		: [];
 	const commentsByStudent = new Map(comments.map((comment) => [comment.studentId, comment]));
 	const members = roster.map(({ id, name }): StudentGrading => {
@@ -476,7 +491,28 @@ async function readStudents(
 		}
 	}
 	return members;
+};
+
+async function readStudents(db: Store, contextId: string, studentId?: string, includeArchived = false) {
+	const context = await activeContext(db, contextId, includeArchived);
+	if (studentId) await requireRosterEntry(db, contextId, studentId);
+	const roster = await db
+		.select({ id: students.id, name: students.name })
+		.from(students)
+		.where(and(eq(students.classId, context.classId!), ...(studentId ? [eq(students.id, studentId)] : [])))
+		.orderBy(asc(students.position), asc(students.name));
+	return readRosterGrades(db, contextId, roster);
 }
+
+export const getStudentGradeExportData = async (db: Pick<Store, 'select'>, contextId: string, studentId: string) => {
+	const member = await requireRosterEntry(db, contextId, studentId);
+	const rubric = await getRubric(db, member.moduleId, true, contextId);
+	const students = await readRosterGrades(db, contextId, [{ id: member.studentId, name: member.name }], {
+		activeAssessmentIds: rubric.assessments.map((assessment) => assessment.id)
+	});
+	return { contextId, rubric, students };
+};
+
 export async function getGradeGrid(
 	db: Store,
 	moduleId?: string,
