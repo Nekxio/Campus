@@ -233,6 +233,73 @@ describe('Passkeys sur invitation', () => {
 		expect(response.status).toBe(403);
 		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(1);
 	});
+	it('uses the Campus name policy for both native and server profile updates', async () => {
+		const account = await register();
+		const headers = new Headers({ cookie: account.sessionCookie, origin });
+		for (const body of [
+			{ name: ' ' },
+			{ name: 'A'.repeat(101) },
+			{ name: 'Fictional\nTeacher' },
+			{ name: 'Fictional\u2028Teacher' },
+			{ name: 'Fictional Teacher', role: 'student' },
+			{ image: 'https://image.example.test/teacher' },
+			{ email: 'different@example.test' }
+		]) {
+			expect((await request('/update-user', account.sessionCookie, body)).status).toBe(400);
+			await expect(auth.api.updateUser({ body, headers })).rejects.toMatchObject({ statusCode: 400 });
+		}
+		await expect(issueInvitation(client, { ...account.invitation, name: 'Fictional\nTeacher' })).rejects.toThrow(
+			'nom valides'
+		);
+		expect((await auth.api.getSession({ headers }))?.user).toMatchObject({
+			name: account.invitation.name,
+			role: 'teacher',
+			email: account.invitation.email
+		});
+		const name = 'A'.repeat(100);
+		expect((await request('/update-user', account.sessionCookie, { name: ` ${name} ` })).status).toBe(200);
+		expect((await auth.api.getSession({ headers }))?.user.name).toBe(name);
+		await auth.api.updateUser({ body: { name: ' B ' }, headers });
+		expect((await auth.api.getSession({ headers }))?.user.name).toBe('B');
+	});
+	it('keeps one usable passkey through concurrent removals and supports rotation', async () => {
+		const first = await register();
+		const second = await register();
+		const firstKey = (await first.response.json()) as { id: string };
+		const secondKey = (await second.response.json()) as { id: string };
+		expect(
+			(
+				await request('/passkey/update-passkey', first.sessionCookie, {
+					id: secondKey.id,
+					name: 'Fictional replacement'
+				})
+			).status
+		).toBe(200);
+		const removals = await Promise.all([
+			request('/passkey/delete-passkey', first.sessionCookie, { id: firstKey.id }),
+			request('/passkey/delete-passkey', second.sessionCookie, { id: secondKey.id })
+		]);
+		expect(removals.map(({ status }) => status).sort()).toEqual([200, 409]);
+		const remaining = removals[0].status === 200 ? second : first;
+		const remainingKey = remaining === second ? secondKey : firstKey;
+		const options = await request('/passkey/generate-authenticate-options');
+		const signedIn = await request('/passkey/verify-authentication', cookies(options), {
+			response: remaining.authenticator.authenticate(await options.json())
+		});
+		expect(signedIn.status).toBe(200);
+		await expect(
+			auth.api.deletePasskey({
+				headers: new Headers({ cookie: cookies(signedIn), origin }),
+				body: { id: remainingKey.id }
+			})
+		).rejects.toMatchObject({ statusCode: 409 });
+		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(1);
+		const replacement = await register();
+		expect(replacement.invitation.id).toBe(first.invitation.id);
+		expect((await request('/passkey/delete-passkey', replacement.sessionCookie, { id: remainingKey.id })).status).toBe(
+			200
+		);
+	});
 	it('refuse une origine étrangère et conserve l’invitation', async () => {
 		const invitation = await invite();
 		const cookie = invitationCookieName + '=' + invitation.token;

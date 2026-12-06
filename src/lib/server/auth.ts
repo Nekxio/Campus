@@ -6,7 +6,6 @@ import { agentConfigId } from '../domain/module-import.js';
 import type { Client } from '@libsql/client/web';
 import { betterAuth } from 'better-auth/minimal';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
-import { passkey } from '@better-auth/passkey';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { createDatabase } from './db/index.js';
 import * as schema from './db/schema.js';
@@ -16,6 +15,8 @@ import { consumeRateLimit } from './auth/rate-limit.js';
 import { cleanupUnusedOAuthClients, withOAuthRegistrationLimit } from './mcp/registration.js';
 import { withoutBackchannelLogout } from './mcp/backchannel.js';
 import { credentialWrites } from './auth/credential-writes.js';
+import { campusPasskeys } from './auth/passkeys.js';
+import { profileSchema } from '../domain/profile.js';
 import { z } from 'zod';
 
 export async function createAuth(settings: AuthSettings, databaseClient: Client) {
@@ -120,6 +121,11 @@ export async function createAuth(settings: AuthSettings, databaseClient: Client)
 					}
 				}
 				if (ctx.path === '/oauth2/register') await cleanupUnusedOAuthClients(client);
+				if (ctx.path !== '/update-user') return;
+				const parsed = profileSchema.safeParse(ctx.body);
+				if (!parsed.success)
+					throw new APIError('BAD_REQUEST', { message: 'Indiquez un nom de 1 à 100 caractères sur une ligne.' });
+				return { context: { body: parsed.data } };
 			}),
 			after: createAuthMiddleware(async (ctx) => {
 				if (ctx.path !== '/passkey/generate-authenticate-options') return;
@@ -202,7 +208,7 @@ export async function createAuth(settings: AuthSettings, databaseClient: Client)
 				rateLimit: { enabled: true, timeWindow: 60000, maxRequests: 60 },
 				permissions: { defaultPermissions: {} }
 			}),
-			passkey({
+			campusPasskeys(db, {
 				rpID: hostname,
 				rpName: 'Campus',
 				origin,
