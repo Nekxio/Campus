@@ -106,7 +106,7 @@ for (const hydrateConflict of [false, true]) {
 			await grantPage.goto(app.origin + '/enseignant/applications');
 			if (hydrateConflict) {
 				await expect(grantPage.locator('form[action="?/revokeApplication"]')).toHaveAttribute('data-enhanced', 'true');
-				await expect(grantPage.getByRole('button', { name: 'Codex', exact: true })).toBeEnabled();
+				await expect(grantPage.getByRole('button', { name: 'Copier la commande Codex', exact: true })).toBeEnabled();
 			}
 			await expect(grantPage.getByText('Identifiant : ' + clientId, { exact: true })).toHaveCount(0);
 			await grantPage.getByText(/^Accordée le /).click();

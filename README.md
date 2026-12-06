@@ -373,15 +373,22 @@ publication rules. Closure remains manual, without a retention-date prerequisite
 
 ### Remote teaching MCP
 
-The OAuth endpoint `/mcp` exposes 38 teaching tools. Open **Applications connectées** on the
-selected Campus instance to copy its Codex or Claude connection command. The commands use the
-configured OAuth origin and the server name for that environment.
+The OAuth endpoint `/mcp` exposes teaching tools according to the application's granted rights.
+Open **Compte → Applications connectées** on the selected Campus instance. Its Codex and Claude
+Code commands are selectable before copying and use the OAuth origin and server name for that
+environment. Run a command in the terminal, then review the consent in Campus. Confirm the
+granted rights in **Applications autorisées** and ask the client to read a module to verify use.
 
 With the default local origin, connect Codex with:
 
 ```shell
 codex mcp add campus-local --url 'http://localhost:5173/mcp'
 ```
+
+After configuring Campus in Codex, open **Demander des droits supplémentaires avec Codex** to
+copy the `codex mcp login` command with the current comma-separated scope list. This requests
+a fresh consent where you can select the permitted operations. Keeping access after logout is
+a separate choice on the consent screen.
 
 Local development and the shared preview default to the same development database. Each OAuth
 issuer uses its own origin, passkeys, signing keys and token audience. Loopback keys are stored

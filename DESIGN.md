@@ -263,6 +263,9 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   Account routes share one persistent shell with two views: personal information/access, and
   connected applications (calendar and MCP). Keep existing URLs and native form actions. Protect
   unsaved profile and calendar input when changing views; retain route titles and active navigation.
+  Show the selectable Codex and Claude Code commands at the top of the existing applications
+  surface, above the granted rights and calendar. Use a native disclosure for the optional Codex
+  command that requests all available rights. Clipboard feedback confirms the copy only.
 - **Legal:** existing public shell, 70ch article, paragraphs and privacy notices capped at 58ch,
   collapsed native contents with 44px links, divided definitions and readable cookie inventory.
   The footer belongs to public course, legal and error pages. Private workspaces, access and the

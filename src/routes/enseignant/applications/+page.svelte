@@ -60,16 +60,20 @@
 	<header>
 		<h2 id="applications-heading" tabindex="-1" class="section-title">Applications connectées</h2>
 		<p class="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
-			Gérez le calendrier de votre école et les droits accordés à vos applications.
+			Connectez un assistant, consultez ses droits ou gérez votre calendrier.
 		</p>
 	</header>
-	<WorkSurface element="div">
-		<CalendarConnection initial={data.calendar} />
-	</WorkSurface>
-	<WorkSurface aria-labelledby="authorized-applications-heading" class="flex min-w-0 flex-col gap-6">
+	<WorkSurface aria-labelledby="assistant-connection-heading" class="flex min-w-0 flex-col gap-6">
 		<div class="flex min-w-0 flex-col gap-3">
-			<h2 id="authorized-applications-heading" class="panel-title">Applications autorisées</h2>
+			<h3 id="assistant-connection-heading" class="panel-title">Connecter un assistant</h3>
 			<AgentConnectionCommands connection={data.connection} />
+		</div>
+		<div class="flex min-w-0 flex-col gap-3 border-t border-border pt-5">
+			<h3 id="authorized-applications-heading" class="panel-title">Applications autorisées</h3>
+			<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
+				Cette liste affiche les droits accordés dans Campus. Pour vérifier que votre assistant peut les utiliser,
+				demandez-lui de lire vos modules.
+			</p>
 		</div>
 		{#each applications as application (application.id + ':' + application.reviewedVersion + ':' + (reviewedForm(application.id)?.data.reviewedVersion ?? ''))}<ApplicationGrant
 				{application}
@@ -121,6 +125,9 @@
 		{:else}
 			<p class="text-sm text-muted-foreground">Aucune action récente.</p>
 		{/if}
+	</WorkSurface>
+	<WorkSurface element="div">
+		<CalendarConnection initial={data.calendar} />
 	</WorkSurface>
 </div>
 
