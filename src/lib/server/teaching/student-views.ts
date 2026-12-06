@@ -2,8 +2,8 @@ import { isHttpError } from '@sveltejs/kit';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { classes, teachingContexts, publicClassLinks, publicModuleLinks } from '../db/schema.js';
-import { publicClassPath, publicModulePath } from '../../domain/publication.js';
-import { getPublicClass, getPublicModule } from './publications.js';
+import { publicModulePath } from '../../domain/publication.js';
+import { getPublicModule, readPublishedClassSummaries } from './publications.js';
 
 type Store = Pick<Database, 'select'>;
 
@@ -23,21 +23,10 @@ export const listPublishedClasses = async (db: Store, academicYear?: string) => 
 		.from(classes)
 		.leftJoin(publicClassLinks, eq(publicClassLinks.classId, classes.id))
 		.where(academicYear ? eq(classes.academicYear, academicYear) : undefined);
-	const links = [];
-	for (const row of rows) {
-		const id = row.publicId ?? row.id;
-		const directory = await available(() => getPublicClass(db, id));
-		if (!directory?.className || !directory.academicYear) continue;
-		const moduleCount = directory.modules.length;
-		if (!moduleCount) continue;
-		links.push({
-			publicId: id,
-			publicPath: publicClassPath(id),
-			className: directory.className,
-			academicYear: directory.academicYear,
-			moduleCount
-		});
-	}
+	const links = await readPublishedClassSummaries(
+		db,
+		rows.map((row) => row.publicId ?? row.id)
+	);
 	return links.sort(
 		(a, b) => b.academicYear.localeCompare(a.academicYear) || a.className.localeCompare(b.className, 'fr')
 	);
