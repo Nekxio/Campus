@@ -27,7 +27,7 @@
 		type CourseLinkClick
 	} from './course-navigation.js';
 	import { buildCourseReader, otherDeadlinesAnchor, resolveCourseReference } from './course-reader.js';
-	import { courseReaderReferences, type CourseTab } from '#lib/domain/course-reader-config.js';
+	import type { CourseTab } from '#lib/domain/course-reader-config.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
@@ -37,13 +37,11 @@
 	import { publicationSections, type PublicModuleData } from '#lib/domain/publication.js';
 	let {
 		data,
-		publicId,
 		preview = false,
 		navigation = 'tabs',
 		activeSection = $bindable()
 	}: {
 		data: PublicModuleData;
-		publicId?: string;
 		preview?: boolean;
 		navigation?: 'tabs' | 'external';
 		activeSection?: string;
@@ -83,7 +81,7 @@
 	const externalNavigation = $derived(preview && navigation === 'external');
 	const currentUrl = $derived(page.shallow?.url ?? page.url);
 	const previewPrefix = $derived(externalNavigation ? idPrefix : undefined);
-	const references = $derived(courseReaderReferences(publicId ?? data.contextId));
+	const references = $derived(data.snapshot.reader ?? {});
 	const course = $derived(buildCourseReader(data.snapshot, references));
 	const requestedLocation = $derived(courseLocation(currentUrl, previewPrefix));
 	const supportsFallbackUrl = $derived(

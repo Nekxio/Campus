@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { moduleCourseReaderSchema } from './course-reader-config.js';
 import {
 	studentContentSchema,
 	emptyStudentContent,
@@ -74,6 +75,7 @@ const moduleFields = z.strictObject({
 	sourcePath: z.string().trim().max(2000),
 	preparation: preparationSchema,
 	studentContent: studentContentSchema.default(emptyStudentContent),
+	reader: moduleCourseReaderSchema.optional(),
 	resources: z.array(resourceSchema).max(200),
 	contexts: z.array(contextSchema).max(100)
 });

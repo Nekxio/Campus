@@ -261,7 +261,16 @@ const snapshot = async (db: BatchStore, academicYear: string, teacherId: string)
 		publicModuleLinks,
 		publicClassLinks
 	};
-	return { ...source, token: await hash(source) };
+	// Omit the defaults added by migration 0020 so unchanged snapshots keep their review tokens.
+	const token = await hash({
+		...source,
+		moduleRows: moduleRows.map((row) => ({
+			...row,
+			reader: JSON.stringify(row.reader) === '{}' ? undefined : row.reader
+		})),
+		publications: publications.map((row) => ({ ...row, legacyReader: row.legacyReader ?? undefined }))
+	});
+	return { ...source, token };
 };
 const requireClosedAnnualQuizzes = (source: AnnualSnapshot, action: AnnualAction['action']) => {
 	if (action === 'reopen') return;

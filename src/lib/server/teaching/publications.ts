@@ -21,7 +21,8 @@ import {
 import { importFingerprint } from '../../domain/module-import.js';
 import { idSchema } from '../../domain/contracts.js';
 import { studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
-import { visibleCourseSnapshot } from '../../domain/course-reader-config.js';
+import { legacyCourseReaderSchema, moduleCourseReaderSchema } from '../../domain/course-reader-config.js';
+import { projectCourseReader } from '../../components/publication/course-reader.js';
 import {
 	publicationDecisionSchema,
 	publicationSnapshotSchema,
@@ -201,8 +202,7 @@ async function projectDraft(
 	db: Store,
 	module: typeof modules.$inferSelect,
 	context: typeof teachingContexts.$inferSelect,
-	annualClass: typeof classes.$inferSelect,
-	publicId: string
+	annualClass: typeof classes.$inferSelect
 ): Promise<PublicationSnapshot> {
 	const authored = studentContentSchema.safeParse(module.studentContent);
 	if (!authored.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
@@ -286,15 +286,25 @@ async function projectDraft(
 			}))
 	});
 	if (!parsed.success) error(422, 'Le contenu étudiant doit être corrigé dans le module avant publication.');
-	const visible = visibleCourseSnapshot(parsed.data, publicId);
-	if (visible !== parsed.data && visible.studentContent.resourceGroups) {
-		const resourceIds = new Set(visible.resources.map(({ id }) => id));
-		visible.studentContent.resourceGroups = visible.studentContent.resourceGroups
-			.map((group) => ({ ...group, resourceIds: group.resourceIds.filter((id) => resourceIds.has(id)) }))
-			.filter((group) => group.resourceIds.length);
-	}
-	return visible;
+	const reader = moduleCourseReaderSchema.safeParse(module.reader);
+	if (!reader.success) error(422, 'Les réglages du lecteur doivent être corrigés avant publication.');
+	return projectCourseReader(parsed.data, reader.data);
 }
+
+const readSavedSnapshot = (value: unknown, legacyReader: string | null | undefined, publicId: string) => {
+	const saved = publicationSnapshotSchema.safeParse(value);
+	if (!saved.success) return null;
+	if (legacyReader == null) return saved.data;
+	let metadata: unknown;
+	try {
+		metadata = JSON.parse(legacyReader);
+	} catch {
+		return null;
+	}
+	const legacy = legacyCourseReaderSchema.safeParse(metadata);
+	if (!legacy.success) return null;
+	return legacy.data.publicId === publicId ? projectCourseReader(saved.data, legacy.data.reader) : saved.data;
+};
 
 async function sourceContext(db: Store, moduleId: string, contextId: string) {
 	const [module] = await db.select().from(modules).where(eq(modules.id, moduleId));
@@ -347,10 +357,8 @@ export async function getPublicationReview(
 			: undefined;
 	const displayed = publication ?? retained;
 	const publicId = link?.id ?? id;
-	const draft =
-		!context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class, publicId) : null;
-	const saved = publicationSnapshotSchema.safeParse(displayed?.snapshot);
-	const published = saved.success ? visibleCourseSnapshot(saved.data, publicId) : null;
+	const draft = !context.archived && row.class ? await projectDraft(db, module, row.teaching_context, row.class) : null;
+	const published = readSavedSnapshot(displayed?.snapshot, displayed?.legacyReader, publicId);
 	return {
 		module: { id: module.id, title: module.title },
 		contexts,
@@ -410,7 +418,7 @@ export async function decidePublication(
 			)
 				conflict();
 			const [link] = await tx.select().from(publicModuleLinks).where(eq(publicModuleLinks.contextId, context.id));
-			const snapshot = await projectDraft(tx, module, context, annualClass, link?.id ?? context.id);
+			const snapshot = await projectDraft(tx, module, context, annualClass);
 			if (link)
 				await tx
 					.update(publicModuleLinks)
@@ -429,6 +437,7 @@ export async function decidePublication(
 				.where(eq(modules.id, moduleId));
 			const values = {
 				snapshot,
+				legacyReader: null,
 				sourceRevision: module.revision,
 				sourceContextRevision: context.revision,
 				sourceClassRevision: annualClass.revision,
@@ -509,6 +518,7 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 			.select({
 				id: publicModuleLinks.id,
 				snapshot: readableSnapshot,
+				legacyReader: modulePublications.legacyReader,
 				publishedAt: modulePublications.publishedAt,
 				currentClassId: classes.id,
 				currentArchivedAt: currentPublicContext.archivedAt,
@@ -535,8 +545,8 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 		for (const id of ids) {
 			const row = rowsById.get(id);
 			if (!row) continue;
-			const parsed = publicationSnapshotSchema.safeParse(row.snapshot);
-			if (!parsed.success) continue;
+			const snapshot = readSavedSnapshot(row.snapshot, row.legacyReader, id);
+			if (!snapshot) continue;
 			const classId = row.classLinkId ?? row.currentClassId;
 			// A raw class ID can already be claimed by a different public directory or its tombstone.
 			const recoveryClassId =
@@ -544,7 +554,7 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 			result.set(id, {
 				published: {
 					contextId: id,
-					snapshot: parsed.data,
+					snapshot,
 					publishedAt: row.publishedAt.toISOString(),
 					classPath: classId ? publicClassPath(classId) : null
 				},
@@ -556,11 +566,7 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 };
 
 export const getPublicModulePage = async (db: Store, contextId: string): Promise<PublicModulePage> => {
-	const page = (await readPublicModules(db, [contextId])).get(contextId) ?? missing();
-	return {
-		...page,
-		published: { ...page.published, snapshot: visibleCourseSnapshot(page.published.snapshot, contextId) }
-	};
+	return (await readPublicModules(db, [contextId])).get(contextId) ?? missing();
 };
 
 export const getPublicModule = async (db: Store, contextId: string): Promise<PublicModuleData> =>

@@ -60,6 +60,12 @@ summary and start again without a cursor.
 
 The local and remote `patch_module_draft` tools accept editorial fields under `patch.studentContent`. Reference documents, sections, dossiers, dossier group summaries and resource groups merge by their existing identities. Use `remove.referenceDocuments`, `remove.resourceGroups` and a document's `removeSectionIds` for explicit removal. A supplied workshop `links` array replaces that workshop's previous links. Optional dossier fields and guidance marked nullable in the tool schema use `null` to clear the value. Read exact UUIDs and current revisions with `get_import_context` before editing. The practice-session relationship and order still use the lesson's ordered `exerciseIds`. A document marked `published` is eligible for the next explicit module publication decision, and the public snapshot omits draft documents and references to them.
 
+Reader settings use `reader` on a module draft and `patch.reader` in either MCP. Use the module's
+exact UUIDs for hidden resources and link origins or targets. Omitted reader settings are retained.
+Each supplied category replaces its previous value, so `hiddenResourceIds: []` clears that list
+and `exerciseLinks: {}` clears exercise links. `patch.reader: null` clears all reader settings.
+The publication review omits hidden resources and links that cannot resolve to public content.
+
 Granted rights can be revoked through the connected-applications UI. Connecting a client does not
 migrate or rewrite teaching records. Deployment rollback and migration decisions remain operator
 procedures; they do not replace per-operation authorization.

@@ -208,6 +208,25 @@ describe('home calendar browsing', () => {
 	});
 });
 describe('Classes and durable drafts', () => {
+	it('replays a creation with reader settings and rejects a changed reader using the same key', async () => {
+		const creationId = crypto.randomUUID();
+		const resourceId = crypto.randomUUID();
+		const draft = moduleDraftSchema.parse({
+			...emptyModule(),
+			title: 'Draft with a reader',
+			resources: [{ id: resourceId, label: 'Reference', url: 'https://example.test/guide', kind: 'resource' }],
+			reader: { resourceDescriptions: { [resourceId]: 'Course guide' }, hiddenResourceIds: [] }
+		});
+		const first = await createModule(db, draft, creationId);
+		expect(first.reader?.hiddenResourceIds).toBeUndefined();
+		expect(first.reader?.resourceDescriptions).toEqual({ [resourceId]: 'Course guide' });
+		await expect(createModule(db, draft, creationId)).resolves.toEqual(first);
+		await expect(
+			createModule(db, { ...draft, reader: { ...draft.reader, hiddenResourceIds: [resourceId] } }, creationId)
+		).rejects.toMatchObject({ status: 409 });
+		expect(await getModule(db, creationId)).toEqual(first);
+	});
+
 	it('replays a creation key without duplicating a draft or overwriting changed content', async () => {
 		const creationId = crypto.randomUUID();
 		const draft = { ...emptyModule(), title: 'Retry-safe draft' };

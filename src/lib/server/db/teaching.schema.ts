@@ -3,6 +3,7 @@ import type { AgentProposalPayload, ProposalReceipt, ProposalDecisionReceipt } f
 import { user } from './auth.schema.js';
 import type { ImportReceipt } from '../../domain/module-import.js';
 import type { StudentContent } from '../../domain/pedagogy.js';
+import type { CourseReaderReferences } from '../../domain/course-reader-config.js';
 import { sql } from 'drizzle-orm';
 import { sqliteTable, text, integer, index, uniqueIndex, check, foreignKey } from 'drizzle-orm/sqlite-core';
 import type {
@@ -37,6 +38,7 @@ export const modules = sqliteTable(
 			.$type<StudentContent>()
 			.notNull()
 			.default({ instructions: '', projectInstructions: '', exercises: [] }),
+		reader: text('reader', { mode: 'json' }).$type<CourseReaderReferences>().notNull().default({}),
 		needsReview: integer('needs_review', { mode: 'boolean' }).notNull().default(false),
 		agentChanges: text('agent_changes', { mode: 'json' }).$type<string[]>().notNull().default([]),
 		pausedAt: timestamp('paused_at'),
@@ -400,6 +402,7 @@ export const modulePublications = sqliteTable(
 			.unique()
 			.references(() => teachingContexts.id, { onDelete: 'cascade' }),
 		snapshot: text('snapshot', { mode: 'json' }).$type<ModulePublication | PublicationSnapshot>().notNull(),
+		legacyReader: text('legacy_reader'),
 		sourceRevision: integer('source_revision').notNull(),
 		sourceContextRevision: integer('source_context_revision').notNull().default(0),
 		sourceClassRevision: integer('source_class_revision').notNull().default(0),

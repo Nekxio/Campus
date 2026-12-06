@@ -137,6 +137,7 @@ export async function patchModule(
 		const draft = checked(moduleUpdateSchema, {
 			...editableModule(original),
 			...patch,
+			reader: patch.reader === null ? {} : patch.reader && { ...original.reader, ...patch.reader },
 			expectedRevision: input.expectedRevision,
 			preparation: { ...original.preparation, ...patch.preparation },
 			studentContent: patchStudentContent(content, patch.studentContent, remove),

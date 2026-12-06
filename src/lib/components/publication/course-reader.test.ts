@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { publicationSnapshotSchema } from '#lib/domain/publication.js';
+import type { CourseReaderReferences } from '#lib/domain/course-reader-config.js';
 import { formatCourseDeadline, isUpcomingLesson } from './course-presentation.js';
 import { courseLocation, courseUrl } from './course-navigation.js';
 import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
-import { prepareDossier } from './course-reader.js';
+import { prepareDossier, projectCourseReader } from './course-reader.js';
 
 const now = Date.parse('2026-12-02T12:00:00Z');
 
@@ -22,6 +24,55 @@ describe('course dates', () => {
 });
 
 describe('course links', () => {
+	it('projects the heading destinations rendered in exercise instructions and lesson notes', () => {
+		const exercise = '00000000-0000-4000-8000-000000000001';
+		const lesson = '00000000-0000-4000-8000-000000000002';
+		const snapshot = publicationSnapshotSchema.parse({
+			version: 2,
+			title: 'Fictional publication',
+			description: '',
+			className: 'Demo',
+			academicYear: '2026-2027',
+			objectives: [],
+			resources: [],
+			deadlines: [],
+			recap: '## General notes',
+			toDo: '',
+			studentContent: {
+				exercises: [
+					{ id: exercise, title: 'Exercise', instructions: '## Details\n\n## Details', solution: '## Answer {#answer}' }
+				]
+			},
+			lessonNotes: [
+				{
+					id: lesson,
+					label: 'Lesson',
+					startsAt: '2026-12-01T08:00:00Z',
+					recap: '9 h à 10 h. ## Preparation\n\n## Summary',
+					toDo: '## Preparation'
+				}
+			]
+		});
+		const links: NonNullable<CourseReaderReferences['exerciseLinks']>[string] = [
+			{ label: 'Details', target: { tab: 'supports', exercise, anchor: 'details' } },
+			{ label: 'Second details heading', target: { tab: 'supports', exercise, anchor: 'details-1' } },
+			{ label: 'Lesson recap', target: { tab: 'suivi', lesson, anchor: 'preparation' } },
+			{ label: 'Lesson to do', target: { tab: 'suivi', lesson, anchor: 'preparation-1' } },
+			{ label: 'General notes', target: { tab: 'suivi', lesson: 'general', anchor: 'general-notes' } }
+		];
+		const projected = projectCourseReader(snapshot, {
+			exerciseLinks: {
+				[exercise]: [
+					...links,
+					{ label: 'Missing heading', target: { tab: 'supports', exercise, anchor: 'details-2' } },
+					{ label: 'Solution only', target: { tab: 'supports', exercise, anchor: 'answer' } },
+					{ label: 'Missing lesson heading', target: { tab: 'suivi', lesson, anchor: 'preparation-2' } }
+				]
+			}
+		});
+		expect(projected.reader?.exerciseLinks?.[exercise]).toEqual(links);
+	});
+
 	it('restores a server-rendered preview destination without its fragment', () => {
 		const current = new URL('https://campus.test/preview?contexte=test&classe=class&section=preparation');
 		const prefix = 'review-test';

@@ -23,6 +23,7 @@ import type {
 	HomeData
 } from '../../teaching/types.js';
 import { editableModule } from '../../teaching/types.js';
+import { moduleCourseReaderSchema, readerIdentityMaps, remapCourseReader } from '../../domain/course-reader-config.js';
 import { previewRoster } from '../../domain/roster-import.js';
 import { teachingCalendarMonth, lessonDatesInMonth } from '../../teaching/calendar.js';
 
@@ -377,9 +378,12 @@ export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id
 	] as const;
 	const [[record], links, contexts, schedule] = await (db.batch?.(queries) ?? Promise.all(queries));
 	if (!record) missing();
+	const reader = moduleCourseReaderSchema.parse(record.reader);
+	const scopedReader = remapCourseReader(reader, readerIdentityMaps(record.studentContent, links, schedule));
 	return {
 		id: record.id,
 		revision: record.revision,
+		...(Object.values(scopedReader).some((value) => value !== undefined) && { reader: scopedReader }),
 		needsReview: record.needsReview,
 		agentChanges: record.agentChanges,
 		paused: !!record.pausedAt,
@@ -432,6 +436,24 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 			{
 				...editableModule(source),
 				contexts: [{ id: crypto.randomUUID(), classId, lessons: [] }],
+				...(source.reader && {
+					reader: remapCourseReader(source.reader, {
+						dossier: new Map(
+							content.dossiers
+								?.filter(({ assessmentId }) => ids.has(assessmentId))
+								.map(({ assessmentId }) => [assessmentId, identify(assessmentId)])
+						),
+						exercise: new Map(content.exercises.map(({ id }) => [id, identify(id)])),
+						document: new Map(
+							content.referenceDocuments
+								?.filter(({ status }) => status === 'published')
+								.map(({ id }) => [id, identify(id)])
+						),
+						// Annual schedules do not carry over to an independent pedagogical copy.
+						lesson: new Map(),
+						resource: new Map(source.resources.map(({ id }) => [id, identify(id)]))
+					})
+				}),
 				resources: source.resources.map((resource) => ({ ...resource, id: identify(resource.id) })),
 				studentContent: {
 					...content,
@@ -666,6 +688,7 @@ function creationFingerprint(draft: ModuleDraft) {
 		sourcePath: draft.sourcePath,
 		preparation: draft.preparation,
 		studentContent: draft.studentContent ?? emptyStudentContent(),
+		reader: draft.reader ?? {},
 		resources: draft.resources,
 		contexts: [...draft.contexts]
 			.sort((a, b) => a.id.localeCompare(b.id))
@@ -744,6 +767,17 @@ const checkDossierAssessments = async (
 	)
 		error(422, 'Choisissez des groupes actifs du barème de ce dossier.');
 };
+const validatedDraftReader = (draft: ModuleDraft) => {
+	if (!draft.reader) return;
+	const ids = readerIdentityMaps(
+		draft.studentContent ?? emptyStudentContent(),
+		draft.resources,
+		draft.contexts.flatMap(({ lessons }) => lessons)
+	);
+	return remapCourseReader(draft.reader, ids, () =>
+		error(422, 'Les références du lecteur doivent appartenir à ce module.')
+	);
+};
 export async function createModule(
 	db: Pick<Database, 'transaction'>,
 	rawDraft: ModuleDraft,
@@ -755,10 +789,14 @@ export async function createModule(
 		if (!parsed.success) error(422, 'Vérifiez les informations et identités du module.');
 		const draft = parsed.data;
 		draft.studentContent = retainMaterialLinks(draft.studentContent);
+		const reader = validatedDraftReader(draft);
 		const [existing] = await tx.select({ id: modules.id }).from(modules).where(eq(modules.id, id));
 		if (existing) {
 			const saved = await getModule(tx, id);
-			if (saved.revision !== 1 || creationFingerprint(editableModule(saved)) !== creationFingerprint(draft))
+			if (
+				saved.revision !== 1 ||
+				creationFingerprint(editableModule(saved)) !== creationFingerprint({ ...draft, reader })
+			)
 				error(409, 'Ce brouillon a déjà été créé avec un contenu différent. Retrouvez-le dans Mes modules.');
 			return saved;
 		}
@@ -771,7 +809,8 @@ export async function createModule(
 			objectives,
 			sourcePath,
 			preparation,
-			studentContent: draft.studentContent
+			studentContent: draft.studentContent,
+			reader: draft.reader
 		});
 		await writeModuleParts(tx, id, draft);
 		return getModule(tx, id);
@@ -806,6 +845,7 @@ export async function updateModule(
 			}
 		}
 		draft.studentContent ??= saved.studentContent;
+		validatedDraftReader(draft);
 		await checkDossierAssessments(tx, id, draft.studentContent, pendingAssessments);
 		const { title, description, objectives, sourcePath, preparation } = draft;
 		await tx
@@ -816,7 +856,8 @@ export async function updateModule(
 				objectives,
 				sourcePath,
 				preparation,
-				studentContent: draft.studentContent
+				studentContent: draft.studentContent,
+				...(draft.reader && { reader: draft.reader })
 			})
 			.where(eq(modules.id, id));
 		await writeModuleParts(tx, id, draft);

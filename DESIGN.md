@@ -167,6 +167,9 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   bottom sheet, retained class/context/year/section, and existing dirty-navigation guards.
   Lesson forms place title/start/end in the first row and recap/to-do in the second row, with
   a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.
+  Under Contenu étudiant, Présentation du cours uses the existing module save and Formsnap fieldsets.
+  Labelled checkboxes hide resources. Each reader link has an origin, display text and destination,
+  with contextual anchor and dossier fields. Link controls stack in a single column on narrow screens.
 - **Classes/annual:** daily class choices contain only the current Paris academic year, starting
   on September 1. Creation assigns that year automatically; labels say “Classe”, without a year
   selector or repeated year suffix. A sole module class is static context, not a selection control.

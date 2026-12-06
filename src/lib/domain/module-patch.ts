@@ -61,6 +61,7 @@ const dossierGuidance = studentContentSchema.shape.dossierGuidance.unwrap();
 export const modulePatchSchema = z.strictObject({
 	title: moduleDraftSchema.shape.title.optional(),
 	description: moduleDraftSchema.shape.description.optional(),
+	reader: moduleDraftSchema.shape.reader.nullable(),
 	objectives: moduleDraftSchema.shape.objectives.optional(),
 	sourcePath: moduleDraftSchema.shape.sourcePath.optional(),
 	preparation: z

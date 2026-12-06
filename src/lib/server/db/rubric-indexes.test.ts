@@ -1,16 +1,65 @@
 import { createClient, type InStatement } from '@libsql/client';
-import { eq } from 'drizzle-orm';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { expect, it, vi } from 'vitest';
+import { calculateAssessment } from '../../domain/grade-calculation.js';
 import { getGradeGrid, getRubric } from '../teaching/grading.js';
 import { createDatabase } from './index.js';
-import * as tables from './schema.js';
-import { seedPublicationFixtures } from './testing/publication-fixtures.js';
-import { seedNativeQuizFixtures } from './testing/quiz-fixtures.js';
 
 const migrationFolder = './drizzle';
 const targetModule = 'audit-rubric-module-0';
 const corpus = 'WITH RECURSIVE items(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM items WHERE n < 1999)';
+const preparation = '{"framing":"","nextSteps":"","sourceLinks":[]}';
+
+const seedHistoryAt0017 = (client: ReturnType<typeof createClient>) =>
+	client.batch(
+		[
+			`INSERT INTO user (id, name, email, created_at, updated_at)
+			VALUES ('demo-teacher', 'Fictional teacher', 'teacher@example.test', 0, 0)`,
+			`INSERT INTO module (id, title, preparation, created_at)
+			VALUES ('demo-module', 'Fictional teaching module', '${preparation}', 0)`,
+			`INSERT INTO class (id, name, academic_year, created_at) VALUES
+				('demo-old-class', 'Fictional class', '2025-2026', 0),
+				('demo-class', 'Fictional class', '2026-2027', 0)`,
+			`INSERT INTO teaching_context (id, module_id, class_id, class_name, academic_year, preparation, archived_at, created_at) VALUES
+				('demo-old-context', 'demo-module', 'demo-old-class', 'Fictional class', '2025-2026', '${preparation}', unixepoch('2026-09-01') * 1000, 0),
+				('demo-context', 'demo-module', 'demo-class', 'Fictional class', '2026-2027', '${preparation}', NULL, 0)`,
+			`INSERT INTO student (id, class_id, name) VALUES
+				('demo-old-student', 'demo-old-class', 'Fictional former student'),
+				('demo-student', 'demo-class', 'Fictional current student')`,
+			`INSERT INTO lesson (id, context_id, title, starts_at, ends_at) VALUES
+				('demo-old-lesson', 'demo-old-context', 'Fictional archived lesson', unixepoch('2025-10-13 08:00') * 1000, unixepoch('2025-10-13 10:00') * 1000),
+				('demo-lesson', 'demo-context', 'Fictional quiz lesson', unixepoch('2026-10-12 08:00') * 1000, unixepoch('2026-10-12 10:00') * 1000)`,
+			`INSERT INTO assessment (id, module_id, title, kind, position) VALUES
+				('demo-project', 'demo-module', 'Project', 'project', 0), ('demo-quiz-assessment', 'demo-module', 'Quiz', 'quiz', 1)`,
+			`INSERT INTO rubric_group (id, assessment_id, title) VALUES
+				('demo-project-group', 'demo-project', 'Features'), ('demo-quiz-group', 'demo-quiz-assessment', 'Quiz')`,
+			`INSERT INTO rubric_line (id, assessment_id, group_id, label, max_points, position) VALUES
+				('demo-first-line', 'demo-project', 'demo-project-group', 'First feature', 10, 0),
+				('demo-second-line', 'demo-project', 'demo-project-group', 'Second feature', 10, 1),
+				('demo-quiz-line', 'demo-quiz-assessment', 'demo-quiz-group', 'Quiz result', 1, 0)`,
+			`INSERT INTO result_definition (id, module_id, title, rule)
+				VALUES ('demo-result', 'demo-module', 'Project result', '{"kind":"points_ratio","assessmentIds":["demo-project"]}')`,
+			`INSERT INTO assessment_deadline (id, context_id, module_id, assessment_id, due_at, submission_instructions)
+				VALUES ('demo-deadline', 'demo-old-context', 'demo-module', 'demo-project', unixepoch('2025-11-01 17:00') * 1000, 'Use the external repository.')`,
+			`INSERT INTO correction (id, context_id, module_id, student_id, assessment_id, status, submitted_at, submission_url) VALUES
+				('demo-project-correction', 'demo-old-context', 'demo-module', 'demo-old-student', 'demo-project', 'graded', unixepoch('2025-11-01 16:00') * 1000, 'https://example.test/old-repository'),
+				('demo-quiz-correction', 'demo-context', 'demo-module', 'demo-student', 'demo-quiz-assessment', 'graded', NULL, NULL)`,
+			`INSERT INTO score (id, correction_id, assessment_id, line_id, points) VALUES
+				('demo-old-score', 'demo-project-correction', 'demo-project', 'demo-first-line', 7),
+				('demo-old-second-score', 'demo-project-correction', 'demo-project', 'demo-second-line', 4),
+				('demo-quiz-score', 'demo-quiz-correction', 'demo-quiz-assessment', 'demo-quiz-line', 0)`,
+			`INSERT INTO quiz_draft (id, module_id, context_id, lesson_id, assessment_id, line_id, content, created_at)
+				VALUES ('demo-quiz', 'demo-module', 'demo-context', 'demo-lesson', 'demo-quiz-assessment', 'demo-quiz-line',
+				'{"version":1,"title":"Fictional quiz","durationSeconds":60,"questions":[{"id":"00000000-0000-4000-8000-000000000001","type":"true_false","prompt":"Is 1 + 1 equal to 2?","options":[{"id":"00000000-0000-4000-8000-000000000002","text":"True"},{"id":"00000000-0000-4000-8000-000000000003","text":"False"}],"correctOptionIds":["00000000-0000-4000-8000-000000000002"]}]}', 0)`,
+			`INSERT INTO quiz_run (id, quiz_id, context_id, teacher_id, status, opening_fingerprint, shuffle_seed, grade_baselines, created_at)
+				VALUES ('demo-run', 'demo-quiz', 'demo-context', 'demo-teacher', 'closed', 'fictional-opening', 'fictional-seed',
+				'[ {"studentId":"demo-student","name":"Fictional current student","correctionRevision":0,"requestId":"00000000-0000-4000-8000-000000000004"} ]',
+				unixepoch('2026-10-12 08:30') * 1000)`,
+			`INSERT INTO quiz_grade_report (id, quiz_id, run_id, context_id, student_id, correction_id, line_id, points, source, correction_revision, created_at)
+				VALUES ('demo-report', 'demo-quiz', 'demo-run', 'demo-context', 'demo-student', 'demo-quiz-correction', 'demo-quiz-line', 0, 'attempt', 1, unixepoch('2026-10-12 08:31') * 1000)`
+		],
+		'write'
+	);
 
 const seedRubrics = (client: ReturnType<typeof createClient>) =>
 	client.batch(
@@ -37,54 +86,62 @@ it('uses partial indexes for an active rubric without changing historical record
 		const migrations = readMigrationFiles({ migrationsFolder: migrationFolder });
 		await client.migrate(migrations.slice(0, 18).flatMap((migration) => migration.sql));
 		const db = createDatabase(client);
-		const ids = await seedPublicationFixtures(db);
-		const quiz = await seedNativeQuizFixtures(db, ids, true);
-		const [draft] = await db.select().from(tables.quizDrafts).where(eq(tables.quizDrafts.id, quiz.quizId));
-		const studentId = quiz.roster[0].id;
-		const correctionId = crypto.randomUUID();
-		await db.insert(tables.corrections).values({
-			id: correctionId,
-			contextId: quiz.contextId,
-			studentId,
-			moduleId: quiz.moduleId,
-			assessmentId: draft.assessmentId,
-			status: 'graded'
-		});
-		await db.insert(tables.scores).values({
-			correctionId,
-			assessmentId: draft.assessmentId,
-			lineId: draft.lineId,
-			points: 0
-		});
-		await db.update(tables.quizRuns).set({ status: 'closed' }).where(eq(tables.quizRuns.id, quiz.runId));
-		await db.insert(tables.quizGradeReports).values({
-			quizId: quiz.quizId,
-			runId: quiz.runId,
-			contextId: quiz.contextId,
-			studentId,
-			correctionId,
-			lineId: draft.lineId,
-			points: 0,
-			source: 'attempt',
-			correctionRevision: 1
-		});
+		await seedHistoryAt0017(client);
 		await seedRubrics(client);
 
+		const readRows = async (sql: string) => (await client.execute(sql)).rows;
+		const readGrade = async (contextId: string, assessmentId: string, includeArchived = false) => {
+			const grid = await getGradeGrid(db, 'demo-module', contextId, includeArchived);
+			const assessment = grid.rubric!.assessments.find(({ id }) => id === assessmentId)!;
+			const context = grid.rubric!.contexts.find(({ id }) => id === contextId)!;
+			const deadline = context.deadlines.find((entry) => entry.assessmentId === assessmentId);
+			const correction = grid.students[0].corrections.find((entry) => entry.assessmentId === assessmentId);
+			return { grid, mark: calculateAssessment(assessment, correction, deadline?.dueAt).mark };
+		};
 		const readHistoricalRecords = async () => ({
-			grid: await getGradeGrid(db, ids.module, ids.oldContext, true),
-			students: await db.select().from(tables.students),
-			contexts: await db.select().from(tables.teachingContexts),
-			deadlines: await db.select().from(tables.assessmentDeadlines),
-			lessons: await db.select().from(tables.lessons),
-			corrections: await db.select().from(tables.corrections),
-			scores: await db.select().from(tables.scores),
-			quizRuns: await db.select().from(tables.quizRuns),
-			quizResults: await db.select().from(tables.quizGradeReports)
+			project: await readGrade('demo-old-context', 'demo-project', true),
+			quiz: await readGrade('demo-context', 'demo-quiz-assessment'),
+			students: await readRows('SELECT id, class_id, name, position, revision FROM student ORDER BY id'),
+			contexts: await readRows(
+				'SELECT id, module_id, class_id, class_name, academic_year, preparation, revision, created_at, archived_at FROM teaching_context ORDER BY id'
+			),
+			deadlines: await readRows(
+				'SELECT id, context_id, module_id, assessment_id, due_at, submission_instructions FROM assessment_deadline ORDER BY id'
+			),
+			lessons: await readRows(
+				'SELECT id, context_id, title, starts_at, ends_at, recap, to_do, exercise_ids FROM lesson ORDER BY id'
+			),
+			corrections: await readRows(
+				'SELECT id, context_id, module_id, student_id, assessment_id, status, revision, submitted_at, submission_url, lateness_decision, needs_review FROM correction ORDER BY id'
+			),
+			scores: await readRows('SELECT id, correction_id, assessment_id, line_id, points FROM score ORDER BY id'),
+			quizRuns: await readRows(
+				'SELECT id, quiz_id, context_id, teacher_id, status, source_run_id, quiz_revision, opening_fingerprint, shuffle_seed, grade_baselines, created_at FROM quiz_run ORDER BY id'
+			),
+			quizResults: await readRows(
+				'SELECT id, quiz_id, run_id, context_id, student_id, correction_id, line_id, points, source, correction_revision, created_at FROM quiz_grade_report ORDER BY id'
+			)
 		});
 		const history = await readHistoricalRecords();
-		expect(history.grid.students).toHaveLength(1);
-		expect(history.grid.students[0].corrections[0].scores).toContainEqual({ lineId: ids.firstLine, points: 7 });
-		expect(history.quizResults).toMatchObject([{ correctionId, points: 0 }]);
+		expect(history.project.mark).toBe(11);
+		expect(history.project.grid.students).toMatchObject([
+			{
+				id: 'demo-old-student',
+				corrections: [
+					{
+						scores: [
+							{ lineId: 'demo-first-line', points: 7 },
+							{ lineId: 'demo-second-line', points: 4 }
+						]
+					}
+				]
+			}
+		]);
+		expect(history.quiz.mark).toBe(0);
+		expect(history.quiz.grid.students).toMatchObject([
+			{ id: 'demo-student', corrections: [{ scores: [{ lineId: 'demo-quiz-line', points: 0 }] }] }
+		]);
+		expect(history.quizResults).toMatchObject([{ correction_id: 'demo-quiz-correction', points: 0 }]);
 		const execute = vi.spyOn(client, 'execute');
 		const rubric = await getRubric(db, targetModule);
 		const statements = execute.mock.calls.map(([statement]): InStatement => statement);
@@ -130,6 +187,11 @@ it('uses partial indexes for an active rubric without changing historical record
 		expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([]);
 		expect(await getRubric(db, targetModule)).toEqual(rubric);
 		expect(await readHistoricalRecords()).toEqual(history);
+
+		await client.migrate(migrations.slice(19).flatMap((migration) => migration.sql));
+		expect(await getRubric(db, targetModule)).toEqual(rubric);
+		expect(await readHistoricalRecords()).toEqual(history);
+		expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([]);
 	} finally {
 		client.close();
 	}

@@ -81,6 +81,10 @@ identity. A public dossier brings together its subject, the blank rubric, and it
 and submission instructions. Dossiers can link to published case documents and share grading
 rules and document layout. Public rubric summaries are attached to existing groups by identity.
 Criteria and points still come from the structured rubric.
+Préparer and the module draft tools let the teacher add internal reader links and hide selected
+resources. Publication previews and saves the destinations available in that class context. Saved
+public pages keep those choices until the next publication. Independent copies remap reader links
+to the copied material and omit destinations tied to annual planning or unavailable content.
 Workshops can belong to a semester, link to public resources or case sections, and appear in
 lesson order in the current teaching context. Cases use the same search and semester filter as
 workshops. Workshop pagination counts workshops. Only a workshop with a written correction

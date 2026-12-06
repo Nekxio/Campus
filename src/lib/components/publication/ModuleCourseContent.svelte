@@ -23,7 +23,9 @@
 	} from './course-navigation.js';
 	import {
 		courseLessonRecap,
+		courseDownloadFile,
 		gradingRulesAnchor,
+		hasGeneralCourseNotes,
 		otherDeadlinesAnchor,
 		pdfLayoutAnchor,
 		resolveCourseReference,
@@ -116,7 +118,7 @@
 			(link) => !dossierResourceIds.has(link.id) && (link.kind === 'instructions' || link.kind === 'rubric')
 		)
 	);
-	const hasGeneralNotes = $derived(Boolean(snapshot.recap.trim() || snapshot.toDo.trim()));
+	const hasGeneralNotes = $derived(hasGeneralCourseNotes(snapshot));
 	const selectedLesson = $derived(course.lessons.find((note) => note.id === location.lesson));
 	const lessonExercises = $derived(
 		(selectedLesson?.exerciseIds ?? []).flatMap((id) => {
@@ -181,10 +183,7 @@
 	const downloadForSection = (dossier: CourseDossier, anchor: string) => {
 		const download = dossier.reference?.sectionDownloads?.[anchor];
 		if (!download) return;
-		const file = snapshot.resources.find(
-			({ url, label }) =>
-				label.trim() === download.filename || new URL(url).pathname.split('/').at(-1) === download.filename
-		);
+		const file = courseDownloadFile(snapshot.resources, download.filename);
 		return file ? { label: download.label, url: file.url } : undefined;
 	};
 	const resourceAction = (link: Resource) => {
@@ -193,13 +192,18 @@
 		return /\.pdf$/i.test(new URL(link.url).pathname) ? 'Ouvrir le PDF' : 'Ouvrir le support';
 	};
 	const workshopLinks = $derived(
-		selectedExercise?.links?.map(({ label, target }): CourseReference => ({
-			label,
-			target:
-				target.kind === 'reference'
-					? { tab: 'supports', document: target.documentId, anchor: target.sectionId }
-					: { tab: 'dossiers', dossier: target.assessmentId, section: target.section }
-		})) ?? (selectedExercise ? references.exerciseLinks?.[selectedExercise.id] : undefined)
+		selectedExercise
+			? [
+					...(selectedExercise.links ?? []).map(({ label, target }): CourseReference => ({
+						label,
+						target:
+							target.kind === 'reference'
+								? { tab: 'supports', document: target.documentId, anchor: target.sectionId }
+								: { tab: 'dossiers', dossier: target.assessmentId, section: target.section }
+					})),
+					...(references.exerciseLinks?.[selectedExercise.id] ?? [])
+				]
+			: undefined
 	);
 </script>
 
@@ -389,18 +393,25 @@
 {/snippet}
 
 {#snippet dossierInstructions(dossier: CourseDossier)}
-	{#if !dossier.subject.length && !dossier.subjectReference && !dossier.instructions.length}
+	{@const { subjectReference } = dossier}
+	{@const introLinks = dossier.reference?.introLinks ?? []}
+	{#if !dossier.subject.length && !subjectReference && !dossier.instructions.length}
 		<p class="empty-copy">Le sujet n’est pas encore indiqué.</p>
 	{/if}
 	{#if dossier.subject.length}
 		<CourseMarkdown document={dossier.subject} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
 	{/if}
-	{#if dossier.subjectReference}
-		{@const { label, documentId, sectionId } = dossier.subjectReference}
-		{@render crossLinks([{ label, target: { tab: 'supports', document: documentId, anchor: sectionId } }])}
-	{:else}
-		{@render crossLinks(dossier.reference?.introLinks)}
-	{/if}
+	{@render crossLinks(
+		subjectReference
+			? [
+					{
+						label: subjectReference.label,
+						target: { tab: 'supports', document: subjectReference.documentId, anchor: subjectReference.sectionId }
+					},
+					...introLinks
+				]
+			: introLinks
+	)}
 	<CourseMarkdown document={dossier.instructions} headingLevel={5} {anchorId} {resolveLink} {onCourseLink}>
 		{#snippet afterSection(anchor)}
 			{@const download = downloadForSection(dossier, anchor)}

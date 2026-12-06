@@ -797,7 +797,6 @@
 									classPath: selected.classPath
 								}}
 								preview
-								publicId={selected.publicPath.split('/').at(-1)}
 								navigation="external"
 								bind:activeSection={() => activeSection, (id) => void navigateSection(id)}
 							/>{:else}<Empty.Root

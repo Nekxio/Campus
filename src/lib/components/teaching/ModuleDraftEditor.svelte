@@ -51,6 +51,7 @@
 	import LinkEditor from './LinkEditor.svelte';
 	import PlanningEditor from './PlanningEditor.svelte';
 	import StudentContentEditor from './StudentContentEditor.svelte';
+	import CourseReaderEditor from './CourseReaderEditor.svelte';
 
 	let { data }: { data: EditorData } = $props();
 	// Keyed by the parent; refreshing route data cannot overwrite an unsaved form.
@@ -189,7 +190,8 @@
 	}
 	function sectionFor(path: string) {
 		if (path.startsWith('contexts') || path === 'addClassId') return 'planning';
-		if (path.startsWith('resources') || path.startsWith('studentContent')) return 'resources';
+		if (path.startsWith('resources') || path.startsWith('studentContent') || path.startsWith('readerSettings'))
+			return 'resources';
 		if (path.startsWith('preparation') || path === 'sourcePath') return 'preparation';
 		return 'information';
 	}
@@ -210,6 +212,11 @@
 			kind: 'Type de lien',
 			contexts: 'Classe et planning',
 			resources: 'Supports et liens',
+			readerSettings: 'Présentation du cours',
+			source: 'Afficher dans',
+			destination: 'Destination du renvoi',
+			anchor: 'Ancre de destination',
+			sourceAnchor: 'Ancre d’origine',
 			sourceLinks: 'Références privées',
 			startsAt: 'Début de la séance',
 			endsAt: 'Fin de la séance',
@@ -256,7 +263,7 @@
 			)
 				path += '._errors';
 			if (
-				!/^(title|description|objectives|sourcePath|preparation|studentContent|resources|contexts|addClassId)(\.|\[|$)/.test(
+				!/^(title|description|objectives|sourcePath|preparation|studentContent|resources|contexts|addClassId|readerSettings)(\.|\[|$)/.test(
 					path
 				)
 			)
@@ -796,6 +803,7 @@
 							<div class="mt-6">
 								<LinkEditor {form} student />
 								<div class="mt-8"><StudentContentEditor {form} assessments={data.dossierAssessments ?? []} /></div>
+								<div class="mt-8"><CourseReaderEditor {form} assessments={data.dossierAssessments ?? []} /></div>
 							</div>
 						</Tabs.Content>
 						<Tabs.Content value="planning" class="min-w-0">

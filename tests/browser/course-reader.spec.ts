@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
 import type { Page } from '@playwright/test';
@@ -7,7 +8,11 @@ import { activate } from './support/auth.js';
 import { moduleDetailSchema } from '../../src/lib/domain/teaching.js';
 import { editableModule } from '../../src/lib/teaching/types.js';
 import type { BrowserFixture } from './support/process.js';
-import { publicationSnapshotSchema, type PublicationSnapshot } from '../../src/lib/domain/publication.js';
+import {
+	publicationReviewDataSchema,
+	publicationSnapshotSchema,
+	type PublicationSnapshot
+} from '../../src/lib/domain/publication.js';
 
 const publicId = 'c8a5f1a8-b4f1-431f-b048-2f581caf34a7';
 const s1 = 'b9853eeb-a3a4-49e4-8c60-b15f81bc42be';
@@ -192,7 +197,12 @@ const publishFixture = async (app: BrowserFixture, snapshot: PublicationSnapshot
 				{
 					sql: 'UPDATE public_module_link SET id = ? WHERE context_id = ?',
 					args: [publicContext, app.ids.publicationContext]
-				}
+				},
+				...(publicContext === publicId
+					? (await readFile('drizzle/0020_course_reader_metadata.sql', 'utf8'))
+							.split('--> statement-breakpoint')
+							.slice(2)
+					: [])
 			],
 			'write'
 		);
@@ -325,6 +335,89 @@ test('a single semester keeps its workshop filters and shows the individual quiz
 		await expect(workshops.getByRole('link')).toHaveCount(1, { timeout: 1000 });
 	}).toPass();
 	await expect(page).not.toHaveURL(/doc=/);
+});
+
+test('dossier introduction links coexist with the subject reference in preview and publication', async ({
+	app,
+	page
+}) => {
+	await activate(page, app);
+	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;
+	const endpoint = `${app.origin}/api/teaching/modules/${moduleId}`;
+	const reviewEndpoint = `${endpoint}/publication?contexte=${contextId}`;
+	const currentReview = publicationReviewDataSchema.parse(await (await page.request.get(reviewEndpoint)).json());
+	const selection = currentReview.selected;
+	const assessmentId = selection?.draft?.rubric.find(({ kind }) => kind === 'project')?.assessmentId;
+	if (!selection || !assessmentId) throw new Error('The publication fixture must contain a project assessment.');
+	const saved = moduleDetailSchema.parse(await (await page.request.get(endpoint)).json());
+	const draft = editableModule(saved);
+	const documentId = randomUUID();
+	const subjectLabel = 'Ouvrir le cas du festival';
+	const introLabel = 'Lire les relevés du festival';
+	draft.studentContent = {
+		...draft.studentContent!,
+		dossiers: [
+			{
+				assessmentId,
+				instructions: '',
+				resourceIds: [],
+				subject: 'Étudier le festival.',
+				subjectReference: { label: subjectLabel, documentId, sectionId: 'festival-brief' }
+			}
+		],
+		referenceDocuments: [
+			{
+				id: documentId,
+				title: 'Cas du festival',
+				semester: 'S2',
+				status: 'published',
+				sections: [
+					{ id: 'festival-brief', markdown: '## Demande du festival' },
+					{ id: 'festival-releves', markdown: '## Relevés du festival' }
+				]
+			}
+		]
+	};
+	draft.reader = {
+		dossiers: {
+			[assessmentId]: {
+				introLinks: [
+					{ label: subjectLabel, target: { tab: 'supports', document: documentId, anchor: 'festival-brief' } },
+					{ label: introLabel, target: { tab: 'supports', document: documentId, anchor: 'festival-releves' } }
+				]
+			}
+		}
+	};
+	const updated = await page.request.patch(endpoint, {
+		headers: { Origin: app.origin },
+		data: { ...draft, expectedRevision: saved.revision }
+	});
+	await expect(updated).toBeOK();
+
+	const query = `dossier=${assessmentId}&section=consignes`;
+	const previewPath = `${app.origin}/enseignant/modules/${moduleId}/publication`;
+	await page.goto(`${previewPath}?contexte=${contextId}&${query}#review-${contextId}-dossiers`);
+	const publish = page
+		.getByRole('group', { name: 'Actions de publication', exact: true })
+		.getByRole('button', { name: 'Publier la mise à jour', exact: true });
+	await expect(publish).toBeEnabled();
+	const preview = page.getByRole('region', { name: 'Contenu de l’aperçu, défilement au clavier' });
+	await expect(preview.getByRole('link', { name: subjectLabel, exact: true })).toHaveCount(1);
+	const previewLink = preview.getByRole('link', { name: introLabel, exact: true });
+	await expect(previewLink).toHaveAttribute('href', /ancre=festival-releves/, { timeout: 5000 });
+	await previewLink.click();
+	await expect(preview.getByRole('heading', { name: 'Relevés du festival', exact: true })).toBeFocused();
+
+	await publish.click();
+	await expect(page.locator('.publication-state')).toContainText(
+		'Le brouillon enregistré correspond à la version publiée.'
+	);
+	await page.goto(`${app.origin}${selection.publicPath}?tab=dossiers&${query}`);
+	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
+	await expect(page.getByRole('link', { name: subjectLabel, exact: true })).toHaveCount(1);
+	await page.getByRole('link', { name: introLabel, exact: true }).click();
+	await expect(page).toHaveURL(/#festival-releves$/);
+	await expect(page.getByRole('heading', { name: 'Relevés du festival', exact: true })).toBeFocused();
 });
 
 test('dossiers and case documents keep stable links and the filtered workshop list', async ({ app, page }, info) => {
