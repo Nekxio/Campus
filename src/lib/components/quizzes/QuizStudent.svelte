@@ -67,6 +67,7 @@
 	let loading = $state(true);
 	let joining = $state(false);
 	let problem = $state('');
+	let participationErased = $state(false);
 	let protocolProblem = $state('');
 	const displayedProblem = $derived(problem || protocolProblem);
 	let connected = $state(false);
@@ -286,6 +287,14 @@
 			socket = null;
 			connected = false;
 			connecting = false;
+			if (code === 1008 && reason === 'Participation removed') {
+				clearSession();
+				room = null;
+				$joinData.participantId = '';
+				participationErased = true;
+				problem = 'Votre participation à ce quiz a été effacée. Prévenez l’enseignant si nécessaire.';
+				return;
+			}
 			if (disposed || view?.status === 'closed') return;
 			if (code === 1008 || reconnectAttempt >= 5) {
 				problem =
@@ -494,7 +503,8 @@
 			><Alert.Description>{displayedProblem}</Alert.Description></Alert.Root
 		>{/if}
 	{#if loading}<p role="status" class="py-8 text-muted-foreground">Ouverture de la salle…</p>
-	{:else if !room}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>
+	{:else if !room}
+		{#if !participationErased}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>{/if}
 	{:else if review}<QuizPersonalReview {review} onexpire={expireReview} />
 	{:else if !view && !room.joined && room.status !== 'closed'}
 		<section class="mx-auto max-w-xl py-3" aria-labelledby="quiz-join-title">

@@ -5,6 +5,7 @@ import { publicModuleLinks, teachingContexts } from '#lib/server/db/schema.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
 import { getQuizDraft } from '#lib/server/teaching/quizzes.js';
 import { commandQuizRoom, requireQuizRun } from '#lib/server/teaching/quiz-rooms.js';
+import { reconcileRoomErasures } from '#lib/server/teaching/student-erasure.js';
 import { quizEndpoint, quizJson, quizRoomStub, quizTeacherWrite, requireQuizOrigin } from '#lib/server/quizzes/http.js';
 
 export const GET = quizEndpoint(async (event) => {
@@ -13,6 +14,7 @@ export const GET = quizEndpoint(async (event) => {
 	if (upgrade) requireQuizOrigin(event);
 	const data = await withTeacherDatabase(event.locals, async (db) => {
 		const run = await requireQuizRun(db, event.params.runId!, teacher.id);
+		await reconcileRoomErasures(db, run, quizRoomStub(event, run.id).eraseParticipant);
 		const quiz = await getQuizDraft(db, run.quizId);
 		const [context] = await db.select().from(teachingContexts).where(eq(teachingContexts.id, run.contextId));
 		const [link] = await db

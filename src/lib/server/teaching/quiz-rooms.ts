@@ -18,6 +18,7 @@ import { publicModuleLinks, quizGradeReports, quizRuns, teachingContexts } from 
 import { requireActiveYear } from './annual-access.js';
 import { getPublicModule } from './publications.js';
 import { applyQuizGrade, getQuizDraft, getQuizGradeBaselines } from './quizzes.js';
+import { reconcileRoomErasures, wasStudentErased } from './student-erasure.js';
 
 export { quizRoomOpenSchema } from '../../domain/quiz-session.js';
 
@@ -33,6 +34,7 @@ type QuizRoomPort = {
 	}>;
 	createRetake: (input: QuizRetakeCreate) => Promise<QuizTeacherProjection>;
 	reportGrade: (input: QuizGradeWrite) => Promise<QuizGradeReceipt>;
+	eraseParticipant?: (participantId: string) => Promise<unknown>;
 };
 export type QuizRoomResolver = (id: string) => QuizRoomPort;
 type QuizRun = typeof quizRuns.$inferSelect;
@@ -200,6 +202,7 @@ export const openQuizRoom = async (
 		!quiz.lessonId
 	)
 		conflict();
+	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);
 	try {
 		return await roomFor(run.id).teacherState();
 	} catch (cause) {
@@ -208,6 +211,7 @@ export const openQuizRoom = async (
 	}
 	if (run.sourceRunId) {
 		const source = await requireQuizRun(db, run.sourceRunId, teacherId);
+		await reconcileRoomErasures(db, source, roomFor(source.id).eraseParticipant);
 		const previousStudents = new Set(source.gradeBaselines.map((entry) => entry.studentId));
 		const newParticipants = run.gradeBaselines
 			.filter((entry) => !previousStudents.has(entry.studentId))
@@ -284,7 +288,7 @@ export const synchronizeQuizGrades = async (
 	for (const participant of view.participants) {
 		const input = participantGrade(run, participant);
 		if (!input) {
-			conflicts.push(participant.id);
+			if (!(await wasStudentErased(db, run.contextId, participant.id))) conflicts.push(participant.id);
 			continue;
 		}
 		try {
@@ -292,7 +296,9 @@ export const synchronizeQuizGrades = async (
 			await roomFor(run.id).reportGrade(input);
 			reported++;
 		} catch (cause) {
-			if (!isHttpError(cause) || cause.status !== 409) throw cause;
+			if (!isHttpError(cause) || (cause.status !== 409 && cause.status !== 404)) throw cause;
+			if (await wasStudentErased(db, run.contextId, participant.id)) continue;
+			if (cause.status === 404) throw cause;
 			conflicts.push(participant.id);
 		}
 	}
@@ -355,6 +361,7 @@ export const commandQuizRoom = async (
 		!['start', 'admit_late', 'add_time', 'interrupt', 'close', 'remove_lobby', 'remove_expected'].includes(command.type)
 	)
 		error(403, 'Cette commande ne relève pas du pilotage enseignant.');
+	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);
 	if (command.type === 'start') {
 		const current = await roomFor(run.id).teacherState();
 		if (current.status === 'lobby') {

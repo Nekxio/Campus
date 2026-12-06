@@ -54,6 +54,12 @@ export const quizSessionCreateSchema = z.strictObject({
 });
 export type QuizSessionCreate = z.infer<typeof quizSessionCreateSchema>;
 
+export const quizLobbyRetirementSchema = quizSessionCreateSchema
+	.omit({ roster: true })
+	.extend({ sourceSessionId: idSchema.nullable() })
+	.refine(({ id, sourceSessionId }) => id !== sourceSessionId);
+export type QuizLobbyRetirement = z.infer<typeof quizLobbyRetirementSchema>;
+
 export const quizParticipantActorSchema = z.strictObject({
 	kind: z.literal('participant'),
 	participantId: idSchema,
@@ -317,24 +323,30 @@ const createParticipant = (
 	review: null
 });
 
-export const createQuizSession = (value: QuizSessionCreate): QuizSessionState => {
-	const input = parse(quizSessionCreateSchema, value);
-	return {
-		version: 1,
-		id: input.id,
-		sourceSessionId: null,
-		status: 'lobby',
-		revision: 0,
-		createdAt: input.createdAt,
-		updatedAt: input.createdAt,
-		startedAt: null,
-		closedAt: null,
-		content: input.content,
-		participants: input.roster.map((entry) => createParticipant(input.content, entry, input.shuffleSeed)),
-		excludedParticipants: [],
-		revokedCredentialHashes: [],
-		receipts: []
-	};
+const buildQuizSession = (input: QuizSessionCreate): QuizSessionState => ({
+	version: 1,
+	id: input.id,
+	sourceSessionId: null,
+	status: 'lobby',
+	revision: 0,
+	createdAt: input.createdAt,
+	updatedAt: input.createdAt,
+	startedAt: null,
+	closedAt: null,
+	content: input.content,
+	participants: input.roster.map((entry) => createParticipant(input.content, entry, input.shuffleSeed)),
+	excludedParticipants: [],
+	revokedCredentialHashes: [],
+	receipts: []
+});
+
+export const createQuizSession = (value: QuizSessionCreate) => buildQuizSession(parse(quizSessionCreateSchema, value));
+
+export const retireEmptyQuizLobby = (state: QuizSessionState | undefined, input: QuizLobbyRetirement, now: number) => {
+	const lobby = state ?? { ...buildQuizSession({ ...input, roster: [] }), sourceSessionId: input.sourceSessionId };
+	if (lobby.status !== 'lobby' || lobby.participants.length || lobby.excludedParticipants.length) return lobby;
+	const at = serverInstant(lobby, now);
+	return { ...lobby, status: 'closed' as const, closedAt: at, updatedAt: at, revision: lobby.revision + 1 };
 };
 
 const finishParticipant = (
@@ -461,6 +473,38 @@ const cacheReceipt = (
 	});
 	let size = state.receipts.reduce((sum, entry) => sum + entry.signature.length, 0);
 	while (state.receipts.length > 128 || size > 64000) size -= state.receipts.shift()!.signature.length;
+};
+
+export const eraseQuizParticipant = (state: QuizSessionState, participantId: string): QuizSessionState => {
+	const participants = state.participants.filter((entry) => entry.id !== participantId);
+	const excludedParticipants = state.excludedParticipants.filter((entry) => entry.id !== participantId);
+	const credentials = new Set(
+		[...state.participants, ...state.excludedParticipants]
+			.filter((entry) => entry.id === participantId)
+			.map((entry) => entry.credentialHash)
+	);
+	const receipts = state.receipts.filter(
+		(entry) =>
+			entry.receipt.participantId !== participantId &&
+			!entry.actor.startsWith(`${participantId}:`) &&
+			!entry.signature.includes(JSON.stringify(participantId))
+	);
+	const revokedCredentialHashes = state.revokedCredentialHashes.filter((hash) => !credentials.has(hash));
+	if (
+		participants.length === state.participants.length &&
+		excludedParticipants.length === state.excludedParticipants.length &&
+		receipts.length === state.receipts.length &&
+		revokedCredentialHashes.length === state.revokedCredentialHashes.length
+	)
+		return state;
+	return {
+		...state,
+		revision: state.revision + 1,
+		participants,
+		excludedParticipants,
+		receipts,
+		revokedCredentialHashes
+	};
 };
 const revokeReview = (participant: QuizSessionParticipant) => {
 	if (participant.review) participant.review.status = 'revoked';

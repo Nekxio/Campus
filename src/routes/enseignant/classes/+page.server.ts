@@ -7,12 +7,15 @@ import {
 	changeStudent,
 	createClass,
 	getClassesData,
+	resumeClassStudentErasure,
 	updateClass
 } from '#lib/server/teaching/service.js';
 import { teachingId } from '#lib/server/teaching/http.js';
 import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
 import { currentAcademicYear } from '#lib/domain/academic-year.js';
 import { idSchema } from '#lib/domain/contracts.js';
+import { z } from 'zod';
+import { quizParticipantCleanupFor } from '#lib/server/quizzes/participant-cleanup-http.js';
 import {
 	attachModuleSchema,
 	classInputSchema,
@@ -53,8 +56,13 @@ export const actions = {
 	),
 	removeStudent: teacherFormAction(
 		studentDeleteSchema.extend(studentIdentity),
-		({ classId, studentId, ...input }, { locals }) =>
-			withTeacherDatabase(locals, (db) => changeStudent(db, classId, studentId, input))
+		({ classId, studentId, ...input }, event) =>
+			withTeacherDatabase(event.locals, (db) =>
+				changeStudent(db, classId, studentId, input, quizParticipantCleanupFor(event))
+			)
+	),
+	resumeStudentErasure: teacherFormAction(z.strictObject({ classId: idSchema }), ({ classId }, event) =>
+		withTeacherDatabase(event.locals, (db) => resumeClassStudentErasure(db, classId, quizParticipantCleanupFor(event)))
 	),
 	attachModule: teacherFormAction(
 		attachModuleSchema.extend({ classId: idSchema }),

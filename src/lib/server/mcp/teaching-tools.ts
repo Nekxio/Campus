@@ -33,6 +33,7 @@ import { getCalendarSettings } from '../calendar/state.js';
 import { calendarCommand, syncCalendarIfDue } from '../calendar/service.js';
 import { saveQuizDraft } from '../teaching/quizzes.js';
 import type { QuizRoomCleanup } from '../quizzes/cleanup.js';
+import type { QuizParticipantCleanup } from '../teaching/student-erasure.js';
 import { listPublicQuizzes } from '../teaching/quiz-public.js';
 
 export const teachingToolScopes = {
@@ -76,6 +77,7 @@ type RegisterTool = <S extends z.ZodObject>(
 ) => void;
 export type TeachingToolDependencies = {
 	purgeQuizRun?: QuizRoomCleanup;
+	eraseQuizParticipant?: QuizParticipantCleanup;
 };
 
 export const registerTeachingTools = (
@@ -130,10 +132,11 @@ export const registerTeachingTools = (
 	tool(
 		'delete_student',
 		studentDeleteSchema.extend({ classId: idSchema, studentId: idSchema }),
-		'Delete an exact student and associated annual data only after explicit user approval. Requires confirm=true and current student/class revisions. Reread after a lost response.',
-		({ classId, studentId, ...input }) => changeStudent(db, classId, studentId, input),
+		'Permanently erase one student, their annual data, and their quiz answers and access in current and historical rooms. Requires explicit approval, confirm=true and current student/class revisions. Retry identical input if cleanup is pending or the response is lost.',
+		({ classId, studentId, ...input }) =>
+			changeStudent(db, classId, studentId, input, dependencies.eraseQuizParticipant),
 		false,
-		false
+		true
 	);
 	tool(
 		'attach_module',

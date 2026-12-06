@@ -4,20 +4,24 @@ import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
 	createQuizSession,
+	eraseQuizParticipant,
 	expireQuizSession,
 	getQuizSessionDeadline,
+	retireEmptyQuizLobby,
 	projectQuizSessionForParticipant,
 	projectQuizSessionForTeacher,
 	quizSessionActorSchema,
 	quizSessionCommandSchema,
 	QuizSessionError,
 	type QuizRetakeCreate,
+	type QuizLobbyRetirement,
 	type QuizSessionActor,
 	type QuizSessionCommand,
 	type QuizSessionState,
 	type QuizTeacherProjection
 } from '#lib/domain/quiz-session.js';
 import { idSchema } from '#lib/domain/contracts.js';
+import { importFingerprint } from '#lib/domain/module-import.js';
 import {
 	quizRoomErrorCodeSchema,
 	quizRoomRpcErrorSchema,
@@ -56,6 +60,8 @@ const contentKey = 'quiz-content';
 const participantKeyPrefix = 'quiz-participant:';
 const initializationKey = 'quiz-initialization';
 const purgedKey = 'quiz-purged';
+const erasedKeyPrefix = 'quiz-erased:';
+const erasedKeyFor = async (id: string) => erasedKeyPrefix + (await importFingerprint({ participant: id }));
 const maxMessageBytes = 256 * 1024;
 const participantSocketCommands = new Set<QuizSessionCommand['type']>([
 	'save_answers',
@@ -154,6 +160,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 					};
 				case 'admissionState':
 					return { ok: true, method: input.method, value: this.admissionState(input.actor) };
+				case 'eraseParticipant':
+					return {
+						ok: true,
+						method: input.method,
+						value: await this.eraseParticipant(input.participantId, input.retirement)
+					};
 				case 'purge':
 					await this.purge();
 					return { ok: true, method: input.method, value: null };
@@ -191,12 +203,16 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		if (candidate.sourceSessionId === candidate.id) throw new Error('quiz_room_identity_conflict');
 		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(initializationSnapshot(candidate)));
 		const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+		const erasedKeys = await Promise.all(candidate.participants.map((entry) => erasedKeyFor(entry.id)));
 		const initialized = this.ctx.storage.transactionSync(() => {
 			if (this.ctx.storage.kv.get<boolean>(purgedKey)) throw new Error('quiz_room_purged');
 			const existing = this.ctx.storage.kv.get<string>(stateKey);
 			if (existing && this.ctx.storage.kv.get<string>(initializationKey) !== fingerprint)
 				throw new Error('quiz_room_identity_conflict');
 			if (!existing) {
+				candidate.participants = candidate.participants.filter(
+					(_, index) => !this.ctx.storage.kv.get(erasedKeys[index])
+				);
 				this.#writeState(candidate);
 				this.ctx.storage.kv.put(initializationKey, fingerprint);
 			}
@@ -238,6 +254,44 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		}
 		await this.ctx.storage.deleteAlarm();
 		await this.ctx.storage.sync();
+	}
+
+	async eraseParticipant(value: string, retirement?: QuizLobbyRetirement) {
+		const participantId = idSchema.parse(value);
+		if (retirement) {
+			const rooms = this.env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom>;
+			if (!rooms.idFromName(retirement.id).equals(this.ctx.id)) throw new Error('quiz_room_identity_conflict');
+		}
+		const erasedKey = await erasedKeyFor(participantId);
+		let retired = false;
+		const changed = this.ctx.storage.transactionSync(() => {
+			if (this.ctx.storage.kv.get(purgedKey)) return false;
+			if (!this.ctx.storage.kv.get(erasedKey)) this.ctx.storage.kv.put(erasedKey, true);
+			const previous = this.ctx.storage.kv.get(stateKey) ? this.#load() : undefined;
+			const erased = previous && eraseQuizParticipant(previous, participantId);
+			const next = retirement ? retireEmptyQuizLobby(erased, retirement, Date.now()) : erased;
+			retired = next?.status === 'closed' && next.startedAt === null && !next.participants.length;
+			if (!next || next === previous) return false;
+			this.#writeState(next, previous);
+			return next;
+		});
+		if (changed) this.#storedState = changed;
+		for (const socket of this.ctx.getWebSockets()) {
+			const connection = quizRoomConnectionSchema.safeParse(socket.deserializeAttachment());
+			if (
+				connection.success &&
+				connection.data.actor.kind === 'participant' &&
+				connection.data.actor.participantId === participantId
+			) {
+				socket.serializeAttachment(null);
+				socket.close(1008, 'Participation removed');
+			}
+		}
+		if (changed) {
+			await this.#settle();
+			await this.#broadcast();
+		} else await this.ctx.storage.sync();
+		return retirement || retired ? { retired } : null;
 	}
 
 	async command(actor: QuizSessionActor, command: QuizSessionCommand) {
@@ -486,10 +540,19 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 
 	#execute = async (actor: QuizSessionActor, command: QuizSessionCommand, socketValidated = false) => {
 		const parsedActor = quizSessionActorSchema.parse(actor);
-		const parsedCommand = quizSessionCommandSchema.parse(command);
+		let parsedCommand = quizSessionCommandSchema.parse(command);
+		const rosterKeys =
+			parsedCommand.type === 'set_roster'
+				? await Promise.all(parsedCommand.roster.map((entry) => erasedKeyFor(entry.id)))
+				: [];
 		const now = Date.now();
 		const result = this.ctx.storage.transactionSync(() => {
 			const previous = this.#load();
+			if (parsedCommand.type === 'set_roster')
+				parsedCommand = {
+					...parsedCommand,
+					roster: parsedCommand.roster.filter((_, index) => !this.ctx.storage.kv.get(rosterKeys[index]))
+				};
 			const transition = applyQuizSessionCommand(previous, parsedActor, parsedCommand, now);
 			// HTTP admission claims an identity, not a working realtime connection.
 			if (parsedActor.kind === 'participant' && ['join', 'reconnect'].includes(parsedCommand.type)) {

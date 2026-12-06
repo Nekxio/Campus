@@ -25,7 +25,11 @@
 	import { previewRoster } from '#lib/domain/roster-import.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
-	import { identityResponse, rosterReceiptSchema } from '#lib/teaching/action-responses.js';
+	import {
+		identityResponse,
+		rosterReceiptSchema,
+		studentErasureReceiptSchema
+	} from '#lib/teaching/action-responses.js';
 	import type { ClassDetail, StudentRecord } from '#lib/teaching/types.js';
 	import ClassMutationFeedback from './ClassMutationFeedback.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
@@ -151,6 +155,7 @@
 	let deleteStudent = $state.raw<StudentRecord | null>(null);
 	let deleting = $state(false);
 	let deleteError = $state.raw<TeachingRequestError | null>(null);
+	let resumeError = $state('');
 	const preview = $derived(
 		$importData.source.trim()
 			? previewRoster($importData.source, openedClass?.students.map((student) => student.name) ?? [])
@@ -338,7 +343,7 @@
 		deleting = true;
 		deleteError = null;
 		try {
-			await deleteTransport.submit(
+			const { remaining } = await deleteTransport.submit(
 				'/enseignant/classes?/removeStudent',
 				{
 					classId: deleteClass.id,
@@ -347,10 +352,16 @@
 					expectedRevision: deleteStudent.revision,
 					classRevision: deleteClass.revision
 				},
-				identityResponse(deleteStudent.id)
+				studentErasureReceiptSchema.parse
 			);
 			deleteOpen = false;
-			await onSaved('L’étudiant et ses données associées ont été supprimés de la classe.');
+			deleteClass = null;
+			deleteStudent = null;
+			await onSaved(
+				remaining
+					? 'L’effacement a commencé. Des salles de quiz restent à traiter.'
+					: 'L’étudiant et ses données ont été effacés.'
+			);
 			await tick();
 			document.getElementById('roster-title')?.focus();
 		} catch (cause) {
@@ -362,6 +373,30 @@
 			deleting = false;
 		}
 	}
+
+	const resumeErasure = async () => {
+		if (deleting) return;
+		resumeError = '';
+		deleting = true;
+		try {
+			const { remaining } = await deleteTransport.submit(
+				'/enseignant/classes?/resumeStudentErasure',
+				{ classId: record.id },
+				studentErasureReceiptSchema.parse
+			);
+			await onSaved(
+				remaining ? 'Des effacements restent en cours. Vous pouvez les poursuivre.' : 'Les effacements sont terminés.'
+			);
+			if (!remaining) {
+				await tick();
+				document.getElementById('roster-title')?.focus();
+			}
+		} catch {
+			resumeError = 'La reprise de l’effacement est indisponible. Réessayez.';
+		} finally {
+			deleting = false;
+		}
+	};
 
 	async function reloadEditor() {
 		await onReload();
@@ -383,6 +418,18 @@
 		<span class="text-sm text-muted-foreground tabular-nums">{record.students.length}</span>
 	</div>
 	<p class="text-sm text-muted-foreground">Une liste commune à tous les modules de l’année.</p>
+	{#if record.studentErasurePending}
+		<Alert.Root class="mt-4">
+			<Alert.Title>Effacement de données en cours</Alert.Title>
+			<Alert.Description>
+				<p>{record.studentErasurePending} effacement(s) à terminer dans les salles de quiz.</p>
+				{#if resumeError}<p role="alert">{resumeError}</p>{/if}
+				<Button variant="outline" class="min-h-11" disabled={deleting} onclick={resumeErasure}>
+					{deleting ? 'Effacement…' : 'Poursuivre les effacements'}
+				</Button>
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
 	<div class="roster-actions my-4 flex flex-wrap justify-end gap-2">
 		<Button variant="outline" class="min-h-11" onclick={(event) => showEditor('import', event.currentTarget)}>
 			<ClipboardIcon data-icon="inline-start" aria-hidden="true" />Importer une liste
@@ -442,15 +489,17 @@
 										class="size-11"
 										aria-label={`Modifier ${student.name}`}
 										onclick={(event) => showEditor('edit', event.currentTarget, student)}
-										><PencilIcon aria-hidden="true" /></Button
 									>
+										<PencilIcon aria-hidden="true" />
+									</Button>
 									<Button
 										variant="destructive-ghost"
 										size="icon"
 										aria-label={`Supprimer ${student.name}`}
 										onclick={(event) => showDelete(student, event.currentTarget)}
-										><TrashIcon aria-hidden="true" /></Button
 									>
+										<TrashIcon aria-hidden="true" />
+									</Button>
 								</div>
 							</Table.Cell>
 						</Table.Row>
@@ -702,8 +751,9 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title class="wrap-anywhere">Supprimer {deleteStudent?.name} ?</AlertDialog.Title>
 			<AlertDialog.Description>
-				Cet étudiant, ses corrections et ses commentaires associés seront supprimés définitivement de cette classe. Les
-				modules de la classe restent disponibles.
+				Campus effacera définitivement cet étudiant de la classe, ainsi que ses notes, corrections, commentaires,
+				remises et inscriptions aux oraux enregistrés dans Campus. Ses accès, réponses et résultats seront aussi effacés
+				des salles de quiz en cours et passées. Les modules et les données des autres étudiants restent disponibles.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ClassMutationFeedback error={deleteError} pending={deleting} onReload={reloadDelete} />

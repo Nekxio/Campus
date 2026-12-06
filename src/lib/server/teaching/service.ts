@@ -12,7 +12,8 @@ import {
 	rubricGroups,
 	rubricLines,
 	resultDefinitions,
-	publicModuleLinks
+	publicModuleLinks,
+	studentErasures
 } from '../db/schema.js';
 import type {
 	ClassSummary,
@@ -30,12 +31,25 @@ import { teachingCalendarMonth, lessonDatesInMonth } from '../../teaching/calend
 import { activeClassFilter, requireActiveYear } from './annual-access.js';
 import { getRubric } from './grading.js';
 import { batches } from '../db/batches.js';
+import { advanceQuizRoomCleanup } from '../quizzes/cleanup.js';
 import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
 import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
 import type { RubricAssessment } from '../../domain/grading.js';
 import { moduleDraftSchema, moduleUpdateSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
+import { importFingerprint } from '../../domain/module-import.js';
+import {
+	findPendingClassStudentErasure,
+	countPendingStudentErasures,
+	findStudentErasure,
+	getEmptyQuizLobbyRetirement,
+	recordEmptyQuizLobbyRetirement,
+	requireNewStudentIds,
+	stageStudentErasure,
+	studentErasureTarget,
+	type QuizParticipantCleanup
+} from './student-erasure.js';
 
 type Store = Pick<Database, 'select' | 'update' | 'insert' | 'delete'>;
 export const listDossierAssessments = (db: Pick<Database, 'select'>, moduleId: string) =>
@@ -160,21 +174,25 @@ export const getClassesData = async (
 	const selected = selectedId === undefined ? allClasses[0] : allClasses.find((v) => v.id === selectedId);
 	if (selectedId && !selected) missing();
 	if (!selected) return { classes: allClasses, selected: null, modules: allModules };
-	const roster = await db
-		.select({
-			id: students.id,
-			name: students.name,
-			revision: students.revision,
-			position: students.position
-		})
-		.from(students)
-		.where(eq(students.classId, selected.id))
-		.orderBy(asc(students.position), asc(students.name));
+	const [roster, studentErasurePending] = await Promise.all([
+		db
+			.select({
+				id: students.id,
+				name: students.name,
+				revision: students.revision,
+				position: students.position
+			})
+			.from(students)
+			.where(eq(students.classId, selected.id))
+			.orderBy(asc(students.position), asc(students.name)),
+		countPendingStudentErasures(db, selected.id)
+	]);
 	return {
 		classes: allClasses,
 		selected: {
 			...selected,
 			students: roster,
+			studentErasurePending,
 			modules: allModules.filter((v) => v.classes.some((c) => c.id === selected.id))
 		},
 		modules: allModules
@@ -226,6 +244,11 @@ export const addStudentRecords = async (
 		| { kind: 'identified'; students: { id: string; name: string }[]; expectedRevision: number }
 ) => {
 	await claimClass(tx, classId, input.expectedRevision);
+	if (input.kind === 'identified')
+		await requireNewStudentIds(
+			tx,
+			input.students.map(({ id }) => id)
+		);
 	const existing = await tx.select().from(students).where(eq(students.classId, classId));
 	const preview =
 		input.kind === 'import'
@@ -261,31 +284,97 @@ export const addStudents = (
 		| { kind: 'add'; name: string; expectedRevision: number }
 		| { kind: 'import'; source: string; expectedRevision: number }
 ) => db.transaction((tx) => addStudentRecords(tx, classId, input));
-export async function changeStudent(
+const advanceStudentErasure = async (
+	db: Database,
+	erasure: typeof studentErasures.$inferSelect,
+	cleanup?: QuizParticipantCleanup
+) => {
+	const participantId = erasure.pendingParticipantId;
+	if (!participantId || !cleanup) return erasure.pendingRoomIds.length;
+	const retiredRooms = new Set<string>();
+	try {
+		return await advanceQuizRoomCleanup(
+			erasure.pendingRoomIds,
+			async (roomId) => {
+				const retirement = await getEmptyQuizLobbyRetirement(db, roomId);
+				const retired = retirement
+					? await cleanup(roomId, participantId, retirement)
+					: await cleanup(roomId, participantId);
+				if (retired) retiredRooms.add(roomId);
+			},
+			(roomId) =>
+				db.transaction(async (tx) => {
+					const current = await findStudentErasure(tx, erasure.target);
+					if (!current) return [];
+					if (!current.pendingRoomIds.includes(roomId)) return current.pendingRoomIds;
+					if (retiredRooms.has(roomId)) await recordEmptyQuizLobbyRetirement(tx, roomId);
+					const pendingRoomIds = current.pendingRoomIds.filter((id) => id !== roomId);
+					await tx
+						.update(studentErasures)
+						.set({ pendingRoomIds, pendingParticipantId: pendingRoomIds.length ? participantId : null })
+						.where(eq(studentErasures.target, erasure.target));
+					return pendingRoomIds;
+				})
+		);
+	} catch {
+		return (await findStudentErasure(db, erasure.target))?.pendingRoomIds.length ?? 0;
+	}
+};
+
+export const resumeClassStudentErasure = async (db: Database, classId: string, cleanup: QuizParticipantCleanup) => {
+	const erasure = await findPendingClassStudentErasure(db, classId);
+	if (erasure) await advanceStudentErasure(db, erasure, cleanup);
+	return { remaining: await countPendingStudentErasures(db, classId) };
+};
+
+export const changeStudent = async (
 	db: Database,
 	classId: string,
 	studentId: string,
-	input: { expectedRevision: number; classRevision: number; name?: string; confirm?: true }
-) {
+	input: { expectedRevision: number; classRevision: number; name?: string; confirm?: true },
+	cleanup?: QuizParticipantCleanup
+) => {
+	const filter = and(
+		eq(students.id, studentId),
+		eq(students.classId, classId),
+		eq(students.revision, input.expectedRevision)
+	);
+	if (input.confirm === true) {
+		const [target, commandFingerprint] = await Promise.all([
+			studentErasureTarget(studentId),
+			importFingerprint({
+				classId,
+				studentId,
+				classRevision: input.classRevision,
+				studentRevision: input.expectedRevision
+			})
+		]);
+		const erasure = await db.transaction(async (tx) => {
+			const previous = await findStudentErasure(tx, target);
+			if (previous) {
+				if (previous.classId !== classId || previous.commandFingerprint !== commandFingerprint) conflict();
+				return previous;
+			}
+			await claimClass(tx, classId, input.classRevision);
+			const [student] = await tx.select({ id: students.id }).from(students).where(filter);
+			if (!student) conflict();
+			const staged = await stageStudentErasure(tx, classId, studentId, target, commandFingerprint);
+			await tx.delete(students).where(filter);
+			return staged;
+		});
+		return { remaining: await advanceStudentErasure(db, erasure, cleanup) };
+	}
 	return db.transaction(async (tx) => {
 		await claimClass(tx, classId, input.classRevision);
-		const filter = and(
-			eq(students.id, studentId),
-			eq(students.classId, classId),
-			eq(students.revision, input.expectedRevision)
-		);
-		const changed =
-			input.confirm === true
-				? await tx.delete(students).where(filter).returning({ id: students.id })
-				: await tx
-						.update(students)
-						.set({ name: input.name!, revision: sql`${students.revision} + 1` })
-						.where(filter)
-						.returning({ id: students.id });
+		const changed = await tx
+			.update(students)
+			.set({ name: input.name!, revision: sql`${students.revision} + 1` })
+			.where(filter)
+			.returning({ id: students.id });
 		if (!changed.length) conflict();
 		return { id: studentId };
 	});
-}
+};
 export async function attachModule(
 	db: Database,
 	classId: string,

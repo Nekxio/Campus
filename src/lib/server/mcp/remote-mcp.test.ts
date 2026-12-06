@@ -557,7 +557,10 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		).toMatchObject({ result: { isError: true } });
 		expect(
 			await invoke('delete_student', { ...identity, expectedRevision: 2, classRevision: 3, confirm: true })
-		).toMatchObject({ result: { structuredContent: { id: ids.students[0] } } });
+		).toMatchObject({ result: { structuredContent: { remaining: 0 } } });
+		expect(
+			await invoke('delete_student', { ...identity, expectedRevision: 2, classRevision: 3, confirm: true })
+		).toMatchObject({ result: { structuredContent: { remaining: 0 } } });
 		expect(await invoke('get_class_roster', { classId: ids.currentClass })).toMatchObject({
 			result: {
 				structuredContent: {

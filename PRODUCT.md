@@ -96,8 +96,11 @@ the chronological order of their scheduled lessons. Within a lesson, they follow
 assessment, group and scoring-line order.
 
 Modules and their preparation, materials, rubrics and calendar history are reusable and durable.
-Annual classes and student identities, corrections, submissions, proposals and comments can be
-purged. Points are whole numbers; calculations retain full precision and /20 results display one
+The teacher can permanently erase one student from a class. Campus removes that student's identity,
+notes, grades, submissions, proposals, comments, oral registrations, quiz answers and room access.
+The existing roster shows pending cleanup if a quiz room is unavailable. The teacher can resume
+cleanup there. Other students retain their data and scheduled sessions.
+Annual classes and student records can also be purged together. Points are whole numbers; calculations retain full precision and /20 results display one
 decimal. Raw points survive changed maxima; excess points are flagged without clamping, and removed
 lines/assessments retain their history outside active calculations. New lines remain pending and a
 missing score never means zero. The four assessment states separate pending work, graded work,

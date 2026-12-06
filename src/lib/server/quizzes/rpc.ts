@@ -3,6 +3,7 @@ import { idSchema } from '../../domain/contracts.js';
 import { quizGradeWriteSchema, type QuizGradeReceipt } from '../../domain/quiz-content.js';
 import {
 	quizRetakeCreateSchema,
+	quizLobbyRetirementSchema,
 	quizParticipantActorSchema,
 	quizSessionActorSchema,
 	quizSessionCommandSchema,
@@ -39,6 +40,11 @@ export const quizRoomRpcInputSchema = z.discriminatedUnion('method', [
 		actor: quizParticipantActorSchema
 	}),
 	z.strictObject({ method: z.literal('admissionState'), actor: quizParticipantActorSchema }),
+	z.strictObject({
+		method: z.literal('eraseParticipant'),
+		participantId: idSchema,
+		retirement: quizLobbyRetirementSchema.optional()
+	}),
 	z.strictObject({ method: z.literal('purge') })
 ]);
 export type QuizRoomRpcInput = z.infer<typeof quizRoomRpcInputSchema>;
@@ -93,6 +99,7 @@ export type QuizRoomRpcValues = {
 	createRetake: QuizTeacherProjection;
 	participantState: QuizParticipantProjection;
 	admissionState: { joined: boolean; participantId: string | null; available: boolean };
+	eraseParticipant: { retired: boolean } | null;
 	purge: null;
 };
 export type QuizRoomRpcSuccess = {

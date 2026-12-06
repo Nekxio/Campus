@@ -28,6 +28,8 @@ The teacher manages quiz archiving, restoration and rooms in Campus. Room listin
 
 There is no independent class, module or quiz DELETE operation in the application. Existing explicit module-part removals, student deletion and annual purge are covered; no new product deletion operation is invented.
 
+`delete_student` permanently erases the selected student and their private records, including current and historical quiz-room access, answers and grades. With explicit approval, repeat the identical command after a lost response or while the receipt's `remaining` count is positive. The receipt contains only the count.
+
 ### Data selection
 
 `get_classes` returns class counts and module summaries. Its `selected` field is `null` until you

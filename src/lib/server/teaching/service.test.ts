@@ -7,6 +7,7 @@ import * as tables from '../db/schema.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import { emptyModule, editableModule } from '../../teaching/types.js';
 import { moduleDraftSchema } from '../../domain/teaching.js';
+import { seedNativeQuizFixtures } from '../db/testing/quiz-fixtures.js';
 import {
 	addStudents,
 	attachModule,
@@ -17,6 +18,7 @@ import {
 	getHomeData,
 	getModule,
 	listModules,
+	resumeClassStudentErasure,
 	updateClass,
 	updateModule
 } from './service.js';
@@ -321,6 +323,112 @@ describe('Classes and durable drafts', () => {
 		expect(await db.select().from(tables.scores).where(eq(tables.scores.correctionId, ids.oldCorrection))).toHaveLength(
 			1
 		);
+	});
+	it('erases baselines by identity and resumes each detached quiz room after an interrupted response', async () => {
+		const [departing, peer] = ids.students;
+		const name = 'Fictional Homonym';
+		for (const studentId of [departing, peer])
+			await db.update(tables.students).set({ name }).where(eq(tables.students.id, studentId));
+		await db.insert(tables.lessons).values({
+			contextId: ids.currentContext,
+			title: 'Fictional lesson',
+			startsAt: new Date('2026-10-19T08:00:00Z'),
+			endsAt: new Date('2026-10-19T09:00:00Z')
+		});
+		const { quizId } = await seedNativeQuizFixtures(db, {
+			teacher: ids.teacher,
+			publicationModule: ids.module,
+			publicationContext: ids.currentContext
+		});
+		const roomIds = [crypto.randomUUID(), crypto.randomUUID()].sort();
+		const baseline = (studentId: string) => ({
+			studentId,
+			name,
+			correctionRevision: 0,
+			requestId: crypto.randomUUID()
+		});
+		const retained = baseline(peer);
+		await db.insert(tables.quizRuns).values(
+			roomIds.map((id, index): typeof tables.quizRuns.$inferInsert => ({
+				id,
+				teacherId: ids.teacher,
+				quizId,
+				contextId: ids.currentContext,
+				status: index === 0 ? 'running' : 'closed',
+				gradeBaselines: [baseline(departing), retained]
+			}))
+		);
+		const scheduleId = crypto.randomUUID();
+		const sessionId = crypto.randomUUID();
+		const startsAt = new Date('2026-10-19T10:00:00Z');
+		const groupId = crypto.randomUUID();
+		const soloId = crypto.randomUUID();
+		await db.insert(tables.oralSchedules).values({
+			id: scheduleId,
+			contextId: ids.currentContext,
+			moduleId: ids.module,
+			assessmentId: ids.quiz
+		});
+		const session = { id: sessionId, scheduleId, startsAt, position: 0 };
+		await db.insert(tables.oralSessions).values(session);
+		await db.insert(tables.oralSlots).values(
+			[groupId, soloId].map((id, position) => ({
+				id,
+				position,
+				sessionId,
+				kind: 'passage' as const,
+				durationMinutes: 20
+			}))
+		);
+		const peerPassage = { slotId: groupId, studentId: peer, position: 1 };
+		await db
+			.insert(tables.oralSlotMembers)
+			.values([
+				{ slotId: groupId, studentId: departing, position: 0 },
+				{ slotId: soloId, studentId: departing, position: 0 },
+				peerPassage
+			]);
+		const oralReceipt = (data?: { studentId: string; name: string }) => {
+			const requestId = crypto.randomUUID();
+			return {
+				teacherId: ids.teacher,
+				requestId,
+				contextId: ids.currentContext,
+				fingerprint: crypto.randomUUID(),
+				receipt: { requestId, revision: 1, ...(data ? { privateSchedule: [data] } : {}) }
+			};
+		};
+		const retainedOralReceipt = oralReceipt();
+		await db.insert(tables.oralReceipts).values([oralReceipt({ studentId: departing, name }), retainedOralReceipt]);
+		const input = { expectedRevision: 1, classRevision: 1, confirm: true as const };
+		const interrupted = vi.fn(async (runId: string) => {
+			if (runId === roomIds[1]) throw new Error('Fictional lost response');
+		});
+		expect(await changeStudent(db, ids.currentClass, departing, input, interrupted)).toEqual({ remaining: 1 });
+		expect(interrupted.mock.calls.map(([runId]) => runId)).toEqual(roomIds);
+		expect((await getClassesData(db, ids.currentClass)).selected?.studentErasurePending).toBe(1);
+		expect(await db.select().from(tables.students).where(eq(tables.students.id, departing))).toEqual([]);
+		expect((await db.select().from(tables.quizRuns)).map((row) => row.gradeBaselines)).toEqual([
+			[retained],
+			[retained]
+		]);
+		expect(await db.select().from(tables.oralSessions)).toEqual([session]);
+		expect((await db.select().from(tables.oralSlots)).map(({ id }) => id)).toEqual([groupId]);
+		expect(await db.select().from(tables.oralSlotMembers)).toEqual([peerPassage]);
+		expect(await db.select().from(tables.oralReceipts)).toEqual([retainedOralReceipt]);
+		expect((await db.select().from(tables.oralSchedules))[0].revision).toBe(2);
+		const resume = vi.fn(async () => {});
+		expect(await resumeClassStudentErasure(db, ids.currentClass, resume)).toEqual({ remaining: 0 });
+		expect(resume).toHaveBeenCalledExactlyOnceWith(roomIds[1], departing);
+		expect((await getClassesData(db, ids.currentClass)).selected?.studentErasurePending).toBe(0);
+		const receipts = await db.select().from(tables.studentErasures);
+		expect(JSON.stringify(receipts)).not.toContain(departing);
+		expect(JSON.stringify(receipts)).not.toContain(name);
+		await expect(
+			changeStudent(db, ids.currentClass, departing, { ...input, expectedRevision: 2 }, resume)
+		).rejects.toMatchObject({ status: 409 });
+		expect(await changeStudent(db, ids.currentClass, departing, input, resume)).toEqual({ remaining: 0 });
+		expect(resume).toHaveBeenCalledTimes(1);
 	});
 	it('reuses a module in a new annual class without copying grades, students or dates', async () => {
 		const created = await createClass(db, { name: 'B3', academicYear: '2027-2028' });

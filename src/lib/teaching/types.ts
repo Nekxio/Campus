@@ -22,7 +22,11 @@ export type ModuleSummary = {
 	agentChanges?: string[];
 	classes: { id: string; name: string; academicYear: string }[];
 };
-export type ClassDetail = ClassSummary & { students: StudentRecord[]; modules: ModuleSummary[] };
+export type ClassDetail = ClassSummary & {
+	students: StudentRecord[];
+	modules: ModuleSummary[];
+	studentErasurePending: number;
+};
 export type ClassesData = {
 	classes: ClassSummary[];
 	selected: ClassDetail | null;
