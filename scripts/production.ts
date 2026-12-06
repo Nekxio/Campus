@@ -10,6 +10,22 @@ export type ProductionEnvironment = Readonly<Record<string, string | undefined>>
 export const productionWorkerName = 'campus-mds';
 export const expectedProductionOrigin = `https://${productionWorkerName}.leohilaire-1f7.workers.dev`;
 
+export const productionOrigin = (settings: ProductionEnvironment) => {
+	const origin = settings.COURSELY_PRODUCTION_ORIGIN;
+	if (origin !== expectedProductionOrigin)
+		throw new Error(
+			'COURSELY_PRODUCTION_ORIGIN must match the configured HTTPS production origin without a trailing slash.'
+		);
+	return origin;
+};
+
+export const checkedProductionSha = (settings: ProductionEnvironment) => {
+	const sha = settings.COURSELY_CHECKED_SHA;
+	if (!sha?.match(/^[a-f0-9]{40}$/) || sha !== settings.GITHUB_SHA)
+		throw new Error('COURSELY_CHECKED_SHA must be the full commit SHA of the GitHub push.');
+	return sha;
+};
+
 // Deliberately allowlist the current local config: new infrastructure needs a separate review.
 const sourceConfig = z.strictObject({
 	$schema: z.string(),
@@ -107,12 +123,7 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 	if (!account?.match(/^[a-f0-9]{32}$/) || /^(.)\1+$/.test(account)) {
 		throw new Error('Renseigner CLOUDFLARE_ACCOUNT_ID avec le compte vérifié.');
 	}
-	const origin = settings.COURSELY_PRODUCTION_ORIGIN;
-	if (origin !== expectedProductionOrigin) {
-		throw new Error(
-			'Renseigner COURSELY_PRODUCTION_ORIGIN avec l’origine prévue ' + expectedProductionOrigin + ', sans slash final.'
-		);
-	}
+	const origin = productionOrigin(settings);
 	return {
 		name: productionWorkerName,
 		account_id: account,
@@ -135,6 +146,12 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 			traces: { enabled: true, head_sampling_rate: 0.01 }
 		}
 	};
+};
+
+export const productionDeploymentConfig = (source: unknown, settings: ProductionEnvironment, root: string) => {
+	const config = productionConfig(source, settings, root);
+	if (settings.GITHUB_SHA === undefined && settings.COURSELY_CHECKED_SHA === undefined) return config;
+	return { ...config, vars: { ...config.vars, CAMPUS_RELEASE_SHA: checkedProductionSha(settings) } };
 };
 
 export const productionSecrets = (settings: ProductionEnvironment) => {
@@ -185,7 +202,11 @@ async function main() {
 	} else if (command === 'prepare') {
 		const path = resolve('.wrangler/production/wrangler.json');
 		// This source file is intentionally JSON, despite its jsonc extension. No env file is read.
-		const config = productionConfig(JSON.parse(await readFile('wrangler.jsonc', 'utf8')), process.env, process.cwd());
+		const config = productionDeploymentConfig(
+			JSON.parse(await readFile('wrangler.jsonc', 'utf8')),
+			process.env,
+			process.cwd()
+		);
 		await mkdir(dirname(path), { recursive: true });
 		await writeFile(path, JSON.stringify(config, null, '\t') + '\n');
 		console.log('Configuration locale prête : .wrangler/production/wrangler.json');

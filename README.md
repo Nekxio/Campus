@@ -254,12 +254,13 @@ old mutation inventories; reproduce a distinguishing behavioral case with the cu
 
 ### Browser and type checks
 
-Browser tests use the installed **Google Chrome Stable** through Playwright's `channel: 'chrome'`
-for both the desktop and mobile-emulation projects. The Playwright package stays locked in
-`pnpm-lock.yaml`; a separate bundled Chromium download is not required for this configuration.
-Chrome must already be installed: the runner never installs it or silently selects another browser.
-Each scenario logs and annotates the actual browser version, because system Chrome can auto-update.
-Playwright uses a temporary isolated profile, never the operator's personal Chrome profile.
+Local browser tests use the installed **Google Chrome Stable** through Playwright's `channel: 'chrome'`
+for both desktop and mobile emulation. Each scenario logs and annotates the browser version.
+Playwright uses a temporary isolated profile. GitHub CI installs the Chromium version pinned by
+Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows on both profiles:
+native application actions, short module creation, PDF export and live quiz runtime. Run the full
+suite locally before opening a PR into `develop`. The pre-push hook also runs it for `develop` and
+`release/*` pushes.
 Run `pnpm check:browser`, then `pnpm test:browser --project=desktop --project=mobile`. The runner
 creates an isolated environment and each scenario creates its own fictional source/database copy;
 see [Fictional browser workflows](#fictional-browser-workflows). Mobile emulation does not replace
@@ -533,7 +534,7 @@ The [workflow](.github/workflows/ci.yml) checks every branch push (except reserv
 formatting, lint, application/operator/browser-test types, unit tests and local integrations.
 PRs into `develop` or `main`, release branches and pushes to `develop`/`main` also run Worker
 tests, the Cloudflare build, a credentials-free bundle dry run and local HTTP privacy/CSRF probes.
-Browser execution stays local; mutation testing remains an explicit diagnostic.
+The critical browser scenarios gate CI and mutation testing remains an explicit diagnostic.
 
 Node comes from `.node-version`, pnpm from `packageManager`, and Actions are pinned by SHA.
 Superseded quality runs may stop. Deployments use separate serialized queues per environment,
@@ -632,6 +633,16 @@ The workflow uses repository variables and secrets without a GitHub environment 
 Quality and deployment build separately; the guarantee concerns the checked SHA, not promotion
 of an identical binary. Pre-deployment smoke probes run locally and do not include anonymous
 export probes.
+
+After the production upload succeeds, CI uses the operator's `COURSELY_PRODUCTION_ORIGIN` and the
+checked push SHA to verify that HTTPS serves the Campus icon and the expected Worker release.
+The dynamic check verifies the public publication schema through a read-only query that returns
+zero rows. It sends no credentials and returns only a status and, on success, the matching SHA.
+Each check allows three attempts with a five-second request timeout and delays of one and two
+seconds. HTTP 404, 502, 503 and 504 and transport errors are retried. Other unexpected responses
+fail the job immediately. A post-upload failure leaves the deployed version active for operator
+review. Qualify the live check during an authorized production deployment.
+
 Disable the relevant deployment flag to pause uploads; restoring a compatible prior Worker version
 does not restore SQL or quiz-room data. Do not change stable production origin/rpID/auth secrets.
 

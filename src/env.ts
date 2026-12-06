@@ -14,6 +14,10 @@ export const variables = defineEnvVars({
 		description: 'Exact stable app origin, HTTPS except for loopback development.',
 		schema: (value) => value ?? ''
 	},
+	CAMPUS_RELEASE_SHA: {
+		description: 'Checked source commit for production deployment readiness.',
+		schema: (value) => value ?? ''
+	},
 	BETTER_AUTH_SECRET: {
 		description: 'Private high-entropy secret of at least 32 characters.',
 		schema: (value) => value ?? ''
