@@ -30,6 +30,8 @@ import type { AnnualPageData } from '../../domain/annual.js';
 import { seedNativeQuizFixtures } from '../db/testing/quiz-fixtures.js';
 import type { TeachingToolDependencies } from './teaching-tools.js';
 import { rejectCrossOriginForm } from '../auth/csrf.js';
+import { createServerTiming } from '../server-timing.js';
+import { instrumentDatabaseClient } from '../db/timing.js';
 
 const origin = 'https://campus.example.test';
 const callback = 'http://127.0.0.1:47913/callback';
@@ -44,6 +46,8 @@ let client: Client;
 let auth: Auth;
 let cookie: string;
 let teacherId: string;
+let annualTiming: ReturnType<typeof createServerTiming>;
+const annualBudgetTest = 'bounds a mixed annual purge with real delegated OAuth and returns the same receipt on retry';
 const defaultServer = () => ({ auth, origin });
 const quizRpc = async (
 	token: string,
@@ -201,8 +205,12 @@ const activateTeacher = async (server = defaultServer()) => {
 	expect(registered.status, await registered.clone().text()).toBe(200);
 	return { cookie: cookieOf(registered), teacherId: invite.id };
 };
-beforeEach(async () => {
+beforeEach(async ({ task }) => {
 	client = createClient({ url: ':memory:' });
+	if (task.name === annualBudgetTest) {
+		annualTiming = createServerTiming();
+		client = instrumentDatabaseClient(client, annualTiming);
+	}
 	await migrate(createDatabase(client), { migrationsFolder: './drizzle' });
 	auth = await createAuth({ ORIGIN: origin, BETTER_AUTH_SECRET: randomBytes(32).toString('hex') }, client);
 	({ cookie, teacherId } = await activateTeacher());
@@ -214,6 +222,40 @@ afterEach(() => {
 });
 
 describe('MCP distant et OAuth réels sur base fictive', () => {
+	it(annualBudgetTest, async () => {
+		const ids = await seedFoundationFixtures(createDatabase(client));
+		const { token } = await grant('modules:read annual:read annual:write annual:purge');
+		const annualYear = '2026-2027';
+		const preview = await quizRpc(token.access_token, 'tools/call', 'get_annual_data', { academicYear: annualYear });
+		expect(preview.status).toBe(200);
+		const { selected } = ((await preview.json()) as { result: { structuredContent: AnnualPageData } }).result
+			.structuredContent;
+		const command = {
+			academicYear: annualYear,
+			action: 'purge',
+			reviewToken: selected!.reviewToken,
+			requestId: crypto.randomUUID(),
+			typedYear: annualYear,
+			pdfsKept: true,
+			nextAcademicYear: '2027-2028',
+			moduleChoices: selected!.contexts.map(({ moduleId }) => ({
+				moduleId,
+				decision: moduleId === ids.module ? 'continue' : 'pause'
+			}))
+		};
+		const calls = () => Number(/desc="(\d+) calls"/.exec(annualTiming.header())?.[1]);
+		const start = calls();
+		const response = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command });
+		const cost = calls() - start;
+		expect(response.status).toBe(200);
+		const result = await response.json();
+		expect(result).toMatchObject({ result: { structuredContent: { action: 'purge', requestId: command.requestId } } });
+		expect(cost).toBeGreaterThan(0);
+		expect(cost).toBeLessThanOrEqual(40);
+		const replay = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command });
+		expect(await replay.json()).toEqual(result);
+	});
+
 	it.each([
 		['http://localhost:5173', 'campus-local'],
 		['http://127.0.0.1:4173', 'campus-local'],

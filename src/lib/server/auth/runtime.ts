@@ -5,6 +5,8 @@ import { createAuth, type Auth } from '../auth.js';
 import { authOrigin, type AuthSettings } from './config.js';
 import { createTursoClient, validateTursoSettings } from '../db/index.js';
 import type { Client, InArgs, InStatement, TransactionMode } from '@libsql/client/web';
+import { instrumentDatabaseClient } from '../db/timing.js';
+import type { ServerTiming } from '../server-timing.js';
 import { privateFailureReason } from './failure-reason.js';
 
 type RuntimeSettings = AuthSettings & { TURSO_DATABASE_URL: string; TURSO_AUTH_TOKEN: string };
@@ -128,9 +130,12 @@ const withConfiguredClient = async <T>(
 export const withPrivateClient = <T>(operation: (client: Client, origin: string) => Promise<T>): Promise<T> =>
 	withConfiguredClient((client, origin) => operation(client, origin));
 
-export const withAuth = <T>(operation: (auth: Auth, client: Client, origin: string) => Promise<T>): Promise<T> =>
+export const withAuth = <T>(
+	operation: (auth: Auth, client: Client, origin: string) => Promise<T>,
+	timing?: ServerTiming
+): Promise<T> =>
 	withConfiguredClient((client, origin, settings) => {
-		const request: AuthRequest = { client };
+		const request: AuthRequest = { client: instrumentDatabaseClient(client, timing) };
 		return authRequest.run(request, async () => {
 			try {
 				let auth: Auth;

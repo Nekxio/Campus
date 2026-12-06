@@ -13,12 +13,17 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	if (isStudentRoute(event.url.pathname)) event.locals.publicClassId = null;
 	const forbidden = rejectCrossOriginForm(event.request, event.url);
 	if (forbidden) return forbidden;
+	const annualDecision =
+		event.request.method === 'POST' &&
+		event.url.pathname === '/enseignant/classes/annees' &&
+		event.url.searchParams.has('/decideYear');
 	const timing =
-		event.request.method === 'GET' &&
-		(event.url.pathname === '/' ||
-			event.url.pathname === '/enseignant' ||
-			event.url.pathname.startsWith('/enseignant/') ||
-			isStudentRoute(event.url.pathname))
+		annualDecision ||
+		(event.request.method === 'GET' &&
+			(event.url.pathname === '/' ||
+				event.url.pathname === '/enseignant' ||
+				event.url.pathname.startsWith('/enseignant/') ||
+				isStudentRoute(event.url.pathname)))
 			? createServerTiming()
 			: undefined;
 	if (timing) event.locals.serverTiming = timing;
@@ -44,7 +49,10 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 			if (sessionHeaders.get('origin') === 'null' && isSameOriginFormRequest(event.request, event.url))
 				sessionHeaders.set('origin', event.url.origin);
 			const { response: session, headers } = await measureServerTiming(timing, 'auth', () =>
-				withAuth((auth) => auth.api.getSession({ headers: sessionHeaders, returnHeaders: true }))
+				withAuth(
+					(auth) => auth.api.getSession({ headers: sessionHeaders, returnHeaders: true }),
+					annualDecision ? timing : undefined
+				)
 			);
 			event.locals.user = session?.user ?? null;
 			event.locals.session = session?.session ?? null;
@@ -87,7 +95,8 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 		response.headers.set('Cache-Control', 'no-store');
 	}
 	if (studentRoute || legalRoute) response.headers.set('X-Robots-Tag', 'noindex, nofollow');
-	if (timing) response.headers.append('Server-Timing', timing.header());
+	if (timing && (!annualDecision || event.locals.user?.role === 'teacher'))
+		response.headers.append('Server-Timing', timing.header());
 	response.headers.set('Referrer-Policy', 'no-referrer');
 	response.headers.set('X-Content-Type-Options', 'nosniff');
 	response.headers.set('X-Frame-Options', 'SAMEORIGIN');

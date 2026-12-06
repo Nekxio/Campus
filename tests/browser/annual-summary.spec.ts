@@ -65,7 +65,14 @@ test('annual closure reviews and removes the complete calendar including next-ye
 			(item) => item.url().endsWith('/enseignant/classes/annees?/decideYear') && item.request().method() === 'POST'
 		);
 		await dialog.getByRole('button', { name: `Clôturer ${year}`, exact: true }).click();
-		expect((await response).status()).toBe(200);
+		const decision = await response;
+		expect(decision.status()).toBe(200);
+		const timing = await decision.headerValue('server-timing');
+		expect(timing).toContain('auth;dur=');
+		const calls = Number(/db;dur=\d+\.\d;desc="(\d+) calls"/.exec(timing ?? '')?.[1]);
+		expect(calls).toBeGreaterThan(0);
+		expect(calls).toBeLessThanOrEqual(40);
+		test.info().annotations.push({ type: 'authenticated-annual-driver-calls', description: String(calls) });
 		await expect(dialog).toHaveCount(0);
 		await expect(
 			page.getByText('Calendrier effacé : 2 séances importées, toutes années confondues.', { exact: false })

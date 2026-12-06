@@ -13,6 +13,8 @@ import { getPublicationReview, decidePublication, getPublicModule, getPublicClas
 import { readImportContext } from '../agent/import.js';
 import { editableModule } from '../../teaching/types.js';
 import { annualActionSchema, type AnnualAction } from '../../domain/annual.js';
+import { instrumentDatabaseClient } from '../db/timing.js';
+import { createServerTiming } from '../server-timing.js';
 import { syncCalendarIfDue } from '../calendar/service.js';
 import type { CalendarOccurrence } from '../../domain/calendar-subscription.js';
 let client: Client, db: Database, ids: Awaited<ReturnType<typeof seedGradingFixtures>>;
@@ -196,6 +198,28 @@ async function completeClass() {
 		}
 }
 describe('Annual lifecycle', () => {
+	it('bounds an annual decision with mixed continuation and pause choices, including an exact retry', async () => {
+		const extra = await createClass(db, { name: 'Fictional second class', academicYear: '2026-2027' });
+		const extraModule = crypto.randomUUID();
+		await db.insert(t.modules).values({ id: extraModule, title: 'Fictional module' });
+		await db.insert(t.teachingContexts).values({
+			moduleId: extraModule,
+			classId: extra.id,
+			className: 'Fictional second class',
+			academicYear: '2026-2027'
+		});
+		const command = await action('purge');
+		command.nextAcademicYear = '2027-2028';
+		command.moduleChoices!.find(({ moduleId }) => moduleId === ids.module)!.decision = 'continue';
+		const timing = createServerTiming();
+		const measured = createDatabase(instrumentDatabaseClient(client, timing));
+		const receipt = await decideAnnualYear(measured, ids.teacher, command);
+		expect(Number(/desc="(\d+) calls"/.exec(timing.header())?.[1])).toBeLessThanOrEqual(34);
+		expect(await decideAnnualYear(measured, ids.teacher, command)).toEqual(receipt);
+		expect((await getModule(db, ids.module)).contexts[0]).toMatchObject({ lessons: [] });
+		expect((await getModule(db, ids.secondModule)).paused).toBe(true);
+	});
+
 	it('does not select a current year implicitly and exposes no private bodies in the review', async () => {
 		expect((await getAnnualData(db, ids.teacher)).selected).toBeNull();
 		const { selected } = await getAnnualData(db, ids.teacher, '2026-2027');
