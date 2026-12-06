@@ -20,6 +20,11 @@ import { requireActiveYear } from './annual-access.js';
 import { getPublicModule } from './publications.js';
 import { applyQuizGrade, getQuizDraft, getQuizGradeBaselines } from './quizzes.js';
 import { reconcileRoomErasures, wasStudentErased } from './student-erasure.js';
+import {
+	finishTeacherActivityCleanup,
+	finishTeacherActivityCleanupScope,
+	recordTeacherActivity
+} from '../mcp/activity.js';
 
 export { quizRoomOpenSchema } from '../../domain/quiz-session.js';
 
@@ -213,8 +218,19 @@ export const openQuizRoom = async (
 				createdAt: new Date(now)
 			})
 			.returning();
+		await recordTeacherActivity(tx, 'open_quiz_room', {
+			teacherId,
+			receiptKey: created.id,
+			outcome: 'cleanup_pending'
+		});
 		return created;
 	});
+	const view = await initializeQuizRoom(db, roomFor, run);
+	await finishTeacherActivityCleanup(db, teacherId, 'open_quiz_room', run.id);
+	return view;
+};
+
+const initializeQuizRoom = async (db: Database, roomFor: QuizRoomResolver, run: QuizRun) => {
 	const quiz = await getQuizDraft(db, run.quizId);
 	if (
 		quiz.revision !== run.quizRevision ||
@@ -232,7 +248,7 @@ export const openQuizRoom = async (
 			throw cause;
 	}
 	if (run.sourceRunId) {
-		const source = await requireQuizRun(db, run.sourceRunId, teacherId);
+		const source = await requireQuizRun(db, run.sourceRunId, run.teacherId);
 		await reconcileRoomErasures(db, source, roomFor(source.id).eraseParticipant);
 		const previousStudents = new Set(source.gradeBaselines.map((entry) => entry.studentId));
 		const newParticipants = run.gradeBaselines
@@ -317,7 +333,8 @@ export const synchronizeQuizGrades = async (
 	db: Database,
 	roomFor: QuizRoomResolver,
 	teacherId: string,
-	runId: string
+	runId: string,
+	legacyCloseReceiptKey?: string
 ) => {
 	const run = await requireQuizRun(db, runId, teacherId);
 	const view = await roomFor(run.id).teacherState();
@@ -341,7 +358,10 @@ export const synchronizeQuizGrades = async (
 			conflicts.push(participant.id);
 		}
 	}
-	await db.update(quizRuns).set({ status: 'closed' }).where(eq(quizRuns.id, run.id));
+	await db.transaction(async (tx) => {
+		await tx.update(quizRuns).set({ status: 'closed' }).where(eq(quizRuns.id, run.id));
+		await finishTeacherActivityCleanupScope(tx, teacherId, 'command_quiz_room', run.id, legacyCloseReceiptKey);
+	});
 	return { reported, conflicts };
 };
 
@@ -465,15 +485,40 @@ export const completeQuizRoomCommand = async (
 	receipt: QuizSessionReceipt,
 	syncClosedGrades: boolean
 ) => {
+	const receiptKey = run.id + ':' + receipt.requestId;
+	const cleanupScope = receipt.type === 'close' ? run.id : undefined;
+	const requestsGradeTransfer = cleanupScope !== undefined && syncClosedGrades;
+	await db.transaction(async (tx) => {
+		if (receipt.type === 'start')
+			await tx
+				.update(quizRuns)
+				.set({ status: 'running' })
+				.where(and(eq(quizRuns.id, run.id), ne(quizRuns.status, 'closed')));
+		const [current] = requestsGradeTransfer
+			? await tx
+					.select({ status: quizRuns.status })
+					.from(quizRuns)
+					.where(and(eq(quizRuns.id, run.id), eq(quizRuns.teacherId, run.teacherId)))
+			: [];
+		if (requestsGradeTransfer && !current) error(404, 'Salle indisponible.');
+		await recordTeacherActivity(tx, 'command_quiz_room', {
+			teacherId: run.teacherId,
+			receiptKey,
+			cleanupScope,
+			occurredAt: new Date(receipt.receivedAt),
+			outcome: current && current.status !== 'closed' ? 'cleanup_pending' : 'succeeded'
+		});
+	});
 	const view = await roomFor(run.id).teacherState();
 	if (view.status === 'closed' && syncClosedGrades) {
-		const grades = await synchronizeQuizGrades(db, roomFor, run.teacherId, run.id);
+		const grades = await synchronizeQuizGrades(
+			db,
+			roomFor,
+			run.teacherId,
+			run.id,
+			cleanupScope ? receiptKey : undefined
+		);
 		return { receipt, view, grades };
 	}
-	if (view.status === 'running')
-		await db
-			.update(quizRuns)
-			.set({ status: 'running' })
-			.where(and(eq(quizRuns.id, run.id), ne(quizRuns.status, 'closed')));
 	return { receipt, view };
 };

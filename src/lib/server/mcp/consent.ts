@@ -1,3 +1,4 @@
+import { recordTeacherActivity, teacherActivityGrantId } from './activity.js';
 import { z } from 'zod';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { and, eq } from 'drizzle-orm';
@@ -116,14 +117,17 @@ export async function readApplications(db: Pick<Database, 'select'>, teacherId: 
 		.from(oauthConsent)
 		.innerJoin(oauthClient, eq(oauthConsent.clientId, oauthClient.clientId))
 		.where(eq(oauthConsent.userId, teacherId));
-	return rows.map((row) => ({
-		id: row.id,
-		clientId: row.clientId,
-		name: row.name || 'Application sans nom',
-		scopes: stringArray(row.scopes).filter(isMcpScope),
-		createdAt: row.createdAt.toISOString(),
-		reviewedVersion: reviewedVersion(row)
-	}));
+	return Promise.all(
+		rows.map(async (row) => ({
+			id: row.id,
+			clientId: row.clientId,
+			name: row.name || 'Application sans nom',
+			scopes: stringArray(row.scopes).filter(isMcpScope),
+			createdAt: row.createdAt.toISOString(),
+			reviewedVersion: reviewedVersion(row),
+			activityGrantId: await teacherActivityGrantId(row.id, row.grantReference)
+		}))
+	);
 }
 export const revokeApplication = (client: Client, teacherId: string, command: RevokeConsent) =>
 	revokeApplicationInDatabase(createDatabase(client), teacherId, command);
@@ -152,6 +156,7 @@ export const revokeApplicationInDatabase = (
 				.where(and(eq(oauthAccessToken.clientId, consent.clientId), eq(oauthAccessToken.userId, teacherId))),
 			tx.delete(oauthConsent).where(eq(oauthConsent.id, consent.id))
 		]);
+		await recordTeacherActivity(tx, 'revoke_teacher_application', { teacherId, now: revoked });
 		return { revoked: true };
 	});
 

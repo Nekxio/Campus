@@ -1,3 +1,4 @@
+import { teacherActivityGrantId, withTeacherActivity } from './activity.js';
 import { createAgentClassSchema, addAgentStudentsSchema, classRosterRequestSchema } from '../../domain/roster-agent.js';
 import { createAgentClass, addAgentStudents, readClassRoster } from '../agent/roster.js';
 import { McpServer } from '@modelcontextprotocol/server';
@@ -153,25 +154,30 @@ export function createRemoteMcp(
 						needsApproval && fallback !== undefined ? approvalConfirmationSchema.parse(fallback) : undefined
 					);
 					if (confirmation && !needsApproval) throw new ApprovalError('APPROVAL_INVALID');
-					const value = await withApproval(
-						db,
-						{
-							teacherId: principal.teacherId,
-							authority: {
-								kind: 'oauth',
-								id: principal.grant.consentId,
-								clientId: principal.clientId,
-								reference: principal.grant.reference
-							},
-							rights: principal.scopes,
-							action: name,
-							arguments: args
-						},
-						confirmation,
-						(approval) => operation(args as z.output<S>, approval),
-						{
-							authorize: (tx) => requireQuizRoomGrant(tx, principal, requiredToolScopes(name, args))
-						}
+					const grantId = await teacherActivityGrantId(principal.grant.consentId, principal.grant.reference);
+					const value = await withTeacherActivity(
+						{ kind: 'oauth', teacherId: principal.teacherId, clientId: principal.clientId, grantId },
+						() =>
+							withApproval(
+								db,
+								{
+									teacherId: principal.teacherId,
+									authority: {
+										kind: 'oauth',
+										id: principal.grant.consentId,
+										clientId: principal.clientId,
+										reference: principal.grant.reference
+									},
+									rights: principal.scopes,
+									action: name,
+									arguments: args
+								},
+								confirmation,
+								(approval) => operation(args as z.output<S>, approval),
+								{
+									authorize: (tx) => requireQuizRoomGrant(tx, principal, requiredToolScopes(name, args))
+								}
+							)
 					);
 					phase = 'response';
 					if (!value || typeof value !== 'object' || Array.isArray(value))

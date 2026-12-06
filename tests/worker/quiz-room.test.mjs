@@ -112,7 +112,7 @@ export default {
 		write: false,
 		format: 'esm',
 		platform: 'browser',
-		external: ['cloudflare:workers']
+		external: ['cloudflare:workers', 'node:async_hooks']
 	});
 	return new Miniflare({
 		...convertV4MiniflareOptions({

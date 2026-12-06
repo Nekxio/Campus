@@ -25,3 +25,4 @@ export * from './calendar.schema.js';
 export * from './quiz.schema.js';
 export * from './oral-defense.schema.js';
 export * from './mcp-approval.schema.js';
+export * from './teacher-activity.schema.js';

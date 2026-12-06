@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalImpact } from '../mcp/approval-impact.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { error } from '@sveltejs/kit';
@@ -190,6 +191,8 @@ const oralCommand = async <R extends OralGradeReceipt | OralScheduleReceipt>(
 		if (approval) await approval.guard.check(tx, () => approval.project(tx));
 		const receipt = await apply(tx, context);
 		await tx.insert(oralReceipts).values({ teacherId, requestId: input.requestId, contextId, fingerprint, receipt });
+		await recordTeacherActivity(tx, kind === 'grade' ? 'save_oral_passage' : 'save_oral_schedule', { teacherId });
+
 		return receipt;
 	});
 };

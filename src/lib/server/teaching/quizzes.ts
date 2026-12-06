@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import { reviewQuizArchive } from '../mcp/draft-impact.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
@@ -213,7 +214,11 @@ export const saveQuizDraft = async (
 	});
 	return db.transaction(async (tx) => {
 		const replay = await replayDraft(tx, teacherId, input.requestId, fingerprint, quizDraftReceiptSchema);
-		if (!replay) return writeDraft(tx, teacherId, input, fingerprint, options);
+		if (!replay) {
+			const receipt = await writeDraft(tx, teacherId, input, fingerprint, options);
+			await recordTeacherActivity(tx, options.markForReview ? 'create_quiz_draft' : 'save_quiz_draft', { teacherId });
+			return receipt;
+		}
 		await options.approval?.guard.replay(tx);
 		return replay;
 	});
@@ -252,7 +257,7 @@ export const patchQuizDraft = async (
 		} catch {
 			error(422, 'La modification doit conserver un quiz valide et nommer précisément les suppressions.');
 		}
-		return writeDraft(
+		const receipt = await writeDraft(
 			tx,
 			teacherId,
 			{
@@ -269,6 +274,8 @@ export const patchQuizDraft = async (
 			fingerprint,
 			options
 		);
+		await recordTeacherActivity(tx, 'patch_quiz_draft', { teacherId });
+		return receipt;
 	});
 };
 
@@ -330,6 +337,7 @@ export const setQuizArchive = async (
 		await tx
 			.insert(quizDraftReceipts)
 			.values({ teacherId, requestId: input.requestId, quizId: input.id, fingerprint, receipt });
+		await recordTeacherActivity(tx, 'set_quiz_archive', { teacherId });
 		return receipt;
 	});
 };

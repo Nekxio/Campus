@@ -1,7 +1,8 @@
+import { recordTeacherActivity, teacherActivityCompletion } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewAnnualAction } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, inArray, or, sql, isNull, ne, type SQLWrapper } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, or, sql, isNull, ne, type SQLWrapper } from 'drizzle-orm';
 import { batchTransaction, type Database } from '../db/index.js';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
 import { advanceQuizRoomCleanup, type QuizRoomCleanup } from '../quizzes/cleanup.js';
@@ -18,6 +19,7 @@ import {
 import { getGradeGrid } from './grading.js';
 import type { GradeGridData } from '../../domain/grading.js';
 import { gradeExportStatus } from '../../domain/grade-export.js';
+import { importFingerprint } from '../../domain/module-import.js';
 import { requireActiveYear } from './annual-access.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
@@ -304,7 +306,7 @@ const quizCleanupPendingMessage =
 type CleanupRecord = Pick<typeof t.annualReceipts.$inferSelect, 'requestId' | 'pendingQuizRunIds'>;
 
 const finishAnnualQuizCleanup = async (
-	db: Pick<Database, 'select' | 'update'>,
+	db: Pick<Database, 'select' | 'update' | 'batch'>,
 	teacherId: string,
 	record: CleanupRecord,
 	cleanup?: AnnualQuizCleanup
@@ -313,14 +315,22 @@ const finishAnnualQuizCleanup = async (
 	if (!cleanup?.purgeQuizRun) error(503, quizCleanupPendingMessage);
 	const scope = and(eq(t.annualReceipts.teacherId, teacherId), eq(t.annualReceipts.requestId, record.requestId));
 	const pending = t.annualReceipts.pendingQuizRunIds;
+	const replayHash = await importFingerprint(record.requestId);
+	const cleared = db
+		.select({ requestId: t.annualReceipts.requestId })
+		.from(t.annualReceipts)
+		.where(and(scope, sql`json_array_length(${pending}) = 0`));
 	return advanceQuizRoomCleanup(record.pendingQuizRunIds, cleanup.purgeQuizRun, async (runId) => {
-		const [changed] = await db
-			.update(t.annualReceipts)
-			.set({
-				pendingQuizRunIds: sql`(select json_group_array(value) from json_each(${pending}) where value <> ${runId})`
-			})
-			.where(and(scope, sql`exists (select 1 from json_each(${pending}) where value = ${runId})`))
-			.returning({ pendingQuizRunIds: pending });
+		const [[changed]] = await db.batch([
+			db
+				.update(t.annualReceipts)
+				.set({
+					pendingQuizRunIds: sql`(select json_group_array(value) from json_each(${pending}) where value <> ${runId})`
+				})
+				.where(and(scope, sql`exists (select 1 from json_each(${pending}) where value = ${runId})`))
+				.returning({ pendingQuizRunIds: pending }),
+			teacherActivityCompletion(db, teacherId, 'decide_annual_year', replayHash, exists(cleared))
+		]);
 		if (changed) return changed.pendingQuizRunIds;
 		// A concurrent retry may have acknowledged this room while the RPC was in flight.
 		const [current] = await db.select({ pendingQuizRunIds: pending }).from(t.annualReceipts).where(scope);
@@ -330,7 +340,7 @@ const finishAnnualQuizCleanup = async (
 };
 
 export const resumeAnnualQuizCleanup = async (
-	db: Pick<Database, 'select' | 'update'>,
+	db: Pick<Database, 'select' | 'update' | 'batch'>,
 	teacherId: string,
 	academicYear: string,
 	cleanup?: AnnualQuizCleanup
@@ -729,7 +739,7 @@ const annualPurgeStatements = async (
 };
 
 export async function decideAnnualYear(
-	db: Pick<Database, 'transaction' | 'select' | 'update'>,
+	db: Pick<Database, 'transaction' | 'select' | 'update' | 'batch'>,
 	teacherId: string,
 	value: AnnualAction,
 	quizCleanup?: AnnualQuizCleanup,
@@ -825,6 +835,12 @@ export async function decideAnnualYear(
 				pendingQuizRunIds
 			})
 		]);
+		await recordTeacherActivity(tx, 'decide_annual_year', {
+			teacherId,
+			now,
+			receiptKey: input.requestId,
+			outcome: pendingQuizRunIds.length ? 'cleanup_pending' : 'succeeded'
+		});
 		return { receipt, requestId: input.requestId, pendingQuizRunIds };
 	});
 	if (await finishAnnualQuizCleanup(db, teacherId, result, quizCleanup)) error(503, quizCleanupPendingMessage);

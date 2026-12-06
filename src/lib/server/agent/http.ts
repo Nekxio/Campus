@@ -1,3 +1,4 @@
+import { withTeacherActivity } from '../mcp/activity.js';
 import type { RosterAgentAction } from '../../domain/roster-agent.js';
 import type { ProposalAgentAction } from '../../domain/proposals.js';
 import type { QuizAgentAction } from '../../domain/quiz-agent.js';
@@ -77,7 +78,10 @@ async function handleAgent(
 		sameOriginWhenProvided(event);
 		return await withAgentAuth(async (auth, client) => {
 			const principal = await authenticateAgent(auth, client, key, action);
-			const result = await operation(createDatabase(client), principal);
+			const result = await withTeacherActivity(
+				{ kind: 'key', teacherId: principal.teacherId, grantId: principal.keyId },
+				() => operation(createDatabase(client), principal)
+			);
 			return result instanceof Response ? result : agentResponse(result);
 		});
 	} catch (cause) {

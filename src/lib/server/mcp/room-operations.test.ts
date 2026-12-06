@@ -13,6 +13,7 @@ import { createDelegatedQuizRoomResolver } from '../quizzes/delegated-room.js';
 import { quizRoomCommandInput, quizRoomOperations, type QuizRoomPrincipal } from './room-operations.js';
 import { accountOperations } from './account-tools.js';
 import type { QuizDelegatedRoomCommand } from '../../domain/quiz-session.js';
+import { listTeacherActivity, teacherActivityGrantId, withTeacherActivity } from './activity.js';
 
 const { namespace, mode } = vi.hoisted(() => ({
 	namespace: { idFromName: vi.fn(), get: vi.fn(), getByName: vi.fn() },
@@ -246,6 +247,18 @@ it('confines exact metadata and opening to live-room rights and the current publ
 
 it('requires a new review after an answer arrives and resumes an exact persistent close after browser logout', async () => {
 	const { operations, actor } = await start();
+	const grantId = await teacherActivityGrantId(principal.grant.consentId, principal.grant.reference);
+	const delegated = <T>(operation: () => T) =>
+		withTeacherActivity(
+			{
+				kind: 'oauth',
+				teacherId: principal.teacherId,
+				grantId,
+				clientId: principal.clientId
+			},
+			operation
+		);
+	const history = () => listTeacherActivity(db, principal.teacherId, { grantId });
 	const command = { runId: quiz.runId, command: { type: 'close' as const, requestId: crypto.randomUUID() } };
 	const noGradeRights = roomOperationsFor({
 		...principal,
@@ -297,19 +310,28 @@ it('requires a new review after an answer arrives and resumes an exact persisten
 		}
 		return rpc(value);
 	});
-	await expect(operations.commandRoom(command, refreshed, executeBefore, confirmationKey)).rejects.toMatchObject({
+	expect(await history()).toEqual([]);
+	await expect(
+		delegated(() => operations.commandRoom(command, refreshed, executeBefore, confirmationKey))
+	).rejects.toMatchObject({
 		status: 503
 	});
+	const pending = await history();
+	expect(pending).toMatchObject([{ kind: 'oauth', action: 'command_quiz_room', outcome: 'cleanup_pending' }]);
 	expect(await db.select().from(schema.quizGradeReceipts)).toHaveLength(1);
 	await expect(operations.replayCommand(command)).rejects.toMatchObject({ status: 409 });
 	await expect(operations.replayCommand(command, '2'.repeat(64))).rejects.toMatchObject({ status: 409 });
 	expect(await db.select().from(schema.quizGradeReceipts)).toHaveLength(1);
-	const transferred = await operations.replayCommand(command, confirmationKey);
+	const transferred = await delegated(() => operations.replayCommand(command, confirmationKey));
 	expect(transferred).toMatchObject({
 		view: { status: 'closed' },
 		grades: { reported: quiz.roster.length, conflicts: [] }
 	});
-	expect((await operations.replayCommand(command, confirmationKey))?.receipt).toEqual(transferred?.receipt);
+	expect((await delegated(() => operations.replayCommand(command, confirmationKey)))?.receipt).toEqual(
+		transferred?.receipt
+	);
+	expect(await history()).toEqual([{ ...pending[0], outcome: 'succeeded' }]);
+	expect(JSON.stringify(await history())).not.toContain(actor.participantId);
 	expect(await db.select().from(schema.quizGradeReceipts)).toHaveLength(quiz.roster.length);
 	const reports = await db.select().from(schema.quizGradeReports);
 	expect(reports.find(({ studentId }) => studentId === actor.participantId)).toMatchObject({

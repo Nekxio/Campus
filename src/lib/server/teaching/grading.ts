@@ -1,3 +1,4 @@
+import { recordBrowserTeacherActivity, recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { dossierGroupsMatch } from '../../domain/pedagogy.js';
 import { and, asc, count, desc, eq, gt, inArray, isNull, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
@@ -429,6 +430,7 @@ export async function replaceRubric(
 			)
 		]);
 		await replaceRubricDeadlines(tx, moduleId, draft.contexts);
+		await recordBrowserTeacherActivity(tx, 'save_rubric');
 		return {
 			...(await getRubricForWrite(tx, moduleId)),
 			reviewRequiredCorrections: affectedCorrections.rowsAffected
@@ -821,13 +823,15 @@ export const saveCorrection = async (
 	contextId: string,
 	studentId: string,
 	assessmentId: string,
-	value: CorrectionWrite
+	value: CorrectionWrite,
+	recordActivity = true
 ): Promise<StudentGrading> => {
 	const input = validated(correctionWriteSchema, value);
 	return db.transaction(async (tx) => {
 		const context = await activeContext(tx, contextId);
 		const rubric = await getRubric(tx, context.moduleId);
 		await writeCorrection(tx, contextId, studentId, assessmentId, rubric, input);
+		if (recordActivity) await recordTeacherActivity(tx, 'save_correction');
 		return getSelectedStudentGrading(tx, contextId, studentId, rubric.module.revision);
 	});
 };
@@ -835,7 +839,8 @@ export async function saveSemesterComment(
 	db: Pick<Database, 'transaction'>,
 	contextId: string,
 	studentId: string,
-	value: { expectedRevision: number; content: string }
+	value: { expectedRevision: number; content: string },
+	recordActivity = true
 ) {
 	const input = validated(semesterCommentWriteSchema, value);
 	return db.transaction(async (tx) => {
@@ -855,6 +860,7 @@ export async function saveSemesterComment(
 				.returning();
 			if (!changed.length) conflict();
 		}
+		if (recordActivity) await recordTeacherActivity(tx, 'save_semester_comment');
 		return { content: input.content, revision: input.expectedRevision + 1 };
 	});
 }

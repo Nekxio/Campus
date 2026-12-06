@@ -1,3 +1,4 @@
+import { listTeacherActivity } from '../mcp/activity.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -202,6 +203,9 @@ describe('Annual quiz lifecycle boundaries', () => {
 		expect(await db.select().from(t.students).where(eq(t.students.classId, ids.currentClass))).toHaveLength(0);
 		const [pending] = await db.select().from(t.annualReceipts);
 		expect(pending.pendingQuizRunIds).toEqual(runs.slice(1));
+		const history = await listTeacherActivity(db, ids.teacher);
+		const decision = history.find((entry) => entry.action === 'decide_annual_year');
+		expect(decision?.outcome).toBe('cleanup_pending');
 		const reloaded = await getAnnualData(db, ids.teacher, command.academicYear);
 		expect(reloaded.selected).toMatchObject({ status: 'purged', quizCleanupPending: 2 });
 		const resume = vi.fn(async (id: string) => {
@@ -216,6 +220,11 @@ describe('Annual quiz lifecycle boundaries', () => {
 		});
 		expect(remaining.size).toBe(0);
 		expect(resume.mock.calls.flat()).toEqual(runs.slice(1));
+		const finished = await listTeacherActivity(db, ids.teacher);
+		expect(finished.find((entry) => entry.action === 'decide_annual_year')).toEqual({
+			...decision,
+			outcome: 'succeeded'
+		});
 		expect(await decideAnnualYear(db, ids.teacher, command)).toEqual(pending.receipt);
 		await expect(decideAnnualYear(db, ids.teacher, { ...command, action: 'archive' })).rejects.toMatchObject({
 			status: 409

@@ -34,6 +34,7 @@ import type { TeachingToolDependencies } from './teaching-tools.js';
 import { rejectCrossOriginForm } from '../auth/csrf.js';
 import { createServerTiming } from '../server-timing.js';
 import { instrumentDatabaseClient } from '../db/timing.js';
+import { listTeacherActivity } from './activity.js';
 
 const origin = 'https://campus.example.test';
 const callback = 'http://127.0.0.1:47913/callback';
@@ -279,8 +280,35 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(result).toMatchObject({ result: { structuredContent: { action: 'purge', requestId: command.requestId } } });
 		expect(cost).toBeGreaterThan(0);
 		expect(cost).toBeLessThanOrEqual(40);
+		const history = await listTeacherActivity(createDatabase(client), teacherId);
+		expect(history).toMatchObject([{ kind: 'oauth', action: 'decide_annual_year', outcome: 'succeeded' }]);
 		const replay = await quizRpc(token.access_token, 'tools/call', 'decide_annual_year', { command, confirmation });
 		expect(await replay.json()).toEqual(result);
+		expect(await listTeacherActivity(createDatabase(client), teacherId)).toEqual(history);
+	});
+
+	it('attributes private activity to the exact OAuth consent and keeps the actor on a lost response', async () => {
+		const db = createDatabase(client);
+		const first = await grant('modules:read account:profile:read account:profile:write');
+		const second = await grant('modules:read account:profile:read account:profile:write');
+		const applications = await listApplications(client, teacherId);
+		const firstGrant = applications.find(({ clientId }) => clientId === first.clientId)!;
+		const secondGrant = applications.find(({ clientId }) => clientId === second.clientId)!;
+		const current = await quizRpc(first.token.access_token, 'tools/call', 'get_teacher_profile', {});
+		const { result } = (await current.json()) as { result: { structuredContent: { revision: number } } };
+		const command = { name: 'Fictional private profile marker', expectedRevision: result.structuredContent.revision };
+		const write = await quizRpc(first.token.access_token, 'tools/call', 'update_teacher_profile', command);
+		expect(write.status).toBe(200);
+		expect(await write.json()).toMatchObject({ result: { structuredContent: { name: command.name } } });
+		const retry = await quizRpc(second.token.access_token, 'tools/call', 'update_teacher_profile', command);
+		expect(retry.status).toBe(200);
+
+		const history = await listTeacherActivity(db, teacherId, { grantId: firstGrant.activityGrantId });
+		expect(history).toMatchObject([
+			{ kind: 'oauth', clientId: first.clientId, grantId: firstGrant.activityGrantId, action: 'update_teacher_profile' }
+		]);
+		expect(await listTeacherActivity(db, teacherId, { grantId: secondGrant.activityGrantId })).toEqual([]);
+		expect(JSON.stringify(history)).not.toContain(command.name);
 	});
 
 	it.each([
@@ -991,7 +1019,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 	});
 	it('saves corrections and comments through MCP while keeping exports and cross-class writes checked', async () => {
 		const ids = await seedFoundationFixtures(createDatabase(client));
-		const { token } = await grant('modules:read grades:read grades:write');
+		const { token, clientId } = await grant('modules:read grades:read grades:write');
 		const invoke = async (name: string, args: unknown) =>
 			(await (await quizRpc(token.access_token, 'tools/call', name, args)).json()) as {
 				result: { isError?: boolean; structuredContent: Record<string, unknown> };
@@ -1041,6 +1069,15 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(
 			await invoke('get_student_grade_export', { contextId: ids.currentContext, studentId: ids.oldStudent })
 		).toMatchObject({ result: { isError: true } });
+		const history = await listTeacherActivity(createDatabase(client), teacherId);
+		expect(history.map(({ action }) => action).sort()).toEqual([
+			'save_correction',
+			'save_correction',
+			'save_semester_comment'
+		]);
+		expect(history.every((entry) => entry.kind === 'oauth' && entry.clientId === clientId)).toBe(true);
+		expect(JSON.stringify(history)).not.toContain(input.studentId);
+		expect(JSON.stringify(history)).not.toContain('Private MCP comment');
 	});
 	it('collects a large fictional grade grid by bounded pages and restarts after grade revisions change', async () => {
 		const db = createDatabase(client);
@@ -1197,7 +1234,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 	});
 	it('publishes only an explicitly reviewed snapshot with stable replay and supports unpublishing', async () => {
 		const ids = await seedFoundationFixtures(createDatabase(client));
-		const { token } = await grant('modules:read publications:write');
+		const { token, clientId } = await grant('modules:read publications:write');
 		const invoke = async (name: string, args: unknown) =>
 			(await (await quizRpc(token.access_token, 'tools/call', name, args)).json()) as {
 				result: { isError?: boolean; structuredContent: Record<string, unknown> };
@@ -1248,6 +1285,10 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(await invoke('get_public_module', { publicContextId: publicId })).toMatchObject({
 			result: { isError: true }
 		});
+		const history = await listTeacherActivity(createDatabase(client), teacherId);
+		expect(history).toHaveLength(2);
+		expect(history.every((entry) => entry.clientId === clientId && entry.action === 'decide_publication')).toBe(true);
+		expect(JSON.stringify(history)).not.toContain(publicId);
 	});
 	it('requires a separate purge right and preserves reviewed annual archive/reopen and retry checks', async () => {
 		await seedFoundationFixtures(createDatabase(client));

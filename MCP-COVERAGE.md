@@ -93,6 +93,18 @@ any change. A successful confirmation cannot authorize a different command. An e
 retry returns its receipt while recovery remains available. The confirmation store retains hashes
 and timestamps for this purpose, without the question or its private labels.
 
+## Recent activity
+
+Applications shows up to 50 recent sensitive writes attributed to the teacher, the precise OAuth
+grant and client, or the local agent key. Each entry contains an action, time, outcome and opaque
+receipt. It excludes argument values, links, teaching content, student identities and grades.
+The business write and the activity entry commit together in SQL. A durable room command uses its
+acknowledged receipt for the idempotent SQL entry. When known work remains in a live room or quiz
+grades still need transferring, the entry shows pending finalization until that workflow finishes.
+Reads and writes retain up to 500 entries per teacher across all actors, and remove entries that
+have reached 30 days. Exact retries preserve the timestamp, actor and receipt of retained activity
+entries. The activity limit does not affect business receipts.
+
 The local and remote `patch_module_draft` tools accept editorial fields under `patch.studentContent`. Reference documents, sections, dossiers, dossier group summaries and resource groups merge by their existing identities. Use `remove.referenceDocuments`, `remove.resourceGroups` and a document's `removeSectionIds` for explicit removal. A supplied workshop `links` array replaces that workshop's previous links. Optional dossier fields and guidance marked nullable in the tool schema use `null` to clear the value. Read exact UUIDs and current revisions with `get_import_context` before editing. The practice-session relationship and order still use the lesson's ordered `exerciseIds`. A document marked `published` is eligible for the next explicit module publication decision, and the public snapshot omits draft documents and references to them.
 
 Reader settings use `reader` on a module draft and `patch.reader` in either MCP. Use the module's

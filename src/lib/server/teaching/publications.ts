@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewPublication } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
@@ -502,6 +503,7 @@ export async function decidePublication(
 			fingerprint,
 			receipt
 		});
+		await recordTeacherActivity(tx, 'decide_publication', { teacherId, now });
 		return receipt;
 	});
 }

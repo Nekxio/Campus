@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewCalendarCommand } from '../mcp/teaching-impact.js';
 import { error, isHttpError } from '@sveltejs/kit';
@@ -76,6 +77,7 @@ export const syncCalendarIfDue = async (
 				.update(sources)
 				.set({ lastSuccess: now, error: '', leaseUntil: null, leaseToken: null })
 				.where(and(eq(sources.teacherId, teacherId), eq(sources.leaseToken, token)));
+			if (changed && manual) await recordTeacherActivity(tx, 'calendar_command', { now });
 			return changed;
 		});
 	} catch (cause) {
@@ -163,6 +165,7 @@ export const calendarCommand = async (
 					revision: sql`${sources.revision}+1`
 				})
 				.where(eq(sources.teacherId, teacherId));
+			await recordTeacherActivity(tx, 'calendar_command', { now });
 		});
 	}
 	if (input.action === 'connect')
@@ -236,6 +239,7 @@ export const calendarCommand = async (
 					revision: sql`${sources.revision}+1`
 				})
 				.where(eq(sources.teacherId, teacherId));
+			await recordTeacherActivity(tx, 'calendar_command', { now });
 		});
 	if (input.action === 'disconnect')
 		await db.transaction(async (tx) => {
@@ -258,6 +262,7 @@ export const calendarCommand = async (
 				.set({ status: 'disconnected' })
 				.where(and(sql`${calendarLessons.mappingId} IN (${ids})`, ne(calendarLessons.status, 'cancelled')));
 			await tx.update(mappings).set({ active: false }).where(eq(mappings.teacherId, teacherId));
+			await recordTeacherActivity(tx, 'calendar_command', { now });
 		});
 	return { ...(await getCalendarSettings(db, teacherId)), changed };
 };

@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import { passkey } from '@better-auth/passkey';
 import { APIError, createAuthEndpoint, sessionMiddleware } from 'better-auth/api';
 import { error, isHttpError } from '@sveltejs/kit';
@@ -44,7 +45,11 @@ export const reviewPasskeyDeletion = async (
 	return target;
 };
 
-const deleteIfAnotherRemains = async (db: Pick<Database, 'select' | 'delete'>, teacherId: string, id: string) => {
+const deleteIfAnotherRemains = async (
+	db: Pick<Database, 'select' | 'delete' | 'insert'>,
+	teacherId: string,
+	id: string
+) => {
 	const ownership = ownedPasskey(teacherId, id);
 	const alternatives = db
 		.select({ id: otherPasskey.id })
@@ -54,7 +59,10 @@ const deleteIfAnotherRemains = async (db: Pick<Database, 'select' | 'delete'>, t
 		.delete(passkeyTable)
 		.where(and(ownership, exists(alternatives)))
 		.returning({ id: passkeyTable.id });
-	if (removed) return { id: removed.id, deleted: true as const };
+	if (removed) {
+		await recordTeacherActivity(db, 'delete_teacher_passkey', { teacherId });
+		return { id: removed.id, deleted: true as const };
+	}
 	const [remaining] = await db.select({ id: passkeyTable.id }).from(passkeyTable).where(ownership);
 	if (!remaining) error(404, 'Clé d’accès introuvable.');
 	error(409, 'Ajoutez une autre clé d’accès avant de supprimer la dernière.');
@@ -77,7 +85,7 @@ export const campusPasskeys = (db: Database, options: Parameters<typeof passkey>
 				{ method: 'POST', body: z.object({ id: z.string() }), use: [sessionMiddleware] },
 				async (ctx) => {
 					try {
-						await deleteIfAnotherRemains(db, ctx.context.session.user.id, ctx.body.id);
+						await db.transaction((tx) => deleteIfAnotherRemains(tx, ctx.context.session.user.id, ctx.body.id));
 						return ctx.json({ status: true });
 					} catch (cause) {
 						if (!isHttpError(cause)) throw cause;

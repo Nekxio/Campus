@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
@@ -96,7 +97,8 @@ export async function patchModule(
 	db: Pick<Database, 'transaction'>,
 	teacherId: string,
 	value: ModulePatchImport,
-	approval?: ApprovalGuard
+	approval?: ApprovalGuard,
+	activityAction: 'patch_module_draft' | 'update_module_draft' = 'patch_module_draft'
 ): Promise<ImportReceipt> {
 	const input = patchModuleImportSchema.parse(value);
 	const fingerprint = await importFingerprint({ action: 'patch', input });
@@ -280,6 +282,7 @@ export async function patchModule(
 		await tx
 			.insert(agentImports)
 			.values({ teacherId, requestId: input.requestId, fingerprint, moduleId: final.id, receipt });
+		await recordTeacherActivity(tx, activityAction, { teacherId });
 		return receipt;
 	});
 }

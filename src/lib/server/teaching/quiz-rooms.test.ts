@@ -14,6 +14,7 @@ import type { QuizParticipantCleanup } from './student-erasure.js';
 import { decidePublication, getPublicationReview } from './publications.js';
 import { requirePublicQuizRun } from './quiz-public.js';
 import { changeStudent } from './service.js';
+import { listTeacherActivity, recordTeacherActivity, withTeacherActivity } from '../mcp/activity.js';
 import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
@@ -388,6 +389,55 @@ describe('quiz room orchestration', () => {
 		expect(childOperations.every((operations) => operations > 0 && operations <= 50)).toBe(true);
 		expect(await db.select().from(t.quizGradeReports)).toHaveLength(12);
 		expect(await db.select().from(t.quizGradeReceipts)).toHaveLength(12);
+	});
+
+	it('finalizes the earlier assistant close when the teacher transfers that room with a new request', async () => {
+		const input = await startRoom(opening());
+		const other = await startRoom({ ...opening(), quizId: await addQuiz() });
+		const interruptedRoomFor: QuizRoomResolver = (id) => ({
+			...roomFor(id),
+			reportGrade: async () => {
+				throw new Error('Fictional interrupted grade transfer');
+			}
+		});
+		const attemptClose = (runId: string, grantId: string) =>
+			withTeacherActivity({ kind: 'oauth', teacherId: ids.teacher, grantId, clientId: 'fictional-assistant' }, () =>
+				commandQuizRoom(db, interruptedRoomFor, ids.teacher, runId, {
+					type: 'close',
+					requestId: crypto.randomUUID()
+				})
+			);
+		const history = (grantId: string) => listTeacherActivity(db, ids.teacher, { grantId });
+		await expect(attemptClose(input.id, 'first-grant')).rejects.toThrow('interrupted grade transfer');
+		await expect(attemptClose(other.id, 'other-grant')).rejects.toThrow('interrupted grade transfer');
+		const [pending] = await history('first-grant');
+		const [otherPending] = await history('other-grant');
+		expect(pending).toMatchObject({ kind: 'oauth', outcome: 'cleanup_pending' });
+		expect(otherPending).toMatchObject({ kind: 'oauth', outcome: 'cleanup_pending' });
+
+		await saveManualCorrection(1);
+		expect((await close(input.id)).grades).toEqual({ reported: 11, conflicts: [ids.students[0]] });
+		expect(await history('first-grant')).toEqual([{ ...pending, outcome: 'succeeded' }]);
+		expect(await history('other-grant')).toEqual([otherPending]);
+	});
+
+	it('completes an ungrouped close replay without creating a duplicate activity', async () => {
+		const input = await startRoom(opening());
+		const command = { type: 'close' as const, requestId: crypto.randomUUID() };
+		const { receipt } = await roomFor(input.id).command({ kind: 'teacher' }, command);
+		await recordTeacherActivity(db, 'command_quiz_room', {
+			teacherId: ids.teacher,
+			receiptKey: input.id + ':' + receipt.requestId,
+			occurredAt: new Date(receipt.receivedAt),
+			outcome: 'cleanup_pending'
+		});
+		const pending = await listTeacherActivity(db, ids.teacher);
+		expect(pending.filter(({ outcome }) => outcome === 'cleanup_pending')).toHaveLength(1);
+
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, command)).receipt).toEqual(receipt);
+		expect(await listTeacherActivity(db, ids.teacher)).toEqual(
+			pending.map((entry) => ({ ...entry, outcome: 'succeeded' }))
+		);
 	});
 
 	it('retries the same close after committed grade responses are lost without revising marks twice', async () => {

@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { profileSchema, type ProfileInput } from '../../domain/profile.js';
@@ -36,6 +37,7 @@ export const saveTeacherName = (
 			.where(and(profileOwner(teacherId), eq(user.updatedAt, new Date(profile.revision))))
 			.returning({ id: user.id });
 		if (!saved) error(409, 'Le nom du profil a changé. Relisez sa version actuelle.');
+		await recordTeacherActivity(tx, 'update_teacher_profile', { teacherId });
 		return { name, revision };
 	});
 };

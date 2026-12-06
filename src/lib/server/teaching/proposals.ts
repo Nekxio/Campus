@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewProposalDecision } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
@@ -295,6 +296,7 @@ export async function createCorrectionProposal(
 			receipt,
 			commentState: p.semesterComment === undefined ? 'none' : 'pending'
 		});
+		await recordTeacherActivity(tx, 'propose_correction', { teacherId });
 		return receipt;
 	});
 }
@@ -336,15 +338,22 @@ export async function decideCorrectionProposal(
 			const baseline =
 				student.corrections.find((c) => c.assessmentId === assessmentId) ??
 				blankCorrection(assessmentId, rubric.module.revision);
-			const saved = await saveCorrection(tx, contextId, student.id, assessmentId, {
-				expectedRevision: baseline.revision,
-				rubricRevision: rubric.module.revision,
-				status: input.status,
-				scores: input.scores,
-				submissionUrl: baseline.submissionUrl,
-				submittedAt: baseline.submittedAt,
-				latenessDecision: baseline.latenessDecision
-			});
+			const saved = await saveCorrection(
+				tx,
+				contextId,
+				student.id,
+				assessmentId,
+				{
+					expectedRevision: baseline.revision,
+					rubricRevision: rubric.module.revision,
+					status: input.status,
+					scores: input.scores,
+					submissionUrl: baseline.submissionUrl,
+					submittedAt: baseline.submittedAt,
+					latenessDecision: baseline.latenessDecision
+				},
+				false
+			);
 			appliedCorrectionRevision = saved.corrections.find((c) => c.assessmentId === assessmentId)!.revision;
 			state = 'accepted';
 		} else if (input.action === 'reject') {
@@ -353,10 +362,16 @@ export async function decideCorrectionProposal(
 			if (commentState === 'pending') commentState = 'kept';
 		} else if (input.action === 'accept_comment') {
 			if (commentState !== 'pending' || current.commentIssues.length) conflict();
-			await saveSemesterComment(tx, contextId, student.id, {
-				expectedRevision: student.comment.revision,
-				content: input.content
-			});
+			await saveSemesterComment(
+				tx,
+				contextId,
+				student.id,
+				{
+					expectedRevision: student.comment.revision,
+					content: input.content
+				},
+				false
+			);
 			commentState = 'accepted';
 		} else {
 			if (commentState !== 'pending') conflict();
@@ -370,6 +385,7 @@ export async function decideCorrectionProposal(
 			.returning({ id: correctionProposals.id });
 		if (!claimed.length) conflict();
 		await tx.insert(proposalDecisions).values({ proposalId, requestId: input.requestId, fingerprint, receipt });
+		await recordTeacherActivity(tx, 'decide_correction_proposal');
 		return receipt;
 	});
 }

@@ -1,3 +1,4 @@
+import { finishTeacherActivityCleanup, recordTeacherActivity, recordBrowserTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewStudentErasure } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
@@ -214,6 +215,7 @@ export const createClassRecord = async (
 		.insert(classes)
 		.values({ ...input, id })
 		.returning({ id: classes.id });
+	await recordTeacherActivity(tx, 'create_class');
 	return record;
 };
 export const createClass = (db: Database, input: { name: string; academicYear: string }) =>
@@ -235,6 +237,7 @@ export async function updateClass(
 			.update(teachingContexts)
 			.set({ className: input.name, revision: sql`${teachingContexts.revision} + 1` })
 			.where(and(eq(teachingContexts.classId, id), isNull(teachingContexts.archivedAt)));
+		await recordTeacherActivity(tx, 'update_class');
 		return { id };
 	});
 }
@@ -290,6 +293,7 @@ export const addStudentRecords = async (
 				position: firstPosition + i + offset
 			}))
 		);
+	await recordTeacherActivity(tx, 'add_class_students');
 	return { added: preview.names.length, skipped: preview.duplicates.length };
 };
 const applyReviewedRosterImport = async (tx: Store, classId: string, input: ReviewedRosterImport) => {
@@ -377,6 +381,8 @@ const advanceStudentErasure = async (
 						.update(studentErasures)
 						.set({ pendingRoomIds, pendingParticipantId: pendingRoomIds.length ? participantId : null })
 						.where(eq(studentErasures.target, erasure.target));
+					if (!pendingRoomIds.length)
+						await finishTeacherActivityCleanup(tx, undefined, 'delete_student', current.commandFingerprint);
 					return pendingRoomIds;
 				})
 		);
@@ -429,6 +435,10 @@ export const changeStudent = async (
 			if (!student) conflict();
 			const staged = await stageStudentErasure(tx, classId, studentId, target, commandFingerprint);
 			await tx.delete(students).where(filter);
+			await recordTeacherActivity(tx, 'delete_student', {
+				receiptKey: commandFingerprint,
+				outcome: staged.pendingRoomIds.length ? 'cleanup_pending' : 'succeeded'
+			});
 			return staged;
 		});
 		return { remaining: await advanceStudentErasure(db, erasure, cleanup) };
@@ -441,6 +451,7 @@ export const changeStudent = async (
 			.where(filter)
 			.returning({ id: students.id });
 		if (!changed.length) conflict();
+		await recordTeacherActivity(tx, 'update_student');
 		return { id: studentId };
 	});
 };
@@ -487,6 +498,7 @@ export async function attachModule(
 					]
 				})
 				.where(eq(modules.id, module.id));
+			await recordTeacherActivity(tx, 'attach_module');
 			return { id: contextId, moduleId: module.id };
 		}
 		const [bound] = await tx
@@ -496,6 +508,7 @@ export async function attachModule(
 			.limit(1);
 		if (bound) {
 			const copied = await copyModuleToClass(tx, input.moduleId, selected.id);
+			await recordTeacherActivity(tx, 'attach_module');
 			return { id: copied.contexts[0].id, moduleId: copied.id };
 		}
 		const [record] = await tx
@@ -507,6 +520,7 @@ export async function attachModule(
 				academicYear: selected.academicYear
 			})
 			.returning({ id: teachingContexts.id });
+		await recordTeacherActivity(tx, 'attach_module');
 		return { ...record, moduleId: input.moduleId };
 	});
 }
@@ -648,7 +662,8 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 				}
 			},
 			crypto.randomUUID(),
-			copiedAssessments
+			copiedAssessments,
+			false
 		);
 		for (const rows of batches(
 			rubric.assessments.map((assessment, position) => ({
@@ -940,7 +955,8 @@ export async function createModule(
 	db: Pick<Database, 'transaction'>,
 	rawDraft: ModuleDraft,
 	id: string = crypto.randomUUID(),
-	pendingAssessments: PendingAssessment[] = []
+	pendingAssessments: PendingAssessment[] = [],
+	recordActivity = true
 ) {
 	return db.transaction(async (tx) => {
 		const parsed = moduleDraftSchema.safeParse(rawDraft);
@@ -971,6 +987,7 @@ export async function createModule(
 			reader: draft.reader
 		});
 		await writeModuleParts(tx, id, draft);
+		if (recordActivity) await recordBrowserTeacherActivity(tx, 'create_module_draft');
 		return getModule(tx, id);
 	});
 }
@@ -1019,6 +1036,7 @@ export async function updateModule(
 			})
 			.where(eq(modules.id, id));
 		await writeModuleParts(tx, id, draft);
+		await recordBrowserTeacherActivity(tx, 'update_module_draft');
 		return getModule(tx, id);
 	});
 }

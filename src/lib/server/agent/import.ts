@@ -1,3 +1,4 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { activeClassFilter } from '../teaching/annual-access.js';
 import { and, eq } from 'drizzle-orm';
@@ -85,7 +86,8 @@ export async function importModule(
 				patch: update.draft,
 				rubric: update.rubric
 			},
-			approval
+			approval,
+			'update_module_draft'
 		);
 	}
 	const fingerprint = await importFingerprint({ action, input });
@@ -148,6 +150,7 @@ export async function importModule(
 		await tx
 			.insert(agentImports)
 			.values({ teacherId, requestId: input.requestId, moduleId: final.id, fingerprint, receipt });
+		await recordTeacherActivity(tx, 'create_module_draft', { teacherId });
 		return receipt;
 	});
 }
