@@ -4,16 +4,11 @@ import { requireTeacher } from '#lib/server/auth/access.js';
 import { annualActionSchema } from '#lib/domain/annual.js';
 import { teachingEndpoint } from '#lib/server/teaching/http.js';
 import { annualYear, decideAnnualYear } from '#lib/server/teaching/annual.js';
+import { quizRoomCleanupFor } from '#lib/server/quizzes/cleanup-http.js';
 const operation = teachingEndpoint(annualActionSchema, (db, input, event) => {
 	if (annualYear(event.params.academicYear) !== input.academicYear)
 		error(422, 'L’année confirmée ne correspond pas au dossier ouvert.');
-	return decideAnnualYear(db, requireTeacher(event.locals).id, input, {
-		purgeQuizRuns: async (runIds) => {
-			const { quizRoomStub } = await import('#lib/server/quizzes/http.js');
-			for (const id of runIds) await quizRoomStub(event, id).purge();
-			return runIds;
-		}
-	});
+	return decideAnnualYear(db, requireTeacher(event.locals).id, input, { purgeQuizRun: quizRoomCleanupFor(event) });
 });
 export const POST: RequestHandler = async (event) => {
 	const response = await operation(event);

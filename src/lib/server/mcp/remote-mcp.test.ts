@@ -535,7 +535,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			result: { tools: { name: string }[] };
 		};
 		const names = listed.result.tools.map((tool) => tool.name);
-		expect(names).toHaveLength(38);
+		expect(names).toHaveLength(39);
 		for (const name of [
 			'get_teacher_home',
 			'get_classes',
@@ -547,6 +547,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			'get_publication_review',
 			'get_annual_data',
 			'get_annual_history',
+			'resume_annual_quiz_cleanup',
 			'get_calendar_settings',
 			'save_quiz_draft',
 			'get_public_module',
@@ -1013,6 +1014,11 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		});
 		expect(refused.status).toBe(403);
 		expect(refused.headers.get('www-authenticate')).toContain('annual:purge');
+		const refusedCleanup = await quizRpc(token.access_token, 'tools/call', 'resume_annual_quiz_cleanup', {
+			academicYear: '2026-2027'
+		});
+		expect(refusedCleanup.status).toBe(403);
+		expect(refusedCleanup.headers.get('www-authenticate')).toContain('annual:purge');
 		const archived = await invoke('decide_annual_year', { command });
 		expect(archived).toMatchObject({ result: { structuredContent: { action: 'archive' } } });
 		expect(await invoke('decide_annual_year', { command })).toEqual(archived);
@@ -1029,6 +1035,48 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			})
 		).toMatchObject({ result: { structuredContent: { action: 'reopen' } } });
 		expect((await read()).selected!.status).toBe('active');
+	});
+	it('reads and resumes the exact annual quiz cleanup under a delegated purge grant', async () => {
+		const db = createDatabase(client);
+		const academicYear = '2026-2027';
+		const now = new Date();
+		const requestId = crypto.randomUUID();
+		const pendingRoom = crypto.randomUUID();
+		await db.insert(schema.academicYears).values({ academicYear, archivedAt: now, purgedAt: now });
+		await db.insert(schema.annualReceipts).values({
+			teacherId,
+			requestId,
+			fingerprint: 'fictional-reviewed-purge',
+			pendingQuizRunIds: [pendingRoom],
+			receipt: {
+				version: 1,
+				requestId,
+				academicYear,
+				action: 'purge',
+				completedAt: now.toISOString(),
+				removed: { classes: 1, students: 12, corrections: 0, scores: 0, comments: 0, proposals: 0, decisions: 0 }
+			}
+		});
+		const { token } = await grant('modules:read annual:read annual:write annual:purge');
+		const purgeQuizRun = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+		const invoke = async (tool: string) => {
+			const response = await quizRpc(token.access_token, 'tools/call', tool, { academicYear }, { purgeQuizRun });
+			expect(response.status).toBe(200);
+			return response.json();
+		};
+		const preview = await invoke('get_annual_data');
+		expect(preview).toMatchObject({
+			result: { structuredContent: { selected: { status: 'purged', quizCleanupPending: 1 } } }
+		});
+		expect(JSON.stringify(preview)).not.toContain(pendingRoom);
+		expect(purgeQuizRun).not.toHaveBeenCalled();
+		expect(await invoke('resume_annual_quiz_cleanup')).toMatchObject({
+			result: { structuredContent: { remaining: 0 } }
+		});
+		expect(await invoke('resume_annual_quiz_cleanup')).toMatchObject({
+			result: { structuredContent: { remaining: 0 } }
+		});
+		expect(purgeQuizRun).toHaveBeenCalledExactlyOnceWith(pendingRoom);
 	});
 	it('excludes quiz rooms and their scope while preserving quiz preparation', async () => {
 		const { token } = await grant(mcpScopes.join(' '));

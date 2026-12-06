@@ -4,6 +4,9 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createClient } from '@libsql/client';
+import { migrate } from 'drizzle-orm/libsql/migrator';
+import { tsImport } from 'tsx/esm/api';
 
 const require = createRequire(import.meta.url);
 const wrangler = createRequire(require.resolve('wrangler/package.json'));
@@ -657,6 +660,106 @@ test('purging a closed quiz removes durable answers, closes sockets and permanen
 		assert.equal((await reopened.json()).message, 'quiz_room_purged');
 		await callRoom(runtime, 'purge', {});
 	} finally {
+		await runtime.dispose();
+	}
+});
+
+test('annual SQL persists room acknowledgements and resumes against the real durable binding', async () => {
+	const load = (path) => tsImport('../../src/lib/server/' + path, import.meta.url);
+	const [
+		{ createDatabase },
+		{ quizRuns, annualReceipts },
+		{ seedPublicationFixtures },
+		{ seedNativeQuizFixtures },
+		annual
+	] = await Promise.all([
+		load('db/index.ts'),
+		load('db/schema.ts'),
+		load('db/testing/publication-fixtures.ts'),
+		load('db/testing/quiz-fixtures.ts'),
+		load('teaching/annual.ts')
+	]);
+	const directory = await mkdtemp(join(tmpdir(), 'campus-annual-rooms-'));
+	let runtime = await createRoomRuntime(directory);
+	const client = createClient({ url: ':memory:' });
+	const db = createDatabase(client);
+	try {
+		await migrate(db, { migrationsFolder: './drizzle' });
+		const fixtures = await seedPublicationFixtures(db);
+		const quiz = await seedNativeQuizFixtures(db, fixtures);
+		const rooms = [crypto.randomUUID(), crypto.randomUUID()].sort();
+		const path = (action, id) => `${action}?id=${id}`;
+		const command = (id, actor, type) =>
+			callRoom(runtime, path('command', id), { actor, command: { type, requestId: crypto.randomUUID() } });
+		for (const id of rooms) {
+			await callRoom(runtime, path('initialize', id), { ...input, id });
+			await command(id, actor, 'join');
+			await command(id, teacher, 'start');
+			await command(id, teacher, 'close');
+		}
+		await db.insert(quizRuns).values(
+			rooms.map((id) => ({
+				id,
+				teacherId: fixtures.teacher,
+				quizId: quiz.quizId,
+				contextId: quiz.contextId,
+				status: 'closed'
+			}))
+		);
+		const year = '2026-2027';
+		const { selected } = await annual.getAnnualData(db, fixtures.teacher, year);
+		const purge = {
+			academicYear: year,
+			action: 'purge',
+			reviewToken: selected.reviewToken,
+			requestId: crypto.randomUUID(),
+			typedYear: year,
+			pdfsKept: true,
+			moduleChoices: [...new Set(selected.contexts.map(({ moduleId }) => moduleId))].map((moduleId) => ({
+				moduleId,
+				decision: 'pause'
+			}))
+		};
+		const purgeOne = async (id) => {
+			const result = await callRoom(runtime, path('rpc', id), { method: 'purge' });
+			assert.equal(result.ok, true);
+			assert.equal(result.method, 'purge');
+		};
+		await assert.rejects(
+			annual.decideAnnualYear(db, fixtures.teacher, purge, {
+				purgeQuizRun: async (id) => {
+					if (id === rooms[1]) throw new Error('Fictional interrupted request');
+					await purgeOne(id);
+				}
+			}),
+			/Fictional interrupted request/
+		);
+		assert.deepEqual((await db.select().from(annualReceipts))[0].pendingQuizRunIds, rooms.slice(1));
+		assert.equal((await annual.getAnnualData(db, fixtures.teacher, year)).selected.quizCleanupPending, 1);
+		assert.equal((await callRoom(runtime, path('teacher', rooms[1]), {})).status, 'closed');
+		assert.equal((await callRoom(runtime, path('rpc', rooms[0]), { method: 'teacherState' })).ok, false);
+		const retried = [];
+		assert.deepEqual(
+			await annual.resumeAnnualQuizCleanup(db, fixtures.teacher, year, {
+				purgeQuizRun: async (id) => {
+					retried.push(id);
+					await purgeOne(id);
+				}
+			}),
+			{ remaining: 0 }
+		);
+		assert.deepEqual(retried, rooms.slice(1));
+		const [completed] = await db.select().from(annualReceipts);
+		assert.deepEqual(await annual.decideAnnualYear(db, fixtures.teacher, purge), completed.receipt);
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		for (const id of rooms) {
+			const retry = await callRoom(runtime, path('rpc', id), { method: 'initialize', input: { ...input, id } });
+			assert.equal(retry.ok, false);
+			assert.equal(retry.error.code, 'quiz_room_purged');
+		}
+	} finally {
+		client.close();
 		await runtime.dispose();
 	}
 });

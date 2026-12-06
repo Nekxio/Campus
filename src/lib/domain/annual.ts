@@ -44,6 +44,7 @@ export const annualActionSchema = z
 				message: 'La reprise doit viser une année ultérieure.'
 			});
 	});
+export const annualQuizCleanupSchema = z.strictObject({ academicYear: academicYearSchema });
 export type AnnualAction = z.infer<typeof annualActionSchema>;
 export type AnnualCounts = {
 	classes: number;
@@ -67,6 +68,7 @@ export type AnnualPreview = {
 	academicYear: string;
 	status: 'active' | 'archived' | 'purged';
 	reviewToken: string;
+	quizCleanupPending: number;
 	classes: { id: string; name: string; studentCount: number }[];
 	removed: AnnualCounts;
 	calendarCleanup: { connection: boolean; lessons: number; otherYearLessons: number };

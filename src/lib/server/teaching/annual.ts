@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray, or, sql, isNull, ne, type SQLWrapper } from 'drizzle-orm';
 import { batchTransaction, type Database } from '../db/index.js';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
+import { advanceQuizRoomCleanup, type QuizRoomCleanup } from '../quizzes/cleanup.js';
 import * as t from '../db/schema.js';
 import { academicYearSchema } from '../../domain/contracts.js';
 import {
@@ -19,7 +20,7 @@ import { requireActiveYear } from './annual-access.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
 export type AnnualQuizCleanup = {
-	purgeQuizRuns?: (runIds: readonly string[]) => Promise<readonly string[]>;
+	purgeQuizRun?: QuizRoomCleanup;
 };
 const emptyCounts = (): AnnualCounts => ({
 	classes: 0,
@@ -276,47 +277,62 @@ const validateAnnualQuizCleanup = async (db: Store, source: AnnualSnapshot, clea
 		.where(inArray(t.quizRuns.sourceRunId, jsonIdSet([...runIds])));
 	if (dependents.some((run) => !runIds.has(run.id)))
 		error(409, 'Un rattrapage dépend de cette année dans un autre dossier. Aucun quiz n’a été supprimé.');
-	if (!cleanup?.purgeQuizRuns)
-		error(409, 'Le nettoyage des données de chaque quiz doit être confirmé avant la clôture annuelle.');
+	if (!cleanup?.purgeQuizRun)
+		error(409, 'Le service de nettoyage des salles de quiz doit être disponible pour clôturer l’année.');
 };
-const finishAnnualQuizCleanup = async (
-	db: Pick<Database, 'transaction'>,
-	teacherId: string,
-	cleanup?: AnnualQuizCleanup,
-	requestId?: string
-) => {
-	const pending = await db.transaction((tx) =>
-		tx
-			.select()
-			.from(t.annualReceipts)
-			.where(
-				and(
-					eq(t.annualReceipts.teacherId, teacherId),
-					...(requestId ? [eq(t.annualReceipts.requestId, requestId)] : [])
-				)
-			)
+const annualPurgeReceipt = (teacherId: string, academicYear: string) =>
+	and(
+		eq(t.annualReceipts.teacherId, teacherId),
+		sql`json_extract(${t.annualReceipts.receipt}, '$.academicYear') = ${academicYear}`,
+		sql`json_extract(${t.annualReceipts.receipt}, '$.action') = 'purge'`
 	);
-	for (const record of pending) {
-		const runIds = record.pendingQuizRunIds;
-		if (!runIds.length) continue;
-		if (!cleanup?.purgeQuizRuns) error(503, 'Le nettoyage des quiz reste à terminer. Réessayez la clôture.');
-		// The receipt and purge are already durable; retries cannot restore SQL references to deleted rooms.
-		const confirmed = await cleanup.purgeQuizRuns(runIds);
-		if (
-			!Array.isArray(confirmed) ||
-			new Set(confirmed).size !== confirmed.length ||
-			confirmed.length !== runIds.length ||
-			confirmed.some((id) => !runIds.includes(id))
-		)
-			error(409, 'Le nettoyage des données de chaque quiz reste à terminer. Réessayez la clôture.');
-		await db.transaction((tx) =>
-			tx
-				.update(t.annualReceipts)
-				.set({ pendingQuizRunIds: [] })
-				.where(and(eq(t.annualReceipts.id, record.id), eq(t.annualReceipts.teacherId, teacherId)))
-		);
-	}
+
+const quizCleanupPendingMessage =
+	'La clôture est enregistrée. Reprenez le nettoyage des salles de quiz dans le dossier annuel.';
+
+type CleanupRecord = Pick<typeof t.annualReceipts.$inferSelect, 'requestId' | 'pendingQuizRunIds'>;
+
+const finishAnnualQuizCleanup = async (
+	db: Pick<Database, 'select' | 'update'>,
+	teacherId: string,
+	record: CleanupRecord,
+	cleanup?: AnnualQuizCleanup
+) => {
+	if (!record.pendingQuizRunIds.length) return 0;
+	if (!cleanup?.purgeQuizRun) error(503, quizCleanupPendingMessage);
+	const scope = and(eq(t.annualReceipts.teacherId, teacherId), eq(t.annualReceipts.requestId, record.requestId));
+	const pending = t.annualReceipts.pendingQuizRunIds;
+	return advanceQuizRoomCleanup(record.pendingQuizRunIds, cleanup.purgeQuizRun, async (runId) => {
+		const [changed] = await db
+			.update(t.annualReceipts)
+			.set({
+				pendingQuizRunIds: sql`(select json_group_array(value) from json_each(${pending}) where value <> ${runId})`
+			})
+			.where(and(scope, sql`exists (select 1 from json_each(${pending}) where value = ${runId})`))
+			.returning({ pendingQuizRunIds: pending });
+		if (changed) return changed.pendingQuizRunIds;
+		// A concurrent retry may have acknowledged this room while the RPC was in flight.
+		const [current] = await db.select({ pendingQuizRunIds: pending }).from(t.annualReceipts).where(scope);
+		if (!current) error(503, quizCleanupPendingMessage);
+		return current.pendingQuizRunIds;
+	});
 };
+
+export const resumeAnnualQuizCleanup = async (
+	db: Pick<Database, 'select' | 'update'>,
+	teacherId: string,
+	academicYear: string,
+	cleanup?: AnnualQuizCleanup
+) => {
+	const [record] = await db
+		.select({ requestId: t.annualReceipts.requestId, pendingQuizRunIds: t.annualReceipts.pendingQuizRunIds })
+		.from(t.annualReceipts)
+		.where(annualPurgeReceipt(teacherId, annualYear(academicYear)))
+		.limit(1);
+	if (!record) error(404, 'Aucune clôture enregistrée pour cette année.');
+	return { remaining: await finishAnnualQuizCleanup(db, teacherId, record, cleanup) };
+};
+
 // Project the already consistent snapshot once, instead of rereading every module's entire roster.
 function snapshotGrid(
 	source: AnnualSnapshot,
@@ -419,6 +435,13 @@ function snapshotGrid(
 }
 async function preview(db: BatchStore, academicYear: string, teacherId: string): Promise<AnnualPreview> {
 	const source = await snapshot(db, academicYear, teacherId);
+	const [cleanup] = source.state?.purgedAt
+		? await db
+				.select({ pending: sql<number>`json_array_length(${t.annualReceipts.pendingQuizRunIds})` })
+				.from(t.annualReceipts)
+				.where(annualPurgeReceipt(teacherId, academicYear))
+				.limit(1)
+		: [];
 	const contexts: AnnualPreview['contexts'] = [];
 	for (const context of source.contexts) {
 		const retained = !!context.classId && source.classRows.some((row) => row.id === context.classId);
@@ -449,6 +472,7 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 		academicYear,
 		status: source.state?.purgedAt ? 'purged' : source.state?.archivedAt ? 'archived' : 'active',
 		reviewToken: source.token,
+		quizCleanupPending: cleanup?.pending ?? 0,
 		classes: source.classRows.map((row) => ({
 			id: row.id,
 			name: row.name,
@@ -479,13 +503,7 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 		contexts
 	};
 }
-export const getAnnualData = async (
-	db: Pick<Database, 'transaction'>,
-	teacherId: string,
-	selectedYear?: string,
-	quizCleanup?: AnnualQuizCleanup
-) => {
-	if (quizCleanup) await finishAnnualQuizCleanup(db, teacherId, quizCleanup);
+export const getAnnualData = async (db: Pick<Database, 'transaction'>, teacherId: string, selectedYear?: string) => {
 	return db.transaction(async (transaction) => {
 		const tx = batchTransaction(transaction);
 		const [classes, contexts, states] = await tx.batch([
@@ -700,7 +718,7 @@ const annualPurgeStatements = async (
 };
 
 export async function decideAnnualYear(
-	db: Pick<Database, 'transaction'>,
+	db: Pick<Database, 'transaction' | 'select' | 'update'>,
 	teacherId: string,
 	value: AnnualAction,
 	quizCleanup?: AnnualQuizCleanup
@@ -708,7 +726,7 @@ export async function decideAnnualYear(
 	const parsed = annualActionSchema.safeParse(value);
 	if (!parsed.success) error(422, 'Vérifiez la confirmation de l’année et les PDF nécessaires.');
 	const input = parsed.data;
-	const receipt = await db.transaction(async (transaction) => {
+	const result = await db.transaction(async (transaction) => {
 		const tx = batchTransaction(transaction);
 		const fingerprint = await hash(input);
 		const [previous] = await tx
@@ -717,7 +735,7 @@ export async function decideAnnualYear(
 			.where(and(eq(t.annualReceipts.teacherId, teacherId), eq(t.annualReceipts.requestId, input.requestId)));
 		if (previous) {
 			if (previous.fingerprint !== fingerprint) conflict();
-			return previous.receipt;
+			return previous;
 		}
 		const source = await snapshot(tx, input.academicYear, teacherId);
 		if (source.token !== input.reviewToken || source.state?.purgedAt) conflict();
@@ -755,6 +773,7 @@ export async function decideAnnualYear(
 		};
 		const archivedAt = input.action === 'reopen' ? null : now;
 		const purgedAt = input.action === 'purge' ? now : null;
+		const pendingQuizRunIds = input.action === 'purge' ? source.quizRuns.map((run) => run.id) : [];
 		await runWriteBatches(tx, [
 			tx
 				.insert(t.academicYears)
@@ -789,13 +808,13 @@ export async function decideAnnualYear(
 				requestId: input.requestId,
 				fingerprint,
 				receipt,
-				pendingQuizRunIds: input.action === 'purge' ? source.quizRuns.map((run) => run.id) : []
+				pendingQuizRunIds
 			})
 		]);
-		return receipt;
+		return { receipt, requestId: input.requestId, pendingQuizRunIds };
 	});
-	await finishAnnualQuizCleanup(db, teacherId, quizCleanup, input.requestId);
-	return receipt;
+	if (await finishAnnualQuizCleanup(db, teacherId, result, quizCleanup)) error(503, quizCleanupPendingMessage);
+	return result.receipt;
 }
 export function getAnnualHistory(
 	db: Pick<Database, 'transaction'>,

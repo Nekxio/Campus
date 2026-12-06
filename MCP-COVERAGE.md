@@ -1,7 +1,7 @@
 # Application operations and remote MCP coverage
 
 The remote OAuth MCP is served at `/mcp`. The [connection commands](README.md#remote-teaching-mcp)
-identify the selected environment. The endpoint exposes up to **38 tools**, filtered by the
+identify the selected environment. The endpoint exposes up to **39 tools**, filtered by the
 connection's granted permissions. One tool can cover several HTTP
 endpoints and form actions through the same domain service.
 
@@ -37,7 +37,7 @@ There is no independent class, module or quiz DELETE operation in the applicatio
 - `publications:write` is separate from all draft scopes. Imports still never publish automatically. Explicit publication decisions reuse the review's revisions, confirmation and request receipt.
 - `annual:read`, `annual:write` and the additional `annual:purge` separate review, archive/reopen and irreversible cleanup. Purge keeps the existing reviewed token, exact typed year, retained-PDF confirmation and explicit continue/pause decisions. Never invent those confirmations.
 - `calendar:read` and `calendar:write` use the teacher-bound app workflow. The stored private feed URL is never returned.
-- `quizzes:review` permits saving a reviewed quiz. Ordinary draft imports keep their review marker. There is no room-control scope or room command in MCP. Annual purge still cleans up associated private room data through the existing confirmed annual lifecycle.
+- `quizzes:review` permits saving a reviewed quiz. Ordinary draft imports keep their review marker. MCP exposes no live room controls. A confirmed annual purge removes private room data. With the same purge permission, `resume_annual_quiz_cleanup` processes up to eight pending rooms for the chosen year. `get_annual_data` reports `quizCleanupPending` without room IDs. Repeat the resume tool until `remaining` reaches zero.
 - Receipt-backed operations retain stable retry identities. Non-receipted writes advertise `idempotentHint=false`: reread after a conflict or lost response rather than blindly repeating a copy, rename or delete.
 
 The local and remote `patch_module_draft` tools accept editorial fields under `patch.studentContent`. Reference documents, sections, dossiers, dossier group summaries and resource groups merge by their existing identities. Use `remove.referenceDocuments`, `remove.resourceGroups` and a document's `removeSectionIds` for explicit removal. A supplied workshop `links` array replaces that workshop's previous links. Optional dossier fields and guidance marked nullable in the tool schema use `null` to clear the value. Read exact UUIDs and current revisions with `get_import_context` before editing. The practice-session relationship and order still use the lesson's ordered `exerciseIds`. A document marked `published` is eligible for the next explicit module publication decision, and the public snapshot omits draft documents and references to them.
@@ -95,6 +95,7 @@ Integration tests use real OAuth and MCP calls against isolated migrated SQLite 
 | GET, PATCH                 | `/api/teaching/quizzes/[quizId]`                                                     | get_quiz_context / patch_quiz_draft / save_quiz_draft  |
 | POST                       | `/api/teaching/quizzes/[quizId]/rooms`                                               | Manual teacher control; excluded from MCP              |
 | POST                       | `/api/teaching/years/[academicYear]`                                                 | decide_annual_year                                     |
+| POST                       | `/api/teaching/years/[academicYear]/quiz-cleanup`                                    | resume_annual_quiz_cleanup                             |
 | GET                        | `/api/teaching/years/[academicYear]/contexts/[contextId]`                            | get_annual_history                                     |
 | DELETE, GET, OPTIONS, POST | `/mcp`                                                                               | MCP/OAuth protocol infrastructure                      |
 
@@ -146,6 +147,7 @@ Totals: **20 GET, 23 POST, 9 PATCH, 2 DELETE and 1 OPTIONS**; no PUT or HEAD han
 | `/enseignant/classes`                          | `removeStudent`     | delete_student                            |
 | `/enseignant/classes`                          | `attachModule`      | attach_module                             |
 | `/enseignant/classes/annees`                   | `decideYear`        | decide_annual_year                        |
+| `/enseignant/classes/annees`                   | `resumeQuizCleanup` | resume_annual_quiz_cleanup                |
 | `/enseignant/compte`                           | `updateProfile`     | Account-excluded                          |
 | `/enseignant/modules/[moduleId]`               | `saveModule`        | patch_module_draft                        |
 | `/enseignant/modules/[moduleId]/bareme`        | `saveRubric`        | patch_module_draft                        |
@@ -197,6 +199,7 @@ Totals: **20 GET, 23 POST, 9 PATCH, 2 DELETE and 1 OPTIONS**; no PUT or HEAD han
 - `get_annual_data`
 - `get_annual_history`
 - `decide_annual_year`
+- `resume_annual_quiz_cleanup`
 - `get_calendar_settings`
 - `calendar_command`
 - `save_quiz_draft`

@@ -172,7 +172,9 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   selector or repeated year suffix. A sole module class is static context, not a selection control.
   Keep the year explicit in annual management, historical reading and export/purge confirmation.
   Historical module baselines remain intact when reusable teaching content is edited.
-  Keep reviewed annual choices, actual counts and receipts.
+  Keep reviewed annual choices, actual counts and receipts. In a closed dossier with cleanup
+  pending, show the remaining room count and a keyboard-accessible resume action beside the year
+  summary. Keep the teaching history visible and distinguish pending cleanup from completion.
   The annual-management entry stays neutral; preparing permanent closure and confirming deletion
   use destructive treatment. Roster rows expose edit and delete directly, with deletion confirmation.
 - **Grading:** preserve rubric-table, grid-split, correction-bottom-summary, visible desktop

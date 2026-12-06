@@ -7,6 +7,7 @@ import { createDatabase } from '../../src/lib/server/db/index.js';
 import * as t from '../../src/lib/server/db/schema.js';
 import { getAnnualData } from '../../src/lib/server/teaching/annual.js';
 import type { AnnualAction, AnnualPreview, AnnualReceipt } from '../../src/lib/domain/annual.js';
+import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fixtures.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readPdfText } from './support/pdf.js';
@@ -97,6 +98,62 @@ const chooseClose = async (page: Page) => {
 	await page.keyboard.press('Enter');
 	await expect(consequences(page)).toBeVisible();
 };
+
+test('annual quiz cleanup stays readable after a lost acknowledgement and resumes with the keyboard', async ({
+	app,
+	page
+}) => {
+	await activate(page, app);
+	const quiz = await app.call<NativeQuizFixture>('native-quiz');
+	const post = (path: string, data: unknown) =>
+		page.request.post(app.origin + path, { headers: { Origin: app.origin }, data });
+	const admission = { participantId: quiz.roster[0].id, fullscreenConfirmed: true };
+	const student = `/api/quizzes/${quiz.contextId}/rooms/${quiz.runId}`;
+	const teacher = `/api/teaching/quiz-rooms/${quiz.runId}`;
+	expect(
+		(
+			await post(`/api/teaching/quizzes/${quiz.quizId}/rooms`, {
+				id: quiz.runId,
+				quizId: quiz.quizId,
+				expectedQuizRevision: quiz.quizRevision
+			})
+		).status()
+	).toBe(200);
+	expect(
+		(await page.request.put(app.origin + student, { headers: { Origin: app.origin }, data: admission })).status()
+	).toBe(200);
+	expect((await post(student, admission)).status()).toBe(200);
+	for (const type of ['start', 'close'])
+		expect((await post(teacher, { type, requestId: crypto.randomUUID() })).status()).toBe(200);
+	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	try {
+		await client.execute(
+			"CREATE TRIGGER fictional_no_quiz_ack BEFORE UPDATE ON annual_receipt BEGIN SELECT RAISE(ABORT, 'fictional missing acknowledgement'); END"
+		);
+		await page.goto(`${app.origin}/enseignant/classes/annees?annee=${year}`);
+		await chooseClose(page);
+		await prepare(page).click();
+		const dialog = page.getByRole('alertdialog');
+		await acknowledge(dialog);
+		await dialog.getByRole('button', { name: `Clôturer ${year}`, exact: true }).click();
+		await expect(dialog.getByRole('button', { name: 'Réessayer la même purge' })).toBeVisible();
+		await page.reload();
+		await expect(page.getByText('1 salle reste à nettoyer.')).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Suivis de module et séances manuelles conservés' })).toBeVisible();
+		await client.execute('DROP TRIGGER fictional_no_quiz_ack');
+		const resume = page.getByRole('button', { name: 'Reprendre le nettoyage des salles' });
+		await expect(resume).toBeEnabled();
+		await resume.focus();
+		await page.keyboard.press('Enter');
+		await expect(page.getByText('Le nettoyage des salles de quiz est terminé.')).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Suivis de module et séances manuelles conservés' })).toBeFocused();
+		await expect(resume).toHaveCount(0);
+		const [receipt] = await createDatabase(client).select().from(t.annualReceipts);
+		expect(receipt.pendingQuizRunIds).toEqual([]);
+	} finally {
+		client.close();
+	}
+});
 
 for (const failure of ['network', 'unavailable', 'lost-response'] as const) {
 	test(`annual purge retries the same command after closing its dialog following ${failure}`, async ({ page, app }) => {

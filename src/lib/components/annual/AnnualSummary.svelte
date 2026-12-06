@@ -21,7 +21,10 @@
 <section aria-labelledby={`${idPrefix}-consequences-title`} class="annual-summary flex min-w-0 flex-col gap-4 text-sm">
 	<h2 id={`${idPrefix}-consequences-title`} class="panel-title">{title}</h2>
 	<p class="text-muted-foreground">
-		{#if preview.status === 'purged'}
+		{#if preview.quizCleanupPending}
+			L’année {preview.academicYear} est clôturée. Les dossiers étudiants ont été supprimés ; le nettoyage des salles de quiz
+			reste à terminer.
+		{:else if preview.status === 'purged'}
 			Les données étudiantes de {preview.academicYear} ont été supprimées définitivement dans Campus. L’année ne peut plus
 			être rouverte.
 		{:else if closing}

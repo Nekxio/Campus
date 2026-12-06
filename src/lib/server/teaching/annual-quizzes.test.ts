@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
 import * as t from '../db/schema.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
-import { decideAnnualYear, getAnnualData } from './annual.js';
+import { decideAnnualYear, getAnnualData, resumeAnnualQuizCleanup } from './annual.js';
 import type { AnnualAction } from '../../domain/annual.js';
 
 let client: Client;
@@ -89,17 +89,17 @@ describe('Annual quiz lifecycle boundaries', () => {
 	it.each(['lobby', 'running'] as const)(
 		'blocks archive and purge while a quiz is %s, even with a claimed cleanup proof',
 		async (status) => {
-			const runId = await run(status);
-			const purgeQuizRuns = vi.fn(async () => [runId]);
+			await run(status);
+			const purgeQuizRun = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
 			for (const kind of ['archive', 'purge'] as const)
-				await expect(decideAnnualYear(db, ids.teacher, await action(kind), { purgeQuizRuns })).rejects.toMatchObject({
+				await expect(decideAnnualYear(db, ids.teacher, await action(kind), { purgeQuizRun })).rejects.toMatchObject({
 					status: 409,
 					body: { message: expect.stringContaining('quiz') }
 				});
 			expect(await db.select().from(t.academicYears)).toHaveLength(0);
 			expect(await db.select().from(t.students).where(eq(t.students.classId, ids.currentClass))).toHaveLength(12);
 			expect(await db.select().from(t.quizRuns)).toHaveLength(1);
-			expect(purgeQuizRuns).not.toHaveBeenCalled();
+			expect(purgeQuizRun).not.toHaveBeenCalled();
 		}
 	);
 
@@ -110,24 +110,14 @@ describe('Annual quiz lifecycle boundaries', () => {
 		expect((await db.select().from(t.quizRuns))[0].id).toBe(runId);
 	});
 
-	it('persists cleanup work and requires exact confirmation before acknowledging the purge', async () => {
+	it('acknowledges a completed purge with the exact receipt and retries neither the rooms nor SQL', async () => {
 		const first = await run('closed');
 		const second = await run('closed', ids.currentContext, first);
 		const command = await action('purge');
-		for (const proof of [
-			undefined,
-			{ purgeQuizRuns: async () => [first] },
-			{ purgeQuizRuns: async () => [first, second, crypto.randomUUID()] },
-			{ purgeQuizRuns: async () => [first, first] }
-		])
-			await expect(decideAnnualYear(db, ids.teacher, command, proof)).rejects.toMatchObject({
-				status: 409
-			});
-		expect(await db.select().from(t.quizRuns)).toHaveLength(0);
-		expect((await db.select().from(t.annualReceipts))[0].pendingQuizRunIds).toEqual([first, second].sort());
-		const purgeQuizRuns = vi.fn(async () => [second, first]);
-		const receipt = await decideAnnualYear(db, ids.teacher, command, { purgeQuizRuns });
-		expect(purgeQuizRuns).toHaveBeenCalledExactlyOnceWith([first, second].sort());
+		await expect(decideAnnualYear(db, ids.teacher, command)).rejects.toMatchObject({ status: 409 });
+		const purgeQuizRun = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+		const receipt = await decideAnnualYear(db, ids.teacher, command, { purgeQuizRun });
+		expect(purgeQuizRun.mock.calls.flat()).toEqual([first, second].sort());
 		expect(receipt.action).toBe('purge');
 		expect(await db.select().from(t.quizRuns)).toHaveLength(0);
 		expect(await db.select().from(t.students).where(eq(t.students.classId, ids.currentClass))).toHaveLength(0);
@@ -138,29 +128,29 @@ describe('Annual quiz lifecycle boundaries', () => {
 	it('invalidates a reviewed year when a quiz launches or changes status without changing counts', async () => {
 		const beforeLaunch = await action('purge');
 		const runId = await run('running');
-		const purgeQuizRuns = vi.fn(async () => [runId]);
-		await expect(decideAnnualYear(db, ids.teacher, beforeLaunch, { purgeQuizRuns })).rejects.toMatchObject({
+		const purgeQuizRun = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+		await expect(decideAnnualYear(db, ids.teacher, beforeLaunch, { purgeQuizRun })).rejects.toMatchObject({
 			status: 409
 		});
 		const beforeClose = await action('purge');
 		await db.update(t.quizRuns).set({ status: 'closed' }).where(eq(t.quizRuns.id, runId));
-		await expect(decideAnnualYear(db, ids.teacher, beforeClose, { purgeQuizRuns })).rejects.toMatchObject({
+		await expect(decideAnnualYear(db, ids.teacher, beforeClose, { purgeQuizRun })).rejects.toMatchObject({
 			status: 409
 		});
-		expect(purgeQuizRuns).not.toHaveBeenCalled();
+		expect(purgeQuizRun).not.toHaveBeenCalled();
 		expect(await db.select().from(t.students).where(eq(t.students.classId, ids.currentClass))).toHaveLength(12);
 	});
 
 	it('does not broaden a year purge into another context through a malformed retake cascade', async () => {
 		const first = await run('closed');
 		const otherYear = await run('closed', ids.oldContext, first);
-		const purgeQuizRuns = vi.fn(async () => [first]);
-		await expect(decideAnnualYear(db, ids.teacher, await action('purge'), { purgeQuizRuns })).rejects.toMatchObject({
+		const purgeQuizRun = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+		await expect(decideAnnualYear(db, ids.teacher, await action('purge'), { purgeQuizRun })).rejects.toMatchObject({
 			status: 409
 		});
 		expect(await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, otherYear))).toHaveLength(1);
 		expect(await db.select().from(t.academicYears)).toHaveLength(0);
-		expect(purgeQuizRuns).not.toHaveBeenCalled();
+		expect(purgeQuizRun).not.toHaveBeenCalled();
 	});
 
 	it('keeps another year runs intact and rolls back SQL cleanup when final receipt storage fails', async () => {
@@ -170,9 +160,9 @@ describe('Annual quiz lifecycle boundaries', () => {
 		await client.execute(
 			"CREATE TRIGGER fail_quiz_annual_receipt BEFORE INSERT ON annual_receipt BEGIN SELECT RAISE(ABORT, 'fictional rollback'); END"
 		);
-		const purgeQuizRuns = vi.fn(async () => [current]);
-		await expect(decideAnnualYear(db, ids.teacher, command, { purgeQuizRuns })).rejects.toThrow();
-		expect(purgeQuizRuns).not.toHaveBeenCalled();
+		const purgeQuizRun = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+		await expect(decideAnnualYear(db, ids.teacher, command, { purgeQuizRun })).rejects.toThrow();
+		expect(purgeQuizRun).not.toHaveBeenCalled();
 		expect((await getAnnualData(db, ids.teacher, '2026-2027')).selected!.reviewToken).toBe(command.reviewToken);
 		expect((await db.select().from(t.quizRuns)).map((run) => run.id).sort()).toEqual([current, otherYear].sort());
 		expect(await db.select().from(t.students).where(eq(t.students.classId, ids.currentClass))).toHaveLength(12);
@@ -182,52 +172,92 @@ describe('Annual quiz lifecycle boundaries', () => {
 		const otherYear = await run('closed', ids.oldContext);
 		const command = await action('purge');
 		const remaining = new Set<string>([current, otherYear]);
-		const purgeQuizRuns = vi.fn(async (runIds: readonly string[]) => {
-			for (const id of runIds) remaining.delete(id);
-			return runIds;
+		const purgeQuizRun = vi.fn(async (id: string) => {
+			remaining.delete(id);
 		});
 		await client.execute(
 			"CREATE TRIGGER fail_cleanup_ack BEFORE UPDATE ON annual_receipt BEGIN SELECT RAISE(ABORT, 'fictional acknowledgement failure'); END"
 		);
-		await expect(decideAnnualYear(db, ids.teacher, command, { purgeQuizRuns })).rejects.toThrow();
+		await expect(decideAnnualYear(db, ids.teacher, command, { purgeQuizRun })).rejects.toThrow();
 		expect([...remaining]).toEqual([otherYear]);
 		expect((await db.select().from(t.annualReceipts))[0].pendingQuizRunIds).toEqual([current]);
 		await client.execute('DROP TRIGGER fail_cleanup_ack');
-		await decideAnnualYear(db, ids.teacher, command, { purgeQuizRuns });
-		expect(purgeQuizRuns).toHaveBeenCalledTimes(2);
-		expect(purgeQuizRuns.mock.calls.every(([runIds]) => runIds.length === 1 && runIds[0] === current)).toBe(true);
+		await decideAnnualYear(db, ids.teacher, command, { purgeQuizRun });
+		expect(purgeQuizRun).toHaveBeenCalledTimes(2);
+		expect(purgeQuizRun.mock.calls).toEqual([[current], [current]]);
 		expect((await db.select().from(t.annualReceipts))[0].pendingQuizRunIds).toEqual([]);
 		expect((await db.select().from(t.quizRuns)).map((item) => item.id)).toEqual([otherYear]);
 	});
-	it('recovers a partial external purge after a reload without replaying annual SQL changes', async () => {
-		const first = await run('closed');
-		const second = await run('closed');
-		const remaining = new Set<string>([first, second]);
+	it('keeps history readable and resumes only rooms without a durable acknowledgement', async () => {
+		const runs = (await Promise.all([run('closed'), run('closed'), run('closed')])).sort();
 		const command = await action('purge');
-		await expect(
-			decideAnnualYear(db, ids.teacher, command, {
-				purgeQuizRuns: async () => {
-					remaining.delete(first);
-					throw new Error('Fictional transport failure');
-				}
-			})
-		).rejects.toBeDefined();
+		const remaining = new Set<string>(runs);
+		const purgeQuizRun = vi.fn(async (id: string) => {
+			if (id === runs[1]) throw new Error('Fictional transport failure');
+			remaining.delete(id);
+		});
+		await expect(decideAnnualYear(db, ids.teacher, command, { purgeQuizRun })).rejects.toBeDefined();
+		expect(purgeQuizRun.mock.calls.flat()).toEqual(runs.slice(0, 2));
 		expect(await db.select().from(t.quizRuns)).toHaveLength(0);
 		expect(await db.select().from(t.students).where(eq(t.students.classId, ids.currentClass))).toHaveLength(0);
 		const [pending] = await db.select().from(t.annualReceipts);
-		expect(pending.pendingQuizRunIds).toEqual([first, second].sort());
-		const purgeQuizRuns = vi.fn(async (runIds: readonly string[]) => {
-			for (const id of runIds) remaining.delete(id);
-			return runIds;
+		expect(pending.pendingQuizRunIds).toEqual(runs.slice(1));
+		const reloaded = await getAnnualData(db, ids.teacher, command.academicYear);
+		expect(reloaded.selected).toMatchObject({ status: 'purged', quizCleanupPending: 2 });
+		const resume = vi.fn(async (id: string) => {
+			remaining.delete(id);
 		});
-		const reloaded = await getAnnualData(db, ids.teacher, command.academicYear, { purgeQuizRuns });
-		expect(reloaded.selected!.status).toBe('purged');
+		await expect(
+			resumeAnnualQuizCleanup(db, crypto.randomUUID(), command.academicYear, { purgeQuizRun: resume })
+		).rejects.toMatchObject({ status: 404 });
+		expect(resume).not.toHaveBeenCalled();
+		expect(await resumeAnnualQuizCleanup(db, ids.teacher, command.academicYear, { purgeQuizRun: resume })).toEqual({
+			remaining: 0
+		});
 		expect(remaining.size).toBe(0);
-		expect(purgeQuizRuns).toHaveBeenCalledExactlyOnceWith([first, second].sort());
-		expect((await db.select().from(t.annualReceipts))[0].pendingQuizRunIds).toEqual([]);
+		expect(resume.mock.calls.flat()).toEqual(runs.slice(1));
 		expect(await decideAnnualYear(db, ids.teacher, command)).toEqual(pending.receipt);
 		await expect(decideAnnualYear(db, ids.teacher, { ...command, action: 'archive' })).rejects.toMatchObject({
 			status: 409
 		});
+	});
+
+	it('bounds each cleanup request and converges after two concurrent resumes and an unobserved reply', async () => {
+		const runIds: string[] = [];
+		for (let index = 0; index < 11; index++) runIds.push(await run('closed'));
+		runIds.sort();
+		const command = await action('purge');
+		const tombstones = new Set<string>();
+		const purgeQuizRun = vi.fn(async (id: string) => {
+			tombstones.add(id);
+		});
+		await expect(decideAnnualYear(db, ids.teacher, command, { purgeQuizRun })).rejects.toMatchObject({ status: 503 });
+		const processed = purgeQuizRun.mock.calls.flat();
+		expect(processed.length).toBeGreaterThan(0);
+		expect(processed.length).toBeLessThan(runIds.length);
+		expect((await getAnnualData(db, ids.teacher, command.academicYear)).selected?.quizCleanupPending).toBe(
+			runIds.length - processed.length
+		);
+		const left = Promise.withResolvers<void>();
+		const right = Promise.withResolvers<void>();
+		const firstPending = runIds[processed.length];
+		const resume = (lock: typeof left, other: typeof right) =>
+			resumeAnnualQuizCleanup(db, ids.teacher, command.academicYear, {
+				purgeQuizRun: async (id) => {
+					if (id === firstPending) {
+						lock.resolve();
+						await other.promise;
+					}
+					await purgeQuizRun(id);
+				}
+			});
+		await Promise.all([resume(left, right), resume(right, left)]);
+		expect([...tombstones].sort()).toEqual(runIds);
+		expect((await db.select().from(t.annualReceipts))[0].pendingQuizRunIds).toEqual([]);
+		expect(purgeQuizRun.mock.calls.flat().filter((id) => processed.includes(id))).toEqual(processed);
+		expect(await resumeAnnualQuizCleanup(db, ids.teacher, command.academicYear, { purgeQuizRun })).toEqual({
+			remaining: 0
+		});
+		expect(await decideAnnualYear(db, ids.teacher, command)).toMatchObject({ requestId: command.requestId });
 	});
 });

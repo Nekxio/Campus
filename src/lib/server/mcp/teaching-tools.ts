@@ -9,7 +9,7 @@ import {
 import { correctionWriteSchema, semesterCommentWriteSchema } from '../../domain/grading.js';
 import { proposalDecisionActionSchema } from '../../domain/proposals.js';
 import { publicationDecisionSchema } from '../../domain/publication.js';
-import { annualActionSchema } from '../../domain/annual.js';
+import { annualActionSchema, annualQuizCleanupSchema } from '../../domain/annual.js';
 import { calendarCommandSchema } from '../../domain/calendar-subscription.js';
 import { quizDraftWriteSchema } from '../../domain/quiz-content.js';
 import type { McpScope } from '../../domain/remote-mcp.js';
@@ -28,10 +28,11 @@ import { getProposalReview, decideCorrectionProposal } from '../teaching/proposa
 import { getFinalGradeExport, getStudentGradeExport } from '../teaching/grade-export.js';
 import { getPublicationReview, decidePublication, getPublicClass, getPublicModule } from '../teaching/publications.js';
 import { listPublishedClasses } from '../teaching/student-views.js';
-import { getAnnualData, getAnnualHistory, decideAnnualYear } from '../teaching/annual.js';
+import { getAnnualData, getAnnualHistory, decideAnnualYear, resumeAnnualQuizCleanup } from '../teaching/annual.js';
 import { getCalendarSettings } from '../calendar/state.js';
 import { calendarCommand, syncCalendarIfDue } from '../calendar/service.js';
 import { saveQuizDraft } from '../teaching/quizzes.js';
+import type { QuizRoomCleanup } from '../quizzes/cleanup.js';
 import { listPublicQuizzes } from '../teaching/quiz-public.js';
 
 export const teachingToolScopes = {
@@ -58,6 +59,7 @@ export const teachingToolScopes = {
 	get_annual_data: ['modules:read', 'annual:read'],
 	get_annual_history: ['modules:read', 'annual:read', 'grades:read'],
 	decide_annual_year: ['modules:read', 'annual:read', 'annual:write'],
+	resume_annual_quiz_cleanup: ['modules:read', 'annual:read', 'annual:write', 'annual:purge'],
 	get_calendar_settings: ['modules:read', 'calendar:read'],
 	calendar_command: ['modules:read', 'calendar:read', 'calendar:write'],
 	save_quiz_draft: ['modules:read', 'quizzes:read', 'quizzes:write', 'quizzes:review']
@@ -73,7 +75,7 @@ type RegisterTool = <S extends z.ZodObject>(
 	idempotent?: boolean
 ) => void;
 export type TeachingToolDependencies = {
-	purgeQuizRuns?: (runIds: readonly string[]) => Promise<readonly string[]>;
+	purgeQuizRun?: QuizRoomCleanup;
 };
 
 export const registerTeachingTools = (
@@ -236,7 +238,7 @@ export const registerTeachingTools = (
 	tool(
 		'get_annual_data',
 		z.strictObject({ academicYear: academicYearSchema.optional() }),
-		'List years and read the selected annual lifecycle review, counts and reviewToken before any archive, reopen or purge.',
+		'List years and read the selected annual lifecycle review, counts, pending quiz room cleanup and reviewToken before any archive, reopen or purge.',
 		({ academicYear }) => getAnnualData(db, teacherId, academicYear),
 		true
 	);
@@ -251,7 +253,16 @@ export const registerTeachingTools = (
 		'decide_annual_year',
 		z.strictObject({ command: annualActionSchema }),
 		'Archive, reopen or purge an explicitly selected annual dossier after user approval. Keep the reviewed token and retry requestId. Purge additionally requires annual:purge, exact typedYear, confirmation that PDFs were kept, and a continue/pause choice for every module. Never invent these confirmations.',
-		({ command }) => decideAnnualYear(db, teacherId, command, { purgeQuizRuns: dependencies.purgeQuizRuns })
+		({ command }) => decideAnnualYear(db, teacherId, command, { purgeQuizRun: dependencies.purgeQuizRun })
+	);
+	tool(
+		'resume_annual_quiz_cleanup',
+		annualQuizCleanupSchema,
+		'After user approval, continue a recorded annual purge for the exact year. Processes a bounded batch of pending rooms and returns the remaining count. Repeat until the count is zero.',
+		({ academicYear }) =>
+			resumeAnnualQuizCleanup(db, teacherId, academicYear, { purgeQuizRun: dependencies.purgeQuizRun }),
+		false,
+		true
 	);
 	tool(
 		'get_calendar_settings',
