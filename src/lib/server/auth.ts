@@ -15,9 +15,11 @@ import { invitationFromHeaders, invitationIdentifier, parseInvitation, readInvit
 import { consumeRateLimit } from './auth/rate-limit.js';
 import { cleanupUnusedOAuthClients, withOAuthRegistrationLimit } from './mcp/registration.js';
 import { withoutBackchannelLogout } from './mcp/backchannel.js';
+import { credentialWrites } from './auth/credential-writes.js';
 import { z } from 'zod';
 
-export async function createAuth(settings: AuthSettings, client: Client) {
+export async function createAuth(settings: AuthSettings, databaseClient: Client) {
+	const { client, handle } = credentialWrites(databaseClient);
 	const origin = authOrigin(settings);
 	const hostname = new URL(origin).hostname;
 	const db = createDatabase(client);
@@ -265,7 +267,7 @@ export async function createAuth(settings: AuthSettings, client: Client) {
 		}
 		logError(message, ...args);
 	};
-	return auth;
+	return { ...auth, handler: (request: Request) => handle(request, auth.handler) };
 }
 export type Auth = Awaited<ReturnType<typeof createAuth>>;
 export type AuthSession = Auth['$Infer']['Session'];

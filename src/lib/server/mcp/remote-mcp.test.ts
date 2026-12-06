@@ -9,6 +9,7 @@ import { createAuth, type Auth } from '../auth.js';
 import { createDatabase } from '../db/index.js';
 import * as schema from '../db/schema.js';
 import { issueInvitation, invitationCookieName } from '../auth/invitations.js';
+import { revokeTeacherAccess } from '../auth/revoke.js';
 import { virtualPasskey } from '../auth/testing/webauthn.js';
 import { readOAuthRequest, browserOAuth, decideOAuth, listApplications, revokeApplication } from './consent.js';
 import { handleRemoteMcp } from './http.js';
@@ -261,6 +262,29 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		expect(await authenticateMcp(auth, client, origin, bearer(origin, nextPreview.token.access_token))).toMatchObject({
 			teacherId
 		});
+	});
+
+	it('invalidates previously issued OAuth credentials during account recovery', async () => {
+		const { clientId, token } = await grant('modules:read offline_access');
+		await revokeTeacherAccess(client, 'teacher-fictif@example.test');
+		const incoming = new Request(origin + '/mcp', { headers: { authorization: 'Bearer ' + token.access_token } });
+		await expect(authenticateMcp(auth, client, origin, incoming)).rejects.toMatchObject({ status: 401 });
+		const restored = await activateTeacher();
+		expect(restored.teacherId).toBe(teacherId);
+		expect(await listApplications(client, teacherId)).toEqual([]);
+		const refresh = await call(
+			'/oauth2/token',
+			new URLSearchParams({
+				grant_type: 'refresh_token',
+				client_id: clientId,
+				refresh_token: token.refresh_token,
+				resource: origin + '/mcp'
+			}),
+			'',
+			true
+		);
+		expect(refresh.status).toBe(400);
+		expect(await refresh.json()).toMatchObject({ error: 'invalid_grant' });
 	});
 
 	it('exchanges Node Fetch OAuth requests and preserves immediate consent revocation', async () => {

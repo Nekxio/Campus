@@ -769,12 +769,11 @@ Invitation details and a clickable private HTML invitation are written to ignore
 file in your browser to start activation. Never paste its contents or link into chat or logs.
 The token stays in a URL fragment until the page reads and removes it; it is never passed in a
 query string or stored in browser storage. Reopen the original invitation after a page refresh
-before activation is complete. To recover access, reinvite the same account. `auth:revoke` deletes
-the account, invitations, passkeys and sessions; linked records such as agent keys, quiz runs,
-calendar subscriptions and retry receipts can also be deleted through foreign-key cascades.
-Remaining references may instead block the whole transaction. Never use revocation to change an
-email address or recover access; an identity change requires a separately reviewed data-preserving
-procedure.
+before activation is complete. To cut off old access, run `auth:revoke`. It revokes invitations,
+passkeys, sessions, agent keys and application grants in one transaction. The teacher identity,
+teaching history and room records are preserved. Reinvite the same email address to activate a
+replacement passkey. For a trusted device addition, reinvite without revocation. An email change
+requires a separately reviewed procedure that preserves the teacher identity.
 
 One transitive `runed` version still declares a SvelteKit 2 peer range, while this project uses
 SvelteKit 3. Superforms and Better Auth accept SvelteKit 3. Better Auth's integration deliberately uses

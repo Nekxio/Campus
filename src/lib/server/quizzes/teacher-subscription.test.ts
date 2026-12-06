@@ -22,7 +22,7 @@ vi.mock('cloudflare:workers', () => ({
 vi.mock('../teaching/database.js', () => ({ withTeacherDatabase: vi.fn() }));
 vi.mock('../teaching/public-database.js', () => ({ withPublicDatabase: vi.fn() }));
 import { createAuth } from '../auth.js';
-import { revokeAccount } from '../auth/revoke.js';
+import { revokeTeacherAccess } from '../auth/revoke.js';
 import { createDatabase } from '../db/index.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import * as t from '../db/schema.js';
@@ -156,7 +156,7 @@ afterEach(() => {
 });
 
 it.each([
-	'account',
+	'credentials',
 	'session',
 	'run',
 	'archive',
@@ -304,7 +304,7 @@ it.each([
 			);
 			expect(before?.points).toBeNull();
 			teacher.messages = [];
-			if (revocation === 'account') await revokeAccount(client, 'teacher@example.test');
+			if (revocation === 'credentials') await revokeTeacherAccess(client, 'teacher@example.test');
 			if (revocation === 'session') await db.delete(t.session).where(eq(t.session.id, session.id));
 			if (revocation === 'run') await db.delete(t.quizRuns).where(eq(t.quizRuns.id, runId));
 			if (revocation === 'archive')
