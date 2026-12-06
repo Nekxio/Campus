@@ -420,48 +420,62 @@ async function readStudents(
 				.innerJoin(assessments, eq(scores.assessmentId, assessments.id))
 				.where(inArray(scores.correctionId, correctionIds))
 		: [];
-	return roster.map(({ id, name }) => {
-		const own = records.filter((v) => v.studentId === id);
-		const ownIds = new Set(own.map((v) => v.id));
-		const comment = comments.find((v) => v.studentId === id);
+	const commentsByStudent = new Map(comments.map((comment) => [comment.studentId, comment]));
+	const members = roster.map(({ id, name }): StudentGrading => {
+		const comment = commentsByStudent.get(id);
 		return {
 			id,
 			name,
-			corrections: own.map(
-				({
-					id: correctionId,
-					assessmentId,
-					revision,
-					status,
-					submittedAt,
-					submissionUrl,
-					latenessDecision,
-					needsReview
-				}) => ({
-					assessmentId,
-					revision,
-					rubricRevision: 1,
-					status,
-					submittedAt: submittedAt?.toISOString() ?? null,
-					submissionUrl,
-					latenessDecision,
-					needsReview,
-					scores: allScores
-						.filter((v) => v.score.correctionId === correctionId && !v.rubric_line.retiredAt && !v.assessment.retiredAt)
-						.map((v) => ({ lineId: v.score.lineId, points: v.score.points }))
-				})
-			),
+			corrections: [],
 			comment: { revision: comment?.revision ?? 0, content: comment?.content ?? '' },
-			retiredScores: allScores
-				.filter((v) => ownIds.has(v.score.correctionId) && (v.rubric_line.retiredAt || v.assessment.retiredAt))
-				.map((v) => ({
-					assessmentTitle: v.assessment.title,
-					label: v.rubric_line.label,
-					points: v.score.points,
-					maxPoints: v.rubric_line.maxPoints
-				}))
+			retiredScores: []
 		};
 	});
+	const membersById = new Map(members.map((member) => [member.id, member]));
+	const correctionsById = new Map<
+		string,
+		{ member: StudentGrading; correction: StudentGrading['corrections'][number] }
+	>();
+	for (const {
+		id,
+		studentId,
+		assessmentId,
+		revision,
+		status,
+		submittedAt,
+		submissionUrl,
+		latenessDecision,
+		needsReview
+	} of records) {
+		const member = membersById.get(studentId)!;
+		const correction: StudentGrading['corrections'][number] = {
+			assessmentId,
+			revision,
+			rubricRevision: 1,
+			status,
+			submittedAt: submittedAt?.toISOString() ?? null,
+			submissionUrl,
+			latenessDecision,
+			needsReview,
+			scores: []
+		};
+		member.corrections.push(correction);
+		correctionsById.set(id, { member, correction });
+	}
+	for (const { score, rubric_line: line, assessment } of allScores) {
+		const { member, correction } = correctionsById.get(score.correctionId)!;
+		if (line.retiredAt || assessment.retiredAt) {
+			member.retiredScores.push({
+				assessmentTitle: assessment.title,
+				label: line.label,
+				points: score.points,
+				maxPoints: line.maxPoints
+			});
+		} else {
+			correction.scores.push({ lineId: score.lineId, points: score.points });
+		}
+	}
+	return members;
 }
 export async function getGradeGrid(
 	db: Store,
