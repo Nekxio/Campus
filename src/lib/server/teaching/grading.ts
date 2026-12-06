@@ -532,16 +532,27 @@ const readRosterGrades = async (
 	return members;
 };
 
-async function readStudents(db: Store, contextId: string, studentId?: string, includeArchived = false) {
+const readStudents = async (db: Store, contextId: string, includeArchived = false) => {
 	const context = await activeContext(db, contextId, includeArchived);
-	if (studentId) await requireRosterEntry(db, contextId, studentId);
 	const roster = await db
 		.select({ id: students.id, name: students.name })
 		.from(students)
-		.where(and(eq(students.classId, context.classId!), ...(studentId ? [eq(students.id, studentId)] : [])))
+		.where(eq(students.classId, context.classId!))
 		.orderBy(asc(students.position), asc(students.name));
 	return readRosterGrades(db, contextId, roster);
-}
+};
+
+export const getSelectedStudentGrading = async (
+	db: Pick<Store, 'select'>,
+	contextId: string,
+	studentId: string,
+	rubricRevision: number
+) => {
+	const member = await requireRosterEntry(db, contextId, studentId);
+	const [student] = await readRosterGrades(db, contextId, [{ id: member.studentId, name: member.name }]);
+	for (const correction of student.corrections) correction.rubricRevision = rubricRevision;
+	return student;
+};
 
 export const getStudentGradeExportData = async (db: Pick<Store, 'select'>, contextId: string, studentId: string) => {
 	const member = await requireRosterEntry(db, contextId, studentId);
@@ -589,7 +600,7 @@ export async function getGradeGrid(
 		: contextList.find((v) => v.moduleId === chosen.id);
 	if (contextId && !context) unavailable();
 	const rubric = await getRubric(db, chosen.id, includeArchived);
-	const members = context ? await readStudents(db, context.id, undefined, includeArchived) : [];
+	const members = context ? await readStudents(db, context.id, includeArchived) : [];
 	for (const student of members)
 		for (const correction of student.corrections) correction.rubricRevision = rubric.module.revision;
 	return {
@@ -703,9 +714,7 @@ export const saveCorrection = async (
 		const context = await activeContext(tx, contextId);
 		const rubric = await getRubric(tx, context.moduleId);
 		await writeCorrection(tx, contextId, studentId, assessmentId, rubric, input);
-		const [saved] = await readStudents(tx, contextId, studentId);
-		for (const correction of saved.corrections) correction.rubricRevision = rubric.module.revision;
-		return saved;
+		return getSelectedStudentGrading(tx, contextId, studentId, rubric.module.revision);
 	});
 };
 export async function saveSemesterComment(

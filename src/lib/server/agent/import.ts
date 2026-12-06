@@ -11,11 +11,12 @@ import {
 	updateModuleImportSchema,
 	importFingerprint,
 	importReceiptSchema,
+	omitImportSourcePath,
 	type ModuleImport,
 	type ImportReceipt
 } from '../../domain/module-import.js';
 
-export async function readImportContext(db: Database, moduleId?: string) {
+export const readImportContext = async (db: Database, moduleId?: string) => {
 	const [moduleList, classList] = await Promise.all([
 		listModules(db),
 		db
@@ -28,8 +29,9 @@ export async function readImportContext(db: Database, moduleId?: string) {
 			.from(classes)
 			.where(activeClassFilter(db))
 	]);
-	const module = moduleId ? await getModule(db, moduleId) : null;
-	const rubric = moduleId ? await getRubric(db, moduleId) : null;
+	const [module, rubric] = moduleId
+		? await Promise.all([getModule(db, moduleId).then(omitImportSourcePath), getRubric(db, moduleId)])
+		: [null, null];
 	return {
 		version: 1 as const,
 		modules: moduleList.map(({ id, title, revision }) => ({ id, title, revision })),
@@ -49,7 +51,7 @@ export async function readImportContext(db: Database, moduleId?: string) {
 				}
 			: null
 	};
-}
+};
 export async function importModule(
 	db: Database,
 	teacherId: string,

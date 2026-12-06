@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { createDatabase, type Database } from '../db/index.js';
@@ -72,4 +72,33 @@ it('keeps empty corrections and roster-only contexts valid', async () => {
 	const context = await getCorrectionContext(db, ids.module, ids.currentContext, studentId);
 	expect(context.student!.corrections).toEqual([]);
 	expect(correctionContextSchema.parse(context)).toEqual(context);
+});
+
+it('queries no grades for roster-only requests and limits private grade queries to the selected student', async () => {
+	const execute = vi.spyOn(client, 'execute');
+	const privateReads = () =>
+		execute.mock.calls
+			.map(([statement]): unknown => statement)
+			.filter(
+				(statement) =>
+					!!statement &&
+					typeof statement === 'object' &&
+					'sql' in statement &&
+					typeof statement.sql === 'string' &&
+					/from "(?:correction|score|semester_comment)"/.test(statement.sql)
+			);
+	const roster = await getCorrectionContext(db, ids.module, ids.currentContext);
+	expect(roster.students.map(({ id }) => id)).toEqual(ids.students);
+	expect(privateReads()).toEqual([]);
+	execute.mockClear();
+	const studentId = ids.students[0];
+	const selected = await getCorrectionContext(db, ids.module, ids.currentContext, studentId);
+	expect(selected.students).toEqual(roster.students);
+	expect(selected.student).toMatchObject({ id: studentId, corrections: expect.any(Array) });
+	expect(selected.student!.corrections.length).toBeGreaterThan(0);
+	const reads = privateReads();
+	expect(reads).toHaveLength(3);
+	const parameters = JSON.stringify(reads);
+	expect(parameters).toContain(studentId);
+	for (const otherId of ids.students.slice(1)) expect(parameters).not.toContain(otherId);
 });

@@ -119,6 +119,11 @@ export const importReceiptSchema = z.strictObject({
 	editorPath: z.string().regex(/^\/enseignant\/modules\/[a-f\d-]+$/i)
 });
 export type ImportReceipt = z.infer<typeof importReceiptSchema>;
+export const omitImportSourcePath = <T extends { sourcePath: string }>(module: T): Omit<T, 'sourcePath'> => {
+	const projected = { ...module };
+	Reflect.deleteProperty(projected, 'sourcePath');
+	return projected;
+};
 export const importContextSchema = z.strictObject({
 	version: z.literal(1),
 	modules: z.array(z.strictObject({ id: idSchema, title: z.string(), revision: revisionSchema })),
@@ -130,7 +135,13 @@ export const importContextSchema = z.strictObject({
 			revision: revisionSchema
 		})
 	),
-	module: moduleDetailSchema.nullable(),
+	module: z
+		.preprocess(
+			(module) => (module && typeof module === 'object' ? { sourcePath: '', ...module } : module),
+			moduleDetailSchema
+		)
+		.transform(omitImportSourcePath)
+		.nullable(),
 	rubric: z
 		.strictObject({
 			assessments: rubricDraftSchema.shape.assessments,

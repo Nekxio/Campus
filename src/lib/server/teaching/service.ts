@@ -150,9 +150,13 @@ export async function listModules(db: Store): Promise<ModuleSummary[]> {
 		classes: attached.filter((v) => v.moduleId === id).map(({ id, name, academicYear }) => ({ id, name, academicYear }))
 	}));
 }
-export const getClassesData = async (db: Store, selectedId?: string, academicYear?: string): Promise<ClassesData> => {
+export const getClassesData = async (
+	db: Store,
+	selectedId?: string | null,
+	academicYear?: string
+): Promise<ClassesData> => {
 	const [allClasses, allModules] = await Promise.all([listClasses(db, academicYear), listModules(db)]);
-	const selected = selectedId ? allClasses.find((v) => v.id === selectedId) : allClasses[0];
+	const selected = selectedId === undefined ? allClasses[0] : allClasses.find((v) => v.id === selectedId);
 	if (selectedId && !selected) missing();
 	if (!selected) return { classes: allClasses, selected: null, modules: allModules };
 	const roster = await db

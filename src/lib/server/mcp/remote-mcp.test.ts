@@ -490,6 +490,42 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		}
 		expect(defaultMcpScopes(['modules:read', 'roster:manage'])).toEqual(['modules:read', 'roster:manage']);
 	});
+	it('lists class summaries until the caller selects a class and strips host paths from import context', async () => {
+		const db = createDatabase(client);
+		const ids = await seedFoundationFixtures(db);
+		const sourcePath = '/Users/fictional/PRIVATE_HOST_FOLDER_MARKER';
+		await db.update(schema.modules).set({ sourcePath }).where(eq(schema.modules.id, ids.module));
+		const { token } = await grant('modules:read roster:manage');
+		const invoke = async (tool: string, args: unknown) => {
+			const response = await quizRpc(token.access_token, 'tools/call', tool, args);
+			expect(response.status).toBe(200);
+			return ((await response.json()) as { result: { structuredContent: { module?: { id: string } | null } } }).result;
+		};
+		const summary = await invoke('get_classes', {});
+		expect(summary.structuredContent).toMatchObject({
+			selected: null,
+			classes: expect.arrayContaining([
+				expect.objectContaining({ id: ids.currentClass, studentCount: ids.students.length })
+			])
+		});
+		expect(JSON.stringify(summary)).not.toContain('Student Demo');
+		expect(await invoke('get_classes', { classId: ids.currentClass })).toMatchObject({
+			structuredContent: {
+				selected: {
+					id: ids.currentClass,
+					students: [{ id: ids.students[0] }, ...ids.students.slice(1).map((id) => ({ id }))]
+				}
+			}
+		});
+		for (const args of [{}, { moduleId: ids.module }]) {
+			const context = await invoke('get_import_context', args);
+			expect(JSON.stringify(context)).not.toContain('PRIVATE_HOST_FOLDER_MARKER');
+			expect(JSON.stringify(context)).not.toContain('sourcePath');
+			if (args.moduleId) expect(context.structuredContent.module).toMatchObject({ id: ids.module });
+			else expect(context.structuredContent.module).toBeNull();
+		}
+		expect((await teachingService.getModule(db, ids.module)).sourcePath).toBe(sourcePath);
+	});
 	it('renames a class and students with exact revision checks and explicit deletion', async () => {
 		const ids = await seedFoundationFixtures(createDatabase(client));
 		const { token } = await grant('modules:read roster:manage roster:update roster:delete');

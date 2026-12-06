@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
 import { z } from 'zod';
 import { isHttpError } from '@sveltejs/kit';
-import type { Database } from '../db/index.js';
+import { createDatabase, withReadTransactions, type Database } from '../db/index.js';
 import type { McpPrincipal } from './principal.js';
 import type { McpScope } from '../../domain/remote-mcp.js';
 import { idSchema } from '../../domain/contracts.js';
@@ -183,7 +183,9 @@ export function createRemoteMcp(db: Database, principal: McpPrincipal, dependenc
 		z.strictObject({ moduleId: idSchema, contextId: idSchema, studentId: idSchema.optional() }),
 		'Lire la liste de la classe exacte et les résultats/commentaire privés d’un seul étudiant sélectionné. Ne jamais déduire un étudiant par son nom.',
 		({ moduleId, contextId, studentId }) =>
-			db.transaction((tx) => getCorrectionContext(tx, moduleId, contextId, studentId)),
+			createDatabase(withReadTransactions(db.$client)).transaction((tx) =>
+				getCorrectionContext(tx, moduleId, contextId, studentId)
+			),
 		true
 	);
 	tool(

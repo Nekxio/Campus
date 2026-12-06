@@ -100,8 +100,8 @@ export const registerTeachingTools = (
 	tool(
 		'get_classes',
 		z.strictObject({ classId: idSchema.optional() }),
-		'List annual classes and modules; optionally read the exact selected roster. No grades.',
-		({ classId }) => getClassesData(db, classId),
+		'List annual class and module summaries. Supply an exact classId to include that roster. No grades.',
+		({ classId }) => getClassesData(db, classId ?? null),
 		true
 	);
 	tool(

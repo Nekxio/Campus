@@ -10,8 +10,7 @@ import {
 	correctionProposals,
 	proposalDecisions
 } from '../db/schema.js';
-import { getGradeGrid, saveCorrection, saveSemesterComment } from './grading.js';
-import { requireRosterEntry } from './roster.js';
+import { getRubric, getSelectedStudentGrading, saveCorrection, saveSemesterComment } from './grading.js';
 import { blankCorrection } from '../../domain/grading.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import {
@@ -31,7 +30,7 @@ const unavailable = (): never => error(404, 'Cette proposition ou ce rattachemen
 const conflict = (): never =>
 	error(409, 'Les données ont changé. Vos saisies sont conservées ; relisez la version actuelle avant de réessayer.');
 
-async function contextData(db: Store, moduleId: string, contextId: string, studentId?: string) {
+const contextData = async (db: Store, moduleId: string, contextId: string) => {
 	const [context] = await db
 		.select()
 		.from(teachingContexts)
@@ -44,10 +43,12 @@ async function contextData(db: Store, moduleId: string, contextId: string, stude
 			)
 		);
 	if (!context) unavailable();
-	if (studentId) await requireRosterEntry(db, contextId, studentId);
-	const grid = await getGradeGrid(db, moduleId, contextId);
-	return { context: context.teaching_context, rubric: grid.rubric!, members: grid.students };
-}
+	return {
+		context: context.teaching_context,
+		classId: context.class.id,
+		rubric: await getRubric(db, moduleId, false, contextId)
+	};
+};
 
 // Only the roster and the selected student's corrections leave this read boundary.
 export async function getCorrectionContext(
@@ -56,8 +57,13 @@ export async function getCorrectionContext(
 	contextId: string,
 	studentId?: string
 ): Promise<CorrectionContext> {
-	const { context, rubric, members } = await contextData(db, moduleId, contextId, studentId);
-	const selected = members.find((s) => s.id === studentId);
+	const { context, classId, rubric } = await contextData(db, moduleId, contextId);
+	const selected = studentId ? await getSelectedStudentGrading(db, contextId, studentId, rubric.module.revision) : null;
+	const roster = await db
+		.select({ id: students.id, name: students.name })
+		.from(students)
+		.where(eq(students.classId, classId))
+		.orderBy(asc(students.position), asc(students.name), asc(students.id));
 	return {
 		version: 1,
 		moduleId,
@@ -78,7 +84,7 @@ export async function getCorrectionContext(
 			deadline:
 				rubric.contexts.find((c) => c.id === contextId)?.deadlines.find((d) => d.assessmentId === a.id)?.dueAt ?? null
 		})),
-		students: members.map(({ id, name }) => ({ id, name })),
+		students: roster,
 		student: selected
 			? {
 					id: selected.id,
@@ -130,8 +136,8 @@ async function selection(db: Store, id: string): Promise<ProposalReviewSelection
 	if (!row) unavailable();
 	const [context] = await db.select().from(teachingContexts).where(eq(teachingContexts.id, row.contextId));
 	if (!context || (row.payload.version === 2 && row.payload.moduleId !== context.moduleId)) unavailable();
-	const { rubric, members } = await contextData(db, context.moduleId, row.contextId, row.studentId);
-	const student = members.find((s) => s.id === row.studentId)!;
+	const { rubric } = await contextData(db, context.moduleId, row.contextId);
+	const student = await getSelectedStudentGrading(db, row.contextId, row.studentId, rubric.module.revision);
 	const value = {
 		proposal: {
 			id: row.id,
@@ -253,8 +259,8 @@ export async function createCorrectionProposal(
 		)
 			conflict();
 		const p = input.payload;
-		const { context, rubric, members } = await contextData(tx, p.moduleId, p.contextId, p.studentId);
-		const student = members.find((s) => s.id === p.studentId)!;
+		const { context, rubric } = await contextData(tx, p.moduleId, p.contextId);
+		const student = await getSelectedStudentGrading(tx, p.contextId, p.studentId, rubric.module.revision);
 		const assessment = rubric.assessments.find((a) => a.id === p.assessmentId);
 		if (
 			!assessment ||

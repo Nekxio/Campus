@@ -28,6 +28,14 @@ The teacher manages quiz archiving, restoration and rooms in Campus. Room listin
 
 There is no independent class, module or quiz DELETE operation in the application. Existing explicit module-part removals, student deletion and annual purge are covered; no new product deletion operation is invented.
 
+### Data selection
+
+`get_classes` returns class counts and module summaries. Its `selected` field is `null` until you
+provide an exact `classId` to read that roster. `get_import_context` omits the host `sourcePath`
+in remote MCP and in the agent HTTP adapter. Local folder binding uses the existing module and
+entity UUIDs. `get_correction_context` returns the exact class roster and rubric. Only a supplied
+`studentId` loads that student's corrections and semester comment.
+
 ## Authorization and recovery
 
 - Existing OAuth grants do not acquire mutation powers automatically. Sensitive scopes require explicit consent; advertising or installing a tool does not grant its permissions.

@@ -34,7 +34,8 @@ import { GET as correctionContextGet } from '../../routes/api/agent/correction-c
 import { POST as proposalPost } from '../../routes/api/agent/proposals/+server.js';
 import { correctionContextSchema } from '../domain/proposals.js';
 import { getGradeGrid } from '../server/teaching/grading.js';
-import { correctionProposals, assessments, rubricGroups, rubricLines } from '../server/db/schema.js';
+import { correctionProposals, assessments, modules, rubricGroups, rubricLines } from '../server/db/schema.js';
+import { eq } from 'drizzle-orm';
 import { quizContextSchema } from '../domain/quiz-agent.js';
 import { GET as quizContextGet } from '../../routes/api/agent/quizzes/context/+server.js';
 import { POST as quizPost } from '../../routes/api/agent/quizzes/+server.js';
@@ -218,7 +219,12 @@ describe('Local folder import workflow', () => {
 		expect((await getModule(db, updated.moduleId)).revision).toBe(updated.revision);
 	});
 	it('requires explicit binding for a manual module and checks exact module identities', async () => {
+		await db
+			.update(modules)
+			.set({ sourcePath: '/Users/fictional/PRIVATE_HOST_FOLDER_MARKER' })
+			.where(eq(modules.id, ids.secondModule));
 		const remote = await operations.context(folder, ids.secondModule);
+		expect(remote.module).not.toHaveProperty('sourcePath');
 		const mappings = {
 			resources: {},
 			contexts: { [ids.currentClass]: ids.secondContext },
@@ -237,6 +243,7 @@ describe('Local folder import workflow', () => {
 		expect(await readBinding(folder)).toBeNull();
 		await operations.bind(folder, ids.secondModule, mappings);
 		expect((await readBinding(folder))?.revision).toBe(remote.module?.revision);
+		expect((await operations.context(folder)).module?.id).toBe(ids.secondModule);
 		await expect(operations.bind(folder, ids.module, mappings)).rejects.toThrow('existing module');
 	});
 	it('refuses invalid keys or ambiguous duplicate entities before creating a binding or sending', async () => {
