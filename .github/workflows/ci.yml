@@ -99,6 +99,22 @@ jobs:
       - name: Check browser test types
         run: pnpm check:browser
 
+      - name: Install Playwright Chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: '0'
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run critical browser workflows
+        timeout-minutes: 8
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: '0'
+        run: >-
+          pnpm test:browser --project=desktop --project=mobile --reporter=list --forbid-only
+          tests/browser/native-application-actions.spec.ts
+          tests/browser/module-short-creation.spec.ts
+          tests/browser/pdf.spec.ts
+          tests/browser/quiz-runtime.spec.ts
+
       - name: Build for Cloudflare Workers
         if: env.CAMPUS_EXTENDED_CHECKS == 'true'
         run: pnpm build

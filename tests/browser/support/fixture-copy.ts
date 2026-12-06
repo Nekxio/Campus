@@ -174,11 +174,15 @@ export async function copyFixture(sourceRoot: string, allocated?: (directory: st
 		const databasePath = join(directory, 'fictional.db');
 		await writeFile(databasePath, '', { mode: 0o600, flag: 'wx' });
 		const databaseUrl = pathToFileURL(databasePath).href;
+		const adapter = join(directory, adapterPath);
+		// Keep shared adapter functions available while overriding the connection for the owned SQLite file.
+		await copyFile(adapter, join(dirname(adapter), 'fixture-adapter-source.ts'));
 		await writeFile(
-			join(directory, adapterPath),
+			adapter,
 			`import { createClient, type Client } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql';
 import * as schema from './schema.js';
+export * from './fixture-adapter-source.js';
 const allocatedUrl = ${JSON.stringify(databaseUrl)};
 export function createDatabase(client: Client) { return drizzle(client, { schema }); }
 export function validateTursoSettings(url: string, authToken: string) {
