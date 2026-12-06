@@ -10,7 +10,8 @@ import { quizContextSchema, type QuizContextRequest, type AgentQuizPatch } from 
 import { quizDraftReceiptSchema, type QuizDraftWrite } from '../../src/lib/domain/quiz-content.js';
 import type { ModulePatchImport } from '../../src/lib/domain/module-patch.js';
 import { importContextSchema, importReceiptSchema, type ModuleImport } from '../../src/lib/domain/module-import.js';
-import { httpFailure, McpOperationError, unavailableFailure } from '../../src/lib/mcp/failure.js';
+import { httpFailure, McpOperationError, responseTooLarge, unavailableFailure } from '../../src/lib/mcp/failure.js';
+import { localMcpResponseBytes, mcpHttpRequestBytes } from '../../src/lib/mcp/limits.js';
 
 export const agentConnectionSchema = z
 	.strictObject({
@@ -55,6 +56,11 @@ export class AgentApiError extends McpOperationError {
 		);
 	}
 }
+
+const throwNetworkFailure = (cause: unknown): never => {
+	throw new McpOperationError(unavailableFailure(true, true), 'Campus network request failed.', { cause });
+};
+
 export function agentClient(config: AgentConnection, fetcher: typeof fetch = fetch) {
 	const checked = agentConnectionSchema.parse(config);
 	const origin = new URL(checked.origin).origin;
@@ -64,6 +70,9 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 				httpFailure(401),
 				'The agent key has expired. Issue a replacement through the operator command.'
 			);
+		const payload = body === undefined ? undefined : JSON.stringify(body);
+		if (payload !== undefined && Buffer.byteLength(payload) > mcpHttpRequestBytes)
+			throw new McpOperationError(httpFailure(413), 'The request exceeds the Campus agent request limit.');
 		const response = await fetcher(origin + path, {
 			method,
 			redirect: 'error',
@@ -71,39 +80,33 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 			headers: {
 				Authorization: 'Bearer ' + checked.key,
 				Accept: 'application/json',
-				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+				...(payload === undefined ? {} : { 'Content-Type': 'application/json' })
 			},
-			...(body === undefined ? {} : { body: JSON.stringify(body) })
-		}).catch((cause: unknown) => {
-			throw new McpOperationError(unavailableFailure(true, true), 'Campus network request failed.', { cause });
-		});
+			body: payload
+		}).catch(throwNetworkFailure);
 		const reader = response.body?.getReader();
 		if (!reader) throw new Error('Campus returned an empty response.');
 		let size = 0;
-		const chunks: Uint8Array[] = [];
+		const decoder = new TextDecoder();
+		const chunks: string[] = [];
 		try {
 			while (true) {
-				const { done, value } = await reader.read();
+				const { done, value } = await reader.read().catch(throwNetworkFailure);
 				if (done) break;
 				size += value.length;
-				if (size > 1000000) {
-					await reader.cancel();
-					throw new Error('Campus returned an oversized response.');
+				if (size > localMcpResponseBytes) {
+					void reader.cancel().catch(() => undefined);
+					throw new McpOperationError(responseTooLarge);
 				}
-				chunks.push(value);
+				chunks.push(decoder.decode(value, { stream: true }));
 			}
 		} finally {
 			reader.releaseLock();
 		}
-		const bytes = new Uint8Array(size);
-		let offset = 0;
-		for (const chunk of chunks) {
-			bytes.set(chunk, offset);
-			offset += chunk.length;
-		}
+		chunks.push(decoder.decode());
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(new TextDecoder().decode(bytes));
+			parsed = JSON.parse(chunks.join(''));
 		} catch {
 			throw new Error('Campus returned an invalid JSON response.');
 		}
@@ -113,12 +116,9 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 					? parsed.message.replaceAll(checked.key, '[redacted]').slice(0, 1000)
 					: 'Campus refused this operation.';
 			const failure = parsed && typeof parsed === 'object' && 'failure' in parsed ? parsed.failure : null;
-			const internalFailure =
-				response.status === 503 &&
-				!!failure &&
-				typeof failure === 'object' &&
-				'code' in failure &&
-				failure.code === 'INTERNAL_ERROR';
+			const code = failure && typeof failure === 'object' && 'code' in failure ? failure.code : null;
+			if (response.status === 413 && code === responseTooLarge.code) throw new McpOperationError(responseTooLarge);
+			const internalFailure = response.status === 503 && code === 'INTERNAL_ERROR';
 			throw new AgentApiError(response.status, message, response.headers.get('retry-after'), internalFailure);
 		}
 		return parsed;
@@ -153,13 +153,9 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 			return quizContextSchema.parse(await request('/api/agent/quizzes/context?' + query));
 		},
 		async createQuiz(input: QuizDraftWrite) {
-			if (Buffer.byteLength(JSON.stringify(input)) > 256000)
-				throw new Error('The quiz exceeds the 256 KB request limit.');
 			return quizDraftReceiptSchema.parse(await request('/api/agent/quizzes', 'POST', input));
 		},
 		async patchQuiz(input: AgentQuizPatch) {
-			if (Buffer.byteLength(JSON.stringify(input)) > 256000)
-				throw new Error('The quiz exceeds the 256 KB request limit.');
 			return quizDraftReceiptSchema.parse(
 				await request('/api/agent/quizzes/' + encodeURIComponent(input.id), 'PATCH', input)
 			);
@@ -178,13 +174,9 @@ export function agentClient(config: AgentConnection, fetcher: typeof fetch = fet
 			return correctionContextSchema.parse(await request('/api/agent/correction-context?' + query));
 		},
 		async propose(input: CreateProposal) {
-			if (Buffer.byteLength(JSON.stringify(input)) > 256000)
-				throw new Error('The proposal exceeds the 256 KB request limit.');
 			return proposalReceiptSchema.parse(await request('/api/agent/proposals', 'POST', input));
 		},
 		async import(action: 'create' | 'update', input: ModuleImport | ModulePatchImport) {
-			if (Buffer.byteLength(JSON.stringify(input)) > 256000)
-				throw new Error('The import exceeds the 256 KB request limit.');
 			return importReceiptSchema.parse(
 				await request(
 					'/api/agent/modules' + (action === 'update' ? '/' + input.moduleId : ''),

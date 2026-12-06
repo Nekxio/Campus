@@ -13,7 +13,7 @@ import { annualActionSchema, annualQuizCleanupSchema } from '../../domain/annual
 import { calendarCommandSchema } from '../../domain/calendar-subscription.js';
 import { quizDraftWriteSchema } from '../../domain/quiz-content.js';
 import type { McpScope } from '../../domain/remote-mcp.js';
-import type { Database } from '../db/index.js';
+import { createDatabase, withReadTransactions, type Database } from '../db/index.js';
 import type { McpPrincipal } from './principal.js';
 import {
 	getHomeData,
@@ -23,7 +23,7 @@ import {
 	changeStudent,
 	attachModule
 } from '../teaching/service.js';
-import { getGradeGrid, saveCorrection, saveSemesterComment } from '../teaching/grading.js';
+import { getMcpGradeGrid, gradeGridPageMax, saveCorrection, saveSemesterComment } from '../teaching/grading.js';
 import { getProposalReview, decideCorrectionProposal } from '../teaching/proposals.js';
 import { getFinalGradeExport, getStudentGradeExport } from '../teaching/grade-export.js';
 import { getPublicationReview, decidePublication, getPublicClass, getPublicModule } from '../teaching/publications.js';
@@ -145,10 +145,26 @@ export const registerTeachingTools = (
 	);
 	tool(
 		'get_grade_grid',
-		z.strictObject({ moduleId: idSchema, contextId: idSchema, includeArchived: z.boolean().default(false) }),
-		'Read the full grading grid, private comments and rubric for an exact module/context. Explicit bulk grade consent required.',
-		({ moduleId, contextId, includeArchived }) =>
-			db.transaction((tx) => getGradeGrid(tx, moduleId, contextId, includeArchived)),
+		z
+			.strictObject({
+				moduleId: idSchema,
+				contextId: idSchema,
+				includeArchived: z.boolean().default(false),
+				mode: z.enum(['summary', 'page']).optional(),
+				includeRubric: z.boolean().optional(),
+				limit: z.int().min(1).max(gradeGridPageMax).optional(),
+				cursor: z
+					.string()
+					.max(130)
+					.regex(/^[a-f0-9]{64}\.-?\d+\.[a-f0-9-]{36}$/i)
+					.optional()
+			})
+			.refine(
+				({ mode, limit, cursor, includeRubric }) =>
+					(mode === 'page' || (limit === undefined && cursor === undefined)) && (!!mode || includeRubric === undefined)
+			),
+		'Read an exact private grading grid. Use summary for the roster count and page for bounded student rows. Request the rubric separately with includeRubric on summary. Continue with nextCursor; after conflict restart with a fresh summary and first page.',
+		(input) => createDatabase(withReadTransactions(db.$client)).transaction((tx) => getMcpGradeGrid(tx, input)),
 		true
 	);
 	tool(

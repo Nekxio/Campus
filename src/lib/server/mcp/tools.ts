@@ -16,25 +16,17 @@ import { patchModule } from '../agent/patch.js';
 import { getCorrectionContext, createCorrectionProposal } from '../teaching/proposals.js';
 import { createAgentQuizSchema, patchAgentQuizSchema, quizContextRequestSchema } from '../../domain/quiz-agent.js';
 import { readQuizContext, createAgentQuizDraft, patchAgentQuizDraft } from '../agent/quizzes.js';
-import { privateFailureReason, privateFailureShape } from '../auth/failure-reason.js';
+import { isTransientFailureReason, privateFailureReason, privateFailureShape } from '../auth/failure-reason.js';
 import { teachingToolScopes, registerTeachingTools, type TeachingToolDependencies } from './teaching-tools.js';
 import {
 	httpFailure,
 	McpOperationError,
+	responseTooLarge,
 	toolFailure,
 	unavailableFailure,
 	validationFailure
 } from '../../mcp/failure.js';
-
-const transientReasons = new Set([
-	'TIMEOUT',
-	'SQLITE_BUSY',
-	'SQLITE_LOCKED',
-	'SERVER_ERROR',
-	'FETCH_ERROR',
-	'HTTP_SERVER_ERROR',
-	'HRANA_WEBSOCKET_ERROR'
-]);
+import { remoteMcpResponseBytes } from '../../mcp/limits.js';
 
 export const toolScopes = {
 	...teachingToolScopes,
@@ -127,13 +119,15 @@ export function createRemoteMcp(db: Database, principal: McpPrincipal, dependenc
 					phase = 'operation';
 					const value = await operation(parsed.data);
 					phase = 'response';
+					if (!value || typeof value !== 'object' || Array.isArray(value))
+						throw new TypeError('An MCP tool result must be an object.');
 					const text = JSON.stringify(value);
-					if (new TextEncoder().encode(text).byteLength > 4 * 1024 * 1024)
-						return toolFailure({ code: 'RESPONSE_TOO_LARGE', recovery: idempotent ? 'CORRECT_INPUT' : 'REREAD' });
-					const structuredContent = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
+					// Both representations need at least this many bytes, before UTF-8, escapes and framing.
+					if (text.length > remoteMcpResponseBytes / 2)
+						return toolFailure({ ...responseTooLarge, recovery: readOnly ? 'CORRECT_INPUT' : 'REREAD' });
 					return {
 						content: [{ type: 'text' as const, text }],
-						structuredContent
+						structuredContent: value as Record<string, unknown>
 					};
 				} catch (cause) {
 					if (cause instanceof McpOperationError) return toolFailure(cause.failure);
@@ -148,7 +142,7 @@ export function createRemoteMcp(db: Database, principal: McpPrincipal, dependenc
 							...(reason === 'UNCLASSIFIED' ? { frames: privateFailureShape(cause) } : {})
 						})
 					);
-					return toolFailure(unavailableFailure(idempotent, transientReasons.has(reason)));
+					return toolFailure(unavailableFailure(idempotent, isTransientFailureReason(reason)));
 				}
 			}
 		);

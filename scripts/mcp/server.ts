@@ -12,7 +12,14 @@ import type { moduleOperations } from './operations.js';
 import { patchModuleImportSchema } from '../../src/lib/domain/module-patch.js';
 import { createAgentQuizSchema, patchAgentQuizSchema, type AgentQuizPatch } from '../../src/lib/domain/quiz-agent.js';
 import type { QuizDraftWrite } from '../../src/lib/domain/quiz-content.js';
-import { McpOperationError, toolFailure, unavailableFailure, validationFailure } from '../../src/lib/mcp/failure.js';
+import {
+	McpOperationError,
+	responseTooLarge,
+	toolFailure,
+	unavailableFailure,
+	validationFailure
+} from '../../src/lib/mcp/failure.js';
+import { localMcpResponseBytes } from '../../src/lib/mcp/limits.js';
 
 export function createModuleMcp(operations: ReturnType<typeof moduleOperations>) {
 	const server = new McpServer({ name: 'campus', version: '1.0.0' });
@@ -25,8 +32,10 @@ export function createModuleMcp(operations: ReturnType<typeof moduleOperations>)
 		return async (input: T) => {
 			try {
 				const data = await operation(input);
+				const text = JSON.stringify(data);
+				if (text.length * 2 > localMcpResponseBytes) return toolFailure(responseTooLarge);
 				return {
-					content: [{ type: 'text' as const, text: JSON.stringify(data) }],
+					content: [{ type: 'text' as const, text }],
 					structuredContent: data
 				};
 			} catch (cause) {

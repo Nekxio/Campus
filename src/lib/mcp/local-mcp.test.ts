@@ -26,8 +26,8 @@ import { agentConnectionSchema, agentClient, type AgentConnection } from '../../
 import { moduleOperations } from '../../../scripts/mcp/operations.js';
 import { readBinding, withFolderLock, allowedFolder } from '../../../scripts/mcp/folders.js';
 import { localModuleSchema } from '../domain/local-module.js';
-vi.mock('../server/auth/runtime.js', () => ({ withAuth: vi.fn() }));
-import { withAuth } from '../server/auth/runtime.js';
+vi.mock('../server/auth/runtime.js', () => ({ withAgentAuth: vi.fn() }));
+import { withAgentAuth } from '../server/auth/runtime.js';
 import { GET } from '../../routes/api/agent/context/+server.js';
 import { POST } from '../../routes/api/agent/modules/+server.js';
 import { GET as correctionContextGet } from '../../routes/api/agent/correction-context/+server.js';
@@ -115,7 +115,7 @@ beforeEach(async () => {
 		teacherId: key.referenceId,
 		expiresAt: key.expiresAt!.toISOString()
 	});
-	vi.mocked(withAuth).mockImplementation(async (run) => run(auth, sql, origin));
+	vi.mocked(withAgentAuth).mockImplementation(async (run) => run(auth, sql, origin));
 	operations = moduleOperations([folder], async () => config, bridge);
 });
 afterEach(async () => {
@@ -316,6 +316,52 @@ describe('Local folder import workflow', () => {
 		);
 		const hostile: typeof fetch = async () => new Response(JSON.stringify({ message: config.key }), { status: 401 });
 		await expect(agentClient(config, hostile).context()).rejects.toThrow('[redacted]');
+	});
+	it('lets an identical write recover its receipt after the response body disconnects', async () => {
+		const input = {
+			version: 2 as const,
+			requestId: crypto.randomUUID(),
+			moduleId: ids.module,
+			expectedRevision: 1,
+			patch: { title: 'Updated fictional module' }
+		};
+		const fetcher = vi.fn(bridge).mockImplementationOnce(async (url, init) => {
+			const response = await bridge(url, init);
+			expect(response.status).toBe(200);
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('{'));
+				},
+				pull() {
+					throw new TypeError('Fictional connection closed');
+				}
+			});
+			return new Response(body, { status: response.status, headers: response.headers });
+		});
+		const api = agentClient(config, fetcher);
+
+		await expect(api.import('update', input)).rejects.toMatchObject({
+			failure: { code: 'UNAVAILABLE', recovery: 'RETRY_IDENTICAL' }
+		});
+		await expect(api.import('update', input)).resolves.toMatchObject({ moduleId: ids.module, revision: 2 });
+		expect(fetcher.mock.calls[1][1]?.body).toBe(fetcher.mock.calls[0][1]?.body);
+	});
+	it('stops reading an oversized non-JSON agent response and reports its stable code', async () => {
+		const cancel = vi.fn();
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode('🌱'.repeat(250_001)));
+			},
+			cancel
+		});
+		const fetcher: typeof fetch = async () =>
+			new Response(body, {
+				headers: { 'content-type': 'text/plain' }
+			});
+		await expect(agentClient(config, fetcher).context()).rejects.toMatchObject({
+			failure: { code: 'RESPONSE_TOO_LARGE', recovery: 'CORRECT_INPUT' }
+		});
+		expect(cancel).toHaveBeenCalledOnce();
 	});
 	it('starts through the registered pnpm command and inspects without a connection file', async () => {
 		const transport = new StdioClientTransport({

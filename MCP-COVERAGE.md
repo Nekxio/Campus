@@ -36,6 +36,16 @@ in remote MCP and in the agent HTTP adapter. Local folder binding uses the exist
 entity UUIDs. `get_correction_context` returns the exact class roster and rubric. Only a supplied
 `studentId` loads that student's corrections and semester comment.
 
+`get_grade_grid` still returns the complete legacy shape when called with only the exact
+`moduleId`, `contextId` and optional `includeArchived`, for grids of up to 100 students within the
+response limit. To read a larger grid, request `mode: "summary"` for identifiers, revisions,
+`studentCount` and `snapshot`. Set `includeRubric: true` to include the selected context's rubric.
+Request `mode: "page"` for student rows with their corrections and private comments. Pages default
+to 20 students and accept a `limit` from 1 to 25. They follow roster position, then student ID.
+Pass the returned `nextCursor` as `cursor` with the same selection and continue until it is `null`.
+Keep pages from the same `snapshot`. On `CONFLICT`, discard the collected pages, request a fresh
+summary and start again without a cursor.
+
 ## Authorization and recovery
 
 - Existing OAuth grants do not acquire mutation powers automatically. Sensitive scopes require explicit consent; advertising or installing a tool does not grant its permissions.
@@ -65,6 +75,7 @@ in `Retry-After`, expressed in seconds.
 | Code                                           | Recovery                                                                                                                                  |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `VALIDATION`, `NOT_FOUND`, `REQUEST_TOO_LARGE` | `CORRECT_INPUT` before sending a new command.                                                                                             |
+| `RESPONSE_TOO_LARGE`                           | `CORRECT_INPUT` by requesting a smaller selection or using pages.                                                                         |
 | `CONFLICT`                                     | `REREAD` the current state and reconcile before issuing a new command.                                                                    |
 | `UNAUTHORIZED`, `FORBIDDEN`                    | `AUTHORIZE` with the appropriate connection and grant.                                                                                    |
 | `RATE_LIMITED`                                 | `RETRY_IDENTICAL` after the quota permits it.                                                                                             |
@@ -74,6 +85,14 @@ in `Retry-After`, expressed in seconds.
 `RETRY_IDENTICAL` preserves every argument and the same business `requestId`, when required. An HTTP
 JSON-RPC ID is separate from that business UUID. Send a safe integer or a nonempty string of up to
 128 UTF-8 bytes. Invalid IDs receive an HTTP 400 JSON-RPC error with `id: null`.
+
+Remote HTTP MCP responses are limited to 4,194,304 encoded UTF-8 bytes, including the RPC ID,
+escaping and any transport framing. Local stdio responses are limited to 1,000,000 bytes including
+their newline. Successful tool results include both JSON text for legacy clients and structured
+content. Oversized results return `RESPONSE_TOO_LARGE` as a tool error or HTTP 413 when the final
+HTTP envelope exceeds the limit. The agent HTTP adapter and local client also limit agent response
+bodies to 1,000,000 bytes. After an oversized write response, reread the saved state before issuing
+another command.
 
 ## Verification limits
 

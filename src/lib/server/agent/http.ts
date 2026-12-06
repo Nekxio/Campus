@@ -5,16 +5,46 @@ import { error, isHttpError, json, type RequestEvent } from '@sveltejs/kit';
 import type { z } from 'zod';
 import type { Database } from '../db/index.js';
 import { createDatabase } from '../db/index.js';
-import { withAuth } from '../auth/runtime.js';
+import { withAgentAuth } from '../auth/runtime.js';
+import { isTransientFailureReason, privateFailureReason } from '../auth/failure-reason.js';
 import { agentBearer, authenticateAgent, requireRubricPermission } from './keys.js';
 import { readTeachingJson } from '../teaching/http.js';
 import { validationFields } from '../../domain/teaching.js';
 import type { AgentAction } from '../../domain/module-import.js';
-import { failureMessages, httpFailure, McpOperationError, unavailableFailure } from '../../mcp/failure.js';
+import {
+	failureMessages,
+	httpFailure,
+	McpOperationError,
+	responseTooLarge,
+	unavailableFailure
+} from '../../mcp/failure.js';
+import { localMcpResponseBytes } from '../../mcp/limits.js';
 
-function agentResponse(body: unknown, status = 200) {
-	return json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
-}
+const agentResponse = (body: unknown, status = 200) => {
+	const bytes = new TextEncoder().encode(JSON.stringify(body));
+	if (bytes.byteLength > localMcpResponseBytes)
+		return json(
+			{ message: failureMessages.RESPONSE_TOO_LARGE, failure: responseTooLarge },
+			{
+				status: 413,
+				headers: { 'Cache-Control': 'private, no-store' }
+			}
+		);
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(bytes);
+			controller.close();
+		}
+	});
+	return new Response(stream, {
+		status,
+		headers: {
+			'Cache-Control': 'private, no-store',
+			'Content-Type': 'application/json',
+			'Content-Length': String(bytes.byteLength)
+		}
+	});
+};
 function sameOriginWhenProvided(event: RequestEvent) {
 	const origin = event.request.headers.get('origin');
 	if ((origin && origin !== event.url.origin) || event.request.headers.get('sec-fetch-site') === 'cross-site')
@@ -28,7 +58,7 @@ async function handleAgent(
 	try {
 		const key = agentBearer(event.request);
 		sameOriginWhenProvided(event);
-		return await withAuth(async (auth, client) => {
+		return await withAgentAuth(async (auth, client) => {
 			const principal = await authenticateAgent(auth, client, key, action);
 			const result = await operation(createDatabase(client), principal);
 			return result instanceof Response ? result : agentResponse(result);
@@ -42,7 +72,8 @@ async function handleAgent(
 		}
 		if (isHttpError(cause))
 			return agentResponse({ message: cause.body.message, failure: httpFailure(cause.status) }, cause.status);
-		return agentResponse({ message: failureMessages.INTERNAL_ERROR, failure: unavailableFailure(true, false) }, 503);
+		const failure = unavailableFailure(true, isTransientFailureReason(privateFailureReason(cause)));
+		return agentResponse({ message: failureMessages[failure.code], failure }, 503);
 	}
 }
 export function agentRead(

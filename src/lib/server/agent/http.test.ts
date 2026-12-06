@@ -6,13 +6,21 @@ import { randomBytes } from 'node:crypto';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import type { RequestEvent } from '@sveltejs/kit';
 import { z } from 'zod';
-import { createDatabase } from '../db/index.js';
+import { createDatabase, createTursoClient } from '../db/index.js';
 import { user, apikey } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { createAuth, type Auth } from '../auth.js';
 import { issueAgentKey, revokeAgentKey } from './keys.js';
-vi.mock('../auth/runtime.js', () => ({ withAuth: vi.fn() }));
-import { withAuth } from '../auth/runtime.js';
+vi.mock('$app/env/private', () => ({
+	ORIGIN: 'https://campus.example.test',
+	BETTER_AUTH_SECRET: 'fictional-agent-http-test-settings-123456789',
+	TURSO_DATABASE_URL: 'https://database.fixture.invalid',
+	TURSO_AUTH_TOKEN: 'fictional-only'
+}));
+vi.mock('../db/index.js', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../db/index.js')>()),
+	createTursoClient: vi.fn()
+}));
 import { agentRead, agentWrite } from './http.js';
 import { POST as publicKeyManagement } from '../../../routes/api/auth/[...all]/+server.js';
 
@@ -54,8 +62,16 @@ beforeEach(async () => {
 		.values({ id: 'teacher', name: 'Teacher Demo', email: 'teacher@example.test' });
 	auth = await createAuth({ ORIGIN: origin, BETTER_AUTH_SECRET: randomBytes(32).toString('hex') }, client);
 	key = await issueAgentKey(auth, client, 'teacher@example.test');
-	vi.mocked(withAuth).mockImplementation(async (run) => run(auth, client, origin));
-	vi.mocked(withAuth).mockClear();
+	vi.mocked(createTursoClient).mockReturnValue(
+		new Proxy(client, {
+			get(target, property) {
+				if (property === 'close') return () => {};
+				const value = Reflect.get(target, property, target);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		})
+	);
+	vi.mocked(createTursoClient).mockClear();
 	operation.mockClear();
 });
 afterEach(() => {
@@ -68,13 +84,13 @@ describe('Agent HTTP boundary', () => {
 		const response = await endpoint(event('not json', { cookie: 'session=demo' }));
 		expect(response.status).toBe(401);
 		expect(response.headers.get('cache-control')).toContain('no-store');
-		expect(withAuth).not.toHaveBeenCalled();
+		expect(createTursoClient).not.toHaveBeenCalled();
 		expect(operation).not.toHaveBeenCalled();
 	});
 	it('rejects cross-origin browser requests but accepts an authenticated stdio client without Origin', async () => {
 		expect((await endpoint(authorized(undefined, { origin: 'https://other.example.test' }))).status).toBe(403);
 		expect((await endpoint(authorized(undefined, { 'sec-fetch-site': 'cross-site' }))).status).toBe(403);
-		expect(withAuth).not.toHaveBeenCalled();
+		expect(createTursoClient).not.toHaveBeenCalled();
 		expect((await endpoint(authorized())).status).toBe(200);
 		expect(operation).toHaveBeenCalledTimes(1);
 	});
@@ -86,6 +102,74 @@ describe('Agent HTTP boundary', () => {
 		expect(invalid.status).toBe(422);
 		expect(await invalid.json()).toHaveProperty('fields.title');
 		expect(operation).not.toHaveBeenCalled();
+	});
+	it('bounds the encoded response even when no JSON-RPC envelope is used', async () => {
+		const result = { name: '🌱"'.repeat(166_664) };
+		const read = agentRead(async () => result);
+		const fits = await read(authorized());
+		expect(fits.status).toBe(200);
+		expect((await fits.arrayBuffer()).byteLength).toBe(999_995);
+
+		result.name += '🌱"';
+		const oversized = await read(authorized());
+		expect(oversized.status).toBe(413);
+		expect(oversized.headers.get('cache-control')).toContain('no-store');
+		expect(await oversized.json()).toMatchObject({ failure: { code: 'RESPONSE_TOO_LARGE' } });
+	});
+	it('preserves the API-key quota and retry delay through the auth runtime', async () => {
+		const now = new Date();
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(now);
+		try {
+			await client.execute({
+				sql: 'UPDATE apikey SET request_count = rate_limit_max, last_request = ? WHERE id = ?',
+				args: [now.getTime() - 38001, key.id]
+			});
+			const response = await endpoint(authorized('not json'));
+			expect(response.status).toBe(429);
+			expect(response.headers.get('retry-after')).toBe('22');
+			expect(response.headers.get('cache-control')).toContain('no-store');
+			expect(await response.json()).toMatchObject({
+				failure: { code: 'RATE_LIMITED', recovery: 'RETRY_IDENTICAL', retryAfterSeconds: 22 }
+			});
+			expect(operation).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+	it.each([
+		[
+			'nested timeout',
+			new Error('PRIVATE_WRAPPER_MARKER', { cause: new DOMException('PRIVATE_TIMEOUT_MARKER', 'TimeoutError') }),
+			'UNAVAILABLE',
+			'RETRY_IDENTICAL'
+		],
+		[
+			'storage HTTP failure',
+			Object.assign(new Error('PRIVATE_STORAGE_MARKER'), { code: 'HTTP_SERVER_ERROR' }),
+			'UNAVAILABLE',
+			'RETRY_IDENTICAL'
+		],
+		[
+			'active transaction',
+			Object.assign(new Error('PRIVATE_TRANSACTION_MARKER'), { code: 'TRANSACTION_ACTIVE' }),
+			'UNAVAILABLE',
+			'RETRY_IDENTICAL'
+		],
+		[
+			'unknown failure',
+			Object.assign(new Error('PRIVATE_UNKNOWN_MARKER'), { code: 'PRIVATE_UNKNOWN_CODE' }),
+			'INTERNAL_ERROR',
+			'NONE'
+		]
+	])('returns safe retry guidance for %s', async (_label, cause, code, recovery) => {
+		operation.mockRejectedValueOnce(cause);
+		const response = await endpoint(authorized());
+		expect(response.status).toBe(503);
+		expect(response.headers.get('cache-control')).toContain('no-store');
+		const body = await response.text();
+		expect(body).not.toContain('PRIVATE_');
+		expect(JSON.parse(body)).toMatchObject({ failure: { code, recovery } });
 	});
 	it('requires the rubric scope in addition to the module write scope', async () => {
 		await createDatabase(client)
@@ -119,7 +203,7 @@ describe('Agent HTTP boundary', () => {
 		const response = await publicKeyManagement(e);
 		expect(response.status).toBe(403);
 		expect(response.headers.get('cache-control')).toContain('no-store');
-		expect(withAuth).not.toHaveBeenCalled();
+		expect(createTursoClient).not.toHaveBeenCalled();
 	});
 	it('checks dedicated roster rights before decoding or reading and accepts an opted-in key', async () => {
 		expect((await createAgentClass(authorized('not json'))).status).toBe(401);

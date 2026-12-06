@@ -16,6 +16,7 @@ type Recovery = 'CORRECT_INPUT' | 'REREAD' | 'AUTHORIZE' | 'RETRY_IDENTICAL' | '
 export type McpFailure = { code: FailureCode; recovery: Recovery; retryAfterSeconds?: number };
 
 export const validationFailure = { code: 'VALIDATION', recovery: 'CORRECT_INPUT' } as const;
+export const responseTooLarge = { code: 'RESPONSE_TOO_LARGE', recovery: 'CORRECT_INPUT' } as const;
 export const isMcpRequestId = (id: unknown): id is string | number =>
 	typeof id === 'number'
 		? Number.isSafeInteger(id)

@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { dossierGroupsMatch } from '../../domain/pedagogy.js';
-import { and, asc, desc, eq, inArray, isNull, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, isNull, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { batchTransaction, type Database } from '../db/index.js';
 import {
 	modules,
@@ -30,6 +30,8 @@ import { calculateAssessment } from '../../domain/grade-calculation.js';
 import { requireRosterEntry } from './roster.js';
 import type { z } from 'zod';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
+import { importFingerprint } from '../../domain/module-import.js';
+import { McpOperationError, responseTooLarge } from '../../mcp/failure.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
 const unavailable: () => never = () => error(404, 'Cet élément n’est plus disponible.');
@@ -452,7 +454,8 @@ const readRosterGrades = async (
 					inArray(corrections.studentId, ids),
 					exportScope ? inArray(corrections.assessmentId, exportScope.activeAssessmentIds) : undefined
 				)
-			),
+			)
+			.orderBy(asc(corrections.assessmentId), asc(corrections.id)),
 		exportScope
 			? []
 			: db
@@ -469,10 +472,11 @@ const readRosterGrades = async (
 				.innerJoin(assessments, eq(scores.assessmentId, assessments.id))
 				.where(
 					and(
-						inArray(scores.correctionId, correctionIds),
+						inArray(scores.correctionId, jsonIdSet(correctionIds)),
 						exportScope ? and(isNull(rubricLines.retiredAt), isNull(assessments.retiredAt)) : undefined
 					)
 				)
+				.orderBy(asc(scores.assessmentId), asc(scores.lineId))
 		: [];
 	const commentsByStudent = new Map(comments.map((comment) => [comment.studentId, comment]));
 	const members = roster.map(({ id, name }): StudentGrading => {
@@ -561,6 +565,116 @@ export const getStudentGradeExportData = async (db: Pick<Store, 'select'>, conte
 		activeAssessmentIds: rubric.assessments.map((assessment) => assessment.id)
 	});
 	return { contextId, rubric, students };
+};
+
+export const gradeGridPageMax = 25;
+export const gradeGridPageDefault = 20;
+
+export const getMcpGradeGrid = async (
+	db: Store,
+	{
+		moduleId,
+		contextId,
+		includeArchived,
+		mode,
+		limit = gradeGridPageDefault,
+		includeRubric,
+		cursor
+	}: {
+		moduleId: string;
+		contextId: string;
+		includeArchived: boolean;
+		mode?: 'summary' | 'page';
+		limit?: number;
+		includeRubric?: boolean;
+		cursor?: string;
+	}
+) => {
+	const [selection] = await db
+		.select({
+			classId: classes.id,
+			classRevision: classes.revision,
+			className: teachingContexts.className,
+			academicYear: teachingContexts.academicYear,
+			contextRevision: teachingContexts.revision,
+			moduleTitle: modules.title,
+			moduleRevision: modules.revision
+		})
+		.from(teachingContexts)
+		.innerJoin(classes, eq(classes.id, teachingContexts.classId))
+		.innerJoin(modules, eq(modules.id, teachingContexts.moduleId))
+		.where(
+			and(
+				eq(teachingContexts.id, contextId),
+				eq(modules.id, moduleId),
+				includeArchived ? undefined : isNull(teachingContexts.archivedAt)
+			)
+		);
+	if (!selection && cursor) conflict();
+	if (!selection) unavailable();
+
+	const rosterClass = eq(students.classId, selection.classId);
+	const [{ studentCount }] = await db.select({ studentCount: count() }).from(students).where(rosterClass);
+	if (!mode) {
+		if (studentCount > 100) throw new McpOperationError(responseTooLarge);
+		return { ...(await getGradeGrid(db, moduleId, contextId, includeArchived)) };
+	}
+
+	const [gradeChanges, commentChanges] = await Promise.all([
+		db
+			.select({ revisions: sql<string>`cast(coalesce(sum(${corrections.revision}), 0) as text)` })
+			.from(corrections)
+			.where(eq(corrections.contextId, contextId)),
+		db
+			.select({ revisions: sql<string>`cast(coalesce(sum(${semesterComments.revision}), 0) as text)` })
+			.from(semesterComments)
+			.where(eq(semesterComments.contextId, contextId))
+	]);
+	// Grade and comment writes advance row revisions. Roster removals advance the class revision.
+	const snapshot = await importFingerprint({
+		moduleId,
+		contextId,
+		includeArchived,
+		selection,
+		studentCount,
+		correctionRevisions: gradeChanges[0].revisions,
+		commentRevisions: commentChanges[0].revisions
+	});
+
+	const [cursorSnapshot, positionText, studentId] = cursor?.split('.') ?? [];
+	const position = Number(positionText);
+	if (cursor && (cursorSnapshot !== snapshot || !Number.isSafeInteger(position))) conflict();
+
+	const { moduleTitle, moduleRevision, classId, className, academicYear } = selection;
+	const summary = {
+		module: { id: moduleId, title: moduleTitle, revision: moduleRevision },
+		context: { id: contextId, classId, className, academicYear, revision: selection.contextRevision },
+		studentCount,
+		snapshot,
+		...(includeRubric ? { rubric: await getRubric(db, moduleId, includeArchived, contextId) } : {})
+	};
+	if (mode === 'summary') return summary;
+
+	const roster = await db
+		.select({ id: students.id, name: students.name, position: students.position })
+		.from(students)
+		.where(
+			and(
+				rosterClass,
+				cursor
+					? or(gt(students.position, position), and(eq(students.position, position), gt(students.id, studentId)))
+					: undefined
+			)
+		)
+		.orderBy(asc(students.position), asc(students.id))
+		.limit(limit + 1);
+	const page = roster.slice(0, limit);
+	const members = await readRosterGrades(db, contextId, page);
+	for (const student of members)
+		for (const correction of student.corrections) correction.rubricRevision = moduleRevision;
+	const last = page.at(-1);
+	const nextCursor = roster.length > limit && last ? `${snapshot}.${last.position}.${last.id}` : null;
+	return { ...summary, students: members, nextCursor };
 };
 
 export async function getGradeGrid(

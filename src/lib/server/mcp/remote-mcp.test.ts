@@ -977,6 +977,159 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			await invoke('get_student_grade_export', { contextId: ids.currentContext, studentId: ids.oldStudent })
 		).toMatchObject({ result: { isError: true } });
 	});
+	it('collects a large fictional grade grid by bounded pages and restarts after grade revisions change', async () => {
+		const db = createDatabase(client);
+		const ids = await seedFoundationFixtures(db);
+		const extra = Array.from({ length: 110 }, (_, index) => ({
+			id: crypto.randomUUID(),
+			classId: ids.currentClass,
+			name: `Fictional page student ${index}`,
+			position: 15 + Math.floor(index / 3)
+		}));
+		const comment = 'Synthèse fictive « 🌱 » avec "citations".\n'.repeat(90);
+		for (const student of extra) {
+			await db.insert(schema.students).values(student);
+			await db
+				.insert(schema.semesterComments)
+				.values({ contextId: ids.currentContext, studentId: student.id, content: comment });
+		}
+		const { token } = await grant('modules:read grades:read grades:write');
+		const selector = { moduleId: ids.module, contextId: ids.currentContext };
+		const transaction = client.transaction.bind(client);
+		const rosterRows: number[] = [];
+		const gradeQueries: number[] = [];
+		vi.spyOn(client, 'transaction').mockImplementation(async (mode?: import('@libsql/client').TransactionMode) => {
+			const tx = await transaction(mode);
+			const execute = tx.execute.bind(tx);
+			vi.spyOn(tx, 'execute').mockImplementation(async (statement) => {
+				const result = await execute(statement);
+				const sql = typeof statement === 'string' ? statement : statement.sql;
+				if (/from "student".*order by/i.test(sql)) rosterRows.push(result.rows.length);
+				if (/from "(score|correction|semester_comment)"/i.test(sql)) gradeQueries.push(result.rows.length);
+				return result;
+			});
+			return tx;
+		});
+		const callGrid = async (args: unknown) => {
+			const response = await quizRpc(token.access_token, 'tools/call', 'get_grade_grid', args);
+			expect(response.status).toBe(200);
+			return (
+				(await response.json()) as {
+					result: {
+						content: [{ text: string }];
+						structuredContent: {
+							students?: GradeGridData['students'];
+							rubric?: GradeGridData['rubric'];
+							studentCount?: number;
+							nextCursor?: string | null;
+							snapshot?: string;
+							error?: unknown;
+						};
+					};
+				}
+			).result;
+		};
+		expect((await callGrid(selector)).structuredContent.error).toMatchObject({ code: 'RESPONSE_TOO_LARGE' });
+		const summary = (await callGrid({ ...selector, mode: 'summary', includeRubric: true })).structuredContent;
+		expect(summary).toMatchObject({
+			studentCount: ids.students.length + extra.length,
+			rubric: { module: { id: ids.module } }
+		});
+		expect(summary).not.toHaveProperty('students');
+		rosterRows.length = 0;
+		gradeQueries.length = 0;
+		const first = await callGrid({ ...selector, mode: 'page', limit: 17 });
+		expect(rosterRows).toEqual([18]);
+		expect(gradeQueries.length).toBeLessThanOrEqual(5);
+		expect(gradeQueries).toContain(1);
+		expect(JSON.parse(first.content[0].text)).toEqual(first.structuredContent);
+		expect(first.structuredContent).toMatchObject({ snapshot: summary.snapshot, nextCursor: expect.any(String) });
+		const roster = [...first.structuredContent.students!.map(({ id }) => id)];
+		let cursor = first.structuredContent.nextCursor;
+		while (cursor) {
+			const page = (await callGrid({ ...selector, mode: 'page', limit: 17, cursor })).structuredContent;
+			expect(page.snapshot).toBe(summary.snapshot);
+			expect(page.students!.length).toBeLessThanOrEqual(17);
+			roster.push(
+				...page.students!.map(({ id, comment: saved }) => {
+					if (extra.some((student) => student.id === id)) expect(saved.content).toBe(comment);
+					return id;
+				})
+			);
+			cursor = page.nextCursor;
+		}
+		expect(roster).toEqual([
+			...ids.students,
+			...extra.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)).map(({ id }) => id)
+		]);
+		const write = await quizRpc(token.access_token, 'tools/call', 'save_semester_comment', {
+			contextId: ids.currentContext,
+			studentId: extra[0].id,
+			expectedRevision: 1,
+			content: 'Révision fictive.'
+		});
+		expect(await write.json()).toMatchObject({ result: { structuredContent: { revision: 2 } } });
+		const stale = await callGrid({ ...selector, mode: 'page', cursor: first.structuredContent.nextCursor });
+		expect(stale.structuredContent.error).toMatchObject({ code: 'CONFLICT', recovery: 'REREAD' });
+		const fresh = (await callGrid({ ...selector, mode: 'page', limit: 17 })).structuredContent;
+		expect(fresh.snapshot).not.toBe(summary.snapshot);
+		expect(fresh.students).toHaveLength(17);
+	});
+	it('counts UTF-8 bytes, escaping and the RPC ID in the final HTTP response budget', async () => {
+		const { token } = await grant('modules:read');
+		const home = await teachingService.getHomeData(createDatabase(client));
+		const result = { ...home, fictional: '' };
+		vi.spyOn(teachingService, 'getHomeData').mockResolvedValue(result);
+		const call = (id: string) => quizRpc(token.access_token, 'tools/call', 'get_teacher_home', {}, undefined, id);
+		const preview = await call('"');
+		const fixed = (await preview.arrayBuffer()).byteLength;
+		const sample = '🌱"';
+		const sampleCost = 8 + 6;
+		result.fictional = sample.repeat(Math.floor((4 * 1024 * 1024 - fixed) / sampleCost));
+		const fits = await call('"');
+		expect(fits.status).toBe(200);
+		const wire = await fits.arrayBuffer();
+		expect(wire.byteLength).toBeLessThanOrEqual(4 * 1024 * 1024);
+		expect(wire.byteLength).toBeGreaterThan(4 * 1024 * 1024 - sampleCost);
+		const oversized = await call('"'.repeat(16));
+		expect(oversized.status).toBe(413);
+		expect(await oversized.json()).toMatchObject({
+			failure: { code: 'RESPONSE_TOO_LARGE', recovery: 'CORRECT_INPUT' }
+		});
+	});
+	it('keeps the legacy grading grid readable through text-only and structured clients', async () => {
+		const ids = await seedFoundationFixtures(createDatabase(client));
+		const { token } = await grant('modules:read grades:read');
+		const response = await handleRemoteMcp(
+			new Request(origin + '/mcp', {
+				method: 'POST',
+				headers: {
+					authorization: 'Bearer ' + token.access_token,
+					'content-type': 'application/json',
+					accept: 'application/json, text/event-stream',
+					'mcp-protocol-version': '2025-11-25'
+				},
+				body: JSON.stringify({
+					jsonrpc: '2.0',
+					id: 'fictional-legacy-grades',
+					method: 'tools/call',
+					params: { name: 'get_grade_grid', arguments: { moduleId: ids.module, contextId: ids.currentContext } }
+				})
+			}),
+			auth,
+			client,
+			origin
+		);
+		expect(response.status).toBe(200);
+		const packet = await response.text();
+		const data = packet.match(/^data: (\{.*\})$/m)?.[1] ?? packet;
+		const { result } = JSON.parse(data) as {
+			result: { content: [{ text: string }]; structuredContent: GradeGridData };
+		};
+		expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+		expect(result.structuredContent.contextId).toBe(ids.currentContext);
+		expect(result.structuredContent.students.map(({ id }) => id)).toEqual(ids.students);
+	});
 	it('publishes only an explicitly reviewed snapshot with stable replay and supports unpublishing', async () => {
 		const ids = await seedFoundationFixtures(createDatabase(client));
 		const { token } = await grant('modules:read publications:write');
@@ -1182,6 +1335,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			cause: new DOMException('PRIVATE_MARKER', 'TimeoutError')
 		});
 		const unavailable = Object.assign(new Error('PRIVATE_STORAGE_MARKER'), { code: 'HTTP_SERVER_ERROR' });
+		const transactionActive = Object.assign(new Error('PRIVATE_TRANSACTION_MARKER'), { code: 'TRANSACTION_ACTIVE' });
 		const patch = vi.spyOn(modulePatch, 'patchModule');
 		const update = vi.spyOn(teachingService, 'updateClass');
 		const id = crypto.randomUUID();
@@ -1192,7 +1346,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 			expect(body).not.toContain('PRIVATE_');
 			return JSON.parse(body).result;
 		};
-		for (const failure of [transient, unavailable]) {
+		for (const failure of [transient, unavailable, transactionActive]) {
 			patch.mockRejectedValueOnce(failure);
 			expect(
 				await readError('patch_module_draft', {
