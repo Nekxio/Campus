@@ -72,7 +72,8 @@
 		ressources: LinkIcon,
 		suivi: NotebookPenIcon
 	};
-	const compactReader = $derived(!preview && !wideReader.current);
+	let hydrated = $state(false);
+	const compactReader = $derived(!hydrated || (!preview && !wideReader.current));
 	let hasNavigated = $state(false);
 	let sectionsOpen = $state(false);
 	let sectionFocus: string | null = null;
@@ -129,7 +130,10 @@
 	const refreshDeadlineInForeground = () => {
 		if (document.visibilityState === 'visible') refreshDeadlineTime();
 	};
-	onMount(refreshDeadlineInForeground);
+	onMount(() => {
+		hydrated = true;
+		refreshDeadlineInForeground();
+	});
 	$effect(() => {
 		if (!railDeadline || !upcomingDeadline) return;
 		// A deadline is still upcoming at the cutoff itself. Limit long waits to the browser's timer range.
@@ -139,7 +143,10 @@
 	});
 	const anchorId = (anchor: string) => (preview ? `${idPrefix}-${anchor}` : anchor);
 	const href: CourseHref = (destination, options) =>
-		courseUrl(supportsFallbackUrl ?? currentUrl, destination, previewPrefix, options);
+		courseUrl(supportsFallbackUrl ?? currentUrl, destination, previewPrefix, {
+			...options,
+			serverPreview: !hydrated
+		});
 	const navigate = async (path: string, replace = false) => {
 		if (path === coursePath(currentUrl)) return;
 		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });
@@ -423,7 +430,25 @@
 		{#if externalNavigation}
 			{@render courseLayout()}
 		{:else}
-			{#if !preview}
+			{#if !hydrated}
+				<details class="mb-4 rounded-control border border-input">
+					<summary class="min-h-11 cursor-pointer rounded-control px-3 py-2 text-sm leading-7 font-medium">
+						Changer de rubrique<span class="text-muted-foreground"> · {selectedSection.label}</span>
+					</summary>
+					<nav aria-label="Rubriques du cours" class="flex flex-col gap-1 px-2 pb-2">
+						{#each courseSections as section (section.id)}
+							{@const Icon = sectionIcons[section.id]}
+							<Button
+								href={href({ tab: section.id })}
+								variant={section.id === selectedSection.id ? 'secondary' : 'ghost'}
+								class="min-h-11 justify-start text-left whitespace-normal"
+								aria-current={section.id === selectedSection.id ? 'location' : undefined}
+								><Icon data-icon="inline-start" aria-hidden="true" />{section.label}</Button
+							>
+						{/each}
+					</nav>
+				</details>
+			{:else if !preview}
 				<div class="compact-course-navigation">
 					<Sheet.Root bind:open={sectionsOpen}>
 						<Sheet.Trigger>

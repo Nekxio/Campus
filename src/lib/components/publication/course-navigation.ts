@@ -10,7 +10,7 @@ import { publicationSectionFromHash } from './section-navigation.js';
 
 export type CourseLocation = Partial<CourseDestination> & { supports: CourseSupportSelection; documentOrigin?: string };
 type CourseUrl = Pick<URL, 'href' | 'pathname' | 'search' | 'hash'> & { searchParams: Pick<URLSearchParams, 'get'> };
-type CourseLinkOptions = { documentOrigin?: string; clearSupports?: boolean };
+type CourseLinkOptions = { documentOrigin?: string; clearSupports?: boolean; serverPreview?: boolean };
 
 const tabs = new Set<string>(['objectives', 'quiz', ...publicationSections.map(({ id }) => id)]);
 const dossierSections = new Set<string>(['consignes', 'bareme', 'remise', 'fichiers']);
@@ -20,8 +20,10 @@ const detailKeys = ['atelier', 'doc', 'seance', 'dossier', 'ancre', 'origine'];
 
 export const courseLocation = (url: CourseUrl, previewPrefix?: string): CourseLocation => {
 	const search = url.searchParams;
-	const rawTab = previewPrefix ? url.hash.slice(previewPrefix.length + 2) : search.get('tab');
-	const tab = previewPrefix ? publicationSectionFromHash(url.hash, previewPrefix) : canonicalCourseTab(rawTab);
+	const rawTab = previewPrefix && url.hash ? url.hash.slice(previewPrefix.length + 2) : search.get('tab');
+	const tab = previewPrefix
+		? publicationSectionFromHash(url.hash || `#${previewPrefix}-${rawTab}`, previewPrefix)
+		: canonicalCourseTab(rawTab);
 	const anchor = previewPrefix ? search.get('ancre') : url.hash.slice(1);
 	const section = search.get(previewPrefix ? 'partie' : 'section');
 	const scope = search.get('scope') ?? 'all';
@@ -57,7 +59,7 @@ export const courseUrl = (
 	current: CourseUrl,
 	destination: CourseDestination,
 	previewPrefix?: string,
-	{ documentOrigin, clearSupports }: CourseLinkOptions = {}
+	{ documentOrigin, clearSupports, serverPreview }: CourseLinkOptions = {}
 ) => {
 	const url = new URL(current.href);
 	const search = url.searchParams;
@@ -66,6 +68,8 @@ export const courseUrl = (
 	const sectionKey = previewPrefix ? 'partie' : 'section';
 	search.delete(sectionKey);
 	if (previewPrefix) {
+		if (serverPreview) search.set('tab', destination.tab);
+		else search.delete('tab');
 		url.hash = `${previewPrefix}-${destination.tab}`;
 		if (destination.anchor) search.set('ancre', destination.anchor);
 	} else {

@@ -22,6 +22,28 @@ describe('course dates', () => {
 });
 
 describe('course links', () => {
+	it('restores a server-rendered preview destination without its fragment', () => {
+		const current = new URL('https://campus.test/preview?contexte=test&classe=class&section=preparation');
+		const prefix = 'review-test';
+		const path = courseUrl(current, { tab: 'ressources' }, prefix, { serverPreview: true });
+		const destination = new URL(path, current);
+		expect(destination.hash).toBe('#review-test-ressources');
+		expect(destination.searchParams.get('section')).toBe('preparation');
+		expect(destination.searchParams.get('classe')).toBe('class');
+		destination.hash = '';
+		expect(courseLocation(destination, prefix).tab).toBe('ressources');
+
+		destination.hash = '#review-test-dossiers';
+		expect(courseLocation(destination, prefix).tab).toBe('dossiers');
+		const enhanced = new URL(courseUrl(destination, { tab: 'supports' }, prefix), current);
+		expect(enhanced.searchParams.has('tab')).toBe(false);
+		expect(enhanced.hash).toBe('#review-test-supports');
+
+		destination.hash = '';
+		destination.searchParams.set('tab', 'quiz');
+		expect(courseLocation(destination, prefix).tab).toBeUndefined();
+	});
+
 	it('round trips the target and prior supports search, scope and page without touching the review context', () => {
 		const origin = new URL(
 			'https://campus.test/preview?contexte=test&section=planning&q=projet&scope=S2&page=2&atelier=old'

@@ -108,7 +108,8 @@
 	const transport = createFormActionTransport(decisionForm);
 	const { form: commandData, errors: commandErrors, allErrors } = decisionForm;
 	const sectionUrl = $derived(page.shallow?.url ?? page.url);
-	const activeSection = $derived(publicationSectionFromHash(sectionUrl.hash, idPrefix) ?? 'supports');
+	const requestedSection = $derived(courseLocation(sectionUrl, idPrefix).tab);
+	const activeSection = $derived(sections.find(({ id }) => id === requestedSection)?.id ?? 'supports');
 	let sectionsOpen = $state(false);
 	let sectionFocus: string | null = null;
 	const activeSectionLabel = $derived(
@@ -441,8 +442,14 @@
 
 {#snippet sectionLinks(modal: boolean)}
 	{#each sections as section (section.id)}
+		<!-- courseUrl retains the current resolved pathname. -->
+		<!-- eslint-disable svelte/no-navigation-without-resolve -->
 		<a
-			href={busy ? undefined : `#${idPrefix}-${section.id}`}
+			href={busy
+				? undefined
+				: hydrated
+					? `#${idPrefix}-${section.id}`
+					: courseUrl(sectionUrl, { tab: section.id }, idPrefix, { serverPreview: true })}
 			aria-disabled={busy || undefined}
 			role={busy ? 'link' : undefined}
 			tabindex={busy ? -1 : undefined}
@@ -460,6 +467,7 @@
 			>
 			{#if sectionChanged(section.id)}<Badge variant="secondary">Modifié</Badge>{/if}
 		</a>
+		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	{/each}
 {/snippet}
 
@@ -697,40 +705,51 @@
 								{@render sectionLinks(false)}
 							</nav>
 							<div class="mobile-sections">
-								<Sheet.Root bind:open={sectionsOpen}>
-									<Sheet.Trigger>
-										{#snippet child({ props })}
-											<Button
-												{...props}
-												id="publication-sections-trigger"
-												type="button"
-												variant="outline"
-												class="min-h-11 w-full justify-between gap-3"
-												disabled={busy}
-											>
-												<span class="flex min-w-0 flex-col items-start gap-1 text-left"
-													><span>Sections</span><span class="whitespace-normal">{activeSectionLabel}</span></span
-												>
-												<ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
-											</Button>
-										{/snippet}
-									</Sheet.Trigger>
-									<Sheet.Content
-										side="bottom"
-										class="publication-sections-sheet max-h-[85dvh] min-h-0 gap-0 overflow-y-auto motion-reduce:animate-none motion-reduce:transition-none"
-										onCloseAutoFocus={closeSectionsFocus}
-									>
-										<Sheet.Header class="pr-16">
-											<Sheet.Title>Choisir une section</Sheet.Title>
-											<Sheet.Description
-												>{contextLabel}. Ces liens changent l’aperçu, pas la publication.</Sheet.Description
-											>
-										</Sheet.Header>
-										<nav aria-label="Sections de l’aperçu" class="flex flex-col gap-1 px-4 pb-6">
-											{@render sectionLinks(true)}
+								{#if !hydrated}
+									<details class="rounded-control border border-input">
+										<summary class="min-h-11 cursor-pointer rounded-control px-3 py-2 text-sm leading-7 font-medium">
+											Sections<span class="text-muted-foreground"> · {activeSectionLabel}</span>
+										</summary>
+										<nav aria-label="Sections de l’aperçu" class="flex flex-col gap-1 px-2 pb-2">
+											{@render sectionLinks(false)}
 										</nav>
-									</Sheet.Content>
-								</Sheet.Root>
+									</details>
+								{:else}
+									<Sheet.Root bind:open={sectionsOpen}>
+										<Sheet.Trigger>
+											{#snippet child({ props })}
+												<Button
+													{...props}
+													id="publication-sections-trigger"
+													type="button"
+													variant="outline"
+													class="min-h-11 w-full justify-between gap-3"
+													disabled={busy}
+												>
+													<span class="flex min-w-0 flex-col items-start gap-1 text-left"
+														><span>Sections</span><span class="whitespace-normal">{activeSectionLabel}</span></span
+													>
+													<ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
+												</Button>
+											{/snippet}
+										</Sheet.Trigger>
+										<Sheet.Content
+											side="bottom"
+											class="publication-sections-sheet max-h-[85dvh] min-h-0 gap-0 overflow-y-auto motion-reduce:animate-none motion-reduce:transition-none"
+											onCloseAutoFocus={closeSectionsFocus}
+										>
+											<Sheet.Header class="pr-16">
+												<Sheet.Title>Choisir une section</Sheet.Title>
+												<Sheet.Description
+													>{contextLabel}. Ces liens changent l’aperçu, pas la publication.</Sheet.Description
+												>
+											</Sheet.Header>
+											<nav aria-label="Sections de l’aperçu" class="flex flex-col gap-1 px-4 pb-6">
+												{@render sectionLinks(true)}
+											</nav>
+										</Sheet.Content>
+									</Sheet.Root>
+								{/if}
 							</div>
 						{/if}
 					</div>
