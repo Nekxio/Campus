@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { dossierGroupsMatch } from '../../domain/pedagogy.js';
-import { and, asc, desc, eq, inArray, isNull, isNotNull, notInArray, sql } from 'drizzle-orm';
-import type { Database } from '../db/index.js';
+import { and, asc, desc, eq, inArray, isNull, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { batchTransaction, type Database } from '../db/index.js';
 import {
 	modules,
 	classes,
@@ -29,7 +29,7 @@ import {
 import { calculateAssessment } from '../../domain/grade-calculation.js';
 import { requireRosterEntry } from './roster.js';
 import type { z } from 'zod';
-import { batches } from '../db/batches.js';
+import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
 const unavailable: () => never = () => error(404, 'Cet élément n’est plus disponible.');
@@ -51,18 +51,18 @@ async function activeContext(db: Store, id: string, includeArchived = false) {
 	if (!row || !row.classId) unavailable();
 	return row;
 }
-export async function getRubric(
+const readRubric = async (
 	db: Pick<Store, 'select'>,
 	moduleId: string,
 	includeArchived = false,
-	contextId?: string
-): Promise<RubricData> {
-	const [module] = await db
-		.select({ id: modules.id, title: modules.title, revision: modules.revision })
-		.from(modules)
-		.where(eq(modules.id, moduleId));
-	if (!module) unavailable();
-	const [evaluationRows, outputs, contextRows] = await Promise.all([
+	contextId?: string,
+	batch?: Database['batch']
+): Promise<RubricData> => {
+	const queries = [
+		db
+			.select({ id: modules.id, title: modules.title, revision: modules.revision })
+			.from(modules)
+			.where(eq(modules.id, moduleId)),
 		db
 			.select()
 			.from(assessments)
@@ -84,28 +84,30 @@ export async function getRubric(
 				)
 			)
 			.orderBy(desc(teachingContexts.academicYear), asc(teachingContexts.className))
-	]);
+	] as const;
+	const [[module], evaluationRows, outputs, contextRows] = await (batch?.(queries) ?? Promise.all(queries));
+	if (!module) unavailable();
 	const evaluationIds = evaluationRows.map((v) => v.id);
 	const contextIds = contextRows.filter((v) => v.classId).map((v) => v.id);
-	const [groups, lines, deadlines] = await Promise.all([
-		evaluationIds.length
-			? db
-					.select()
-					.from(rubricGroups)
-					.where(and(inArray(rubricGroups.assessmentId, evaluationIds), isNull(rubricGroups.retiredAt)))
-					.orderBy(asc(rubricGroups.position))
-			: [],
-		evaluationIds.length
-			? db
-					.select()
-					.from(rubricLines)
-					.where(and(inArray(rubricLines.assessmentId, evaluationIds), isNull(rubricLines.retiredAt)))
-					.orderBy(asc(rubricLines.position))
-			: [],
-		contextIds.length
-			? db.select().from(assessmentDeadlines).where(inArray(assessmentDeadlines.contextId, contextIds))
-			: []
-	]);
+	const related = [
+		db
+			.select()
+			.from(rubricGroups)
+			.where(and(inArray(rubricGroups.assessmentId, evaluationIds), isNull(rubricGroups.retiredAt)))
+			.orderBy(asc(rubricGroups.position)),
+		db
+			.select()
+			.from(rubricLines)
+			.where(and(inArray(rubricLines.assessmentId, evaluationIds), isNull(rubricLines.retiredAt)))
+			.orderBy(asc(rubricLines.position)),
+		db.select().from(assessmentDeadlines).where(inArray(assessmentDeadlines.contextId, contextIds))
+	] as const;
+	const [groups, lines, deadlines] = await (batch?.(related) ??
+		Promise.all([
+			evaluationIds.length ? related[0] : [],
+			evaluationIds.length ? related[1] : [],
+			contextIds.length ? related[2] : []
+		]));
 	return {
 		module,
 		assessments: evaluationRows.map(({ id, title, kind, purpose }) => ({
@@ -142,53 +144,131 @@ export async function getRubric(
 					}))
 			}))
 	};
-}
-async function checkIdentities(db: Store, moduleId: string, draft: RubricDraft) {
-	for (const ids of batches(
-		draft.assessments.map((item) => item.id),
-		200
-	)) {
-		const found = await db
-			.select({ moduleId: assessments.moduleId })
+};
+
+export const getRubric = (db: Pick<Store, 'select'>, moduleId: string, includeArchived = false, contextId?: string) =>
+	readRubric(db, moduleId, includeArchived, contextId);
+
+export const getRubricForWrite = (
+	transaction: Parameters<Parameters<Database['transaction']>[0]>[0],
+	moduleId: string
+) => {
+	const tx = batchTransaction(transaction);
+	return readRubric(tx, moduleId, false, undefined, tx.batch.bind(tx));
+};
+
+const checkIdentities = async (tx: Store & Pick<Database, 'batch'>, moduleId: string, draft: RubricDraft) => {
+	const invalidChild = (table: typeof rubricGroups | typeof rubricLines, expected: (readonly [string, string])[]) =>
+		tx
+			.select({ id: table.id })
+			.from(sql`json_each(${JSON.stringify(expected)}) as incoming`)
+			.innerJoin(table, eq(table.id, sql`json_extract(incoming.value, '$[0]')`))
+			.where(ne(table.assessmentId, sql`json_extract(incoming.value, '$[1]')`))
+			.limit(1);
+	const [invalidAssessments, invalidGroups, invalidLines, invalidResults] = await tx.batch([
+		tx
+			.select({ id: assessments.id })
 			.from(assessments)
-			.where(inArray(assessments.id, ids));
-		if (found.some((row) => row.moduleId !== moduleId)) error(422, 'Identifiant d’évaluation invalide.');
-	}
-	for (const [table, expected] of [
-		[
+			.where(
+				and(
+					inArray(
+						assessments.id,
+						draft.assessments.map(({ id }) => id)
+					),
+					ne(assessments.moduleId, moduleId)
+				)
+			)
+			.limit(1),
+		invalidChild(
 			rubricGroups,
-			new Map(draft.assessments.flatMap((item) => item.groups.map((group) => [group.id, item.id] as const)))
-		],
-		[rubricLines, new Map(draft.assessments.flatMap((item) => item.lines.map((line) => [line.id, item.id] as const)))]
-	] as const) {
-		for (const ids of batches([...expected.keys()], 200)) {
-			const found = await db
-				.select({ id: table.id, assessmentId: table.assessmentId })
-				.from(table)
-				.where(inArray(table.id, ids));
-			if (found.some((row) => row.assessmentId !== expected.get(row.id)))
-				error(422, 'Identifiant de critère ou de groupe invalide.');
-		}
-	}
-	for (const ids of batches(
-		draft.results.map((item) => item.id),
-		200
-	)) {
-		const found = await db
-			.select({ moduleId: resultDefinitions.moduleId })
+			draft.assessments.flatMap(({ id, groups }) => groups.map((group) => [group.id, id] as const))
+		),
+		invalidChild(
+			rubricLines,
+			draft.assessments.flatMap(({ id, lines }) => lines.map((line) => [line.id, id] as const))
+		),
+		tx
+			.select({ id: resultDefinitions.id })
 			.from(resultDefinitions)
-			.where(inArray(resultDefinitions.id, ids));
-		if (found.some((row) => row.moduleId !== moduleId)) error(422, 'Identifiant de résultat invalide.');
+			.where(
+				and(
+					inArray(
+						resultDefinitions.id,
+						draft.results.map(({ id }) => id)
+					),
+					ne(resultDefinitions.moduleId, moduleId)
+				)
+			)
+			.limit(1)
+	]);
+	if (invalidAssessments.length) error(422, 'Identifiant d’évaluation invalide.');
+	if (invalidGroups.length || invalidLines.length) error(422, 'Identifiant de critère ou de groupe invalide.');
+	if (invalidResults.length) error(422, 'Identifiant de résultat invalide.');
+};
+
+const replaceRubricDeadlines = async (
+	tx: Store & Pick<Database, 'batch'>,
+	moduleId: string,
+	contexts: RubricDraft['contexts']
+) => {
+	if (!contexts.length) return;
+	const contextIds = contexts.map(({ id }) => id);
+	const saved = await tx.select().from(teachingContexts).where(inArray(teachingContexts.id, contextIds));
+	const byId = new Map(saved.map((context) => [context.id, context]));
+	for (const { id, expectedRevision } of contexts) {
+		const current = byId.get(id);
+		if (!current?.classId || current.archivedAt) unavailable();
+		if (current.moduleId !== moduleId) error(422, 'Rattachement de classe invalide.');
+		if (current.revision !== expectedRevision) conflict();
 	}
-}
+	const [claimed] = await tx.batch([
+		tx
+			.update(teachingContexts)
+			.set({ revision: sql`${teachingContexts.revision} + 1` })
+			.where(
+				or(
+					...contexts.map(({ id, expectedRevision }) =>
+						and(eq(teachingContexts.id, id), eq(teachingContexts.revision, expectedRevision))
+					)
+				)
+			)
+			.returning({ id: teachingContexts.id })
+	]);
+	if (claimed.length !== contexts.length) conflict();
+	const rows = contexts.flatMap(({ id, deadlines }) =>
+		deadlines.map(({ dueAt, ...deadline }) => ({ ...deadline, contextId: id, moduleId, dueAt: new Date(dueAt) }))
+	);
+	await runWriteBatches(tx, [
+		tx.delete(assessmentDeadlines).where(
+			and(
+				inArray(assessmentDeadlines.contextId, contextIds),
+				sql`(${assessmentDeadlines.contextId}, ${assessmentDeadlines.assessmentId}) not in (
+				select json_extract(value, '$[0]'), json_extract(value, '$[1]')
+				from json_each(${JSON.stringify(rows.map(({ contextId, assessmentId }) => [contextId, assessmentId]))})
+			)`
+			)
+		),
+		...batches(rows).map((batch) =>
+			tx
+				.insert(assessmentDeadlines)
+				.values(batch)
+				.onConflictDoUpdate({
+					target: [assessmentDeadlines.contextId, assessmentDeadlines.assessmentId],
+					set: { dueAt: sql`excluded.due_at`, submissionInstructions: sql`excluded.submission_instructions` }
+				})
+		)
+	]);
+};
+
 export async function replaceRubric(
 	db: Pick<Database, 'transaction'>,
 	moduleId: string,
 	value: RubricDraft & { expectedRevision: number }
 ) {
 	const draft = validated(rubricUpdateSchema, value);
-	return db.transaction(async (tx) => {
-		const previous = await getRubric(tx, moduleId);
+	return db.transaction(async (transaction) => {
+		const tx = batchTransaction(transaction);
+		const previous = await getRubricForWrite(tx, moduleId);
 		const numericShape = (assessment: RubricDraft['assessments'][number], rubric: RubricDraft) =>
 			JSON.stringify({
 				kind: assessment.kind,
@@ -204,35 +284,34 @@ export async function replaceRubric(
 					.map((line) => [line.id, line.maxPoints])
 					.sort((a, b) => String(a[0]).localeCompare(String(b[0])))
 			});
-		const retiredIds = new Set(
-			(
-				await tx
-					.select({ id: assessments.id })
-					.from(assessments)
-					.where(and(eq(assessments.moduleId, moduleId), isNotNull(assessments.retiredAt)))
-			).map((assessment) => assessment.id)
-		);
+		const previousById = new Map(previous.assessments.map((assessment) => [assessment.id, assessment]));
+		const [retired] = await tx.batch([
+			tx
+				.select({ id: assessments.id })
+				.from(assessments)
+				.where(and(eq(assessments.moduleId, moduleId), isNotNull(assessments.retiredAt)))
+		]);
+		const retiredIds = new Set(retired.map(({ id }) => id));
 		const changedIds = draft.assessments
 			.filter((assessment) => {
-				const old = previous.assessments.find((item) => item.id === assessment.id);
+				const old = previousById.get(assessment.id);
 				// Retirement removes result rules, so a restored assessment needs a fresh review of retained marks.
 				return (
 					retiredIds.has(assessment.id) || (old && numericShape(old, previous) !== numericShape(assessment, draft))
 				);
 			})
 			.map((assessment) => assessment.id);
-		const affectedCorrections = changedIds.length
-			? await tx
-					.update(corrections)
-					.set({ needsReview: true })
-					.where(and(eq(corrections.moduleId, moduleId), inArray(corrections.assessmentId, changedIds)))
-					.returning({ id: corrections.id })
-			: [];
-		const [claimed] = await tx
-			.update(modules)
-			.set({ revision: sql`${modules.revision} + 1` })
-			.where(and(eq(modules.id, moduleId), eq(modules.revision, draft.expectedRevision)))
-			.returning();
+		const [affectedCorrections, [claimed]] = await tx.batch([
+			tx
+				.update(corrections)
+				.set({ needsReview: true })
+				.where(and(eq(corrections.moduleId, moduleId), inArray(corrections.assessmentId, changedIds))),
+			tx
+				.update(modules)
+				.set({ revision: sql`${modules.revision} + 1` })
+				.where(and(eq(modules.id, moduleId), eq(modules.revision, draft.expectedRevision)))
+				.returning()
+		]);
 		if (!claimed) conflict();
 		const dossierAssessments = new Set(
 			draft.assessments.filter((assessment) => assessment.kind !== 'quiz').map((assessment) => assessment.id)
@@ -245,152 +324,112 @@ export async function replaceRubric(
 		await checkIdentities(tx, moduleId, draft);
 		const now = new Date();
 		const activeIds = draft.assessments.map((v) => v.id);
-		await tx
-			.update(assessments)
-			.set({ retiredAt: now, rubricRevision: claimed.revision })
-			.where(
-				and(
-					eq(assessments.moduleId, moduleId),
-					isNull(assessments.retiredAt),
-					...(activeIds.length ? [notInArray(assessments.id, activeIds)] : [])
-				)
-			);
-		for (const rows of batches(
-			draft.assessments.map(({ id, title, kind, purpose }, position) => ({
-				id,
-				moduleId,
-				title,
-				kind,
-				purpose,
-				position,
-				rubricRevision: claimed.revision
-			}))
-		))
-			await tx
-				.insert(assessments)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: assessments.id,
-					set: {
-						title: sql`excluded.title`,
-						kind: sql`excluded.kind`,
-						purpose: sql`excluded.purpose`,
-						position: sql`excluded.position`,
-						retiredAt: null,
-						rubricRevision: claimed.revision
-					}
-				});
-		for (const assessment of draft.assessments) {
-			await tx
-				.update(rubricLines)
+		const groupRows = draft.assessments.flatMap(({ id, groups }) =>
+			groups.map((group, position) => ({ ...group, assessmentId: id, position }))
+		);
+		const lineRows = draft.assessments.flatMap(({ id, lines }) =>
+			lines.map((line, position) => ({ ...line, assessmentId: id, position }))
+		);
+		const retireChildren = (table: typeof rubricGroups | typeof rubricLines, retainedIds: string[]) =>
+			tx
+				.update(table)
 				.set({ retiredAt: now })
 				.where(
 					and(
-						eq(rubricLines.assessmentId, assessment.id),
-						isNull(rubricLines.retiredAt),
-						notInArray(
-							rubricLines.id,
-							assessment.lines.map((line) => line.id)
-						)
+						inArray(table.assessmentId, activeIds),
+						isNull(table.retiredAt),
+						notInArray(table.id, jsonIdSet(retainedIds))
 					)
 				);
-			await tx
-				.update(rubricGroups)
-				.set({ retiredAt: now })
+		const assessmentRows = draft.assessments.map(({ id, title, kind, purpose }, position) => ({
+			id,
+			moduleId,
+			title,
+			kind,
+			purpose,
+			position,
+			rubricRevision: claimed.revision
+		}));
+		const resultRows = draft.results.map((result, position) => ({ ...result, moduleId, position }));
+		await runWriteBatches(tx, [
+			tx
+				.update(assessments)
+				.set({ retiredAt: now, rubricRevision: claimed.revision })
 				.where(
-					and(
-						eq(rubricGroups.assessmentId, assessment.id),
-						isNull(rubricGroups.retiredAt),
-						notInArray(
-							rubricGroups.id,
-							assessment.groups.map((group) => group.id)
-						)
-					)
-				);
-		}
-		for (const rows of batches(
-			draft.assessments.flatMap((assessment) =>
-				assessment.groups.map((group, position) => ({
-					...group,
-					assessmentId: assessment.id,
-					position
-				}))
-			)
-		))
-			await tx
-				.insert(rubricGroups)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: rubricGroups.id,
-					set: { title: sql`excluded.title`, position: sql`excluded.position`, retiredAt: null }
-				});
-		for (const rows of batches(
-			draft.assessments.flatMap((assessment) =>
-				assessment.lines.map((line, position) => ({
-					...line,
-					assessmentId: assessment.id,
-					position
-				}))
-			)
-		))
-			await tx
-				.insert(rubricLines)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: rubricLines.id,
-					set: {
-						groupId: sql`excluded.group_id`,
-						label: sql`excluded.label`,
-						description: sql`excluded.description`,
-						maxPoints: sql`excluded.max_points`,
-						position: sql`excluded.position`,
-						retiredAt: null
-					}
-				});
-		const resultIds = draft.results.map((v) => v.id);
-		await tx
-			.delete(resultDefinitions)
-			.where(
+					and(eq(assessments.moduleId, moduleId), isNull(assessments.retiredAt), notInArray(assessments.id, activeIds))
+				),
+			...batches(assessmentRows).map((rows) =>
+				tx
+					.insert(assessments)
+					.values(rows)
+					.onConflictDoUpdate({
+						target: assessments.id,
+						set: {
+							title: sql`excluded.title`,
+							kind: sql`excluded.kind`,
+							purpose: sql`excluded.purpose`,
+							position: sql`excluded.position`,
+							retiredAt: null,
+							rubricRevision: claimed.revision
+						}
+					})
+			),
+			retireChildren(
+				rubricLines,
+				draft.assessments.flatMap(({ lines }) => lines.map(({ id }) => id))
+			),
+			retireChildren(
+				rubricGroups,
+				draft.assessments.flatMap(({ groups }) => groups.map(({ id }) => id))
+			),
+			...batches(groupRows).map((rows) =>
+				tx
+					.insert(rubricGroups)
+					.values(rows)
+					.onConflictDoUpdate({
+						target: rubricGroups.id,
+						set: { title: sql`excluded.title`, position: sql`excluded.position`, retiredAt: null }
+					})
+			),
+			...batches(lineRows).map((rows) =>
+				tx
+					.insert(rubricLines)
+					.values(rows)
+					.onConflictDoUpdate({
+						target: rubricLines.id,
+						set: {
+							groupId: sql`excluded.group_id`,
+							label: sql`excluded.label`,
+							description: sql`excluded.description`,
+							maxPoints: sql`excluded.max_points`,
+							position: sql`excluded.position`,
+							retiredAt: null
+						}
+					})
+			),
+			tx.delete(resultDefinitions).where(
 				and(
 					eq(resultDefinitions.moduleId, moduleId),
-					...(resultIds.length ? [notInArray(resultDefinitions.id, resultIds)] : [])
+					notInArray(
+						resultDefinitions.id,
+						resultRows.map(({ id }) => id)
+					)
 				)
-			);
-		for (const rows of batches(draft.results.map((result, position) => ({ ...result, moduleId, position }))))
-			await tx
-				.insert(resultDefinitions)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: resultDefinitions.id,
-					set: {
-						title: sql`excluded.title`,
-						rule: sql`excluded.rule`,
-						position: sql`excluded.position`
-					}
-				});
-		for (const context of draft.contexts) {
-			const current = await activeContext(tx, context.id);
-			if (current.moduleId !== moduleId) error(422, 'Rattachement de classe invalide.');
-			const changed = await tx
-				.update(teachingContexts)
-				.set({ revision: sql`${teachingContexts.revision} + 1` })
-				.where(and(eq(teachingContexts.id, context.id), eq(teachingContexts.revision, context.expectedRevision)))
-				.returning({ id: teachingContexts.id });
-			if (!changed.length) conflict();
-			await tx.delete(assessmentDeadlines).where(eq(assessmentDeadlines.contextId, context.id));
-			for (const rows of batches(
-				context.deadlines.map((deadline) => ({
-					...deadline,
-					moduleId,
-					contextId: context.id,
-					dueAt: new Date(deadline.dueAt)
-				}))
-			))
-				await tx.insert(assessmentDeadlines).values(rows);
-		}
+			),
+			...batches(resultRows).map((rows) =>
+				tx
+					.insert(resultDefinitions)
+					.values(rows)
+					.onConflictDoUpdate({
+						target: resultDefinitions.id,
+						set: { title: sql`excluded.title`, rule: sql`excluded.rule`, position: sql`excluded.position` }
+					})
+			)
+		]);
+		await replaceRubricDeadlines(tx, moduleId, draft.contexts);
 		return {
-			...(await getRubric(tx, moduleId)),
-			reviewRequiredCorrections: affectedCorrections.length
+			...(await getRubricForWrite(tx, moduleId)),
+			reviewRequiredCorrections: affectedCorrections.rowsAffected
 		};
 	});
 }

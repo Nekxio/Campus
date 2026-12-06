@@ -347,21 +347,32 @@ export async function attachModule(
 		return { ...record, moduleId: input.moduleId };
 	});
 }
-export async function getModule(db: Store, id: string): Promise<ModuleDetail> {
-	const [record] = await db.select().from(modules).where(eq(modules.id, id));
-	if (!record) missing();
-	const [links, contexts] = await Promise.all([
+export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id: string): Promise<ModuleDetail> {
+	const queries = [
+		db.select().from(modules).where(eq(modules.id, id)),
 		db.select().from(resources).where(eq(resources.moduleId, id)).orderBy(asc(resources.position)),
 		db
 			.select()
 			.from(teachingContexts)
 			.innerJoin(classes, eq(teachingContexts.classId, classes.id))
-			.where(and(eq(teachingContexts.moduleId, id), isNull(teachingContexts.archivedAt)))
-	]);
-	const ids = contexts.map((v) => v.teaching_context.id);
-	const schedule = ids.length
-		? await db.select().from(lessons).where(inArray(lessons.contextId, ids)).orderBy(asc(lessons.startsAt))
-		: [];
+			.where(and(eq(teachingContexts.moduleId, id), isNull(teachingContexts.archivedAt))),
+		db
+			.select()
+			.from(lessons)
+			.where(
+				inArray(
+					lessons.contextId,
+					db
+						.select({ id: teachingContexts.id })
+						.from(teachingContexts)
+						.innerJoin(classes, eq(teachingContexts.classId, classes.id))
+						.where(and(eq(teachingContexts.moduleId, id), isNull(teachingContexts.archivedAt)))
+				)
+			)
+			.orderBy(asc(lessons.startsAt))
+	] as const;
+	const [[record], links, contexts, schedule] = await (db.batch?.(queries) ?? Promise.all(queries));
+	if (!record) missing();
 	return {
 		id: record.id,
 		revision: record.revision,
@@ -596,24 +607,27 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 					? and(eq(lessons.contextId, context.id), notInArray(lessons.id, lessonIds))
 					: eq(lessons.contextId, context.id)
 			);
-		for (const lesson of context.lessons)
+		for (const rows of batches(
+			context.lessons.map((lesson) => ({
+				...lesson,
+				contextId: context.id,
+				startsAt: new Date(lesson.startsAt),
+				endsAt: new Date(lesson.endsAt),
+				exerciseIds: lesson.exerciseIds ?? []
+			}))
+		))
 			await tx
 				.insert(lessons)
-				.values({
-					...lesson,
-					contextId: context.id,
-					startsAt: new Date(lesson.startsAt),
-					endsAt: new Date(lesson.endsAt)
-				})
+				.values(rows)
 				.onConflictDoUpdate({
 					target: lessons.id,
 					set: {
-						title: lesson.title,
-						startsAt: new Date(lesson.startsAt),
-						endsAt: new Date(lesson.endsAt),
-						recap: lesson.recap,
-						toDo: lesson.toDo,
-						exerciseIds: lesson.exerciseIds ?? []
+						title: sql`excluded.title`,
+						startsAt: sql`excluded.starts_at`,
+						endsAt: sql`excluded.ends_at`,
+						recap: sql`excluded.recap`,
+						toDo: sql`excluded.to_do`,
+						exerciseIds: sql`excluded.exercise_ids`
 					}
 				});
 	}

@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { agentImports, classes, modules } from '../db/schema.js';
 import { createModule, getModule, listModules, updateModule } from '../teaching/service.js';
-import { getRubric, replaceRubric } from '../teaching/grading.js';
+import { getRubric, getRubricForWrite, replaceRubric } from '../teaching/grading.js';
 import { patchModule } from './patch.js';
 import {
 	createModuleImportSchema,
@@ -99,7 +99,7 @@ export async function importModule(
 						expectedRevision: updateModuleImportSchema.parse(input).expectedRevision
 					});
 		if (input.rubric) {
-			const current = await getRubric(tx, saved.id);
+			const current = await getRubricForWrite(tx, saved.id);
 			const active = new Set(input.rubric.assessments.map((a) => a.id));
 			await replaceRubric(tx, saved.id, {
 				expectedRevision: saved.revision,

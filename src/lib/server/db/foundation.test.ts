@@ -1,8 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
+import { drizzle } from 'drizzle-orm/libsql/web';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { and, eq } from 'drizzle-orm';
-import { createDatabase, type Database } from './index.js';
+import { batchTransaction, createDatabase, type Database } from './index.js';
 import * as schema from './schema.js';
 import { requireRosterEntry } from '../teaching/roster.js';
 import { seedFoundationFixtures } from './testing/fixtures.js';
@@ -17,6 +18,50 @@ beforeEach(async () => {
 	ids = await seedFoundationFixtures(db);
 });
 afterEach(() => client.close());
+
+describe('SQLite transaction batches', () => {
+	it('returns native batch results in order when the transaction has no batch method', async () => {
+		const queries = (tx: Pick<Database, 'insert' | 'select' | 'update'>, id: string) => {
+			const student = eq(schema.students.id, id);
+			const selection = { name: schema.students.name };
+			return [
+				tx
+					.insert(schema.students)
+					.values({ id, classId: ids.currentClass, name: 'Fictional student' })
+					.returning(selection),
+				tx.select(selection).from(schema.students).where(student),
+				tx.update(schema.students).set({ name: 'Renamed student' }).where(student).returning(selection),
+				tx.select(selection).from(schema.students).where(student)
+			] as const;
+		};
+		const nativeResults = await db.transaction((transaction) => {
+			expect(transaction).toHaveProperty('batch');
+			return batchTransaction(transaction).batch(queries(transaction, 'native-batch-student'));
+		});
+		const fallbackResults = await drizzle(client, { schema }).transaction((transaction) => {
+			expect(transaction).not.toHaveProperty('batch');
+			return batchTransaction(transaction).batch(queries(transaction, 'sequential-batch-student'));
+		});
+		expect(fallbackResults).toEqual(nativeResults);
+		expect(fallbackResults).toEqual([
+			[{ name: 'Fictional student' }],
+			[{ name: 'Fictional student' }],
+			[{ name: 'Renamed student' }],
+			[{ name: 'Renamed student' }]
+		]);
+	});
+
+	it('rolls back earlier writes when a sequential batch query fails', async () => {
+		const student = { id: 'rolled-back-batch-student', classId: ids.currentClass, name: 'Fictional student' };
+		await expect(
+			drizzle(client, { schema }).transaction((transaction) => {
+				const tx = batchTransaction(transaction);
+				return tx.batch([tx.insert(schema.students).values(student), tx.insert(schema.students).values(student)]);
+			})
+		).rejects.toThrow();
+		expect(await db.select().from(schema.students).where(eq(schema.students.id, student.id))).toEqual([]);
+	});
+});
 
 describe('Locally migrated foundation', () => {
 	it('shares the roster between modules, with independent annual contexts', async () => {

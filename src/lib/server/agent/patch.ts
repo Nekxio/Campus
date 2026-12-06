@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { agentImports, modules } from '../db/schema.js';
 import { getModule, updateModule } from '../teaching/service.js';
-import { getRubric, replaceRubric } from '../teaching/grading.js';
+import { getRubricForWrite, replaceRubric } from '../teaching/grading.js';
 import { editableModule } from '../../teaching/types.js';
 import { moduleUpdateSchema } from '../../domain/teaching.js';
 import { rubricAssessmentSchema, rubricUpdateSchema } from '../../domain/grading.js';
@@ -113,7 +113,7 @@ export async function patchModule(
 		const previousRubric = Object.keys(remove).some((key) =>
 			['assessments', 'groups', 'lines', 'results', 'deadlineAssessments'].includes(key)
 		)
-			? await getRubric(tx, input.moduleId)
+			? await getRubricForWrite(tx, input.moduleId)
 			: undefined;
 		const removable = {
 			resources: original.resources.map((item) => item.id),
@@ -171,7 +171,7 @@ export async function patchModule(
 			? original
 			: await updateModule(tx, input.moduleId, draft, input.rubric?.assessments, 'patch');
 		if (changesRubric) {
-			const current = await getRubric(tx, saved.id);
+			const current = await getRubricForWrite(tx, saved.id);
 			const update = input.rubric;
 			if (update?.contexts?.some((context) => !current.contexts.some((item) => item.id === context.id)))
 				error(422, 'Un contexte du barème ne correspond pas à ce module actif.');
