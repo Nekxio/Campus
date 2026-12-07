@@ -229,7 +229,9 @@ test('module editor batched light dark inspection preserves sections errors and 
 	await closeModulePages(page);
 	const objectives = page.getByLabel('Objectifs pédagogiques (optionnel)', { exact: true });
 	await inspect('last-field', async () => {
-		await objectives.focus();
+		await page.getByLabel('Description (optionnel)', { exact: true }).focus();
+		await page.keyboard.press('Tab');
+		await expect(objectives).toBeFocused();
 		const focus = await objectives.evaluate((node) => {
 			const field = node.getBoundingClientRect();
 			const footer = document.querySelector('.editor-save-bar')!.getBoundingClientRect();
