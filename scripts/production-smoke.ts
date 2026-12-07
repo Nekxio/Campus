@@ -1,0 +1,76 @@
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { deploymentReadinessPath, releaseShaHeader } from '../src/lib/deployment-readiness.js';
+import { checkedProductionSha, productionOrigin, type ProductionEnvironment } from './production.js';
+
+const attempts = 3;
+const timeoutMs = 5000;
+const transientStatuses = new Set([404, 502, 503, 504]);
+
+export const verifyProductionDeployment = async (
+	settings: ProductionEnvironment,
+	{
+		request = fetch,
+		pause = (milliseconds: number) => delay(milliseconds),
+		report = console.info
+	}: {
+		request?: typeof fetch;
+		pause?: (milliseconds: number) => Promise<void>;
+		report?: (message: string) => void;
+	} = {}
+) => {
+	const origin = productionOrigin(settings);
+	const sha = checkedProductionSha(settings);
+	const checks = [
+		{
+			name: 'static asset',
+			path: '/icons/campus-32.png',
+			requestOptions: { method: 'HEAD' },
+			matches: (response: Response) =>
+				response.status === 200 &&
+				response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'image/png'
+		},
+		{
+			name: 'database readiness',
+			path: deploymentReadinessPath,
+			requestOptions: { method: 'GET', headers: { [releaseShaHeader]: sha } },
+			matches: (response: Response) =>
+				response.status === 204 &&
+				response.headers.get(releaseShaHeader) === sha &&
+				response.headers
+					.get('cache-control')
+					?.split(',')
+					.some((directive) => directive.trim().toLowerCase() === 'no-store')
+		}
+	];
+	for (const check of checks) {
+		const stage = `Production HTTPS ${check.name}`;
+		for (let attempt = 1; attempt <= attempts; attempt++) {
+			const response = await request(origin + check.path, {
+				...check.requestOptions,
+				credentials: 'omit',
+				redirect: 'manual',
+				signal: AbortSignal.timeout(timeoutMs)
+			}).catch(() => undefined);
+			report(
+				`${stage} (${attempt}/${attempts}): ${response ? `HTTP ${response.status}` : 'transport failure or timeout'}`
+			);
+			if (response) {
+				await response.body?.cancel().catch(() => undefined);
+				if (check.matches(response)) break;
+				if (!transientStatuses.has(response.status)) throw new Error(`${stage} received an unexpected response.`);
+			}
+			if (attempt === attempts) throw new Error(`${stage} failed after ${attempts} attempts.`);
+			await pause(attempt * 1000);
+		}
+	}
+	report('Production HTTPS readiness checks passed.');
+};
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+	verifyProductionDeployment(process.env).catch((cause: unknown) => {
+		console.error(cause instanceof Error ? cause.message : 'Production HTTPS readiness checks failed.');
+		process.exitCode = 1;
+	});
+}

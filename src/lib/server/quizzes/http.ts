@@ -8,19 +8,19 @@ import { withTeacherDatabase } from '../teaching/database.js';
 import { readTeachingJson, teachingId } from '../teaching/http.js';
 import { withPublicDatabase } from '../teaching/public-database.js';
 import { requirePublicQuizRun } from '../teaching/quiz-public.js';
+import { getPendingRoomErasureIds, wasStudentErased } from '../teaching/student-erasure.js';
 import { reportQuizRoomGrade } from '../teaching/quiz-rooms.js';
 import { hashQuizCredential, issueQuizCredential, readQuizCredential } from './credentials.js';
 import {
 	QuizSessionError,
 	type QuizRetakeCreate,
+	type QuizLobbyRetirement,
 	type QuizSessionActor,
 	type QuizSessionCommand,
 	type QuizSessionCreate
 } from '../../domain/quiz-session.js';
-import type { QuizRoom } from './room.js';
-import { env } from 'cloudflare:workers';
-import { quizRoomRpcErrorSchema, type QuizRoomRpcInput, type QuizRoomRpcValues } from './rpc.js';
 import { isQuizTeacherAuthorized } from './teacher-authorization.js';
+import { quizRoomTransport } from './transport.js';
 
 const headers = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' };
 export const quizJson = (value: unknown, status = 200) => json(value, { status, headers });
@@ -63,23 +63,7 @@ export const quizTeacherWrite = <S extends z.ZodType>(
 	});
 
 export const quizRoomStub = (event: RequestEvent, runId: string) => {
-	const binding = env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom> | undefined;
-	if (!binding) error(503, 'Le service de quiz en direct est indisponible.');
-	const stub = binding.get(binding.idFromName(teachingId(runId)));
-	const rpc = async <Method extends keyof QuizRoomRpcValues>(
-		input: Extract<QuizRoomRpcInput, { method: Method }>
-	): Promise<QuizRoomRpcValues[Method]> => {
-		const result = await stub.rpc(input);
-		if (result.ok !== true) {
-			if (result.ok !== false) throw new Error('Invalid quiz RPC result.');
-			const failure = quizRoomRpcErrorSchema.parse(result.error);
-			if (failure.kind === 'http') error(failure.status, failure.message);
-			if (failure.kind === 'domain' || failure.kind === 'invalid_input') error(409, failure.message);
-			throw new Error(failure.code);
-		}
-		if (result.method !== input.method) throw new Error('Mismatched quiz RPC result.');
-		return result.value as QuizRoomRpcValues[Method];
-	};
+	const { rpc, fetch } = quizRoomTransport(runId);
 	return {
 		initialize: (input: QuizSessionCreate) => rpc({ method: 'initialize', input }),
 		teacherState: () => rpc({ method: 'teacherState' }),
@@ -102,7 +86,9 @@ export const quizRoomStub = (event: RequestEvent, runId: string) => {
 		participantState: (actor: Extract<QuizSessionActor, { kind: 'participant' }>) =>
 			rpc({ method: 'participantState', actor }),
 		purge: () => rpc({ method: 'purge' }),
-		fetch: (request: Request) => stub.fetch(request)
+		eraseParticipant: (participantId: string, retirement?: QuizLobbyRetirement) =>
+			rpc({ method: 'eraseParticipant', participantId, retirement }),
+		fetch
 	};
 };
 
@@ -116,10 +102,14 @@ const readAdmission = async (event: RequestEvent) => {
 	if (!input.success) error(422, 'Choisissez votre nom et rejoignez la salle depuis le formulaire.');
 	const contextId = teachingId(event.params.contextId);
 	const runId = teachingId(event.params.runId);
-	await withPublicDatabase((db) => requirePublicQuizRun(db, contextId, runId));
+	const participantId = input.data.participantId;
+	await withPublicDatabase(async (db) => {
+		const run = await requirePublicQuizRun(db, contextId, runId);
+		if (await wasStudentErased(db, run.contextId, participantId)) error(404, 'Accès au quiz indisponible.');
+	});
 	const credential = event.cookies.get(cookieName);
 	const parsed = readQuizCredential(credential);
-	return { contextId, runId, participantId: input.data.participantId, credential, parsed };
+	return { contextId, runId, participantId, credential, parsed };
 };
 const studentActor = async (runId: string, credential: string, participantId: string) => ({
 	kind: 'participant' as const,
@@ -168,14 +158,18 @@ export const readStudentQuizRoom = quizEndpoint(async (event) => {
 	if (upgrade) requireQuizOrigin(event);
 	const contextId = teachingId(event.params.contextId);
 	const runId = teachingId(event.params.runId);
-	await withPublicDatabase((db) => requirePublicQuizRun(db, contextId, runId));
+	const blocked = await withPublicDatabase(async (db) => {
+		const run = await requirePublicQuizRun(db, contextId, runId);
+		return getPendingRoomErasureIds(db, run.contextId, runId);
+	});
+	const excluded = new Set(blocked);
 	const stub = quizRoomStub(event, runId);
 	if (!upgrade) {
 		const view = await stub.teacherState();
 		const credential = event.cookies.get(cookieName);
 		const parsed = readQuizCredential(credential);
 		const admission =
-			parsed && credential
+			parsed && credential && !excluded.has(parsed.participantId)
 				? await stub.admissionState(await studentActor(runId, credential, parsed.participantId))
 				: null;
 		return quizJson({
@@ -185,7 +179,7 @@ export const readStudentQuizRoom = quizEndpoint(async (event) => {
 			roster:
 				view.status === 'lobby' || view.status === 'running'
 					? view.participants
-							.filter((entry) => entry.status === 'not_joined')
+							.filter((entry) => entry.status === 'not_joined' && !excluded.has(entry.id))
 							.map((entry) => ({ id: entry.id, name: entry.name }))
 					: [],
 			joined: admission?.joined ?? false,
@@ -198,6 +192,7 @@ export const readStudentQuizRoom = quizEndpoint(async (event) => {
 	const preparedActor = await studentActor(runId, credential, parsed.participantId);
 	const admission = await stub.admissionState(preparedActor);
 	if (!admission.participantId) error(401, 'Rejoignez la salle avec votre nom.');
+	if (excluded.has(admission.participantId)) error(401, 'Rejoignez la salle avec votre nom.');
 	const actor = { ...preparedActor, participantId: admission.participantId };
 	const issuedAt = Date.now();
 	// Reconnect only inside the room after the WebSocket request has been validated.

@@ -18,6 +18,7 @@ export const rosterReceiptSchema = z.object({
 	added: z.int().nonnegative(),
 	skipped: z.int().nonnegative()
 });
+export const studentErasureReceiptSchema = z.strictObject({ remaining: z.int().nonnegative() });
 export const attachmentReceiptSchema = z.object({ id: idSchema, moduleId: idSchema });
 export const commentReceiptSchema = z.object({ revision, content: z.string() });
 

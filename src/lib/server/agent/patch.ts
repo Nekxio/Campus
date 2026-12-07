@@ -1,9 +1,10 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { agentImports, modules } from '../db/schema.js';
 import { getModule, updateModule } from '../teaching/service.js';
-import { getRubric, replaceRubric } from '../teaching/grading.js';
+import { getRubricForWrite, replaceRubric } from '../teaching/grading.js';
 import { editableModule } from '../../teaching/types.js';
 import { moduleUpdateSchema } from '../../domain/teaching.js';
 import { rubricAssessmentSchema, rubricUpdateSchema } from '../../domain/grading.js';
@@ -17,6 +18,8 @@ import {
 import { emptyStudentContent, studentContentSchema, type StudentContent } from '../../domain/pedagogy.js';
 import type { z } from 'zod';
 import { sectionPointsRule } from '../../domain/rubric-points.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewModulePatch } from '../mcp/draft-impact.js';
 
 function checked<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
 	const parsed = schema.safeParse(value);
@@ -93,7 +96,9 @@ const patchStudentContent = (
 export async function patchModule(
 	db: Pick<Database, 'transaction'>,
 	teacherId: string,
-	value: ModulePatchImport
+	value: ModulePatchImport,
+	approval?: ApprovalGuard,
+	activityAction: 'patch_module_draft' | 'update_module_draft' = 'patch_module_draft'
 ): Promise<ImportReceipt> {
 	const input = patchModuleImportSchema.parse(value);
 	const fingerprint = await importFingerprint({ action: 'patch', input });
@@ -105,15 +110,17 @@ export async function patchModule(
 		if (replay) {
 			if (replay.teacherId !== teacherId || replay.fingerprint !== fingerprint)
 				error(409, 'Cette demande a déjà servi pour un autre contenu.');
+			await approval?.replay(tx);
 			return replay.receipt;
 		}
+		await approval?.check(tx, () => reviewModulePatch(tx, input));
 		const original = await getModule(tx, input.moduleId);
 		const patch = input.patch;
 		const remove = input.remove ?? {};
 		const previousRubric = Object.keys(remove).some((key) =>
 			['assessments', 'groups', 'lines', 'results', 'deadlineAssessments'].includes(key)
 		)
-			? await getRubric(tx, input.moduleId)
+			? await getRubricForWrite(tx, input.moduleId)
 			: undefined;
 		const removable = {
 			resources: original.resources.map((item) => item.id),
@@ -137,6 +144,7 @@ export async function patchModule(
 		const draft = checked(moduleUpdateSchema, {
 			...editableModule(original),
 			...patch,
+			reader: patch.reader === null ? {} : patch.reader && { ...original.reader, ...patch.reader },
 			expectedRevision: input.expectedRevision,
 			preparation: { ...original.preparation, ...patch.preparation },
 			studentContent: patchStudentContent(content, patch.studentContent, remove),
@@ -171,7 +179,7 @@ export async function patchModule(
 			? original
 			: await updateModule(tx, input.moduleId, draft, input.rubric?.assessments, 'patch');
 		if (changesRubric) {
-			const current = await getRubric(tx, saved.id);
+			const current = await getRubricForWrite(tx, saved.id);
 			const update = input.rubric;
 			if (update?.contexts?.some((context) => !current.contexts.some((item) => item.id === context.id)))
 				error(422, 'Un contexte du barème ne correspond pas à ce module actif.');
@@ -274,6 +282,7 @@ export async function patchModule(
 		await tx
 			.insert(agentImports)
 			.values({ teacherId, requestId: input.requestId, fingerprint, moduleId: final.id, receipt });
+		await recordTeacherActivity(tx, activityAction, { teacherId });
 		return receipt;
 	});
 }

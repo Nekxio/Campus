@@ -176,7 +176,7 @@
 											isActive={page.url.pathname === '/enseignant/propositions'}
 											aria-current={page.url.pathname === '/enseignant/propositions' ? 'page' : undefined}
 											onclick={closeNavigation}
-											class="min-h-11"
+											class="h-auto min-h-11 gap-1.5 px-2.5 py-1 [&>span:last-child]:wrap-anywhere [&>span:last-child]:whitespace-normal!"
 											><ListChecksIcon aria-hidden="true" /><span>Propositions</span></Sidebar.MenuSubButton
 										>
 									</Sidebar.MenuSubItem>

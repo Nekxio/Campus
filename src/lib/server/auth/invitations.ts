@@ -1,4 +1,5 @@
 import type { Client } from '@libsql/client/web';
+import { profileSchema } from '../../domain/profile.js';
 
 export type PrivateRole = 'teacher';
 export interface Invitation {
@@ -69,10 +70,11 @@ export async function readInvitation(client: Client, token: string | undefined, 
 // Only called by the operator CLI, never by an unauthenticated HTTP endpoint.
 export const issueInvitation = async (client: Client, input: Omit<Invitation, 'id'>, now = Date.now()) => {
 	const email = input.email.trim().toLowerCase();
-	const name = input.name.trim();
-	if (input.role !== 'teacher' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !name) {
+	const profile = profileSchema.safeParse({ name: input.name });
+	if (input.role !== 'teacher' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !profile.success) {
 		throw new Error('Indiquer un rôle enseignant, une adresse et un nom valides.');
 	}
+	const { name } = profile.data;
 	const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
 	const identifier = await invitationIdentifier(token);
 	const expiresAt = now + 24 * 60 * 60 * 1000;

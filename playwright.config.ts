@@ -12,7 +12,7 @@ export default defineConfig({
 	reporter: [['list'], ['html', { outputFolder: '.playwright-mcp/browser-tests/report', open: 'never' }]],
 	use: {
 		browserName: 'chromium',
-		channel: 'chrome',
+		channel: process.env.PLAYWRIGHT_BROWSERS_PATH === '0' ? 'chromium' : 'chrome',
 		trace: 'off',
 		video: 'off',
 		screenshot: 'off',

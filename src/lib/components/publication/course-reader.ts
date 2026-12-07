@@ -1,9 +1,22 @@
 import { externalLinkSchema, type Resource } from '#lib/domain/contracts.js';
-import type { CourseDestination, CourseReaderReferences, CourseReference } from '#lib/domain/course-reader-config.js';
+import {
+	readerIdentityMaps,
+	publicCourseReaderSchema,
+	remapCourseReader,
+	visibleCourseSnapshot,
+	type CourseDestination,
+	type CourseReaderReferences,
+	type CourseReference
+} from '#lib/domain/course-reader-config.js';
 import { complementaryResources, type PublicationSnapshot } from '#lib/domain/publication.js';
 import { publicRubricTotals } from './course-presentation.js';
 import { formatTeachingTime } from '#lib/teaching/calendar.js';
-import { parseCourseMarkdown, parseInlineExerciseText, type CourseBlock } from './exercise-instructions.js';
+import {
+	anchorCourseMarkdown,
+	parseCourseMarkdown,
+	parseInlineExerciseText,
+	type CourseBlock
+} from './exercise-instructions.js';
 
 type Rubric = PublicationSnapshot['rubric'][number];
 type Deadline = PublicationSnapshot['deadlines'][number];
@@ -43,6 +56,9 @@ const linkPdfLayout = (text: string) =>
 
 export const documentHasAnchor = (blocks: readonly CourseBlock[], anchor: string) =>
 	blocks.some((block) => isHeading(block) && block.anchor === anchor);
+
+const markdownHasAnchor = (anchor: string, ...texts: string[]) =>
+	anchorCourseMarkdown(...texts).some((document) => documentHasAnchor(document, anchor));
 
 const findSection = (blocks: CourseBlock[], matches: (heading: Heading) => boolean) => {
 	const start = blocks.findIndex((block) => isHeading(block) && matches(block));
@@ -227,7 +243,9 @@ const watchGroup = (snapshot: PublicationSnapshot, references: CourseReaderRefer
 	const links = new Map<string, ReaderResource>();
 	for (const part of listItems(readDocument(`${lesson.recap}\n\n${lesson.toDo}`)).flatMap(parseInlineExerciseText)) {
 		if (part.kind !== 'link') continue;
-		const url = new URL(part.href).href;
+		const external = externalLinkSchema.safeParse(part.href);
+		if (!external.success) continue;
+		const url = external.data;
 		links.set(url, byUrl.get(url) ?? { id: url, label: part.text, url, kind: 'resource' });
 	}
 	return links.size ? { ...group, resources: [...links.values()] } : undefined;
@@ -340,6 +358,9 @@ export const courseLessonRecap = ({ recap, startsAt }: { recap: string; startsAt
 		: recap;
 };
 
+export const hasGeneralCourseNotes = ({ recap, toDo }: Pick<PublicationSnapshot, 'recap' | 'toDo'>) =>
+	Boolean(recap.trim() || toDo.trim());
+
 export const resolveCourseReference = (
 	target: CourseReference['target'],
 	course: CourseReader,
@@ -352,6 +373,7 @@ export const resolveCourseReference = (
 		return matches.length === 1 ? { tab: 'supports', exercise: matches[0].id } : undefined;
 	}
 	if (target.exercise && !snapshot.studentContent.exercises.some(({ id }) => id === target.exercise)) return;
+	if (target.lesson === 'general' && !hasGeneralCourseNotes(snapshot)) return;
 	if (target.lesson && target.lesson !== 'general' && !course.lessons.some(({ id }) => id === target.lesson)) return;
 	if (target.document) {
 		const reference = course.referenceDocuments.find(({ id }) => id === target.document);
@@ -414,4 +436,106 @@ export const resolveCourseReference = (
 			return { tab: 'ressources' };
 	}
 	return target;
+};
+
+export const courseDownloadFile = (resources: PublicationSnapshot['resources'], filename: string) =>
+	resources.find(({ url, label }) => label.trim() === filename || new URL(url).pathname.split('/').at(-1) === filename);
+
+const filterRecord = <T>(record: Record<string, T> | undefined, keep: (key: string, value: T) => boolean) => {
+	const entries = Object.entries(record ?? {}).filter(([key, value]) => keep(key, value));
+	return entries.length ? Object.fromEntries(entries) : undefined;
+};
+
+export const projectCourseReader = (
+	snapshot: PublicationSnapshot,
+	reader: CourseReaderReferences
+): PublicationSnapshot => {
+	const visible = visibleCourseSnapshot(snapshot, reader.hiddenResourceIds);
+	if (!Object.keys(reader).some((key) => key !== 'hiddenResourceIds')) return visible;
+	const content = visible.studentContent;
+	const scoped = remapCourseReader(reader, readerIdentityMaps(content, visible.resources, visible.lessonNotes));
+	const course = buildCourseReader(visible, scoped);
+	const resolveLinks = (links?: CourseReference[]) => {
+		const resolved = links?.flatMap(({ label, target }) => {
+			const destination = resolveCourseReference(target, course, visible);
+			if (
+				!destination ||
+				destination.tab === 'quiz' ||
+				(destination.tab === 'objectives' && !visible.objectives.length)
+			)
+				return [];
+			if ('anchor' in target && target.anchor && !destination.anchor) return [];
+			const { anchor } = destination;
+			if (anchor && destination.tab === 'supports' && !destination.document) {
+				const exercise = content.exercises.find(({ id }) => id === destination.exercise);
+				if (!exercise || !markdownHasAnchor(anchor, exercise.instructions)) return [];
+			}
+			if (anchor && destination.tab === 'suivi') {
+				const lesson =
+					destination.lesson === 'general' ? visible : course.lessons.find(({ id }) => id === destination.lesson);
+				if (!lesson || !markdownHasAnchor(anchor, courseLessonRecap(lesson), lesson.toDo)) return [];
+			}
+			return [{ label, target: destination }];
+		});
+		return resolved?.length ? resolved : undefined;
+	};
+	const resolveMap = (links: Record<string, CourseReference[]> | undefined, available?: (key: string) => boolean) => {
+		const entries = Object.entries(links ?? {}).flatMap(([key, value]) => {
+			const resolved = (!available || available(key)) && resolveLinks(value);
+			return resolved ? [[key, resolved] as const] : [];
+		});
+		return entries.length ? Object.fromEntries(entries) : undefined;
+	};
+	const matchingHeadings = (headings: Record<string, string> | undefined, ...texts: string[]) => {
+		const labels = new Set(
+			texts.flatMap((text) =>
+				parseCourseMarkdown(text)
+					.filter(isHeading)
+					.map(({ text }) => text)
+			)
+		);
+		return filterRecord(headings, (key) => labels.has(key));
+	};
+	const dossiers = Object.fromEntries(
+		course.dossiers.flatMap((dossier) => {
+			const authored = (content.dossiers ?? []).find(({ assessmentId }) => assessmentId === dossier.id);
+			if (!dossier.reference || !authored) return [];
+			const { headings, semester, introLinks, sectionLinks, sectionDownloads } = dossier.reference;
+			const hasAnchor = (anchor: string) => documentHasAnchor(dossier.instructions, anchor);
+			const metadata = {
+				semester: authored.semester ? undefined : semester,
+				headings: matchingHeadings(headings, authored.instructions),
+				introLinks: resolveLinks(introLinks),
+				sectionLinks: resolveMap(sectionLinks, hasAnchor),
+				sectionDownloads: filterRecord(
+					sectionDownloads,
+					(anchor, { filename }) => hasAnchor(anchor) && Boolean(courseDownloadFile(visible.resources, filename))
+				)
+			};
+			return Object.values(metadata).some((value) => value !== undefined) ? [[dossier.id, metadata]] : [];
+		})
+	);
+	const assessmentNote = scoped.assessmentNote;
+	const activeNote =
+		assessmentNote &&
+		!course.guidance?.gradingRules &&
+		!content.instructions.includes(assessmentNote.text) &&
+		course.lessons.some(({ id, recap }) => id === assessmentNote.lessonId && recap.includes(assessmentNote.text));
+	const metadata = {
+		moduleHeadings: matchingHeadings(scoped.moduleHeadings, content.instructions, content.projectInstructions),
+		dossiers: Object.keys(dossiers).length ? dossiers : undefined,
+		pdfTemplate: course.layout && !course.guidance?.templateUrl ? scoped.pdfTemplate : undefined,
+		assessmentNote: activeNote ? assessmentNote : undefined,
+		watchResources:
+			course.resourceGroups.some(({ anchor }) => anchor === scoped.watchResources?.anchor) && !content.resourceGroups
+				? scoped.watchResources
+				: undefined,
+		resourceDescriptions: filterRecord(scoped.resourceDescriptions, (id) =>
+			complementaryResources(visible).some((resource) => resource.id === id)
+		),
+		exerciseLinks: resolveMap(scoped.exerciseLinks),
+		lessonLinks: resolveMap(scoped.lessonLinks, (id) => course.lessons.some((lesson) => lesson.id === id))
+	};
+	const editorial = Object.fromEntries(Object.entries(metadata).filter(([, value]) => value !== undefined));
+	return Object.keys(editorial).length ? { ...visible, reader: publicCourseReaderSchema.parse(editorial) } : visible;
 };

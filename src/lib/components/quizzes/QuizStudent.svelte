@@ -11,6 +11,7 @@
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
+	import { studentRosterMarker } from '#lib/domain/roster-import.js';
 	import { formatDurationSeconds } from '#lib/teaching/duration.js';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
@@ -67,6 +68,7 @@
 	let loading = $state(true);
 	let joining = $state(false);
 	let problem = $state('');
+	let participationErased = $state(false);
 	let protocolProblem = $state('');
 	const displayedProblem = $derived(problem || protocolProblem);
 	let connected = $state(false);
@@ -286,6 +288,14 @@
 			socket = null;
 			connected = false;
 			connecting = false;
+			if (code === 1008 && reason === 'Participation removed') {
+				clearSession();
+				room = null;
+				$joinData.participantId = '';
+				participationErased = true;
+				problem = 'Votre participation à ce quiz a été effacée. Prévenez l’enseignant si nécessaire.';
+				return;
+			}
 			if (disposed || view?.status === 'closed') return;
 			if (code === 1008 || reconnectAttempt >= 5) {
 				problem =
@@ -485,7 +495,9 @@
 		<h1 class="page-title wrap-anywhere">
 			{view?.title ?? room?.title ?? 'Rejoindre le quiz'}
 		</h1>
-		{#if view}<p class="mt-2 text-sm text-muted-foreground">{view.participant.name}</p>{/if}
+		{#if view}<p class="mt-2 text-sm text-muted-foreground">
+				{view.participant.name} · repère {studentRosterMarker(view.participant.id)}
+			</p>{/if}
 	</header>
 	<ActionNotice message={displayedProblem} kind="error" dismissOnClear />
 	{#if displayedProblem}<Alert.Root variant="destructive" appearance="inline" class="mb-5"
@@ -494,7 +506,8 @@
 			><Alert.Description>{displayedProblem}</Alert.Description></Alert.Root
 		>{/if}
 	{#if loading}<p role="status" class="py-8 text-muted-foreground">Ouverture de la salle…</p>
-	{:else if !room}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>
+	{:else if !room}
+		{#if !participationErased}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>{/if}
 	{:else if review}<QuizPersonalReview {review} onexpire={expireReview} />
 	{:else if !view && !room.joined && room.status !== 'closed'}
 		<section class="mx-auto max-w-xl py-3" aria-labelledby="quiz-join-title">
@@ -520,7 +533,9 @@
 							>
 								<NativeSelect.Option value="">Sélectionner mon nom</NativeSelect.Option>
 								{#each room?.roster ?? [] as student (student.id)}
-									<NativeSelect.Option value={student.id}>{student.name}</NativeSelect.Option>
+									<NativeSelect.Option value={student.id}
+										>{student.name} · repère {studentRosterMarker(student.id)}</NativeSelect.Option
+									>
 								{/each}
 							</NativeSelect.Root>
 						{/snippet}

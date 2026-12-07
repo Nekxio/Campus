@@ -995,7 +995,7 @@ test('the shared server deadline freezes input without revealing answers', async
 test('public course history navigation isolates quiz rooms and ignores a previous context response', async ({
 	app,
 	page
-}, testInfo) => {
+}) => {
 	await activate(page, app);
 	const publicationPath = `${app.origin}/api/teaching/modules/${app.ids.module}/publication`;
 	const review = await page.request.get(`${publicationPath}?contexte=${app.ids.currentContext}`);
@@ -1043,35 +1043,17 @@ test('public course history navigation isolates quiz rooms and ignores a previou
 		await nextResponse.promise;
 		await route.fulfill({ json: [secondRoom] });
 	});
-	const courseUrl = (contextId: string) => `${app.origin}/modules/${contextId}`;
+	const quizUrl = (contextId: string) => `${app.origin}/modules/${contextId}?tab=quiz`;
 	const section = page.getByRole('region', { name: 'Quiz en classe' });
-	const openQuizSection = async () => {
-		if (await section.isVisible()) return;
-		if (testInfo.project.name === 'mobile') {
-			const dialog = page.getByRole('dialog', { name: 'Contenu du cours' });
-			await expect(async () => {
-				await page.getByRole('button', { name: /^Changer de rubrique :/ }).click();
-				await expect(dialog).toBeVisible({ timeout: 1000 });
-			}).toPass();
-			await dialog.getByRole('button', { name: 'Quiz', exact: true }).click();
-			await expect(dialog).toHaveCount(0);
-		} else {
-			await expect(async () => {
-				await page.getByRole('tab', { name: 'Quiz', exact: true }).click();
-				await expect(section).toBeVisible({ timeout: 1000 });
-			}).toPass();
-		}
-	};
 	const expectRoom = async (contextId: string, currentRoom: ReturnType<typeof room>) => {
-		await expect(page).toHaveURL(courseUrl(contextId));
+		await expect(page).toHaveURL(quizUrl(contextId));
 		await expect(section.getByRole('link', { name: /Rejoindre/ })).toHaveCount(1);
 		await expect(section.getByRole('link', { name: `Rejoindre ${currentRoom.title}` })).toHaveAttribute(
 			'href',
 			`/modules/${contextId}/quiz/${currentRoom.runId}`
 		);
 	};
-	await page.goto(courseUrl(firstContext));
-	await openQuizSection();
+	await page.goto(quizUrl(firstContext));
 	await expectRoom(firstContext, firstRoom);
 	const documentStartedAt = await page.evaluate(() => performance.timeOrigin);
 	await section.getByRole('button', { name: 'Actualiser les salles', exact: true }).click();
@@ -1082,12 +1064,11 @@ test('public course history navigation isolates quiz rooms and ignores a previou
 		link.textContent = 'Open another fictional course';
 		link.dataset.testid = 'course-history-navigation';
 		document.querySelector('main')!.prepend(link);
-	}, courseUrl(secondContext));
+	}, quizUrl(secondContext));
 	await page.getByTestId('course-history-navigation').click();
-	await expect(page).toHaveURL(courseUrl(secondContext));
+	await expect(page).toHaveURL(quizUrl(secondContext));
 	await expect(page.getByRole('heading', { name: firstRoom.title, exact: true })).toHaveCount(0);
 	await page.evaluate(() => document.querySelector('[data-testid="course-history-navigation"]')?.remove());
-	await openQuizSection();
 	await expect(section.getByText('Recherche des salles ouvertes…')).toBeVisible();
 	await expect(section.getByRole('link', { name: /Rejoindre/ })).toHaveCount(0);
 	nextResponse.resolve();
@@ -1102,14 +1083,12 @@ test('public course history navigation isolates quiz rooms and ignores a previou
 	await expect(page.getByRole('heading', { name: delayedRoom.title, exact: true })).toHaveCount(0);
 
 	await page.goBack();
-	await expect(page).toHaveURL(courseUrl(firstContext));
+	await expect(page).toHaveURL(quizUrl(firstContext));
 	await expect(page.getByRole('heading', { name: secondRoom.title, exact: true })).toHaveCount(0);
-	await openQuizSection();
 	await expectRoom(firstContext, firstRoom);
 	await page.goForward();
-	await expect(page).toHaveURL(courseUrl(secondContext));
+	await expect(page).toHaveURL(quizUrl(secondContext));
 	await expect(page.getByRole('heading', { name: firstRoom.title, exact: true })).toHaveCount(0);
-	await openQuizSection();
 	await expectRoom(secondContext, secondRoom);
 	expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStartedAt);
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { publicCourseReaderSchema, readerIdentityMaps, remapCourseReader } from './course-reader-config.js';
 import { academicYearSchema, idSchema, modulePublicationSchema } from './contracts.js';
 import {
 	checkLessonExercises,
@@ -16,6 +17,7 @@ export const publicationSnapshotSchema = z
 	.strictObject({
 		...modulePublicationSchema.shape,
 		version: z.literal(2),
+		reader: publicCourseReaderSchema.optional(),
 		className: label,
 		academicYear: academicYearSchema,
 		objectives: z.array(label).max(100),
@@ -61,6 +63,18 @@ export const publicationSnapshotSchema = z
 			.max(200)
 	})
 	.superRefine((snapshot, ctx) => {
+		if (snapshot.reader)
+			remapCourseReader(
+				snapshot.reader,
+				readerIdentityMaps(snapshot.studentContent, snapshot.resources, snapshot.lessonNotes),
+				() => {
+					ctx.addIssue({
+						code: 'custom',
+						path: ['reader'],
+						message: 'Une référence du lecteur est absente du contenu publié.'
+					});
+				}
+			);
 		checkResourceReferences(snapshot.studentContent, snapshot.resources, ctx);
 		checkCourseReferences(snapshot.studentContent, ctx);
 		checkLessonExercises(snapshot.studentContent, snapshot.lessonNotes, ['lessonNotes'], ctx);

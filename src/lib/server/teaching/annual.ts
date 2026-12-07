@@ -1,6 +1,11 @@
+import { recordTeacherActivity, teacherActivityCompletion } from '../mcp/activity.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewAnnualAction } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, inArray, or, sql, isNull, ne } from 'drizzle-orm';
-import type { Database } from '../db/index.js';
+import { and, asc, eq, exists, inArray, or, sql, isNull, ne, type SQLWrapper } from 'drizzle-orm';
+import { batchTransaction, type Database } from '../db/index.js';
+import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
+import { advanceQuizRoomCleanup, type QuizRoomCleanup } from '../quizzes/cleanup.js';
 import * as t from '../db/schema.js';
 import { academicYearSchema } from '../../domain/contracts.js';
 import {
@@ -14,11 +19,12 @@ import {
 import { getGradeGrid } from './grading.js';
 import type { GradeGridData } from '../../domain/grading.js';
 import { gradeExportStatus } from '../../domain/grade-export.js';
+import { importFingerprint } from '../../domain/module-import.js';
 import { requireActiveYear } from './annual-access.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>;
 export type AnnualQuizCleanup = {
-	purgeQuizRuns?: (runIds: readonly string[]) => Promise<readonly string[]>;
+	purgeQuizRun?: QuizRoomCleanup;
 };
 const emptyCounts = (): AnnualCounts => ({
 	classes: 0,
@@ -40,172 +46,203 @@ async function hash(value: unknown) {
 	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value)));
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
-const calendarSnapshot = async (db: Store, teacherId: string) => {
-	const [subscription] = await db
-		.select()
-		.from(t.calendarSubscriptions)
-		.where(eq(t.calendarSubscriptions.teacherId, teacherId));
-	const mappings = await db
-		.select()
-		.from(t.calendarMappings)
-		.where(eq(t.calendarMappings.teacherId, teacherId))
-		.orderBy(asc(t.calendarMappings.id));
-	const importedLessons = await db
-		.select({ lesson: t.lessons, metadata: t.calendarLessons, context: t.teachingContexts })
-		.from(t.calendarLessons)
-		.innerJoin(t.calendarMappings, eq(t.calendarMappings.id, t.calendarLessons.mappingId))
-		.innerJoin(t.lessons, eq(t.lessons.id, t.calendarLessons.lessonId))
-		.innerJoin(t.teachingContexts, eq(t.teachingContexts.id, t.lessons.contextId))
-		.where(eq(t.calendarMappings.teacherId, teacherId))
-		.orderBy(asc(t.lessons.id));
+type BatchStore = Store & Pick<Database, 'batch'>;
+type AnnualSnapshot = Awaited<ReturnType<typeof snapshot>>;
+const calendarSnapshot = async (db: BatchStore, teacherId: string) => {
+	const [[subscription], mappings, importedLessons] = await db.batch([
+		db.select().from(t.calendarSubscriptions).where(eq(t.calendarSubscriptions.teacherId, teacherId)),
+		db
+			.select()
+			.from(t.calendarMappings)
+			.where(eq(t.calendarMappings.teacherId, teacherId))
+			.orderBy(asc(t.calendarMappings.id)),
+		db
+			.select({ lesson: t.lessons, metadata: t.calendarLessons, context: t.teachingContexts })
+			.from(t.calendarLessons)
+			.innerJoin(t.calendarMappings, eq(t.calendarMappings.id, t.calendarLessons.mappingId))
+			.innerJoin(t.lessons, eq(t.lessons.id, t.calendarLessons.lessonId))
+			.innerJoin(t.teachingContexts, eq(t.teachingContexts.id, t.lessons.contextId))
+			.where(eq(t.calendarMappings.teacherId, teacherId))
+			.orderBy(asc(t.lessons.id))
+	]);
 	return { subscription: subscription ?? null, mappings, importedLessons };
 };
-async function snapshot(db: Store, academicYear: string, teacherId: string) {
-	const [state] = await db.select().from(t.academicYears).where(eq(t.academicYears.academicYear, academicYear));
-	const classRows = await db
-		.select()
-		.from(t.classes)
-		.where(eq(t.classes.academicYear, academicYear))
-		.orderBy(asc(t.classes.id));
-	const classIds = classRows.map((row) => row.id);
-	const contexts = await db
-		.select()
-		.from(t.teachingContexts)
-		.where(
-			or(
-				eq(t.teachingContexts.academicYear, academicYear),
-				...(classIds.length ? [inArray(t.teachingContexts.classId, classIds)] : [])
-			)
-		)
-		.orderBy(asc(t.teachingContexts.id));
+
+const snapshot = async (db: BatchStore, academicYear: string, teacherId: string) => {
+	const annualClass = eq(t.classes.academicYear, academicYear);
+	const classScope = db.select({ id: t.classes.id }).from(t.classes).where(annualClass);
+	const annualContext = or(
+		eq(t.teachingContexts.academicYear, academicYear),
+		inArray(t.teachingContexts.classId, classScope)
+	);
+	const contextScope = db.select({ id: t.teachingContexts.id }).from(t.teachingContexts).where(annualContext);
+	const moduleScope = db.select({ id: t.teachingContexts.moduleId }).from(t.teachingContexts).where(annualContext);
+	const [[state], classRows, contexts, members] = await db.batch([
+		db.select().from(t.academicYears).where(eq(t.academicYears.academicYear, academicYear)),
+		db.select().from(t.classes).where(annualClass).orderBy(asc(t.classes.id)),
+		db.select().from(t.teachingContexts).where(annualContext).orderBy(asc(t.teachingContexts.id)),
+		db.select().from(t.students).where(inArray(t.students.classId, classScope)).orderBy(asc(t.students.id))
+	]);
 	// An inconsistent legacy association must never broaden a destructive year scope silently.
+	const classIds = new Set(classRows.map(({ id }) => id));
 	for (const context of contexts) {
-		if (context.academicYear !== academicYear || (context.classId && !classIds.includes(context.classId))) conflict();
+		if (context.academicYear !== academicYear || (context.classId && !classIds.has(context.classId))) conflict();
 	}
-	const contextIds = contexts.map((row) => row.id);
-	const moduleIds = [...new Set(contexts.map((row) => row.moduleId))];
-	const members = classIds.length
-		? await db.select().from(t.students).where(inArray(t.students.classId, classIds)).orderBy(asc(t.students.id))
-		: [];
-	// Follow student ownership as well as context ownership, matching the actual cascade scope.
-	const studentScope = db.select({ id: t.students.id }).from(t.students).where(eq(t.students.classId, ''));
-	const ownedStudents = classIds.length
-		? db.select({ id: t.students.id }).from(t.students).where(inArray(t.students.classId, classIds))
-		: studentScope;
-	const correctionRows = await db
-		.select()
-		.from(t.corrections)
-		.where(
-			or(
-				inArray(t.corrections.studentId, ownedStudents),
-				...(contextIds.length ? [inArray(t.corrections.contextId, contextIds)] : [])
-			)
-		)
-		.orderBy(asc(t.corrections.id));
-	const selectedCorrections = db
-		.select({ id: t.corrections.id })
-		.from(t.corrections)
-		.where(
-			or(
-				inArray(t.corrections.studentId, ownedStudents),
-				...(contextIds.length ? [inArray(t.corrections.contextId, contextIds)] : [])
-			)
-		);
-	const points = await db
-		.select()
-		.from(t.scores)
-		.where(inArray(t.scores.correctionId, selectedCorrections))
-		.orderBy(asc(t.scores.id));
-	const comments = await db
-		.select()
-		.from(t.semesterComments)
-		.where(
-			or(
-				inArray(t.semesterComments.studentId, ownedStudents),
-				...(contextIds.length ? [inArray(t.semesterComments.contextId, contextIds)] : [])
-			)
-		)
-		.orderBy(asc(t.semesterComments.id));
-	const proposals = await db
-		.select()
-		.from(t.correctionProposals)
-		.where(
-			or(
-				inArray(t.correctionProposals.studentId, ownedStudents),
-				...(contextIds.length ? [inArray(t.correctionProposals.contextId, contextIds)] : [])
-			)
-		)
-		.orderBy(asc(t.correctionProposals.id));
+	// Include student-owned records even if a legacy record referenced another context.
+	const ownedStudents = db
+		.select({ id: t.students.id })
+		.from(t.students)
+		.where(inArray(t.students.classId, classScope));
+	const annualCorrection = or(
+		inArray(t.corrections.studentId, ownedStudents),
+		inArray(t.corrections.contextId, contextScope)
+	);
+	const selectedCorrections = db.select({ id: t.corrections.id }).from(t.corrections).where(annualCorrection);
+	const annualProposal = or(
+		inArray(t.correctionProposals.studentId, ownedStudents),
+		inArray(t.correctionProposals.contextId, contextScope)
+	);
 	const selectedProposals = db
 		.select({ id: t.correctionProposals.id })
 		.from(t.correctionProposals)
-		.where(
-			or(
-				inArray(t.correctionProposals.studentId, ownedStudents),
-				...(contextIds.length ? [inArray(t.correctionProposals.contextId, contextIds)] : [])
+		.where(annualProposal);
+	const selectedSchedules = db
+		.select({ id: t.oralSchedules.id })
+		.from(t.oralSchedules)
+		.where(inArray(t.oralSchedules.contextId, contextScope));
+	const selectedSessions = db
+		.select({ id: t.oralSessions.id })
+		.from(t.oralSessions)
+		.where(inArray(t.oralSessions.scheduleId, selectedSchedules));
+	const selectedSlots = db
+		.select({ id: t.oralSlots.id })
+		.from(t.oralSlots)
+		.where(inArray(t.oralSlots.sessionId, selectedSessions));
+	const [
+		correctionRows,
+		points,
+		comments,
+		proposals,
+		decisions,
+		oralSchedules,
+		oralSessions,
+		oralSlots,
+		oralMembers,
+		oralObservations,
+		oralReceipts
+	] = await db.batch([
+		db.select().from(t.corrections).where(annualCorrection).orderBy(asc(t.corrections.id)),
+		db.select().from(t.scores).where(inArray(t.scores.correctionId, selectedCorrections)).orderBy(asc(t.scores.id)),
+		db
+			.select()
+			.from(t.semesterComments)
+			.where(
+				or(inArray(t.semesterComments.studentId, ownedStudents), inArray(t.semesterComments.contextId, contextScope))
 			)
-		);
-	const decisions = await db
-		.select()
-		.from(t.proposalDecisions)
-		.where(inArray(t.proposalDecisions.proposalId, selectedProposals))
-		.orderBy(asc(t.proposalDecisions.id));
-	const moduleRows = moduleIds.length
-		? await db.select().from(t.modules).where(inArray(t.modules.id, moduleIds)).orderBy(asc(t.modules.id))
-		: [];
-	const resources = moduleIds.length
-		? await db.select().from(t.resources).where(inArray(t.resources.moduleId, moduleIds)).orderBy(asc(t.resources.id))
-		: [];
-	const assessments = moduleIds.length
-		? await db
-				.select()
-				.from(t.assessments)
-				.where(inArray(t.assessments.moduleId, moduleIds))
-				.orderBy(asc(t.assessments.id))
-		: [];
+			.orderBy(asc(t.semesterComments.id)),
+		db.select().from(t.correctionProposals).where(annualProposal).orderBy(asc(t.correctionProposals.id)),
+		db
+			.select()
+			.from(t.proposalDecisions)
+			.where(inArray(t.proposalDecisions.proposalId, selectedProposals))
+			.orderBy(asc(t.proposalDecisions.id)),
+		db
+			.select()
+			.from(t.oralSchedules)
+			.where(inArray(t.oralSchedules.contextId, contextScope))
+			.orderBy(asc(t.oralSchedules.id)),
+		db
+			.select()
+			.from(t.oralSessions)
+			.where(inArray(t.oralSessions.scheduleId, selectedSchedules))
+			.orderBy(asc(t.oralSessions.id)),
+		db.select().from(t.oralSlots).where(inArray(t.oralSlots.sessionId, selectedSessions)).orderBy(asc(t.oralSlots.id)),
+		db
+			.select()
+			.from(t.oralSlotMembers)
+			.where(or(inArray(t.oralSlotMembers.slotId, selectedSlots), inArray(t.oralSlotMembers.studentId, ownedStudents)))
+			.orderBy(asc(t.oralSlotMembers.slotId), asc(t.oralSlotMembers.studentId)),
+		db
+			.select()
+			.from(t.oralObservations)
+			.where(inArray(t.oralObservations.correctionId, selectedCorrections))
+			.orderBy(asc(t.oralObservations.correctionId)),
+		db
+			.select()
+			.from(t.oralReceipts)
+			.where(inArray(t.oralReceipts.contextId, contextScope))
+			.orderBy(asc(t.oralReceipts.teacherId), asc(t.oralReceipts.requestId))
+	]);
 	const selectedAssessments = db
 		.select({ id: t.assessments.id })
 		.from(t.assessments)
-		.where(moduleIds.length ? inArray(t.assessments.moduleId, moduleIds) : eq(t.assessments.moduleId, ''));
-	const groups = await db
-		.select()
-		.from(t.rubricGroups)
-		.where(inArray(t.rubricGroups.assessmentId, selectedAssessments))
-		.orderBy(asc(t.rubricGroups.id));
-	const lines = await db
-		.select()
-		.from(t.rubricLines)
-		.where(inArray(t.rubricLines.assessmentId, selectedAssessments))
-		.orderBy(asc(t.rubricLines.id));
-	const results = moduleIds.length
-		? await db
-				.select()
-				.from(t.resultDefinitions)
-				.where(inArray(t.resultDefinitions.moduleId, moduleIds))
-				.orderBy(asc(t.resultDefinitions.id))
-		: [];
-	const lessons = contextIds.length
-		? await db.select().from(t.lessons).where(inArray(t.lessons.contextId, contextIds)).orderBy(asc(t.lessons.id))
-		: [];
-	const deadlines = contextIds.length
-		? await db
-				.select()
-				.from(t.assessmentDeadlines)
-				.where(inArray(t.assessmentDeadlines.contextId, contextIds))
-				.orderBy(asc(t.assessmentDeadlines.id))
-		: [];
-	const publications = contextIds.length
-		? await db
-				.select()
-				.from(t.modulePublications)
-				.where(inArray(t.modulePublications.contextId, contextIds))
-				.orderBy(asc(t.modulePublications.id))
-		: [];
-	const quizRuns = contextIds.length
-		? await db.select().from(t.quizRuns).where(inArray(t.quizRuns.contextId, contextIds)).orderBy(asc(t.quizRuns.id))
-		: [];
+		.where(inArray(t.assessments.moduleId, moduleScope));
+	const [
+		moduleRows,
+		resources,
+		assessments,
+		groups,
+		lines,
+		results,
+		lessons,
+		deadlines,
+		publications,
+		quizRuns,
+		publicModuleLinks,
+		publicClassLinks
+	] = await db.batch([
+		db.select().from(t.modules).where(inArray(t.modules.id, moduleScope)).orderBy(asc(t.modules.id)),
+		db.select().from(t.resources).where(inArray(t.resources.moduleId, moduleScope)).orderBy(asc(t.resources.id)),
+		db.select().from(t.assessments).where(inArray(t.assessments.moduleId, moduleScope)).orderBy(asc(t.assessments.id)),
+		db
+			.select()
+			.from(t.rubricGroups)
+			.where(inArray(t.rubricGroups.assessmentId, selectedAssessments))
+			.orderBy(asc(t.rubricGroups.id)),
+		db
+			.select()
+			.from(t.rubricLines)
+			.where(inArray(t.rubricLines.assessmentId, selectedAssessments))
+			.orderBy(asc(t.rubricLines.id)),
+		db
+			.select()
+			.from(t.resultDefinitions)
+			.where(inArray(t.resultDefinitions.moduleId, moduleScope))
+			.orderBy(asc(t.resultDefinitions.id)),
+		db.select().from(t.lessons).where(inArray(t.lessons.contextId, contextScope)).orderBy(asc(t.lessons.id)),
+		db
+			.select()
+			.from(t.assessmentDeadlines)
+			.where(inArray(t.assessmentDeadlines.contextId, contextScope))
+			.orderBy(asc(t.assessmentDeadlines.id)),
+		db
+			.select()
+			.from(t.modulePublications)
+			.where(inArray(t.modulePublications.contextId, contextScope))
+			.orderBy(asc(t.modulePublications.id)),
+		db.select().from(t.quizRuns).where(inArray(t.quizRuns.contextId, contextScope)).orderBy(asc(t.quizRuns.id)),
+		db
+			.select()
+			.from(t.publicModuleLinks)
+			.where(inArray(t.publicModuleLinks.moduleId, moduleScope))
+			.orderBy(asc(t.publicModuleLinks.id)),
+		db
+			.select()
+			.from(t.publicClassLinks)
+			.where(inArray(t.publicClassLinks.classId, classScope))
+			.orderBy(asc(t.publicClassLinks.id))
+	]);
+	// Keep the same property and row order for previously issued review tokens.
 	const source = {
 		calendar: await calendarSnapshot(db, teacherId),
+		oral: {
+			schedules: oralSchedules,
+			sessions: oralSessions,
+			slots: oralSlots,
+			members: oralMembers,
+			observations: oralObservations,
+			receipts: oralReceipts
+		},
 		state: state ?? null,
 		classRows,
 		contexts,
@@ -225,85 +262,101 @@ async function snapshot(db: Store, academicYear: string, teacherId: string) {
 		deadlines,
 		publications,
 		quizRuns,
-		publicModuleLinks: moduleIds.length
-			? await db
-					.select()
-					.from(t.publicModuleLinks)
-					.where(inArray(t.publicModuleLinks.moduleId, moduleIds))
-					.orderBy(asc(t.publicModuleLinks.id))
-			: [],
-		publicClassLinks: classIds.length
-			? await db
-					.select()
-					.from(t.publicClassLinks)
-					.where(inArray(t.publicClassLinks.classId, classIds))
-					.orderBy(asc(t.publicClassLinks.id))
-			: []
+		publicModuleLinks,
+		publicClassLinks
 	};
-	return { ...source, token: await hash(source) };
-}
-const requireClosedAnnualQuizzes = (source: Awaited<ReturnType<typeof snapshot>>, action: AnnualAction['action']) => {
+	// Omit the defaults added by migration 0020 so unchanged snapshots keep their review tokens.
+	const token = await hash({
+		...source,
+		moduleRows: moduleRows.map((row) => ({
+			...row,
+			reader: JSON.stringify(row.reader) === '{}' ? undefined : row.reader
+		})),
+		publications: publications.map((row) => ({ ...row, legacyReader: row.legacyReader ?? undefined }))
+	});
+	return { ...source, token };
+};
+const requireClosedAnnualQuizzes = (source: AnnualSnapshot, action: AnnualAction['action']) => {
 	if (action === 'reopen') return;
 	if (source.quizRuns.some((run) => run.status !== 'closed'))
 		error(409, 'Clôturez tous les quiz de cette année avant de l’archiver ou de la clôturer.');
 };
-const validateAnnualQuizCleanup = async (
-	db: Store,
-	source: Awaited<ReturnType<typeof snapshot>>,
-	cleanup?: AnnualQuizCleanup
-) => {
+const validateAnnualQuizCleanup = async (db: Store, source: AnnualSnapshot, cleanup?: AnnualQuizCleanup) => {
 	const runIds = new Set(source.quizRuns.map((run) => run.id));
 	if (!runIds.size) return;
 	const dependents = await db
 		.select({ id: t.quizRuns.id })
 		.from(t.quizRuns)
-		.where(inArray(t.quizRuns.sourceRunId, [...runIds]));
+		.where(inArray(t.quizRuns.sourceRunId, jsonIdSet([...runIds])));
 	if (dependents.some((run) => !runIds.has(run.id)))
 		error(409, 'Un rattrapage dépend de cette année dans un autre dossier. Aucun quiz n’a été supprimé.');
-	if (!cleanup?.purgeQuizRuns)
-		error(409, 'Le nettoyage des données de chaque quiz doit être confirmé avant la clôture annuelle.');
+	if (!cleanup?.purgeQuizRun)
+		error(409, 'Le service de nettoyage des salles de quiz doit être disponible pour clôturer l’année.');
 };
-const finishAnnualQuizCleanup = async (
-	db: Pick<Database, 'transaction'>,
-	teacherId: string,
-	cleanup?: AnnualQuizCleanup,
-	requestId?: string
-) => {
-	const pending = await db.transaction((tx) =>
-		tx
-			.select()
-			.from(t.annualReceipts)
-			.where(
-				and(
-					eq(t.annualReceipts.teacherId, teacherId),
-					...(requestId ? [eq(t.annualReceipts.requestId, requestId)] : [])
-				)
-			)
+const annualPurgeReceipt = (teacherId: string, academicYear: string) =>
+	and(
+		eq(t.annualReceipts.teacherId, teacherId),
+		sql`json_extract(${t.annualReceipts.receipt}, '$.academicYear') = ${academicYear}`,
+		sql`json_extract(${t.annualReceipts.receipt}, '$.action') = 'purge'`
 	);
-	for (const record of pending) {
-		const runIds = record.pendingQuizRunIds;
-		if (!runIds.length) continue;
-		if (!cleanup?.purgeQuizRuns) error(503, 'Le nettoyage des quiz reste à terminer. Réessayez la clôture.');
-		// The receipt and purge are already durable; retries cannot restore SQL references to deleted rooms.
-		const confirmed = await cleanup.purgeQuizRuns(runIds);
-		if (
-			!Array.isArray(confirmed) ||
-			new Set(confirmed).size !== confirmed.length ||
-			confirmed.length !== runIds.length ||
-			confirmed.some((id) => !runIds.includes(id))
-		)
-			error(409, 'Le nettoyage des données de chaque quiz reste à terminer. Réessayez la clôture.');
-		await db.transaction((tx) =>
-			tx
+
+const quizCleanupPendingMessage =
+	'La clôture est enregistrée. Reprenez le nettoyage des salles de quiz dans le dossier annuel.';
+
+type CleanupRecord = Pick<typeof t.annualReceipts.$inferSelect, 'requestId' | 'pendingQuizRunIds'>;
+
+const finishAnnualQuizCleanup = async (
+	db: Pick<Database, 'select' | 'update' | 'batch'>,
+	teacherId: string,
+	record: CleanupRecord,
+	cleanup?: AnnualQuizCleanup
+) => {
+	if (!record.pendingQuizRunIds.length) return 0;
+	if (!cleanup?.purgeQuizRun) error(503, quizCleanupPendingMessage);
+	const scope = and(eq(t.annualReceipts.teacherId, teacherId), eq(t.annualReceipts.requestId, record.requestId));
+	const pending = t.annualReceipts.pendingQuizRunIds;
+	const replayHash = await importFingerprint(record.requestId);
+	const cleared = db
+		.select({ requestId: t.annualReceipts.requestId })
+		.from(t.annualReceipts)
+		.where(and(scope, sql`json_array_length(${pending}) = 0`));
+	return advanceQuizRoomCleanup(record.pendingQuizRunIds, cleanup.purgeQuizRun, async (runId) => {
+		const [[changed]] = await db.batch([
+			db
 				.update(t.annualReceipts)
-				.set({ pendingQuizRunIds: [] })
-				.where(and(eq(t.annualReceipts.id, record.id), eq(t.annualReceipts.teacherId, teacherId)))
-		);
-	}
+				.set({
+					pendingQuizRunIds: sql`(select json_group_array(value) from json_each(${pending}) where value <> ${runId})`
+				})
+				.where(and(scope, sql`exists (select 1 from json_each(${pending}) where value = ${runId})`))
+				.returning({ pendingQuizRunIds: pending }),
+			teacherActivityCompletion(db, teacherId, 'decide_annual_year', replayHash, exists(cleared))
+		]);
+		if (changed) return changed.pendingQuizRunIds;
+		// A concurrent retry may have acknowledged this room while the RPC was in flight.
+		const [current] = await db.select({ pendingQuizRunIds: pending }).from(t.annualReceipts).where(scope);
+		if (!current) error(503, quizCleanupPendingMessage);
+		return current.pendingQuizRunIds;
+	});
 };
+
+export const resumeAnnualQuizCleanup = async (
+	db: Pick<Database, 'select' | 'update' | 'batch'>,
+	teacherId: string,
+	academicYear: string,
+	cleanup?: AnnualQuizCleanup
+) => {
+	const [record] = await db
+		.select({ requestId: t.annualReceipts.requestId, pendingQuizRunIds: t.annualReceipts.pendingQuizRunIds })
+		.from(t.annualReceipts)
+		.where(annualPurgeReceipt(teacherId, annualYear(academicYear)))
+		.limit(1);
+	if (!record) error(404, 'Aucune clôture enregistrée pour cette année.');
+	return { remaining: await finishAnnualQuizCleanup(db, teacherId, record, cleanup) };
+};
+
 // Project the already consistent snapshot once, instead of rereading every module's entire roster.
 function snapshotGrid(
-	source: Awaited<ReturnType<typeof snapshot>>,
+	source: AnnualSnapshot,
 	context: Awaited<ReturnType<typeof snapshot>>['contexts'][number]
 ): GradeGridData {
 	const module = source.moduleRows.find((row) => row.id === context.moduleId)!;
@@ -401,8 +454,15 @@ function snapshotGrid(
 			})
 	};
 }
-async function preview(db: Store, academicYear: string, teacherId: string): Promise<AnnualPreview> {
+async function preview(db: BatchStore, academicYear: string, teacherId: string): Promise<AnnualPreview> {
 	const source = await snapshot(db, academicYear, teacherId);
+	const [cleanup] = source.state?.purgedAt
+		? await db
+				.select({ pending: sql<number>`json_array_length(${t.annualReceipts.pendingQuizRunIds})` })
+				.from(t.annualReceipts)
+				.where(annualPurgeReceipt(teacherId, academicYear))
+				.limit(1)
+		: [];
 	const contexts: AnnualPreview['contexts'] = [];
 	for (const context of source.contexts) {
 		const retained = !!context.classId && source.classRows.some((row) => row.id === context.classId);
@@ -433,6 +493,7 @@ async function preview(db: Store, academicYear: string, teacherId: string): Prom
 		academicYear,
 		status: source.state?.purgedAt ? 'purged' : source.state?.archivedAt ? 'archived' : 'active',
 		reviewToken: source.token,
+		quizCleanupPending: cleanup?.pending ?? 0,
 		classes: source.classRows.map((row) => ({
 			id: row.id,
 			name: row.name,
@@ -463,15 +524,10 @@ async function preview(db: Store, academicYear: string, teacherId: string): Prom
 		contexts
 	};
 }
-export const getAnnualData = async (
-	db: Pick<Database, 'transaction'>,
-	teacherId: string,
-	selectedYear?: string,
-	quizCleanup?: AnnualQuizCleanup
-) => {
-	if (quizCleanup) await finishAnnualQuizCleanup(db, teacherId, quizCleanup);
-	return db.transaction(async (tx) => {
-		const [classes, contexts, states] = await Promise.all([
+export const getAnnualData = async (db: Pick<Database, 'transaction'>, teacherId: string, selectedYear?: string) => {
+	return db.transaction(async (transaction) => {
+		const tx = batchTransaction(transaction);
+		const [classes, contexts, states] = await tx.batch([
 			tx.select({ year: t.classes.academicYear }).from(t.classes),
 			tx.select({ year: t.teachingContexts.academicYear }).from(t.teachingContexts),
 			tx.select({ year: t.academicYears.academicYear }).from(t.academicYears)
@@ -481,16 +537,219 @@ export const getAnnualData = async (
 		return { years, selected: selectedYear ? await preview(tx, annualYear(selectedYear), teacherId) : null };
 	});
 };
+const newLinkTarget = (column: SQLWrapper, updates: readonly [string, string][]) =>
+	sql<string>`case ${column} ${sql.join(
+		updates.map(([oldId, newId]) => sql`when ${oldId} then ${newId}`),
+		sql` `
+	)} end`;
+
+const annualPurgeStatements = async (
+	tx: BatchStore,
+	source: AnnualSnapshot,
+	teacherId: string,
+	input: AnnualAction,
+	now: Date,
+	quizCleanup?: AnnualQuizCleanup
+) => {
+	const choices = new Map((input.moduleChoices ?? []).map(({ moduleId, decision }) => [moduleId, decision]));
+	if (
+		choices.size !== (input.moduleChoices?.length ?? 0) ||
+		choices.size !== source.moduleRows.length ||
+		source.moduleRows.some(({ id }) => !choices.has(id))
+	)
+		error(422, 'Choisissez explicitement Reprendre ou Mettre de côté pour chaque module.');
+	const linkedContexts = new Map<string, typeof t.teachingContexts.$inferSelect & { classId: string }>();
+	for (const context of source.contexts) {
+		if (!context.classId) continue;
+		if (linkedContexts.has(context.moduleId))
+			error(422, 'Un ancien module est partagé entre plusieurs classes. Isolez les copies avant de clôturer.');
+		linkedContexts.set(context.moduleId, { ...context, classId: context.classId });
+	}
+	const nextYear = input.nextAcademicYear;
+	if (nextYear) await requireActiveYear(tx, nextYear);
+	const contexts = jsonIdSet(source.contexts.map(({ id }) => id));
+	const modules = jsonIdSet(source.moduleRows.map(({ id }) => id));
+	const [otherActive, targetClasses, contextLinks] = await tx.batch([
+		tx
+			.select({ moduleId: t.teachingContexts.moduleId })
+			.from(t.teachingContexts)
+			.where(
+				and(
+					inArray(t.teachingContexts.moduleId, modules),
+					ne(t.teachingContexts.academicYear, input.academicYear),
+					isNull(t.teachingContexts.archivedAt)
+				)
+			),
+		tx
+			.select({ name: t.classes.name })
+			.from(t.classes)
+			.where(eq(t.classes.academicYear, nextYear ?? '')),
+		tx.select().from(t.publicModuleLinks).where(inArray(t.publicModuleLinks.contextId, contexts))
+	]);
+	const occupiedModules = new Set(otherActive.map(({ moduleId }) => moduleId));
+	const continuedModules = [...choices].flatMap(([moduleId, choice]) => (choice === 'continue' ? [moduleId] : []));
+	const continuedContexts = continuedModules.map((moduleId) => {
+		const context = linkedContexts.get(moduleId);
+		if (!context) error(422, 'Ce module ne possède plus de classe à reprendre.');
+		if (occupiedModules.has(moduleId))
+			error(422, 'Un ancien module possède une autre classe active : créez une copie indépendante avant la reprise.');
+		return context;
+	});
+	await validateAnnualQuizCleanup(tx, source, quizCleanup);
+	const continuedClassIds = new Set(continuedContexts.map(({ classId }) => classId));
+	const names = new Set(targetClasses.map(({ name }) => name.toLocaleLowerCase('fr')));
+	const continuedClasses = new Map<string, typeof t.classes.$inferInsert & { id: string }>();
+	for (const { id, name } of source.classRows) {
+		if (!continuedClassIds.has(id)) continue;
+		if (!nextYear) error(422, 'Choisissez l’année de reprise.');
+		const normalized = name.toLocaleLowerCase('fr');
+		if (names.has(normalized))
+			error(
+				409,
+				'Une classe de même nom existe déjà dans l’année de reprise. Aucun rapprochement automatique n’est effectué.'
+			);
+		names.add(normalized);
+		continuedClasses.set(id, { id: crypto.randomUUID(), name, academicYear: nextYear });
+	}
+	const classLinks = new Map(source.publicClassLinks.map(({ classId, id }) => [classId, id]));
+	const newClassLinks = source.classRows.flatMap(({ id }) => (classLinks.has(id) ? [] : [{ id, classId: id }]));
+	const classMoves = [...continuedClasses].map(([oldId, row]): [string, string] => [
+		classLinks.get(oldId) ?? oldId,
+		row.id
+	]);
+	const nextContexts = new Map(
+		continuedContexts.map((context) => {
+			const nextClass = continuedClasses.get(context.classId);
+			if (!nextClass) error(422, 'Ce module ne possède plus de classe à reprendre.');
+			return [
+				context.id,
+				{
+					id: crypto.randomUUID(),
+					moduleId: context.moduleId,
+					classId: nextClass.id,
+					className: context.className,
+					academicYear: nextClass.academicYear
+				}
+			] as const;
+		})
+	);
+	const contextMoves = [...nextContexts].map(([oldId, row]): [string, string] => [oldId, row.id]);
+	const existingLinks = new Map(contextLinks.map((link) => [link.contextId, link]));
+	const publications = new Map(source.publications.map((publication) => [publication.contextId, publication]));
+	const newContextLinks = source.contexts.flatMap(({ id, moduleId }) => {
+		if (existingLinks.has(id)) return [];
+		const publication = publications.get(id);
+		return [
+			{
+				id,
+				moduleId,
+				contextId: id,
+				publishedContextId: publication ? id : null,
+				enabled: !!publication && !publication.unpublishedAt
+			}
+		];
+	});
+	const pausedContexts = source.contexts.flatMap(({ id, moduleId }) => {
+		const link = existingLinks.get(id);
+		return choices.get(moduleId) === 'pause' && (!link || link.moduleId === moduleId) ? [id] : [];
+	});
+	const pausedModules = [...choices].flatMap(([moduleId, choice]) =>
+		choice === 'pause' && !occupiedModules.has(moduleId) ? [moduleId] : []
+	);
+	// The feed changes every school year: closing any year retires this teacher's entire connection.
+	const calendarLessonIds = tx
+		.select({ id: t.calendarLessons.lessonId })
+		.from(t.calendarLessons)
+		.innerJoin(t.calendarMappings, eq(t.calendarMappings.id, t.calendarLessons.mappingId))
+		.where(eq(t.calendarMappings.teacherId, teacherId));
+	const annualContextIds = new Set(source.contexts.map(({ id }) => id));
+	const calendarContexts = [...new Set(source.calendar.importedLessons.map(({ context }) => context.id))].filter(
+		(id) => !annualContextIds.has(id)
+	);
+	const calendarModules = [...new Set(source.calendar.importedLessons.map(({ context }) => context.moduleId))].filter(
+		(id) => !choices.has(id)
+	);
+	return [
+		...batches([...continuedClasses.values()]).map((rows) => tx.insert(t.classes).values(rows)),
+		...batches(newClassLinks).map((rows) => tx.insert(t.publicClassLinks).values(rows)),
+		...batches(classMoves).map((rows) =>
+			tx
+				.update(t.publicClassLinks)
+				.set({ classId: newLinkTarget(t.publicClassLinks.id, rows) })
+				.where(
+					inArray(
+						t.publicClassLinks.id,
+						rows.map(([id]) => id)
+					)
+				)
+		),
+		...batches([...nextContexts.values()]).map((rows) => tx.insert(t.teachingContexts).values(rows)),
+		...batches(newContextLinks).map((rows) => tx.insert(t.publicModuleLinks).values(rows)),
+		...batches(contextMoves).map((rows) =>
+			tx
+				.update(t.publicModuleLinks)
+				.set({ contextId: newLinkTarget(t.publicModuleLinks.contextId, rows) })
+				.where(
+					inArray(
+						t.publicModuleLinks.contextId,
+						rows.map(([id]) => id)
+					)
+				)
+		),
+		tx
+			.update(t.modules)
+			.set({
+				pausedAt: null,
+				needsReview: true,
+				agentChanges: [
+					'Nouvelle promotion : planning et échéances à renseigner ; publication précédente conservée jusqu’à votre décision'
+				]
+			})
+			.where(inArray(t.modules.id, jsonIdSet(continuedModules))),
+		tx
+			.update(t.modules)
+			.set({ pausedAt: now, needsReview: true })
+			.where(inArray(t.modules.id, jsonIdSet(pausedModules))),
+		tx
+			.update(t.publicModuleLinks)
+			.set({ enabled: false })
+			.where(inArray(t.publicModuleLinks.contextId, jsonIdSet(pausedContexts))),
+		tx.delete(t.lessons).where(inArray(t.lessons.id, calendarLessonIds)),
+		tx.delete(t.calendarMappings).where(eq(t.calendarMappings.teacherId, teacherId)),
+		tx.delete(t.calendarSubscriptions).where(eq(t.calendarSubscriptions.teacherId, teacherId)),
+		tx
+			.update(t.teachingContexts)
+			.set({ revision: sql`${t.teachingContexts.revision} + 1` })
+			.where(inArray(t.teachingContexts.id, jsonIdSet(calendarContexts))),
+		tx
+			.update(t.modules)
+			.set({ revision: sql`${t.modules.revision} + 1` })
+			.where(inArray(t.modules.id, jsonIdSet(calendarModules))),
+		// Explicitly remove context-owned private records, including malformed legacy roster links.
+		tx.delete(t.oralSchedules).where(inArray(t.oralSchedules.contextId, contexts)),
+		tx.delete(t.oralReceipts).where(inArray(t.oralReceipts.contextId, contexts)),
+		tx.delete(t.quizRuns).where(inArray(t.quizRuns.contextId, contexts)),
+		tx.delete(t.quizGradeReports).where(inArray(t.quizGradeReports.contextId, contexts)),
+		tx.delete(t.quizGradeReceipts).where(inArray(t.quizGradeReceipts.contextId, contexts)),
+		tx.delete(t.correctionProposals).where(inArray(t.correctionProposals.contextId, contexts)),
+		tx.delete(t.semesterComments).where(inArray(t.semesterComments.contextId, contexts)),
+		tx.delete(t.corrections).where(inArray(t.corrections.contextId, contexts)),
+		tx.delete(t.classes).where(eq(t.classes.academicYear, input.academicYear))
+	];
+};
+
 export async function decideAnnualYear(
-	db: Pick<Database, 'transaction'>,
+	db: Pick<Database, 'transaction' | 'select' | 'update' | 'batch'>,
 	teacherId: string,
 	value: AnnualAction,
-	quizCleanup?: AnnualQuizCleanup
+	quizCleanup?: AnnualQuizCleanup,
+	approval?: ApprovalGuard
 ): Promise<AnnualReceipt> {
 	const parsed = annualActionSchema.safeParse(value);
 	if (!parsed.success) error(422, 'Vérifiez la confirmation de l’année et les PDF nécessaires.');
 	const input = parsed.data;
-	const receipt = await db.transaction(async (tx) => {
+	const result = await db.transaction(async (transaction) => {
+		const tx = batchTransaction(transaction);
 		const fingerprint = await hash(input);
 		const [previous] = await tx
 			.select()
@@ -498,110 +757,21 @@ export async function decideAnnualYear(
 			.where(and(eq(t.annualReceipts.teacherId, teacherId), eq(t.annualReceipts.requestId, input.requestId)));
 		if (previous) {
 			if (previous.fingerprint !== fingerprint) conflict();
-			return previous.receipt;
+			await approval?.replay(tx);
+			return previous;
 		}
+		await approval?.check(tx, () => reviewAnnualAction(tx, teacherId, input));
 		const source = await snapshot(tx, input.academicYear, teacherId);
 		if (source.token !== input.reviewToken || source.state?.purgedAt) conflict();
 		if (input.action === 'reopen' && !source.state?.archivedAt) conflict();
 		if (input.action === 'archive' && source.state?.archivedAt) conflict();
 		if (!source.classRows.length && !source.contexts.length) conflict();
 		requireClosedAnnualQuizzes(source, input.action);
-		if (input.action === 'purge') {
-			const moduleIds = source.moduleRows.map((module) => module.id);
-			const choices = input.moduleChoices ?? [];
-			if (
-				choices.length !== moduleIds.length ||
-				new Set(choices.map((choice) => choice.moduleId)).size !== moduleIds.length ||
-				choices.some((choice) => !moduleIds.includes(choice.moduleId))
-			)
-				error(422, 'Choisissez explicitement Reprendre ou Mettre de côté pour chaque module.');
-			if (input.nextAcademicYear) await requireActiveYear(tx, input.nextAcademicYear);
-			for (const moduleId of moduleIds) {
-				if (source.contexts.filter((context) => context.moduleId === moduleId && context.classId).length > 1)
-					error(422, 'Un ancien module est partagé entre plusieurs classes. Isolez les copies avant de clôturer.');
-			}
-		}
-		// Reject every continuation collision before changing the reviewed year or public links.
-		if (input.action === 'purge' && input.nextAcademicYear) {
-			const targetClasses = await tx
-				.select({ name: t.classes.name })
-				.from(t.classes)
-				.where(eq(t.classes.academicYear, input.nextAcademicYear));
-			const names = new Set(targetClasses.map((item) => item.name.toLocaleLowerCase('fr')));
-			for (const annualClass of source.classRows) {
-				const continued = source.contexts.some(
-					(context) =>
-						context.classId === annualClass.id &&
-						input.moduleChoices?.some(
-							(choice) => choice.moduleId === context.moduleId && choice.decision === 'continue'
-						)
-				);
-				if (!continued) continue;
-				const name = annualClass.name.toLocaleLowerCase('fr');
-				if (names.has(name))
-					error(
-						409,
-						'Une classe de même nom existe déjà dans l’année de reprise. Aucun rapprochement automatique n’est effectué.'
-					);
-				names.add(name);
-			}
-		}
-		if (input.action === 'purge') {
-			for (const choice of input.moduleChoices ?? []) {
-				if (choice.decision !== 'continue') continue;
-				if (!source.contexts.some((context) => context.moduleId === choice.moduleId && context.classId))
-					error(422, 'Ce module ne possède plus de classe à reprendre.');
-				const [otherActive] = await tx
-					.select({ id: t.teachingContexts.id })
-					.from(t.teachingContexts)
-					.where(
-						and(
-							eq(t.teachingContexts.moduleId, choice.moduleId),
-							ne(t.teachingContexts.academicYear, input.academicYear),
-							isNull(t.teachingContexts.archivedAt)
-						)
-					)
-					.limit(1);
-				if (otherActive)
-					error(
-						422,
-						'Un ancien module possède une autre classe active : créez une copie indépendante avant la reprise.'
-					);
-			}
-			await validateAnnualQuizCleanup(tx, source, quizCleanup);
-		}
 		const now = new Date();
-		await tx
-			.insert(t.academicYears)
-			.values({
-				academicYear: input.academicYear,
-				archivedAt: input.action === 'reopen' ? null : now,
-				purgedAt: input.action === 'purge' ? now : null
-			})
-			.onConflictDoUpdate({
-				target: t.academicYears.academicYear,
-				set: {
-					archivedAt: input.action === 'reopen' ? null : (source.state?.archivedAt ?? now),
-					purgedAt: input.action === 'purge' ? now : null,
-					revision: sql`${t.academicYears.revision} + 1`
-				}
-			});
-		const contextIds = source.contexts.map((row) => row.id);
-		const moduleIds = source.moduleRows.map((row) => row.id);
-		if (contextIds.length)
-			await tx
-				.update(t.teachingContexts)
-				.set({
-					archivedAt: input.action === 'reopen' ? null : now,
-					revision: sql`${t.teachingContexts.revision} + 1`
-				})
-				.where(inArray(t.teachingContexts.id, contextIds));
-		// Invalidate older module/MCP drafts even when they omitted the just-archived context.
-		if (moduleIds.length)
-			await tx
-				.update(t.modules)
-				.set({ revision: sql`${t.modules.revision} + 1` })
-				.where(inArray(t.modules.id, moduleIds));
+		const purgeStatements =
+			input.action === 'purge' ? await annualPurgeStatements(tx, source, teacherId, input, now, quizCleanup) : [];
+		const contextIds = jsonIdSet(source.contexts.map(({ id }) => id));
+		const moduleIds = jsonIdSet(source.moduleRows.map(({ id }) => id));
 		const removed =
 			input.action === 'purge'
 				? {
@@ -614,150 +784,6 @@ export async function decideAnnualYear(
 						decisions: source.decisions.length
 					}
 				: emptyCounts();
-		if (input.action === 'purge') {
-			const continuedClasses = new Map<string, string>();
-			for (const oldClass of source.classRows) {
-				const [link] = await tx.select().from(t.publicClassLinks).where(eq(t.publicClassLinks.classId, oldClass.id));
-				if (!link) await tx.insert(t.publicClassLinks).values({ id: oldClass.id, classId: oldClass.id });
-				const shouldContinue = source.contexts.some(
-					(context) =>
-						context.classId === oldClass.id &&
-						input.moduleChoices?.some(
-							(choice) => choice.moduleId === context.moduleId && choice.decision === 'continue'
-						)
-				);
-				if (shouldContinue) {
-					if (!input.nextAcademicYear) error(422, 'Choisissez l’année de reprise.');
-					const newClassId = crypto.randomUUID();
-					await tx
-						.insert(t.classes)
-						.values({ id: newClassId, name: oldClass.name, academicYear: input.nextAcademicYear });
-					continuedClasses.set(oldClass.id, newClassId);
-					await tx
-						.update(t.publicClassLinks)
-						.set({ classId: newClassId })
-						.where(eq(t.publicClassLinks.id, link?.id ?? oldClass.id));
-				}
-			}
-			for (const choice of input.moduleChoices ?? []) {
-				const [otherActive] = await tx
-					.select()
-					.from(t.teachingContexts)
-					.where(
-						and(
-							eq(t.teachingContexts.moduleId, choice.moduleId),
-							ne(t.teachingContexts.academicYear, input.academicYear),
-							isNull(t.teachingContexts.archivedAt)
-						)
-					)
-					.limit(1);
-				if (otherActive && choice.decision === 'continue')
-					error(
-						422,
-						'Un ancien module possède une autre classe active : créez une copie indépendante avant la reprise.'
-					);
-				const old = source.contexts.find((context) => context.moduleId === choice.moduleId && context.classId);
-				const moduleContexts = source.contexts.filter((context) => context.moduleId === choice.moduleId);
-				for (const context of moduleContexts) {
-					const [link] = await tx
-						.select()
-						.from(t.publicModuleLinks)
-						.where(eq(t.publicModuleLinks.contextId, context.id));
-					const publication = source.publications.find((item) => item.contextId === context.id);
-					if (!link)
-						await tx.insert(t.publicModuleLinks).values({
-							id: context.id,
-							moduleId: choice.moduleId,
-							contextId: context.id,
-							publishedContextId: publication ? context.id : null,
-							enabled: !!publication && !publication.unpublishedAt
-						});
-				}
-				if (choice.decision === 'continue') {
-					const newClassId = old?.classId ? continuedClasses.get(old.classId) : undefined;
-					if (!newClassId || !input.nextAcademicYear) error(422, 'Ce module ne possède plus de classe à reprendre.');
-					const newContextId = crypto.randomUUID();
-					await tx.insert(t.teachingContexts).values({
-						id: newContextId,
-						moduleId: choice.moduleId,
-						classId: newClassId,
-						className: old!.className,
-						academicYear: input.nextAcademicYear
-					});
-					await tx
-						.update(t.publicModuleLinks)
-						.set({ contextId: newContextId })
-						.where(eq(t.publicModuleLinks.contextId, old!.id));
-					await tx
-						.update(t.modules)
-						.set({
-							pausedAt: null,
-							needsReview: true,
-							agentChanges: [
-								'Nouvelle promotion : planning et échéances à renseigner ; publication précédente conservée jusqu’à votre décision'
-							]
-						})
-						.where(eq(t.modules.id, choice.moduleId));
-				} else {
-					if (!otherActive)
-						await tx
-							.update(t.modules)
-							.set({ pausedAt: now, needsReview: true })
-							.where(eq(t.modules.id, choice.moduleId));
-					await tx
-						.update(t.publicModuleLinks)
-						.set({ enabled: false })
-						.where(
-							and(
-								eq(t.publicModuleLinks.moduleId, choice.moduleId),
-								inArray(
-									t.publicModuleLinks.contextId,
-									moduleContexts.map((context) => context.id)
-								)
-							)
-						);
-				}
-			}
-			// The feed changes every school year: closing any year retires this teacher's entire connection.
-			const calendarLessonIds = tx
-				.select({ id: t.calendarLessons.lessonId })
-				.from(t.calendarLessons)
-				.innerJoin(t.calendarMappings, eq(t.calendarMappings.id, t.calendarLessons.mappingId))
-				.where(eq(t.calendarMappings.teacherId, teacherId));
-			await tx.delete(t.lessons).where(inArray(t.lessons.id, calendarLessonIds));
-			await tx.delete(t.calendarMappings).where(eq(t.calendarMappings.teacherId, teacherId));
-			await tx.delete(t.calendarSubscriptions).where(eq(t.calendarSubscriptions.teacherId, teacherId));
-			const changedCalendarContexts = [
-				...new Set(source.calendar.importedLessons.map(({ context }) => context.id))
-			].filter((id) => !contextIds.includes(id));
-			const changedCalendarModules = [
-				...new Set(source.calendar.importedLessons.map(({ context }) => context.moduleId))
-			].filter((id) => !moduleIds.includes(id));
-			if (changedCalendarContexts.length)
-				await tx
-					.update(t.teachingContexts)
-					.set({ revision: sql`${t.teachingContexts.revision} + 1` })
-					.where(inArray(t.teachingContexts.id, changedCalendarContexts));
-			if (changedCalendarModules.length)
-				await tx
-					.update(t.modules)
-					.set({ revision: sql`${t.modules.revision} + 1` })
-					.where(inArray(t.modules.id, changedCalendarModules));
-			// Explicitly remove context-owned private records, including malformed legacy roster links.
-			if (contextIds.length) {
-				await tx.delete(t.quizRuns).where(inArray(t.quizRuns.contextId, contextIds));
-				await tx.delete(t.quizGradeReports).where(inArray(t.quizGradeReports.contextId, contextIds));
-				await tx.delete(t.quizGradeReceipts).where(inArray(t.quizGradeReceipts.contextId, contextIds));
-				await tx.delete(t.correctionProposals).where(inArray(t.correctionProposals.contextId, contextIds));
-				await tx.delete(t.semesterComments).where(inArray(t.semesterComments.contextId, contextIds));
-				await tx.delete(t.corrections).where(inArray(t.corrections.contextId, contextIds));
-			}
-			await tx.delete(t.classes).where(eq(t.classes.academicYear, input.academicYear));
-		} else
-			await tx
-				.update(t.classes)
-				.set({ revision: sql`${t.classes.revision} + 1` })
-				.where(eq(t.classes.academicYear, input.academicYear));
 		const receipt: AnnualReceipt = {
 			version: 1,
 			requestId: input.requestId,
@@ -769,17 +795,56 @@ export async function decideAnnualYear(
 				? { calendar: { connection: !!source.calendar.subscription, lessons: source.calendar.importedLessons.length } }
 				: {})
 		};
-		await tx.insert(t.annualReceipts).values({
+		const archivedAt = input.action === 'reopen' ? null : now;
+		const purgedAt = input.action === 'purge' ? now : null;
+		const pendingQuizRunIds = input.action === 'purge' ? source.quizRuns.map((run) => run.id) : [];
+		await runWriteBatches(tx, [
+			tx
+				.insert(t.academicYears)
+				.values({ academicYear: input.academicYear, archivedAt, purgedAt })
+				.onConflictDoUpdate({
+					target: t.academicYears.academicYear,
+					set: {
+						archivedAt: input.action === 'reopen' ? null : (source.state?.archivedAt ?? now),
+						purgedAt,
+						revision: sql`${t.academicYears.revision} + 1`
+					}
+				}),
+			tx
+				.update(t.teachingContexts)
+				.set({ archivedAt, revision: sql`${t.teachingContexts.revision} + 1` })
+				.where(inArray(t.teachingContexts.id, contextIds)),
+			// Invalidate older module/MCP drafts even when they omitted the just-archived context.
+			tx
+				.update(t.modules)
+				.set({ revision: sql`${t.modules.revision} + 1` })
+				.where(inArray(t.modules.id, moduleIds)),
+			...(input.action === 'purge'
+				? purgeStatements
+				: [
+						tx
+							.update(t.classes)
+							.set({ revision: sql`${t.classes.revision} + 1` })
+							.where(eq(t.classes.academicYear, input.academicYear))
+					]),
+			tx.insert(t.annualReceipts).values({
+				teacherId,
+				requestId: input.requestId,
+				fingerprint,
+				receipt,
+				pendingQuizRunIds
+			})
+		]);
+		await recordTeacherActivity(tx, 'decide_annual_year', {
 			teacherId,
-			requestId: input.requestId,
-			fingerprint,
-			receipt,
-			pendingQuizRunIds: input.action === 'purge' ? source.quizRuns.map((run) => run.id) : []
+			now,
+			receiptKey: input.requestId,
+			outcome: pendingQuizRunIds.length ? 'cleanup_pending' : 'succeeded'
 		});
-		return receipt;
+		return { receipt, requestId: input.requestId, pendingQuizRunIds };
 	});
-	await finishAnnualQuizCleanup(db, teacherId, quizCleanup, input.requestId);
-	return receipt;
+	if (await finishAnnualQuizCleanup(db, teacherId, result, quizCleanup)) error(503, quizCleanupPendingMessage);
+	return result.receipt;
 }
 export function getAnnualHistory(
 	db: Pick<Database, 'transaction'>,

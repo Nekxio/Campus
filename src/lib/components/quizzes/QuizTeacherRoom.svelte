@@ -11,6 +11,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { quizDraftSchema } from '#lib/domain/quiz-content.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
+	import { rosterHomonymNames, rosterNameKey, studentRosterMarker } from '#lib/domain/roster-import.js';
 	import { quizTeacherProjectionSchema, type QuizSessionCommand } from '#lib/domain/quiz-session.js';
 	import {
 		confirmQuizRoomCommand,
@@ -53,6 +54,7 @@
 	const classLabel = `${initial.context.className}${initial.context.academicYear !== currentAcademicYear(new Date(initial.view.serverNow)) ? ` · ${initial.context.academicYear}` : ''}`;
 	const endpoint = `/api/teaching/quiz-rooms/${initial.run.id}`;
 	let view = $state.raw(initial.view);
+	let excludedIds = $state.raw<string[]>([]);
 	let serverNow = $state(initial.view.serverNow);
 	let clockOffset = initial.view.serverNow - Date.now();
 	let connection = $state<'connecting' | 'live' | 'paused'>('connecting');
@@ -99,8 +101,17 @@
 	let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 	let stopped = false;
 	let retryCount = 0;
+	const homonyms = $derived(rosterHomonymNames(view.participants.map(({ name }) => name)));
+	const roomName = ({ id, name }: { id: string; name: string }) =>
+		homonyms.has(rosterNameKey(name)) ? `${name}, repère ${studentRosterMarker(id)}` : name;
 	const selected = $derived(view.participants.find((participant) => participant.id === selectedId));
 	const readyCount = $derived(view.participants.filter((participant) => participant.status === 'lobby').length);
+	const startReview = $derived({
+		revision: view.rosterRevision,
+		participantIds: view.participants
+			.filter(({ id, status }) => status === 'lobby' && !excludedIds.includes(id))
+			.map(({ id }) => id)
+	});
 	const completedCount = $derived(
 		view.participants.filter((participant) => ['submitted', 'expired', 'closed'].includes(participant.status)).length
 	);
@@ -163,6 +174,11 @@
 		const next = quizTeacherProjectionSchema.parse(value);
 		if (next.id !== initial.run.id) throw new Error('Unexpected quiz room.');
 		if (next.revision < view.revision) return;
+		if (next.status !== 'lobby') excludedIds = [];
+		else if (excludedIds.length > 0) {
+			const roster = new Set(next.participants.map(({ id }) => id));
+			excludedIds = excludedIds.filter((id) => roster.has(id));
+		}
 		view = next;
 		clockOffset = next.serverNow - Date.now();
 		serverNow = next.serverNow;
@@ -270,7 +286,8 @@
 	};
 	const issue = (
 		command:
-			| Omit<Extract<QuizSessionCommand, { type: 'start' | 'close' }>, 'requestId'>
+			| Omit<Extract<QuizSessionCommand, { type: 'start' }>, 'requestId'>
+			| { type: 'close' }
 			| {
 					type: 'admit_late' | 'interrupt' | 'remove_lobby' | 'remove_expected';
 					participantId: string;
@@ -506,6 +523,12 @@
 				></Alert.Root
 			>{/if}
 	{/if}
+	{#if view.status === 'lobby'}
+		<p class="text-sm text-muted-foreground" id="quiz-review-help">
+			Vérifiez les présents et décochez ceux à admettre plus tard. En cas d’homonymie, comparez les repères avec la
+			liste de la classe.
+		</p>
+	{/if}
 	<PrivacyNotice>
 		Les noms, réponses, horaires et signalements servent au suivi et à l’évaluation du quiz. Les changements de fenêtre
 		et sorties du plein écran ne prouvent pas, à eux seuls, une fraude.
@@ -526,9 +549,30 @@
 							><button
 								type="button"
 								class="inline-flex min-h-11 min-w-11 items-center rounded-sm text-left font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-								aria-label={`Sélectionner ${participant.name}`}
+								aria-label={`Sélectionner ${roomName(participant)}`}
 								onclick={(event) => showDetail(participant.id, event.currentTarget)}>{participant.name}</button
-							><span class="mt-1 block text-xs text-muted-foreground"
+							>
+							<span class="block text-xs text-muted-foreground">Repère {studentRosterMarker(participant.id)}</span>
+							{#if view.status === 'lobby' && participant.status === 'lobby'}
+								<Field.Field orientation="horizontal" class="min-h-11 items-center gap-2">
+									<Checkbox
+										id={`review-${studentRosterMarker(participant.id)}`}
+										aria-describedby="quiz-review-help"
+										aria-label={`Inclure ${participant.name}, repère ${studentRosterMarker(participant.id)}`}
+										disabled={busy}
+										checked={!excludedIds.includes(participant.id)}
+										onCheckedChange={(checked) => {
+											excludedIds = checked
+												? excludedIds.filter((id) => id !== participant.id)
+												: [...excludedIds, participant.id];
+										}}
+									/>
+									<Field.FieldLabel for={`review-${studentRosterMarker(participant.id)}`} class="min-h-11 items-center">
+										Inclure au démarrage
+									</Field.FieldLabel>
+								</Field.Field>
+							{/if}
+							<span class="mt-1 block text-xs text-muted-foreground"
 								>{participant.connected ? 'Connecté' : 'Déconnecté'}</span
 							><span class="mt-1 block text-xs text-muted-foreground tabular-nums sm:hidden"
 								>{participant.answeredCount} / {view.maxPoints} réponses</span
@@ -567,7 +611,7 @@
 							><Button
 								variant="ghost"
 								size="sm"
-								aria-label={`Voir le détail de ${participant.name}`}
+								aria-label={`Voir le détail de ${roomName(participant)}`}
 								onclick={(event) => showDetail(participant.id, event.currentTarget)}
 								><span class="sm:hidden">Détail</span><span class="hidden sm:inline">Voir le détail</span></Button
 							></Table.Cell
@@ -596,7 +640,7 @@
 			? `top: ${inspectorTop}px; right: 1rem; bottom: auto; width: 24rem; height: auto; max-height: calc(100dvh - ${inspectorTop + 16}px);`
 			: undefined}
 		><Sheet.Header
-			><Sheet.Title class="pr-12 text-xl font-semibold">{selected?.name ?? 'Étudiant retiré'}</Sheet.Title
+			><Sheet.Title class="pr-12 text-xl font-semibold">{selected ? roomName(selected) : 'Étudiant retiré'}</Sheet.Title
 			><Sheet.Description
 				>{selected
 					? quizParticipantLabels[selected.status]
@@ -798,7 +842,8 @@
 													: $retakeData.participantIds.filter((id) => id !== participant.id);
 												void retakeForm.validateForm({ update: true, focusOnError: false });
 											}}
-										/><Field.FieldLabel for={`retake-${participant.id}`}>{participant.name}</Field.FieldLabel
+										/><Field.FieldLabel for={`retake-${participant.id}`}
+											>{participant.name} · repère {studentRosterMarker(participant.id)}</Field.FieldLabel
 										></Field.Field
 									>{/each}
 							</Field.FieldGroup>
@@ -824,8 +869,10 @@
 
 {#snippet primaryAction()}
 	{#if view.status === 'lobby'}
-		<Button disabled={busy || view.participants.length === 0} onclick={() => issue({ type: 'start' })}
-			><Play data-icon="inline-start" />Démarrer le quiz</Button
+		<Button
+			disabled={busy || startReview.participantIds.length === 0}
+			onclick={() => issue({ type: 'start', review: startReview })}
+			><Play data-icon="inline-start" />Démarrer avec ces étudiants</Button
 		>
 	{:else if view.status === 'running'}
 		<Button disabled={busy} onclick={() => issue({ type: 'close' })}>Clôturer le quiz</Button>

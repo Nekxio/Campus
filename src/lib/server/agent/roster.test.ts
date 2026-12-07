@@ -50,6 +50,24 @@ it('adds stable student identities atomically and retries without changing the c
 	).rejects.toMatchObject({ status: 409 });
 });
 
+it('requires an explicit homonym choice through the shared roster service and replays its receipt', async () => {
+	await createAgentClass(db, 'teacher', command);
+	const name = 'Camille Demo';
+	const studentIds = [crypto.randomUUID(), crypto.randomUUID()];
+	const input = {
+		classId,
+		expectedRevision: 1,
+		students: studentIds.map((id) => ({ id, name }))
+	};
+	await expect(addAgentStudents(db, 'teacher', input)).rejects.toMatchObject({ status: 409 });
+	expect(await db.select().from(students)).toEqual([]);
+	const approved = { ...input, students: [input.students[0], { ...input.students[1], allowHomonym: true as const }] };
+	const receipt = await addAgentStudents(db, 'teacher', approved);
+	expect(receipt.studentIds).toEqual(studentIds);
+	expect(await addAgentStudents(db, 'teacher', approved)).toEqual(receipt);
+	expect((await readClassRoster(db, classId)).students.map((student) => student.name)).toEqual([name, name]);
+});
+
 it('rejects stale revisions, partially replayed batches and cross-class identities without adding anyone', async () => {
 	await createAgentClass(db, 'teacher', command);
 	const first = {

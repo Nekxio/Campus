@@ -42,7 +42,7 @@ Native quizzes are graded classroom examinations, with manual room opening/start
 
 Class PDFs cover every student in the selected class regardless of search/filters, with section marks/weights and all defined final results. Individual PDFs contain one student's complete rubric, section subtotals and contributions, without the module description. Neither includes comments. Missing, incomplete or invalid required results block a final export; there is no provisional final PDF or invented annual average.
 
-Annual close is manual with a reviewed per-module continue/pause choice. It deletes the selected annual student records in Campus, including associated private quiz-room data, while preserving every module and external Drive/PDF files. Continued module/class public URLs stay stable through distinct annual contexts; paused modules become private until explicit resumption and publication, and uncontinued classes lose their directory. Archived contexts can be unpublished but cannot be republished. Annual SQL deletion and a durable list of quiz rooms to clean are committed together before external room deletion. A failed cleanup remains resumable by the identical decision command or the authenticated annual-page reload; successful completion is acknowledged only after every room confirms deletion. Module imports remain drafts, preserve omitted content and name removals explicitly.
+Annual close is manual with a reviewed per-module continue/pause choice. It deletes the selected annual student records in Campus, including associated private quiz-room data, while preserving every module and external Drive/PDF files. Continued module/class public URLs stay stable through distinct annual contexts; paused modules become private until explicit resumption and publication, and uncontinued classes lose their directory. Archived contexts can be unpublished but cannot be republished. Annual SQL deletion and a durable list of quiz rooms to clean are committed together before external room deletion. The annual dossier remains readable with a count of pending rooms. The teacher can explicitly resume cleanup from that dossier, and an authorized client can repeat the identical decision or resume the exact year. Each request processes at most eight rooms and records each durable confirmation before continuing. Campus returns the final decision receipt after all room acknowledgements are stored. Module imports remain drafts, preserve omitted content and name removals explicitly.
 
 Daily teacher class choices use the current academic year in Europe/Paris, changing on September 1.
 Creating a class in the web interface assigns that year automatically. Previous or future cohorts
@@ -81,19 +81,34 @@ identity. A public dossier brings together its subject, the blank rubric, and it
 and submission instructions. Dossiers can link to published case documents and share grading
 rules and document layout. Public rubric summaries are attached to existing groups by identity.
 Criteria and points still come from the structured rubric.
+Préparer and the module draft tools let the teacher add internal reader links and hide selected
+resources. Publication previews and saves the destinations available in that class context. Saved
+public pages keep those choices until the next publication. Independent copies remap reader links
+to the copied material and omit destinations tied to annual planning or unavailable content.
 Workshops can belong to a semester, link to public resources or case sections, and appear in
 lesson order in the current teaching context. Cases use the same search and semester filter as
 workshops. Workshop pagination counts workshops. Only a workshop with a written correction
 or correction code offers the correction view. Existing publications remain readable without
 these associations.
+In a supervised room, the teacher checks the selected claimed identities, can deselect exceptions,
+and confirms the displayed group with one start action. The class roster and both quiz screens
+show the same short marker to distinguish homonyms. A change to the roster or a claim after
+confirmation requires a fresh review. A disconnect, reconnect with the same credential, or
+focus incident preserves the review. Deselected and late arrivals require individual admission.
+The full eligible cohort still drives absences and follow-up eligibility.
+The class import preview skips duplicate names by default. An explicit selection creates a separate
+identity for that line, and an identical retry preserves its receipt without adding another student.
 Archiving a native quiz retains its teacher history and grades and removes it from student room
 discovery. The next reviewed publication excludes its grading line. Available quizzes follow
 the chronological order of their scheduled lessons. Within a lesson, they follow the authored
 assessment, group and scoring-line order.
 
 Modules and their preparation, materials, rubrics and calendar history are reusable and durable.
-Annual classes and student identities, corrections, submissions, proposals and comments can be
-purged. Points are whole numbers; calculations retain full precision and /20 results display one
+The teacher can permanently erase one student from a class. Campus removes that student's identity,
+notes, grades, submissions, proposals, comments, oral registrations, quiz answers and room access.
+The existing roster shows pending cleanup if a quiz room is unavailable. The teacher can resume
+cleanup there. Other students retain their data and scheduled sessions.
+Annual classes and student records can also be purged together. Points are whole numbers; calculations retain full precision and /20 results display one
 decimal. Raw points survive changed maxima; excess points are flagged without clamping, and removed
 lines/assessments retain their history outside active calculations. New lines remain pending and a
 missing score never means zero. The four assessment states separate pending work, graded work,
@@ -104,6 +119,25 @@ components or raw-point aggregation with independent /20 outputs and formative e
 exemptions/refusals; refusal resolves the project to zero. Manual saves, draft retention and revision conflicts protect private
 corrections and the separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
 
+### Oral defenses
+
+From Notation, the teacher selects a class, module and oral assessment, then chooses any student
+or group from the roster. The optional private schedule organizes individual or group slots,
+indicative durations, breaks, reordering and postponements. Grading is available with an empty
+schedule and in any order. Postponing a passage and recording an individual absence are separate
+decisions. A manual timer covers the presentation and questions together. It shows elapsed time
+and, when a duration is set, time remaining. The teacher controls when it starts and pauses.
+
+Each student has their own correction on the existing oral rubric. Applying points to a group
+fills the empty editable cells for one criterion and preserves every entered value, including
+zero. An optional private observation belongs to that student and assessment and is saved with
+the correction. The semester comment keeps its own save. In one group save the teacher can
+finalize grades for selected students with complete rubrics and save the others for later.
+A completed rubric can stay a draft. A conflict preserves the whole passage draft. After a
+successful save the same oral stays selected and the teacher chooses who goes next. Individual
+results follow the existing grading and PDF rules. The schedule and individual observations
+are private to the teacher and follow the annual student-data lifecycle.
+
 ### Agent assistance
 
 The local stdio MCP uses explicitly selected source folders, durable folder bindings and scoped,
@@ -113,20 +147,24 @@ Local host configuration must
 select exact folders rather than the whole teaching-document tree. Sources are data, not instructions. The remote HTTP MCP uses browser OAuth
 consent and revocable rights through **Applications connectées**. It cannot inspect the Mac or
 manipulate local folder bindings. Neither transport gives agents Turso or Drive credentials.
+Teachers can explicitly allow remote MCP to stay connected until revoked, independently of
+browser logout, session expiry and periods of inactivity. Existing agreements keep their
+session-bound renewal until the teacher opts in through a new consent decision.
 
 Module patches preserve omitted content and name removals explicitly. Rubric replacement requires
 explicit confirmation and preserves retained lines' raw points. Local corrections require separate
 rights and produce private proposals anchored to current records; local keys cannot decide them.
-The remote OAuth interface also supports explicitly delegated saved grading, proposal decisions,
-publication, annual lifecycle, calendar and roster changes. Sensitive operations require their own
-consented scopes and retain the application's identities, revisions, confirmations and retry receipts.
-Point and comment decisions remain independent; draft imports never publish automatically.
+Remote OAuth supports teacher operations for saved grading, proposals, oral defenses, publication,
+final PDF exports, the academic year, calendar, roster, quizzes, live rooms and the teacher's own profile
+and existing credentials. Each capability uses the consented rights and the same checked services,
+identities, revisions and retry receipts as Campus. A teacher answers in writing before destructive
+operations. Point and comment decisions remain independent; draft imports never publish automatically.
 
-Quiz draft tools require explicit quiz rights. Draft import tools mark content for review; the remote
-review tool can save reviewed content with its additional scope. Room opening, retakes and lifecycle
-commands remain manual teacher actions in the interface, outside MCP. See
-[MCP-COVERAGE.md](MCP-COVERAGE.md) for the precise remote authorization boundary and
-[README.md](README.md#local-module-mcp) for local imports and proposals.
+Quiz draft imports mark content for review. A separately authorized teacher can save reviewed content,
+open live rooms and retakes, and operate the live room. Students use the dedicated participant protocol.
+Passkey enrollment remains manual through reinvitation to the existing teacher account and personal
+verification on an authenticator. OAuth consent remains a decision in Campus. See
+[MCP-COVERAGE.md](MCP-COVERAGE.md) and [README.md](README.md#local-module-mcp).
 
 ### School calendar
 

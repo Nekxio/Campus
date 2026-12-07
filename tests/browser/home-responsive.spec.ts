@@ -99,7 +99,7 @@ const data = $derived(states[page.url.searchParams.get('state') ?? 'one'] ?? sta
 }
 
 const intervention = (page: Page) => page.getByRole('region', { name: 'Prochaine séance' });
-const month = (page: Page) => page.locator('.mobile-calendar:visible');
+const month = (page: Page) => page.locator('.calendar-disclosure:has(> summary:visible)');
 
 async function visibleKeyboardFocus(control: Locator) {
 	await expect(control).toBeFocused();

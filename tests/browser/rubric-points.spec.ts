@@ -1,7 +1,27 @@
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
-import type { RubricData } from '../../src/lib/domain/grading.js';
-import type { Page } from '@playwright/test';
+import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
+import type { RubricData, RubricDraft } from '../../src/lib/domain/grading.js';
+import type { Page, Request } from '@playwright/test';
+
+const isRubricSubmission = (request: Request, moduleId: string) =>
+	request.method() === 'POST' && request.url().endsWith(`/modules/${moduleId}/bareme?/saveRubric`);
+
+const submitRubric = async (page: Page, moduleId: string) => {
+	const [response] = await Promise.all([
+		page.waitForResponse((response) => isRubricSubmission(response.request(), moduleId), { timeout: 15000 }),
+		page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click()
+	]);
+	return response;
+};
+
+const saveRubric = async (page: Page, moduleId: string) => {
+	const response = await submitRubric(page, moduleId);
+	expect(response.status()).toBe(200);
+	expect(await response.json()).toMatchObject({ type: 'success', status: 200 });
+	await expect(page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first()).toBeDisabled();
+	return readFormActionReceipt<RubricData>(response);
+};
 
 async function readyRubric(page: Page) {
 	const tab = page.getByRole('tab').last();
@@ -57,7 +77,16 @@ test('a single newly typed quiz exposes its section maximum before any structura
 	await expect(maximum).toBeVisible();
 	await expect(maximum).toHaveValue('');
 	await expect(activeSection.getByLabel('Nom du quiz 2', { exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first()).toBeDisabled();
+	let invalidSubmissions = 0;
+	const recordSubmission = (request: Request) => {
+		if (isRubricSubmission(request, app.ids.publicationModule)) invalidSubmissions++;
+	};
+	page.on('request', recordSubmission);
+	const save = page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first();
+	await save.press('Enter');
+	await expect(page.getByRole('group', { name: 'Vérifiez le barème', exact: true })).toBeFocused();
+	page.off('request', recordSubmission);
+	expect(invalidSubmissions).toBe(0);
 	const maximumError = page.getByRole('button', {
 		name: 'Quiz libres fictifs · Maximum · Choisissez un maximum entier positif pour cette section Quiz.',
 		exact: true
@@ -106,16 +135,7 @@ test('a single newly typed quiz exposes its section maximum before any structura
 	await expect(page.getByRole('status', { name: 'Total des maxima', exact: true })).toHaveText('20 pts');
 	await activeSection.getByLabel('Participation aux résultats', { exact: true }).selectOption('graded');
 	await expect(renamedMaximum).toHaveValue('12');
-	const responsePromise = page.waitForResponse(
-		(response) =>
-			response.url().endsWith(`/modules/${app.ids.publicationModule}/rubric`) &&
-			response.request().method() === 'PATCH',
-		{ timeout: 15000 }
-	);
-	await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
-	const response = await responsePromise;
-	expect(response.status()).toBe(200);
-	const saved = (await response.json()) as RubricData;
+	const saved = await saveRubric(page, app.ids.publicationModule);
 	const quiz = saved.assessments.find((assessment) => assessment.title === 'Quiz unique fictif')!;
 	expect(quiz.lines).toHaveLength(1);
 	expect(quiz.lines[0].maxPoints).toBe(5);
@@ -142,7 +162,7 @@ test('a single newly typed quiz exposes its section maximum before any structura
 	await page.screenshot({ path: info.outputPath('single-quiz-reloaded.png'), fullPage: true });
 });
 
-test('section maxima persist, quiz maximum stays separate, and HTTP 409 retains the draft', async ({
+test('section maxima persist, quiz maximum stays separate, and a 409 action failure retains the draft', async ({
 	app,
 	page,
 	context
@@ -200,23 +220,17 @@ test('section maxima persist, quiz maximum stays separate, and HTTP 409 retains 
 		body: await page.locator('main').ariaSnapshot(),
 		contentType: 'text/plain'
 	});
-	const savedResponse = page.waitForResponse(
-		(response) => response.url().endsWith(`/modules/${module.id}/rubric`) && response.request().method() === 'PATCH',
-		{ timeout: 15000 }
-	);
-	await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
-	const response = await savedResponse;
-	expect(response.status()).toBe(200);
-	const saved = (await response.json()) as RubricData;
+	const saved = await saveRubric(page, module.id);
+	expect(saved.assessments.map(({ lines }) => lines.map(({ maxPoints }) => maxPoints))).toEqual([[35], [60], [5, 20]]);
 	expect(saved.results[0].rule).toMatchObject({
 		kind: 'weighted',
-		sectionPoints: { quizMaxima: [{ maxPoints: 20 }] }
+		sectionPoints: { quizMaxima: [{ assessmentId: saved.assessments[2].id, maxPoints: 20 }] }
 	});
 	await page.reload();
 	await readyRubric(page);
 	await expect(quizMaximum).toHaveValue('20');
 	await expect(page.getByRole('status', { name: 'Total des maxima', exact: true })).toHaveText('115 pts');
-	const stale = await context.request.patch(`${app.origin}/api/teaching/modules/${module.id}/rubric`, {
+	const competingSave = await context.request.patch(`${app.origin}/api/teaching/modules/${module.id}/rubric`, {
 		headers: { Origin: app.origin },
 		data: {
 			assessments: saved.assessments,
@@ -225,20 +239,33 @@ test('section maxima persist, quiz maximum stays separate, and HTTP 409 retains 
 			expectedRevision: saved.module.revision
 		}
 	});
-	expect(stale.status()).toBe(200);
+	expect(competingSave.status()).toBe(200);
+	const current = (await competingSave.json()) as RubricData;
+	expect(current.module.revision).toBe(saved.module.revision + 1);
 	await quizMaximum.fill('30');
-	const conflict = page.waitForResponse(
-		(response) => response.url().endsWith(`/modules/${module.id}/rubric`) && response.status() === 409,
-		{ timeout: 15000 }
-	);
-	await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
-	await conflict;
-	await expect(page.getByText('Version à comparer', { exact: true })).toBeVisible();
+	const conflict = await submitRubric(page, module.id);
+	expect(await conflict.json()).toMatchObject({ type: 'failure', status: 409 });
+	expect(await readFormActionCommand<RubricDraft & { expectedRevision: number }>(conflict.request())).toMatchObject({
+		expectedRevision: saved.module.revision,
+		results: [{ rule: { sectionPoints: { quizMaxima: [{ assessmentId: saved.assessments[2].id, maxPoints: 30 }] } } }]
+	});
+	const feedback = page.getByRole('alert', { name: 'Version à comparer', exact: true });
+	await expect(feedback).toBeVisible();
+	await expect(feedback).toBeFocused();
 	await expect(quizMaximum).toHaveValue('30');
+	await expect(page.getByRole('status', { name: 'Total des maxima', exact: true })).toHaveText('125 pts');
 	await expect(page.locator('body')).toHaveJSProperty(
 		'scrollWidth',
 		await page.locator('body').evaluate((element) => element.clientWidth)
 	);
+	await feedback.getByRole('button', { name: 'Recharger la version actuelle', exact: true }).click();
+	const reload = page.getByRole('alertdialog', { name: 'Recharger le barème ?', exact: true });
+	await reload.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
+	await expect(quizMaximum).toHaveValue('30');
+	await feedback.getByRole('button', { name: 'Recharger la version actuelle', exact: true }).click();
+	await reload.getByRole('button', { name: 'Recharger et remplacer', exact: true }).click();
+	await expect(quizMaximum).toHaveValue('20');
+	await expect(page.getByRole('status', { name: 'Total des maxima', exact: true })).toHaveText('115 pts');
 });
 
 test('legacy independent results remain unchanged when a section is renamed', async ({ app, page }, info) => {
@@ -264,19 +291,16 @@ test('legacy independent results remain unchanged when a section is renamed', as
 		fullPage: true
 	});
 	const sectionTitle = page.getByLabel('Nom de la section', { exact: true }).filter({ visible: true });
-	await sectionTitle.fill(`${await sectionTitle.inputValue()} · renommée`);
-	const response = page.waitForResponse(
-		(item) => item.url().endsWith(`/modules/${app.ids.secondModule}/rubric`) && item.request().method() === 'PATCH',
-		{ timeout: 15000 }
-	);
-	await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
-	const saved = await response;
-	expect(saved.status()).toBe(200);
-	const results = ((await saved.json()) as RubricData).results;
-	expect(results).toEqual(original.results);
+	const renamedTitle = `${await sectionTitle.inputValue()} · renommée`;
+	await sectionTitle.fill(renamedTitle);
+	const saved = await saveRubric(page, app.ids.secondModule);
+	expect(saved.results).toEqual(original.results);
 	await page.reload();
 	await expect(
 		page.getByText('Ces résultats restent indépendants. Leur configuration est conservée ci-dessous.', { exact: true })
 	).toBeVisible();
-	expect((await app.call<RubricData>('read-independent-rubric')).results).toEqual(original.results);
+	const persisted = await app.call<RubricData>('read-independent-rubric');
+	expect(persisted.assessments.map(({ title }) => title)).toContain(renamedTitle);
+	expect(persisted.module.revision).toBe(original.module.revision + 1);
+	expect(persisted.results).toEqual(original.results);
 });

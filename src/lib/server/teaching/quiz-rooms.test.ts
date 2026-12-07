@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
+import { error } from '@sveltejs/kit';
 import { createDatabase, type Database } from '../db/index.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import * as t from '../db/schema.js';
@@ -9,12 +10,17 @@ import { applyQuizGrade, saveQuizDraft } from './quizzes.js';
 import { getDetailedCorrection, saveCorrection } from './grading.js';
 import type { CorrectionWrite } from '../../domain/grading.js';
 import type { QuizGradeWrite } from '../../domain/quiz-content.js';
+import type { QuizParticipantCleanup } from './student-erasure.js';
 import { decidePublication, getPublicationReview } from './publications.js';
 import { requirePublicQuizRun } from './quiz-public.js';
+import { changeStudent } from './service.js';
+import { listTeacherActivity, recordTeacherActivity, withTeacherActivity } from '../mcp/activity.js';
 import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
 	createQuizSession,
+	eraseQuizParticipant,
+	retireEmptyQuizLobby,
 	projectQuizSessionForTeacher,
 	type QuizSessionState
 } from '../../domain/quiz-session.js';
@@ -154,6 +160,83 @@ const close = (id: string) =>
 		type: 'close',
 		requestId: crypto.randomUUID()
 	});
+
+it.each([false, true])('retires an emptied room after initialization fails (retake: %s)', async (retake) => {
+	const source = retake ? await finishFirstRoom() : undefined;
+	if (!source)
+		await db
+			.update(t.students)
+			.set({ classId: ids.oldClass })
+			.where(and(eq(t.students.classId, ids.currentClass), ne(t.students.id, ids.students[0])));
+	const departing = ids.students[0];
+	const input = {
+		...opening(),
+		...(source && { sourceRunId: source.id, participantIds: [departing] })
+	};
+	const interrupted: QuizRoomResolver = (id) => ({
+		...roomFor(id),
+		initialize: async () => {
+			throw new Error('Fictional interrupted initialization');
+		},
+		createRetake: async () => {
+			throw new Error('Fictional interrupted initialization');
+		}
+	});
+	await expect(openQuizRoom(db, interrupted, ids.teacher, input, now)).rejects.toThrow('interrupted initialization');
+	expect(states.has(input.id)).toBe(false);
+
+	const remove = { expectedRevision: 1, classRevision: 1, confirm: true as const };
+	const cleanup: QuizParticipantCleanup = async (id, participantId, retirement) => {
+		let state = states.get(id);
+		if (state) state = eraseQuizParticipant(state, participantId);
+		if (retirement) state = retireEmptyQuizLobby(state, retirement, now);
+		if (state) states.set(id, state);
+		return state?.status === 'closed' && state.startedAt === null;
+	};
+	const newcomer = await addStudent('Student after retirement');
+	const loseResponse: QuizParticipantCleanup = async (...args) => {
+		const retired = await cleanup(...args);
+		if (retired) {
+			await db
+				.update(t.quizRuns)
+				.set({
+					status: 'running',
+					gradeBaselines: [
+						{
+							studentId: newcomer,
+							name: 'Student after retirement',
+							correctionRevision: 0,
+							requestId: crypto.randomUUID()
+						}
+					]
+				})
+				.where(eq(t.quizRuns.id, input.id));
+			throw new Error('Fictional lost erasure response');
+		}
+		return retired;
+	};
+	expect(await changeStudent(db, ids.currentClass, departing, remove, loseResponse)).toEqual({
+		remaining: source ? 2 : 1
+	});
+	expect(await changeStudent(db, ids.currentClass, departing, remove, cleanup)).toEqual({ remaining: 0 });
+	const retired = await openQuizRoom(db, roomFor, ids.teacher, input, now);
+	expect(retired).toMatchObject({ status: 'closed', participants: [] });
+	const [stored] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, input.id));
+	expect(stored).toMatchObject({ status: 'closed', gradeBaselines: [], sourceRunId: source?.id ?? null });
+	expect(states.get(input.id)?.sourceSessionId).toBe(source?.id ?? null);
+	expect((await close(input.id)).grades).toEqual({ reported: 0, conflicts: [] });
+	const reports = await db.select().from(t.quizGradeReports);
+	expect(reports).toHaveLength(source ? 11 : 0);
+
+	const next = await openQuizRoom(
+		db,
+		roomFor,
+		ids.teacher,
+		{ ...opening(), sourceRunId: input.id, participantIds: [newcomer] },
+		now
+	);
+	expect(next.participants.map(({ id }) => id)).toEqual([newcomer]);
+});
 
 it('keeps archived quizzes out of new sittings and retakes while preserving the closed teacher room', async () => {
 	await db.update(t.quizDrafts).set({ archived: true }).where(eq(t.quizDrafts.id, quizId));
@@ -306,6 +389,55 @@ describe('quiz room orchestration', () => {
 		expect(childOperations.every((operations) => operations > 0 && operations <= 50)).toBe(true);
 		expect(await db.select().from(t.quizGradeReports)).toHaveLength(12);
 		expect(await db.select().from(t.quizGradeReceipts)).toHaveLength(12);
+	});
+
+	it('finalizes the earlier assistant close when the teacher transfers that room with a new request', async () => {
+		const input = await startRoom(opening());
+		const other = await startRoom({ ...opening(), quizId: await addQuiz() });
+		const interruptedRoomFor: QuizRoomResolver = (id) => ({
+			...roomFor(id),
+			reportGrade: async () => {
+				throw new Error('Fictional interrupted grade transfer');
+			}
+		});
+		const attemptClose = (runId: string, grantId: string) =>
+			withTeacherActivity({ kind: 'oauth', teacherId: ids.teacher, grantId, clientId: 'fictional-assistant' }, () =>
+				commandQuizRoom(db, interruptedRoomFor, ids.teacher, runId, {
+					type: 'close',
+					requestId: crypto.randomUUID()
+				})
+			);
+		const history = (grantId: string) => listTeacherActivity(db, ids.teacher, { grantId });
+		await expect(attemptClose(input.id, 'first-grant')).rejects.toThrow('interrupted grade transfer');
+		await expect(attemptClose(other.id, 'other-grant')).rejects.toThrow('interrupted grade transfer');
+		const [pending] = await history('first-grant');
+		const [otherPending] = await history('other-grant');
+		expect(pending).toMatchObject({ kind: 'oauth', outcome: 'cleanup_pending' });
+		expect(otherPending).toMatchObject({ kind: 'oauth', outcome: 'cleanup_pending' });
+
+		await saveManualCorrection(1);
+		expect((await close(input.id)).grades).toEqual({ reported: 11, conflicts: [ids.students[0]] });
+		expect(await history('first-grant')).toEqual([{ ...pending, outcome: 'succeeded' }]);
+		expect(await history('other-grant')).toEqual([otherPending]);
+	});
+
+	it('completes an ungrouped close replay without creating a duplicate activity', async () => {
+		const input = await startRoom(opening());
+		const command = { type: 'close' as const, requestId: crypto.randomUUID() };
+		const { receipt } = await roomFor(input.id).command({ kind: 'teacher' }, command);
+		await recordTeacherActivity(db, 'command_quiz_room', {
+			teacherId: ids.teacher,
+			receiptKey: input.id + ':' + receipt.requestId,
+			occurredAt: new Date(receipt.receivedAt),
+			outcome: 'cleanup_pending'
+		});
+		const pending = await listTeacherActivity(db, ids.teacher);
+		expect(pending.filter(({ outcome }) => outcome === 'cleanup_pending')).toHaveLength(1);
+
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, command)).receipt).toEqual(receipt);
+		expect(await listTeacherActivity(db, ids.teacher)).toEqual(
+			pending.map((entry) => ({ ...entry, outcome: 'succeeded' }))
+		);
 	});
 
 	it('retries the same close after committed grade responses are lost without revising marks twice', async () => {
@@ -520,9 +652,24 @@ describe('quiz room orchestration', () => {
 		expect(room.participants.map((entry) => entry.id)).toEqual(input.participantIds);
 		expect(await openQuizRoom(db, roomFor, ids.teacher, input, now + 2)).toEqual(room);
 		expect(states.get(source.id)).toEqual(original);
-		await addStudent('Arriving after selection');
-		await commandQuizRoom(db, roomFor, ids.teacher, room.id, { type: 'start', requestId: crypto.randomUUID() });
-		expect(states.get(room.id)?.participants.map((entry) => entry.id)).toEqual(input.participantIds);
+		const extra = await addStudent('Arriving after selection');
+		const claim = (participantId: string) =>
+			roomFor(room.id).command(
+				{ kind: 'participant', participantId, credentialHash: 'a'.repeat(64), connectionId: crypto.randomUUID() },
+				{ type: 'join', requestId: crypto.randomUUID() }
+			);
+		await expect(claim(extra)).rejects.toMatchObject({ code: 'participant_not_found' });
+		await claim(first);
+		const session = await commandQuizRoom(db, roomFor, ids.teacher, room.id, {
+			type: 'start',
+			requestId: crypto.randomUUID(),
+			review: { revision: (await roomFor(room.id).teacherState()).rosterRevision, participantIds: [first] }
+		});
+		expect(session.view.participants.map(({ id, status }) => [id, status])).toEqual([
+			[first, 'active'],
+			[second, 'not_joined'],
+			[ids.students[0], 'not_joined']
+		]);
 		expect((await close(room.id)).grades).toEqual({ reported: 3, conflicts: [] });
 		expect((await db.select().from(t.quizGradeReports)).some((report) => report.studentId === unselected)).toBe(false);
 	});
@@ -652,8 +799,21 @@ describe('quiz room orchestration', () => {
 			assessmentId: ids.quiz
 		});
 		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId, points: 0 });
+		await roomFor(room.id).command(
+			{
+				kind: 'participant',
+				participantId: studentId,
+				credentialHash: 'a'.repeat(64),
+				connectionId: crypto.randomUUID()
+			},
+			{ type: 'join', requestId: crypto.randomUUID() }
+		);
 		await expect(
-			commandQuizRoom(db, roomFor, ids.teacher, room.id, { type: 'start', requestId: crypto.randomUUID() })
+			commandQuizRoom(db, roomFor, ids.teacher, room.id, {
+				type: 'start',
+				requestId: crypto.randomUUID(),
+				review: { revision: (await roomFor(room.id).teacherState()).rosterRevision, participantIds: [studentId] }
+			})
 		).rejects.toMatchObject({ status: 409 });
 		expect(states.get(room.id)?.status).toBe('lobby');
 	});
@@ -768,6 +928,111 @@ describe('quiz room orchestration', () => {
 			status: 409
 		});
 	});
+	it('requires the roster names to be reviewed again and starts only the checked claims', async () => {
+		const input = opening();
+		await openQuizRoom(db, roomFor, ids.teacher, input, now);
+		const claimed = async (id: string, credentialHash: string) =>
+			roomFor(input.id).command(
+				{ kind: 'participant', participantId: id, credentialHash, connectionId: crypto.randomUUID() },
+				{ type: 'join', requestId: crypto.randomUUID() }
+			);
+		await claimed(ids.students[0], 'a'.repeat(64));
+		await claimed(ids.students[1], 'b'.repeat(64));
+		const start = async () => ({
+			type: 'start' as const,
+			requestId: crypto.randomUUID(),
+			review: { revision: (await roomFor(input.id).teacherState()).rosterRevision, participantIds: [ids.students[0]] }
+		});
+		const stale = await start();
+		await db.update(t.students).set({ name: 'Updated before review' }).where(eq(t.students.id, ids.students[0]));
+		await expect(commandQuizRoom(db, roomFor, ids.teacher, input.id, stale)).rejects.toMatchObject({ status: 409 });
+		const refreshed = await roomFor(input.id).teacherState();
+		expect(refreshed.participants[0]).toMatchObject({ name: 'Updated before review', status: 'lobby' });
+		expect((await db.select().from(t.quizRuns))[0].status).toBe('lobby');
+		const reviewed = await start();
+		const live = await commandQuizRoom(db, roomFor, ids.teacher, input.id, reviewed);
+		expect(live.view.participants.slice(0, 3).map(({ status }) => status)).toEqual([
+			'active',
+			'awaiting_admission',
+			'not_joined'
+		]);
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, reviewed)).receipt).toEqual(live.receipt);
+		expect((await db.select().from(t.quizRuns))[0].gradeBaselines).toHaveLength(12);
+		const closed = await close(input.id);
+		expect(closed.view.participants.slice(0, 3).map(({ status }) => status)).toEqual(['closed', 'absent', 'absent']);
+	});
+
+	it('keeps the original grade baselines when a competing reviewed start sees a stale lobby', async () => {
+		const input = opening();
+		await openQuizRoom(db, roomFor, ids.teacher, input, now);
+		await roomFor(input.id).command(
+			{
+				kind: 'participant',
+				participantId: ids.students[0],
+				credentialHash: 'a'.repeat(64),
+				connectionId: crypto.randomUUID()
+			},
+			{ type: 'join', requestId: crypto.randomUUID() }
+		);
+		const lobby = await roomFor(input.id).teacherState();
+		const start = {
+			type: 'start' as const,
+			requestId: crypto.randomUUID(),
+			review: { revision: lobby.rosterRevision, participantIds: [ids.students[0]] }
+		};
+		let reservedBaselines: (typeof t.quizRuns.$inferSelect)['gradeBaselines'] = [];
+		const staleLobbyRoomFor: QuizRoomResolver = (id) => ({
+			...roomFor(id),
+			teacherState: async () => {
+				const state = await roomFor(id).teacherState();
+				if (state.status === 'lobby') {
+					await commandQuizRoom(db, roomFor, ids.teacher, id, start);
+					const [run] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, id));
+					reservedBaselines = run.gradeBaselines;
+					await saveManualCorrection(1, 'graded');
+				}
+				return state;
+			}
+		});
+
+		await expect(
+			commandQuizRoom(db, staleLobbyRoomFor, ids.teacher, input.id, { ...start, requestId: crypto.randomUUID() })
+		).rejects.toMatchObject({ code: 'invalid_state' });
+		const [run] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, input.id));
+		expect(run.gradeBaselines).toEqual(reservedBaselines);
+		expect((await close(input.id)).grades?.conflicts).toContain(ids.students[0]);
+	});
+
+	it('reconciles an interrupted start against the already reserved roster before a reviewed start', async () => {
+		const input = opening();
+		await openQuizRoom(db, roomFor, ids.teacher, input, now);
+		await db.update(t.students).set({ name: 'Reserved student name' }).where(eq(t.students.id, ids.students[0]));
+		const interruptedRoomFor: QuizRoomResolver = (id) => ({
+			...roomFor(id),
+			command: async () => {
+				throw new Error('Fictional interruption before roster synchronization');
+			}
+		});
+		await expect(
+			commandQuizRoom(db, interruptedRoomFor, ids.teacher, input.id, {
+				type: 'start',
+				requestId: crypto.randomUUID()
+			})
+		).rejects.toThrow('before roster synchronization');
+		await db.update(t.students).set({ name: 'Later student name' }).where(eq(t.students.id, ids.students[0]));
+		const start = async () => ({
+			type: 'start' as const,
+			requestId: crypto.randomUUID(),
+			review: { revision: (await roomFor(input.id).teacherState()).rosterRevision, participantIds: [] }
+		});
+
+		await expect(commandQuizRoom(db, roomFor, ids.teacher, input.id, await start())).rejects.toMatchObject({
+			status: 409
+		});
+		expect((await roomFor(input.id).teacherState()).participants[0].name).toBe('Reserved student name');
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, await start())).view.status).toBe('running');
+	});
+
 	it('refreshes and freezes the expected cohort and grade baselines at first start', async () => {
 		const input = opening();
 		await openQuizRoom(db, roomFor, ids.teacher, input, now);
@@ -884,6 +1149,48 @@ describe('quiz room orchestration', () => {
 		expect(await db.select().from(t.quizGradeReports)).toHaveLength(12);
 		expect(await db.select().from(t.quizGradeReceipts)).toHaveLength(12);
 	});
+	it.each([true, false])(
+		'continues grade sync on a 404 only with evidence of a scoped erasure (%s)',
+		async (erased) => {
+			const room = await openQuizRoom(db, roomFor, ids.teacher, opening(), now);
+			const command = (type: 'start' | 'close') =>
+				roomFor(room.id).command({ kind: 'teacher' }, { type, requestId: crypto.randomUUID() });
+			await command('start');
+			await command('close');
+			const view = await roomFor(room.id).teacherState();
+			const departing = view.participants[0].id;
+			const resolver: QuizRoomResolver = (id) => ({
+				...roomFor(id),
+				reportGrade: async (input) => {
+					if (input.studentId === departing) {
+						if (erased)
+							await changeStudent(db, ids.currentClass, departing, {
+								expectedRevision: 1,
+								classRevision: 1,
+								confirm: true
+							});
+						error(404, 'Fictional unavailable correction.');
+					}
+					return roomFor(id).reportGrade(input);
+				}
+			});
+			const synced = synchronizeQuizGrades(db, resolver, ids.teacher, room.id);
+			if (!erased) {
+				await expect(synced).rejects.toMatchObject({ status: 404 });
+				expect(await db.select().from(t.quizGradeReports)).toEqual([]);
+				return;
+			}
+			expect(await synced).toEqual({ reported: view.participants.length - 1, conflicts: [] });
+			const reports = await db.select().from(t.quizGradeReports);
+			expect(reports.map(({ studentId }) => studentId).sort()).toEqual(
+				view.participants.flatMap(({ id }) => (id === departing ? [] : [id])).sort()
+			);
+			expect(await synchronizeQuizGrades(db, roomFor, ids.teacher, room.id)).toEqual({
+				reported: view.participants.length - 1,
+				conflicts: []
+			});
+		}
+	);
 	it('protects a manually changed mark and reports the conflict without overwriting it', async () => {
 		const input = opening();
 		await openQuizRoom(db, roomFor, ids.teacher, input, now);

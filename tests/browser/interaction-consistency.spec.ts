@@ -74,7 +74,7 @@ test('workspace and public surfaces preserve keyboard focus in both themes', asy
 test('calendar navigation becomes disabled while the requested month loads', async ({ app, page }) => {
 	await activate(page, app);
 	await page.goto(app.origin + '/');
-	const mobileCalendar = page.locator('.mobile-calendar > summary');
+	const mobileCalendar = page.locator('.calendar-disclosure > summary');
 	if (await mobileCalendar.isVisible()) await mobileCalendar.click();
 	const calendar = page.locator('.lesson-calendar:visible');
 	await expect(calendar).toHaveCount(1);

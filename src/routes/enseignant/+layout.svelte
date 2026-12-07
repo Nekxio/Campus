@@ -49,7 +49,7 @@
 						? 'Classes'
 						: 'Modules'}
 >
-	<DailyCalendarSync />
+	{#key data.calendarSession}<DailyCalendarSync session={data.calendarSession} />{/key}
 	{#if accountView}
 		<AccountWorkspace userName={data.user.name} currentView={accountView}>
 			{@render children()}

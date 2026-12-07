@@ -3,7 +3,7 @@ import { mcpScopes } from '../../src/lib/domain/remote-mcp.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
-test('requested permissions are preselected in compact, adjustable groups', async ({
+test('first authorization starts small and allows explicit full access', async ({
 	app,
 	page,
 	context,
@@ -49,14 +49,27 @@ test('requested permissions are preselected in compact, adjustable groups', asyn
 			.headers()
 			['www-authenticate'].match(/\bscope="([^"]+)"/)?.[1]
 			.split(' ') ?? [];
-	expect(discoveredScopes).toEqual([...mcpScopes]);
+	expect(discoveredScopes).toEqual(['modules:read']);
 	await openConsent(discoveredScopes);
-	await expect(page.locator('.permission-group')).toHaveCount(8);
+	await expect(page.locator('.permission-group')).toHaveCount(1);
+	await expect(page.getByRole('checkbox', { name: /Tout autoriser/ })).toHaveCount(0);
+	await expect(page.getByText('Des données d’étudiants sont concernées', { exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Autoriser Grouped fixture', exact: true }).click();
+	await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:47913\/callback\?/);
+	await openConsent(mcpScopes);
+	await expect(page.locator('.permission-group')).toHaveCount(11);
 	await expect(page.locator('.permission-group details[open]')).toHaveCount(0);
 	for (const scope of mcpScopes)
-		await expect(page.locator('input[type="checkbox"][name="scopes"][value="' + scope + '"]')).toBeChecked();
+		await expect(page.locator('input[type="checkbox"][name="scopes"][value="' + scope + '"]')).toBeChecked({
+			checked: scope === 'modules:read'
+		});
 	await expect(page.getByText('Suppression d’étudiants', { exact: true })).toBeVisible();
 	await expect(page.getByText('Purge des données annuelles', { exact: true })).toBeVisible();
+	await expect(page.getByText('La lecture des notes peut couvrir toute une classe.', { exact: false })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Données transmises aux applications (nouvel onglet)' })).toHaveAttribute(
+		'href',
+		'/confidentialite#assistants-ia'
+	);
 	await expect(page.getByRole('button', { name: 'Autoriser Grouped fixture', exact: true })).toBeEnabled();
 	await page.screenshot({ path: info.outputPath('consent-groups.png'), fullPage: true });
 	await page.emulateMedia({ colorScheme: 'dark' });
@@ -69,6 +82,8 @@ test('requested permissions are preselected in compact, adjustable groups', asyn
 	await page.setViewportSize(viewport);
 	const modules = page.getByRole('checkbox', { name: 'Modules et barèmes', exact: true });
 	await modules.focus();
+	await page.keyboard.press('Space');
+	await expect(modules).toBeChecked();
 	await page.keyboard.press('Space');
 	await expect(modules).toBeChecked({ indeterminate: true });
 	await expect(page.getByText('1 / 4 sélectionnés', { exact: true })).toBeVisible();
@@ -85,8 +100,7 @@ test('requested permissions are preselected in compact, adjustable groups', asyn
 	await expect(modules).toBeChecked({ indeterminate: true });
 	await modules.check();
 	await moduleDetails.click();
-	await page.getByRole('checkbox', { name: 'Quiz', exact: true }).uncheck();
-	await expect(page.getByText('0 / 3 sélectionnés', { exact: true })).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Tout autoriser', exact: true }).check();
 	await page.getByRole('button', { name: 'Autoriser Grouped fixture', exact: true }).click();
 	await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:47913\/callback\?/);
 	const exchange = await request.post(app.origin + '/api/auth/oauth2/token', {
@@ -101,7 +115,7 @@ test('requested permissions are preselected in compact, adjustable groups', asyn
 	});
 	expect(exchange.status()).toBe(200);
 	const granted: string = (await exchange.json()).scope;
-	expect(granted.split(' ').sort()).toEqual(mcpScopes.filter((scope) => !scope.startsWith('quizzes:')).sort());
+	expect(granted.split(' ').sort()).toEqual([...mcpScopes].sort());
 
 	const restricted = ['modules:read', 'modules:update', 'roster:manage'];
 	await openConsent(restricted);
@@ -109,6 +123,8 @@ test('requested permissions are preselected in compact, adjustable groups', asyn
 	await expect(page.locator('input[type="checkbox"][name="scopes"]')).toHaveCount(3);
 	await expect(page.getByText('Suppression d’étudiants', { exact: true })).toHaveCount(0);
 	await expect(page.getByText('Purge des données annuelles', { exact: true })).toHaveCount(0);
+	await expect(page.getByText('Des données d’étudiants sont concernées', { exact: true })).toBeVisible();
+	await expect(page.getByText('La lecture des notes peut couvrir toute une classe.', { exact: false })).toHaveCount(0);
 	await expect(page.getByRole('checkbox', { name: 'Classes et étudiants', exact: true })).toBeChecked();
 	await page.getByRole('button', { name: 'Refuser', exact: true }).click();
 	await expect(page).toHaveURL(/error=access_denied/);

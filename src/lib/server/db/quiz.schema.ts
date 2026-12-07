@@ -17,6 +17,7 @@ import {
 	assessments,
 	rubricLines,
 	corrections,
+	classes,
 	students
 } from './teaching.schema.js';
 import type { QuizArchiveReceipt, QuizContent, QuizDraftReceipt, QuizGradeReceipt } from '../../domain/quiz-content.js';
@@ -173,4 +174,18 @@ export const quizGradeReceipts = sqliteTable(
 		createdAt: createdAt()
 	},
 	(table) => [uniqueIndex('quiz_grade_receipt_request').on(table.teacherId, table.requestId)]
+);
+
+export const studentErasures = sqliteTable(
+	'student_erasure',
+	{
+		target: text('target').primaryKey(),
+		classId: text('class_id')
+			.notNull()
+			.references(() => classes.id, { onDelete: 'cascade' }),
+		commandFingerprint: text('command_fingerprint').notNull(),
+		pendingParticipantId: text('pending_participant_id'),
+		pendingRoomIds: text('pending_room_ids', { mode: 'json' }).$type<string[]>().notNull().default([])
+	},
+	(table) => [index('student_erasure_class').on(table.classId)]
 );

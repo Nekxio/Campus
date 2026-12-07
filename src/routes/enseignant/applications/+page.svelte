@@ -1,6 +1,8 @@
 <script lang="ts">
 	import PageHead from '#lib/components/shared/PageHead.svelte';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
+	import { teacherActivityLabels } from '#lib/domain/teacher-activity.js';
+	import { formatLessonDate } from '#lib/teaching/calendar.js';
 	import CalendarConnection from '#lib/components/calendar/CalendarConnection.svelte';
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	import { tick } from 'svelte';
@@ -33,11 +35,20 @@
 		};
 	};
 	const applications = $derived(data.applications.filter((a) => !removed.includes(a.id)));
+	type Activity = PageProps['data']['activity'][number];
+	const activityActor = (entry: Activity) => {
+		if (entry.kind === 'teacher') return 'Vous';
+		const reference = entry.grantId?.slice(-8);
+		if (entry.kind === 'key') return 'Clé agent · ' + reference;
+		const application = data.applications.find((item) => item.activityGrantId === entry.grantId);
+		return application?.name ?? 'Application · ' + entry.clientId + ' · ' + reference;
+	};
 	const revoked = async (id: string, name: string) => {
 		removed = [...removed, id];
 		message = 'L’accès de ' + name + ' a été révoqué.';
 		await tick();
 		document.getElementById('applications-heading')?.focus();
+		void invalidateAll();
 	};
 </script>
 
@@ -49,19 +60,24 @@
 	<header>
 		<h2 id="applications-heading" tabindex="-1" class="section-title">Applications connectées</h2>
 		<p class="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
-			Gérez le calendrier de votre école et les droits accordés à vos applications.
+			Connectez un assistant, consultez ses droits ou gérez votre calendrier.
 		</p>
 	</header>
-	<WorkSurface element="div">
-		<CalendarConnection initial={data.calendar} />
-	</WorkSurface>
-	<WorkSurface aria-labelledby="authorized-applications-heading" class="flex min-w-0 flex-col gap-6">
+	<WorkSurface aria-labelledby="assistant-connection-heading" class="flex min-w-0 flex-col gap-6">
 		<div class="flex min-w-0 flex-col gap-3">
-			<h2 id="authorized-applications-heading" class="panel-title">Applications autorisées</h2>
+			<h3 id="assistant-connection-heading" class="panel-title">Connecter un assistant</h3>
 			<AgentConnectionCommands connection={data.connection} />
+		</div>
+		<div class="flex min-w-0 flex-col gap-3 border-t border-border pt-5">
+			<h3 id="authorized-applications-heading" class="panel-title">Applications autorisées</h3>
+			<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
+				Cette liste affiche les droits accordés dans Campus. Pour vérifier que votre assistant peut les utiliser,
+				demandez-lui de lire vos modules.
+			</p>
 		</div>
 		{#each applications as application (application.id + ':' + application.reviewedVersion + ':' + (reviewedForm(application.id)?.data.reviewedVersion ?? ''))}<ApplicationGrant
 				{application}
+				latestActivity={data.activity.find((entry) => entry.grantId === application.activityGrantId)?.occurredAt}
 				initialForm={reviewedForm(application.id)}
 				initialIssue={reviewedForm(application.id) && form && 'message' in form ? form.message : ''}
 				initialStale={!!reviewedForm(application.id) && page.status === 409}
@@ -85,6 +101,33 @@
 			</p>
 			<p>Une révocation retire les droits de l’application. Elle conserve vos modules, vos notes et votre session.</p>
 		</aside>
+	</WorkSurface>
+	<WorkSurface aria-labelledby="activity-heading" class="flex min-w-0 flex-col gap-3">
+		<h3 id="activity-heading" class="panel-title">Activité récente</h3>
+		<p class="text-sm leading-relaxed text-muted-foreground">
+			Jusqu’à 50 actions des 30 derniers jours. Les contenus modifiés ne figurent pas dans cette liste.
+		</p>
+		{#if data.activity.length}
+			<ul role="list" class="divide-y divide-border">
+				{#each data.activity as entry (entry.receipt)}
+					<li class="grid min-w-0 gap-1 py-3 text-sm sm:grid-cols-2 sm:gap-x-5">
+						<p class="font-medium">{teacherActivityLabels[entry.action]}</p>
+						<p class="wrap-anywhere text-muted-foreground">{activityActor(entry)}</p>
+						<p class="text-muted-foreground">
+							<time datetime={entry.occurredAt}>{formatLessonDate(entry.occurredAt)}</time>
+							<span aria-hidden="true"> · </span>
+							{entry.outcome === 'succeeded' ? 'Terminée' : 'Finalisation en attente'}
+						</p>
+						<p class="wrap-anywhere text-muted-foreground">Reçu <code>{entry.receipt}</code></p>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="text-sm text-muted-foreground">Aucune action récente.</p>
+		{/if}
+	</WorkSurface>
+	<WorkSurface element="div">
+		<CalendarConnection initial={data.calendar} />
 	</WorkSurface>
 </div>
 

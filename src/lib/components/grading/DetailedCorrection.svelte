@@ -5,6 +5,7 @@
 		contextId: string;
 		students: StudentGrading[];
 		studentId: string;
+		requestedAssessmentId?: string | null;
 	};
 </script>
 
@@ -26,7 +27,7 @@
 </script>
 
 {#if student && data.rubric.assessments.length > 0}
-	{#key `${data.contextId}:${data.studentId}:${reloadVersion}`}
+	{#key `${data.contextId}:${data.studentId}:${data.requestedAssessmentId ?? ''}:${reloadVersion}`}
 		<DetailedCorrectionDraft {data} {student} onreload={reload} />
 	{/key}
 {:else}

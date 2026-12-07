@@ -2,6 +2,95 @@ import { fulfillFormAction } from './support/form-actions.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
+test.describe('public course without JavaScript', () => {
+	test.use({ javaScriptEnabled: false });
+
+	test('every published section is reachable from the class directory and supports history', async ({ app, page }) => {
+		const classUrl = `${app.origin}/classes/${app.ids.currentClass}`;
+		const courseUrl = `${app.origin}/modules/${app.ids.publicationContext}`;
+		await page.goto(classUrl);
+		await page.getByRole('link', { name: /Application web · publication démo/ }).click();
+		await expect(page).toHaveURL(courseUrl);
+		const navigation = page.getByRole('navigation', { name: 'Rubriques du cours', exact: true });
+
+		for (const [tab, label] of [
+			['quiz', 'Quiz'],
+			['dossiers', 'Dossiers et remises'],
+			['ressources', 'Ressources complémentaires'],
+			['suivi', 'Vu en cours / à faire'],
+			['supports', 'Supports du cours']
+		]) {
+			const sections = page.locator('summary').filter({ hasText: 'Changer de rubrique' });
+			if (!(await navigation.isVisible())) {
+				await expect(sections).toBeVisible();
+				await sections.press('Enter');
+			}
+			const link = navigation.getByRole('link', { name: label, exact: true });
+			await expect(link).toBeVisible();
+			if (tab === 'quiz') await link.click();
+			else await link.press('Enter');
+			await expect(page).toHaveURL(`${courseUrl}?tab=${tab}`);
+			await expect(page.locator(`#cours-${app.ids.publicationContext}-${tab}`)).toBeVisible();
+			await page.goBack();
+			await expect(page).toHaveURL(courseUrl);
+		}
+
+		await page.getByRole('link', { name: 'Retour à la classe', exact: true }).click();
+		await expect(page).toHaveURL(classUrl);
+	});
+});
+
+test('review sections without JavaScript reopen inside the selected preview', async ({ app, page, browser }, info) => {
+	await activate(page, app);
+	const context = await browser.newContext({
+		javaScriptEnabled: false,
+		storageState: await page.context().storageState(),
+		viewport: page.viewportSize(),
+		isMobile: info.project.use.isMobile,
+		hasTouch: info.project.use.hasTouch
+	});
+	try {
+		const review = await context.newPage();
+		const contextId = app.ids.publicationContext;
+		const classId = app.ids.currentClass;
+		const path = `/enseignant/modules/${app.ids.publicationModule}/publication`;
+		const initialUrl = `${app.origin}${path}?contexte=${contextId}&classe=${classId}&section=preparation`;
+		await review.goto(initialUrl);
+		const navigation = review.getByRole('navigation', { name: 'Sections de l’aperçu', exact: true });
+		const openNavigation = async () => {
+			if (await navigation.isVisible()) return;
+			const sections = review.locator('.review-sections summary');
+			await expect(sections).toBeVisible();
+			await sections.press('Enter');
+		};
+		for (const [tab, label] of [
+			['dossiers', 'Dossiers et remises'],
+			['ressources', 'Ressources complémentaires']
+		]) {
+			await openNavigation();
+			await navigation.getByRole('link', { name: label, exact: true }).press('Enter');
+			const selected = new URL(review.url());
+			expect(selected.pathname).toBe(path);
+			expect(selected.searchParams.get('contexte')).toBe(contextId);
+			expect(selected.searchParams.get('classe')).toBe(classId);
+			expect(selected.searchParams.get('section')).toBe('preparation');
+			expect(selected.searchParams.get('tab')).toBe(tab);
+			expect(selected.hash).toBe(`#review-${contextId}-${tab}`);
+			await expect(review.locator(selected.hash)).toBeVisible();
+			await openNavigation();
+			await expect(navigation.getByRole('link', { name: label, exact: true })).toHaveAttribute(
+				'aria-current',
+				'location'
+			);
+			await review.goBack();
+			await expect(review).toHaveURL(initialUrl);
+			await expect(review.locator(`#review-${contextId}-supports`)).toBeVisible();
+		}
+	} finally {
+		await context.close();
+	}
+});
+
 test('publication section links preserve the reviewed context through history and reload', async ({
 	app,
 	page

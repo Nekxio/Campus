@@ -174,13 +174,14 @@ export async function copyFixture(sourceRoot: string, allocated?: (directory: st
 		const databasePath = join(directory, 'fictional.db');
 		await writeFile(databasePath, '', { mode: 0o600, flag: 'wx' });
 		const databaseUrl = pathToFileURL(databasePath).href;
+		const adapter = join(directory, adapterPath);
+		// Keep shared adapter functions available while overriding the connection for the owned SQLite file.
+		await copyFile(adapter, join(dirname(adapter), 'fixture-adapter-source.ts'));
 		await writeFile(
-			join(directory, adapterPath),
-			`import { createClient, type Client } from '@libsql/client';
-import { drizzle } from 'drizzle-orm/libsql';
-import * as schema from './schema.js';
+			adapter,
+			`import { createClient } from '@libsql/client';
+export * from './fixture-adapter-source.js';
 const allocatedUrl = ${JSON.stringify(databaseUrl)};
-export function createDatabase(client: Client) { return drizzle(client, { schema }); }
 export function validateTursoSettings(url: string, authToken: string) {
 	if (url !== allocatedUrl || !authToken) throw new Error('Only the allocated fictional database is permitted.');
 }
@@ -188,7 +189,6 @@ export function createTursoClient(url: string, authToken: string) {
 	validateTursoSettings(url, authToken);
 	return createClient({ url });
 }
-export type Database = ReturnType<typeof createDatabase>;
 `
 		);
 		files[adapterPath].copied = hash(await readFile(join(directory, adapterPath)));

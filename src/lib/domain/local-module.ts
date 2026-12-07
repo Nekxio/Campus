@@ -56,6 +56,7 @@ const localRule = z.discriminatedUnion('kind', [
 export const localModuleSchema = z.strictObject({
 	title,
 	studentContent: localStudentContentSchema.optional(),
+	reader: moduleDraftSchema.shape.reader,
 	description: z.string().max(20000).default(''),
 	objectives: z.array(title).max(100).default([]),
 	preparation: preparationSchema.default({ framing: '', nextSteps: '', sourceLinks: [] }),
@@ -245,6 +246,7 @@ export function resolveLocalModule(
 		description: draft.description,
 		objectives: draft.objectives,
 		preparation: draft.preparation,
+		reader: draft.reader,
 		studentContent: content && {
 			...content,
 			dossiers: content.dossiers?.map((item) => {

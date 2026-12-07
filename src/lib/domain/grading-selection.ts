@@ -1,5 +1,7 @@
 import type { GradeGridData } from './grading.js';
 
+export const correctionAssessmentParameter = 'evaluation';
+
 export type GradingNavigationSelection = {
 	academicYear?: string | null;
 	classId?: string | null;
@@ -7,6 +9,7 @@ export type GradingNavigationSelection = {
 	contextId?: string | null;
 	section?: string | null;
 	studentId?: string | null;
+	assessmentId?: string | null;
 };
 
 export const completeGradingSelection = (
@@ -39,7 +42,8 @@ export const gradingSelectionQuery = (selection: GradingNavigationSelection): UR
 		module: selection.moduleId,
 		contexte: selection.contextId,
 		section: selection.section,
-		etudiant: selection.studentId
+		etudiant: selection.studentId,
+		[correctionAssessmentParameter]: selection.assessmentId
 	};
 	for (const [key, value] of Object.entries(fields)) if (value !== undefined && value !== null) query.set(key, value);
 	return query;

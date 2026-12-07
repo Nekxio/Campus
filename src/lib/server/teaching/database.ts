@@ -1,3 +1,4 @@
+import { withTeacherActivity } from '../mcp/activity.js';
 import type { Database } from '../db/index.js';
 import { createDatabase } from '../db/index.js';
 import { requireTeacher } from '../auth/access.js';
@@ -10,8 +11,12 @@ export const withTeacherDatabase = <T>(
 	locals: Parameters<typeof requireTeacher>[0] & Pick<App.Locals, 'serverTiming'>,
 	operation: (db: Database) => Promise<T>
 ) => {
-	requireTeacher(locals);
+	const { id: teacherId } = requireTeacher(locals);
 	return measureServerTiming(locals.serverTiming, 'data', () =>
-		withPrivateClient((client) => operation(createDatabase(instrumentDatabaseClient(client, locals.serverTiming))))
+		withPrivateClient((client) =>
+			withTeacherActivity({ kind: 'teacher', teacherId }, () =>
+				operation(createDatabase(instrumentDatabaseClient(client, locals.serverTiming)))
+			)
+		)
 	);
 };

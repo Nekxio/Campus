@@ -69,9 +69,14 @@ for (const failure of ['prepared reload', 'corrected name', 'lost claim response
 			if (failure === 'corrected name') await name.selectOption(fixture.roster[1].id);
 			await join.click();
 		} else {
+			const room = await (await context.request.get(app.origin + teacherPath)).json();
 			const started = await context.request.post(app.origin + teacherPath, {
 				headers: { Origin: app.origin },
-				data: { type: 'start', requestId: crypto.randomUUID() }
+				data: {
+					type: 'start',
+					requestId: crypto.randomUUID(),
+					review: { revision: room.view.rosterRevision, participantIds: [fixture.roster[0].id] }
+				}
 			});
 			expect(started.status()).toBe(200);
 			await join.click();

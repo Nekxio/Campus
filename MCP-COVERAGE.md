@@ -1,7 +1,7 @@
 # Application operations and remote MCP coverage
 
 The remote OAuth MCP is served at `/mcp`. The [connection commands](README.md#remote-teaching-mcp)
-identify the selected environment. The endpoint exposes up to **38 tools**, filtered by the
+identify the selected environment. The endpoint exposes up to **58 tools**, filtered by the
 connection's granted permissions. One tool can cover several HTTP
 endpoints and form actions through the same domain service.
 
@@ -10,154 +10,269 @@ Remote OAuth permissions do not widen local agent keys.
 
 ## Capabilities
 
-| Area                  | Remote capabilities                                                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Home and lists        | Teaching home, class workspace, module list and import context                                                           |
-| Classes and students  | Create/read/rename classes, append/rename/delete selected students, attach/recover/independently copy modules            |
-| Module content        | Create, update and patch drafts, resources, lessons, exercises, reference documents, dossiers and rubrics                |
-| Grading and proposals | Selected correction context, private proposals, complete grid, saved corrections/comments, proposal review and decisions |
-| Final PDF exports     | Validated class and individual document data; rendering stays in the browser                                             |
-| Publication           | Private review, explicit publish/unpublish, public class/module reads and quiz summaries                                 |
-| Annual lifecycle      | Review, history, archive, reopen and confirmed purge with module continuation choices                                    |
-| Teaching calendar     | Settings, preview, connect, sync and disconnect                                                                          |
-| Native quizzes        | Read/create/patch drafts and explicitly save reviewed content; room control remains manual                               |
+| Area                      | Remote capabilities                                                                                                                                        |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home, classes and roster  | Teaching home, module and class lists, class creation/rename, roster reads/additions/renames, individual erasure and recovery, module attachment/copy      |
+| Module preparation        | Drafts, resources, lessons, exercises, reference documents, dossiers, reader settings and rubrics                                                          |
+| Grading and oral defenses | Individual corrections and comments, grid, proposal review and decisions, live oral workspace reads, group passages and private schedules                  |
+| Final PDFs                | Class and individual checks and document projections, with the same renderer available locally                                                             |
+| Publication and year      | Private review, explicit publish/unpublish, public classes/modules/quizzes, archived history, year archive/reopen, irreversible purge and cleanup recovery |
+| Calendar                  | Settings, preview, connect, sync and disconnect                                                                                                            |
+| Quizzes and live rooms    | Draft/edit/review, archive/restore, room listing, teacher state, eligibility, opening, retakes, first sittings and live commands                           |
+| Teacher account           | Own profile and name, existing passkey list and safe revocation, OAuth application list and revocation, browser handoff for new OAuth consent              |
 
-Account operations are excluded: profile, activation/invitations, login/logout, passkeys, sessions, OAuth consent and application revocation. Static legal/error pages do not manipulate teaching records. Browser selection preferences and PDF rendering/download remain local UI behavior.
+PDF tools apply the same saved-data checks and class/individual allowlists as Campus. Use the exported
+`structuredContent` as JSON on standard input to `node --import=tsx scripts/campus-grade-pdf.ts <class|student> OUTPUT.pdf`
+from this checkout. The renderer uses the same fonts and layout as the browser and exclusively
+creates a new local file. The document remains private and Campus stores no generated PDF.
 
-The teacher manages quiz archiving, restoration and rooms in Campus. Room listing, reading, opening, retakes and lifecycle commands remain under manual teacher control. Student quiz joining, credentials, answers and submissions use the participant protocol. Quiz draft preparation and public quiz summaries remain available through MCP. MCP transport and OAuth discovery provide the protocol infrastructure.
+Creating a passkey remains a personal action. The existing operator reinvitation to the same email
+preserves the teacher's account, and the teacher uses the invitation and verifies on their authenticator.
+For a new OAuth grant the tool hands off to the Campus connection page; a trusted client starts its
+own consent request and the teacher decides in Campus. A current grant cannot authorize itself.
+Campus sign-in/logout, public participant credentials and answers, static pages, UI preferences,
+local files and operator/deployment operations have their own entry points.
 
 There is no independent class, module or quiz DELETE operation in the application. Existing explicit module-part removals, student deletion and annual purge are covered; no new product deletion operation is invented.
 
+`delete_student` permanently erases the selected student and their private records, including current and historical quiz-room access, answers and grades. Repeat an approved command unchanged after a lost response or use `resume_student_erasure` while the receipt's `remaining` count is positive. The receipt contains only the count.
+
+For `add_class_students`, use a fresh student UUID and set `allowHomonym: true` only for an explicitly
+reviewed person who shares a roster name. The same transactional roster service applies the decision
+in the class import preview. Retry the identical batch if its response is lost.
+
+### Data selection
+
+`get_classes` returns class counts and module summaries. Its `selected` field is `null` until you
+provide an exact `classId` to read that roster. `get_import_context` omits the host `sourcePath`
+in remote MCP and in the agent HTTP adapter. Local folder binding uses the existing module and
+entity UUIDs. `get_correction_context` returns the exact class roster and rubric. Only a supplied
+`studentId` loads that student's corrections and semester comment.
+
+`get_grade_grid` still returns the complete legacy shape when called with only the exact
+`moduleId`, `contextId` and optional `includeArchived`, for grids of up to 100 students within the
+response limit. To read a larger grid, request `mode: "summary"` for identifiers, revisions,
+`studentCount` and `snapshot`. Set `includeRubric: true` to include the selected context's rubric.
+Request `mode: "page"` for student rows with their corrections and private comments. Pages default
+to 20 students and accept a `limit` from 1 to 25. They follow roster position, then student ID.
+Pass the returned `nextCursor` as `cursor` with the same selection and continue until it is `null`.
+Keep pages from the same `snapshot`. On `CONFLICT`, discard the collected pages, request a fresh
+summary and start again without a cursor.
+
 ## Authorization and recovery
 
-- Existing OAuth grants do not acquire mutation powers automatically. Sensitive scopes require explicit consent; advertising or installing a tool does not grant its permissions.
-- OAuth discovery and the initial unauthenticated challenge advertise every supported scope, so the copied connection commands open the complete, adjustable consent screen. Explicitly restricted requests and insufficient-scope challenges keep their selected permissions. Dynamic client registration still defaults to `modules:read`; advertising a scope never grants it.
-- `roster:update` permits renaming/attachment; `roster:delete` separately permits deletion with current student/class revisions and `confirm=true`.
-- `grades:read` permits full grids, comments, proposal review and final export projections. `grades:write` permits saved corrections/comments and proposal decisions.
-- `publications:write` is separate from all draft scopes. Imports still never publish automatically. Explicit publication decisions reuse the review's revisions, confirmation and request receipt.
-- `annual:read`, `annual:write` and the additional `annual:purge` separate review, archive/reopen and irreversible cleanup. Purge keeps the existing reviewed token, exact typed year, retained-PDF confirmation and explicit continue/pause decisions. Never invent those confirmations.
-- `calendar:read` and `calendar:write` use the teacher-bound app workflow. The stored private feed URL is never returned.
-- `quizzes:review` permits saving a reviewed quiz. Ordinary draft imports keep their review marker. There is no room-control scope or room command in MCP. Annual purge still cleans up associated private room data through the existing confirmed annual lifecycle.
-- Receipt-backed operations retain stable retry identities. Non-receipted writes advertise `idempotentHint=false`: reread after a conflict or lost response rather than blindly repeating a copy, rename or delete.
+- Resource metadata publishes the full scope catalog. The initial unauthorized response and a request without scopes start with `modules:read`. Request additional scopes explicitly through OAuth. Consent can select all requested rights, or groups and individual rights with their prerequisites. New rights start unchecked and the signed OAuth request bounds the selection. Existing grants retain their rights until a new explicit consent or revocation.
+- Roster deletion, grading, publication, annual purge, calendar, reviewed quiz editing, oral defense, room operation and account management have separate rights. Room commands that close a sitting, interrupt it or remove a student from the cohort additionally require grading rights. Participant joining and answer submission remain student-only protocol operations.
+- To start a quiz, review the participants in `get_quiz_room` and pass `view.rosterRevision` as `command.review.revision`. Refresh the reviewed list if its membership or claims change.
+- Annual purge retains the reviewed token, exact year, retained-PDF confirmation and each module's continue/pause selection. The written approval covers the deletion itself. Cleanup can be resumed for the same year with the purge scope. The annual view reports the count of pending rooms.
+- The private calendar feed URL is never returned. Programmatic publication uses the same review, revisions and stable request receipt as the interface. Draft and local imports remain private.
+- Persistent offline access requires explicit opt-in. The application refreshes short-lived access credentials and the teacher can revoke it from Applications. Session-bound grants end with the teaching session.
+- For receipt-backed actions, retry the same input including the confirmation proof if one was used. For other writes, reread after a conflict or lost response to reconcile the current state.
+
+### Written approval
+
+Destructive agent operations receive a French question identifying the affected items and effects.
+This includes erasing students and annual records, unpublishing, revoking credentials, destructive
+room commands and actual loss of saved content such as removing nested items or clearing stored
+scores or comments. A normal edit to retained values is allowed under its scope. An explicit batch
+may receive one question covering every item. The application still requires distinct attestations
+such as retained PDFs.
+
+When supported, Campus sends an MCP form with **Oui**, **Non** and **Autre**. Otherwise it returns the
+exact question in `structuredContent.review`. Show that question verbatim, wait for the teacher's
+written choice in the current terminal conversation and repeat the same call with
+`confirmation: { challenge, answer: "oui" }` only after a yes. A negative answer or **Autre** cancels
+the request and clarification requires a new question. The terminal relay trusts the client to convey
+the actual written response. The challenge is a server-verified binding, not a signature from the teacher.
+Local stdio uses the same interaction; raw agent endpoints return the review and take the proof in
+`Campus-Approval-Challenge` and `Campus-Approval-Answer` headers.
+
+A pending challenge expires after five minutes and is bound to the authenticated teacher, active
+grant or key, effective rights, exact action, target, impact and revisions. Use a fresh review after
+any change. A successful confirmation cannot authorize a different command. An exact completed
+retry returns its receipt while recovery remains available. The confirmation store retains hashes
+and timestamps for this purpose, without the question or its private labels.
+
+## Recent activity
+
+Applications shows up to 50 recent sensitive writes attributed to the teacher, the precise OAuth
+grant and client, or the local agent key. Each entry contains an action, time, outcome and opaque
+receipt. It excludes argument values, links, teaching content, student identities and grades.
+The business write and the activity entry commit together in SQL. A durable room command uses its
+acknowledged receipt for the idempotent SQL entry. When known work remains in a live room or quiz
+grades still need transferring, the entry shows pending finalization until that workflow finishes.
+Reads and writes retain up to 500 entries per teacher across all actors, and remove entries that
+have reached 30 days. Exact retries preserve the timestamp, actor and receipt of retained activity
+entries. The activity limit does not affect business receipts.
 
 The local and remote `patch_module_draft` tools accept editorial fields under `patch.studentContent`. Reference documents, sections, dossiers, dossier group summaries and resource groups merge by their existing identities. Use `remove.referenceDocuments`, `remove.resourceGroups` and a document's `removeSectionIds` for explicit removal. A supplied workshop `links` array replaces that workshop's previous links. Optional dossier fields and guidance marked nullable in the tool schema use `null` to clear the value. Read exact UUIDs and current revisions with `get_import_context` before editing. The practice-session relationship and order still use the lesson's ordered `exerciseIds`. A document marked `published` is eligible for the next explicit module publication decision, and the public snapshot omits draft documents and references to them.
+
+Reader settings use `reader` on a module draft and `patch.reader` in either MCP. Use the module's
+exact UUIDs for hidden resources and link origins or targets. Omitted reader settings are retained.
+Each supplied category replaces its previous value, so `hiddenResourceIds: []` clears that list
+and `exerciseLinks: {}` clears exercise links. `patch.reader: null` clears all reader settings.
+The publication review omits hidden resources and links that cannot resolve to public content.
 
 Granted rights can be revoked through the connected-applications UI. Connecting a client does not
 migrate or rewrite teaching records. Deployment rollback and migration decisions remain operator
 procedures; they do not replace per-operation authorization.
 
+### MCP failure codes
+
+Tool failures keep `isError: true` and a French message in `content`. Read the machine contract from
+`structuredContent.error`, which contains `code`, `recovery`, and `retryAfterSeconds` when available.
+HTTP failures keep their status and expose the same fields under `failure`. OAuth challenges still
+use `WWW-Authenticate`. When the request limiter provides a delay, HTTP 429 also carries that value
+in `Retry-After`, expressed in seconds.
+
+| Code                                           | Recovery                                                                                                                                  |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `VALIDATION`, `NOT_FOUND`, `REQUEST_TOO_LARGE` | `CORRECT_INPUT` before sending a new command.                                                                                             |
+| `RESPONSE_TOO_LARGE`                           | `CORRECT_INPUT` by requesting a smaller selection or using pages.                                                                         |
+| `CONFLICT`                                     | `REREAD` the current state and reconcile before issuing a new command.                                                                    |
+| `UNAUTHORIZED`, `FORBIDDEN`                    | `AUTHORIZE` with the appropriate connection and grant.                                                                                    |
+| `RATE_LIMITED`                                 | `RETRY_IDENTICAL` after the quota permits it.                                                                                             |
+| `UNAVAILABLE`                                  | `RETRY_IDENTICAL` for reads and idempotent commands after a transient failure. For other writes, `REREAD` before issuing another command. |
+| `INTERNAL_ERROR`                               | `REREAD` after an uncertain non-idempotent write. `NONE` gives no automatic recovery instruction.                                         |
+
+`RETRY_IDENTICAL` preserves every argument and the same business `requestId`, when required. An HTTP
+JSON-RPC ID is separate from that business UUID. Send a safe integer or a nonempty string of up to
+128 UTF-8 bytes. Invalid IDs receive an HTTP 400 JSON-RPC error with `id: null`.
+
+Remote HTTP MCP responses are limited to 4,194,304 encoded UTF-8 bytes, including the RPC ID,
+escaping and any transport framing. Local stdio responses are limited to 1,000,000 bytes including
+their newline. Successful tool results include both JSON text for legacy clients and structured
+content. Oversized results return `RESPONSE_TOO_LARGE` as a tool error or HTTP 413 when the final
+HTTP envelope exceeds the limit. The agent HTTP adapter and local client also limit agent response
+bodies to 1,000,000 bytes. After an oversized write response, reread the saved state before issuing
+another command.
+
 ## Verification limits
 
-Integration tests use real OAuth and MCP calls against isolated migrated SQLite databases. Tests verify that room tools and room-control scopes are absent, including direct tool calls, while quiz preparation remains available. Existing application tests cover manual room lifecycle operations; they do not establish production Durable Object/network behavior. PDF tools return validated document data rather than PDF bytes. Production smoke checks must not publish modules, delete students or open rooms merely to verify installation.
+Integration tests exercise the real OAuth and MCP handlers on migrated fictional SQLite databases.
+The starter grant omits room tools and rejects direct calls. An explicit room grant enables the
+authorized reads, commands and retakes. The room tests cover durable receipt replay and grade
+transfer after logout, including recovery from a partial transfer. The legacy HTTP SDK test checks
+the exact written question in both `structuredContent.review` and the standard text result.
+Local Workerd tests exercise the real Durable Object binding, and desktop and mobile Chromium tests
+cover native consent and rendering exports from validated document data. These tests use local
+fixtures. Production smoke checks must not publish, erase students or open rooms merely to verify
+installation.
 
 ## Complete HTTP endpoint inventory
 
-| Methods                    | Route                                                                                | MCP equivalent / disposition                           |
-| -------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| GET                        | `/.well-known/oauth-authorization-server/api/auth`                                   | MCP/OAuth protocol infrastructure                      |
-| GET                        | `/.well-known/oauth-protected-resource/mcp`                                          | MCP/OAuth protocol infrastructure                      |
-| POST                       | `/api/activation`                                                                    | Account excluded                                       |
-| POST                       | `/api/agent/classes`                                                                 | create_class                                           |
-| GET                        | `/api/agent/context`                                                                 | get_import_context                                     |
-| GET                        | `/api/agent/correction-context`                                                      | get_correction_context                                 |
-| POST                       | `/api/agent/modules`                                                                 | create_module_draft                                    |
-| PATCH                      | `/api/agent/modules/[moduleId]`                                                      | patch_module_draft / update_module_draft               |
-| POST                       | `/api/agent/proposals`                                                               | propose_correction                                     |
-| POST                       | `/api/agent/quizzes`                                                                 | create_quiz_draft                                      |
-| PATCH                      | `/api/agent/quizzes/[quizId]`                                                        | patch_quiz_draft                                       |
-| GET                        | `/api/agent/quizzes/context`                                                         | get_quiz_context                                       |
-| GET, POST                  | `/api/agent/roster`                                                                  | get_class_roster / add_class_students                  |
-| GET, POST                  | `/api/auth/[...all]`                                                                 | Account excluded                                       |
-| POST                       | `/api/enseignant/compte`                                                             | Account excluded                                       |
-| POST                       | `/api/mcp/applications/revoke`                                                       | Account excluded                                       |
-| POST                       | `/api/mcp/consent`                                                                   | Account excluded                                       |
-| GET                        | `/api/quizzes/[contextId]`                                                           | list_public_quizzes                                    |
-| GET, POST                  | `/api/quizzes/[contextId]/rooms/[runId]`                                             | Participant protocol; quiz rooms excluded from MCP     |
-| GET                        | `/api/session`                                                                       | Account excluded                                       |
-| POST                       | `/api/teaching/calendar`                                                             | calendar_command                                       |
-| POST                       | `/api/teaching/classes`                                                              | create_class                                           |
-| PATCH                      | `/api/teaching/classes/[classId]`                                                    | update_class                                           |
-| POST                       | `/api/teaching/classes/[classId]/modules`                                            | attach_module                                          |
-| POST                       | `/api/teaching/classes/[classId]/students`                                           | add_class_students (durable parsed identities)         |
-| DELETE, PATCH              | `/api/teaching/classes/[classId]/students/[studentId]`                               | update_student / delete_student                        |
-| GET                        | `/api/teaching/contexts/[contextId]/export`                                          | get_class_grade_export                                 |
-| PATCH                      | `/api/teaching/contexts/[contextId]/students/[studentId]/assessments/[assessmentId]` | save_correction                                        |
-| PATCH                      | `/api/teaching/contexts/[contextId]/students/[studentId]/comment`                    | save_semester_comment                                  |
-| GET                        | `/api/teaching/contexts/[contextId]/students/[studentId]/export`                     | get_student_grade_export                               |
-| POST                       | `/api/teaching/modules`                                                              | create_module_draft                                    |
-| GET, PATCH                 | `/api/teaching/modules/[moduleId]`                                                   | get_import_context / patch_module_draft                |
-| GET, POST                  | `/api/teaching/modules/[moduleId]/publication`                                       | get_publication_review / decide_publication            |
-| PATCH                      | `/api/teaching/modules/[moduleId]/rubric`                                            | patch_module_draft with rubric                         |
-| POST                       | `/api/teaching/proposals/[proposalId]/decision`                                      | decide_correction_proposal                             |
-| GET, POST                  | `/api/teaching/quiz-rooms/[runId]`                                                   | Manual teacher control; excluded from MCP              |
-| GET                        | `/api/teaching/quiz-rooms/[runId]/candidates`                                        | Manual teacher control; excluded from MCP              |
-| GET, POST                  | `/api/teaching/quizzes`                                                              | get_quiz_context / create_quiz_draft / save_quiz_draft |
-| GET, PATCH                 | `/api/teaching/quizzes/[quizId]`                                                     | get_quiz_context / patch_quiz_draft / save_quiz_draft  |
-| POST                       | `/api/teaching/quizzes/[quizId]/rooms`                                               | Manual teacher control; excluded from MCP              |
-| POST                       | `/api/teaching/years/[academicYear]`                                                 | decide_annual_year                                     |
-| GET                        | `/api/teaching/years/[academicYear]/contexts/[contextId]`                            | get_annual_history                                     |
-| DELETE, GET, OPTIONS, POST | `/mcp`                                                                               | MCP/OAuth protocol infrastructure                      |
+| Methods                    | Route                                                                                | MCP equivalent / disposition                                        |
+| -------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| GET                        | `/.well-known/campus-readiness`                                                      | Operator readiness probe                                            |
+| GET                        | `/.well-known/oauth-authorization-server/api/auth`                                   | MCP/OAuth protocol infrastructure                                   |
+| GET                        | `/.well-known/oauth-protected-resource/mcp`                                          | MCP/OAuth protocol infrastructure                                   |
+| POST                       | `/api/activation`                                                                    | Manual invitation and authenticator                                 |
+| POST                       | `/api/agent/classes`                                                                 | create_class                                                        |
+| GET                        | `/api/agent/context`                                                                 | get_import_context                                                  |
+| GET                        | `/api/agent/correction-context`                                                      | get_correction_context                                              |
+| POST                       | `/api/agent/modules`                                                                 | create_module_draft                                                 |
+| PATCH                      | `/api/agent/modules/[moduleId]`                                                      | patch_module_draft / update_module_draft                            |
+| POST                       | `/api/agent/proposals`                                                               | propose_correction                                                  |
+| POST                       | `/api/agent/quizzes`                                                                 | create_quiz_draft                                                   |
+| PATCH                      | `/api/agent/quizzes/[quizId]`                                                        | patch_quiz_draft                                                    |
+| GET                        | `/api/agent/quizzes/context`                                                         | get_quiz_context                                                    |
+| GET, POST                  | `/api/agent/roster`                                                                  | get_class_roster / add_class_students                               |
+| GET, POST                  | `/api/auth/[...all]`                                                                 | Teacher authentication; existing credentials also have scoped tools |
+| POST                       | `/api/enseignant/compte`                                                             | update_teacher_profile                                              |
+| POST                       | `/api/mcp/applications/revoke`                                                       | revoke_teacher_application                                          |
+| POST                       | `/api/mcp/consent`                                                                   | Trusted teacher OAuth consent                                       |
+| GET                        | `/api/quizzes/[contextId]`                                                           | list_public_quizzes                                                 |
+| GET, POST, PUT             | `/api/quizzes/[contextId]/rooms/[runId]`                                             | Student join, updates and answers; never delegated                  |
+| GET                        | `/api/session`                                                                       | Browser session probe                                               |
+| POST                       | `/api/teaching/calendar`                                                             | calendar_command                                                    |
+| POST                       | `/api/teaching/classes`                                                              | create_class                                                        |
+| PATCH                      | `/api/teaching/classes/[classId]`                                                    | update_class                                                        |
+| POST                       | `/api/teaching/classes/[classId]/modules`                                            | attach_module                                                       |
+| POST                       | `/api/teaching/classes/[classId]/students`                                           | add_class_students (durable parsed identities)                      |
+| DELETE, PATCH              | `/api/teaching/classes/[classId]/students/[studentId]`                               | update_student / delete_student                                     |
+| GET                        | `/api/teaching/contexts/[contextId]/export`                                          | get_class_grade_export                                              |
+| PATCH                      | `/api/teaching/contexts/[contextId]/students/[studentId]/assessments/[assessmentId]` | save_correction                                                     |
+| PATCH                      | `/api/teaching/contexts/[contextId]/students/[studentId]/comment`                    | save_semester_comment                                               |
+| GET                        | `/api/teaching/contexts/[contextId]/students/[studentId]/export`                     | get_student_grade_export                                            |
+| POST                       | `/api/teaching/modules`                                                              | create_module_draft                                                 |
+| GET, PATCH                 | `/api/teaching/modules/[moduleId]`                                                   | get_import_context / patch_module_draft                             |
+| GET, POST                  | `/api/teaching/modules/[moduleId]/publication`                                       | get_publication_review / decide_publication                         |
+| PATCH                      | `/api/teaching/modules/[moduleId]/rubric`                                            | patch_module_draft with rubric                                      |
+| POST                       | `/api/teaching/proposals/[proposalId]/decision`                                      | decide_correction_proposal                                          |
+| GET, POST                  | `/api/teaching/quiz-rooms/[runId]`                                                   | get_quiz_room / command_quiz_room                                   |
+| GET                        | `/api/teaching/quiz-rooms/[runId]/candidates`                                        | get_quiz_room_candidates                                            |
+| GET, POST                  | `/api/teaching/quizzes`                                                              | get_quiz_context / create_quiz_draft / save_quiz_draft              |
+| GET, PATCH                 | `/api/teaching/quizzes/[quizId]`                                                     | get_quiz_context / patch_quiz_draft / save_quiz_draft               |
+| POST                       | `/api/teaching/quizzes/[quizId]/rooms`                                               | open_quiz_room                                                      |
+| POST                       | `/api/teaching/years/[academicYear]`                                                 | decide_annual_year                                                  |
+| POST                       | `/api/teaching/years/[academicYear]/quiz-cleanup`                                    | resume_annual_quiz_cleanup                                          |
+| GET                        | `/api/teaching/years/[academicYear]/contexts/[contextId]`                            | get_annual_history                                                  |
+| DELETE, GET, OPTIONS, POST | `/mcp`                                                                               | MCP/OAuth protocol infrastructure                                   |
 
-**55 method handlers across 43 route files.** The Better Auth GET/POST catch-all owns additional authentication subroutes; these are excluded account operations.
-
-Totals: **20 GET, 23 POST, 9 PATCH, 2 DELETE and 1 OPTIONS**; no PUT or HEAD handler is explicitly exported. Page loads and named form actions are counted separately below.
+**58 method handlers across 45 route files.** The Better Auth catch-all also owns browser authentication subroutes. Page loads and named form actions are counted separately below.
 
 ## Page reads (GET / load)
 
-| Page                                           | MCP equivalent / disposition                                         |
-| ---------------------------------------------- | -------------------------------------------------------------------- |
-| `/`                                            | get_teacher_home (account identity omitted)                          |
-| `/activation`                                  | Account excluded                                                     |
-| `/autoriser`                                   | Account excluded                                                     |
-| `/classes/[classId]`                           | get_public_class                                                     |
-| `/connexion`                                   | Account excluded                                                     |
-| `/connexion/application`                       | Account excluded                                                     |
-| `/enseignant/applications`                     | Account excluded; calendar: get_calendar_settings                    |
-| `/enseignant/classes`                          | get_classes / get_class_roster                                       |
-| `/enseignant/classes/annees`                   | get_annual_data                                                      |
-| `/enseignant/compte`                           | Account excluded                                                     |
-| `/enseignant/modules`                          | list_modules                                                         |
-| `/enseignant/modules/[moduleId]`               | get_import_context                                                   |
-| `/enseignant/modules/[moduleId]/bareme`        | get_import_context (includes rubric)                                 |
-| `/enseignant/modules/[moduleId]/publication`   | get_publication_review                                               |
-| `/enseignant/modules/[moduleId]/quiz`          | get_quiz_context; rooms controlled manually                          |
-| `/enseignant/modules/nouveau`                  | get_import_context / get_classes                                     |
-| `/enseignant/notation`                         | get_grade_grid (explicit IDs; browser selection preferences omitted) |
-| `/enseignant/notation/[contextId]/[studentId]` | get_correction_context / get_grade_grid                              |
-| `/enseignant/propositions`                     | get_proposal_review                                                  |
-| `/enseignant/quiz/[runId]`                     | Manual teacher control; excluded from MCP                            |
-| `/enseignant` layout                           | Account identity excluded                                            |
-| `/enseignant/vue-etudiante`                    | list_published_classes / list_modules / get_public_module            |
-| `/modules/[contextId]`                         | get_public_module                                                    |
-| `/modules/[contextId]/quiz/[runId]`            | Participant transport; quiz rooms excluded from MCP                  |
+| Page                                                         | MCP equivalent / disposition                                         |
+| ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `/`                                                          | get_teacher_home (account identity omitted)                          |
+| `/activation`                                                | Manual invitation and authenticator                                  |
+| `/autoriser`                                                 | Trusted teacher OAuth consent via the connection handoff             |
+| `/classes/[classId]`                                         | get_public_class                                                     |
+| `/connexion`                                                 | Teacher WebAuthn sign-in                                             |
+| `/connexion/application`                                     | begin_teacher_application_consent (trusted client completes OAuth)   |
+| `/enseignant/applications`                                   | list_teacher_applications / get_calendar_settings                    |
+| `/enseignant/classes`                                        | get_classes / get_class_roster                                       |
+| `/enseignant/classes/annees`                                 | get_annual_data                                                      |
+| `/enseignant/compte`                                         | get_teacher_profile / list_teacher_passkeys                          |
+| `/enseignant/modules`                                        | list_modules                                                         |
+| `/enseignant/modules/[moduleId]`                             | get_import_context                                                   |
+| `/enseignant/modules/[moduleId]/bareme`                      | get_import_context (includes rubric)                                 |
+| `/enseignant/modules/[moduleId]/publication`                 | get_publication_review                                               |
+| `/enseignant/modules/[moduleId]/quiz`                        | get_quiz_context / list_quiz_rooms                                   |
+| `/enseignant/modules/nouveau`                                | get_import_context / get_classes                                     |
+| `/enseignant/notation`                                       | get_grade_grid (explicit IDs; browser selection preferences omitted) |
+| `/enseignant/notation/[contextId]/[studentId]`               | get_correction_context / get_grade_grid                              |
+| `/enseignant/notation/[contextId]/soutenance/[assessmentId]` | get_oral_workspace                                                   |
+| `/enseignant/propositions`                                   | get_proposal_review                                                  |
+| `/enseignant/quiz/[runId]`                                   | get_quiz_room / get_quiz_room_candidates                             |
+| `/enseignant` layout                                         | get_teacher_profile; navigation and browser session are UI concerns  |
+| `/enseignant/vue-etudiante`                                  | list_published_classes / list_modules / get_public_module            |
+| `/modules/[contextId]`                                       | get_public_module                                                    |
+| `/modules/[contextId]/quiz/[runId]`                          | Student participant protocol                                         |
 
 ## Named form actions (POST)
 
-| Page                                           | Action              | MCP equivalent / disposition              |
-| ---------------------------------------------- | ------------------- | ----------------------------------------- |
-| `/autoriser`                                   | `decideConsent`     | Account-excluded                          |
-| `/enseignant/applications`                     | `revokeApplication` | Account-excluded                          |
-| `/enseignant/applications`                     | `calendarCommand`   | calendar_command                          |
-| `/enseignant/classes`                          | `createClass`       | create_class                              |
-| `/enseignant/classes`                          | `updateClass`       | update_class                              |
-| `/enseignant/classes`                          | `addStudent`        | add_class_students                        |
-| `/enseignant/classes`                          | `importStudents`    | add_class_students                        |
-| `/enseignant/classes`                          | `updateStudent`     | update_student                            |
-| `/enseignant/classes`                          | `removeStudent`     | delete_student                            |
-| `/enseignant/classes`                          | `attachModule`      | attach_module                             |
-| `/enseignant/classes/annees`                   | `decideYear`        | decide_annual_year                        |
-| `/enseignant/compte`                           | `updateProfile`     | Account-excluded                          |
-| `/enseignant/modules/[moduleId]`               | `saveModule`        | patch_module_draft                        |
-| `/enseignant/modules/[moduleId]/bareme`        | `saveRubric`        | patch_module_draft                        |
-| `/enseignant/modules/[moduleId]/publication`   | `decidePublication` | decide_publication                        |
-| `/enseignant/modules/[moduleId]/quiz`          | `saveQuiz`          | save_quiz_draft                           |
-| `/enseignant/modules/[moduleId]/quiz`          | `setArchive`        | Manual teacher archive or restoration     |
-| `/enseignant/modules/[moduleId]/quiz`          | `openRoom`          | Manual teacher control; excluded from MCP |
-| `/enseignant/modules/nouveau`                  | `createModule`      | create_module_draft                       |
-| `/enseignant/notation/[contextId]/[studentId]` | `saveAssessment`    | save_correction                           |
-| `/enseignant/notation/[contextId]/[studentId]` | `saveComment`       | save_semester_comment                     |
-| `/enseignant/propositions`                     | `decideProposal`    | decide_correction_proposal                |
-| `/enseignant/quiz/[runId]`                     | `createRetake`      | Manual teacher control; excluded from MCP |
+| Page                                                         | Action                 | MCP equivalent / disposition                              |
+| ------------------------------------------------------------ | ---------------------- | --------------------------------------------------------- |
+| `/autoriser`                                                 | `decideConsent`        | Trusted teacher OAuth consent                             |
+| `/enseignant/applications`                                   | `revokeApplication`    | revoke_teacher_application                                |
+| `/enseignant/applications`                                   | `calendarCommand`      | calendar_command                                          |
+| `/enseignant/classes`                                        | `createClass`          | create_class                                              |
+| `/enseignant/classes`                                        | `updateClass`          | update_class                                              |
+| `/enseignant/classes`                                        | `addStudent`           | add_class_students                                        |
+| `/enseignant/classes`                                        | `importStudents`       | add_class_students                                        |
+| `/enseignant/classes`                                        | `updateStudent`        | update_student                                            |
+| `/enseignant/classes`                                        | `removeStudent`        | delete_student                                            |
+| `/enseignant/classes`                                        | `resumeStudentErasure` | resume_student_erasure                                    |
+| `/enseignant/classes`                                        | `attachModule`         | attach_module                                             |
+| `/enseignant/classes/annees`                                 | `decideYear`           | decide_annual_year                                        |
+| `/enseignant/classes/annees`                                 | `resumeQuizCleanup`    | resume_annual_quiz_cleanup                                |
+| `/enseignant/compte`                                         | `updateProfile`        | update_teacher_profile                                    |
+| `/enseignant/modules/[moduleId]`                             | `saveModule`           | patch_module_draft                                        |
+| `/enseignant/modules/[moduleId]/bareme`                      | `saveRubric`           | patch_module_draft                                        |
+| `/enseignant/modules/[moduleId]/publication`                 | `decidePublication`    | decide_publication                                        |
+| `/enseignant/modules/[moduleId]/quiz`                        | `saveQuiz`             | save_quiz_draft                                           |
+| `/enseignant/modules/[moduleId]/quiz`                        | `setArchive`           | set_quiz_archive                                          |
+| `/enseignant/modules/[moduleId]/quiz`                        | `openRoom`             | open_quiz_room                                            |
+| `/enseignant/modules/nouveau`                                | `createModule`         | create_module_draft                                       |
+| `/enseignant/notation/[contextId]/[studentId]`               | `saveAssessment`       | save_correction                                           |
+| `/enseignant/notation/[contextId]/[studentId]`               | `saveComment`          | save_semester_comment                                     |
+| `/enseignant/notation/[contextId]/soutenance/[assessmentId]` | `refreshPassage`       | get_oral_workspace (current passage and scoring baseline) |
+| `/enseignant/notation/[contextId]/soutenance/[assessmentId]` | `savePassage`          | save_oral_passage                                         |
+| `/enseignant/notation/[contextId]/soutenance/[assessmentId]` | `saveSchedule`         | save_oral_schedule                                        |
+| `/enseignant/propositions`                                   | `decideProposal`       | decide_correction_proposal                                |
+| `/enseignant/quiz/[runId]`                                   | `createRetake`         | open_quiz_room (selected follow-up)                       |
 
 ## Tool names
 
@@ -197,6 +312,27 @@ Totals: **20 GET, 23 POST, 9 PATCH, 2 DELETE and 1 OPTIONS**; no PUT or HEAD han
 - `get_annual_data`
 - `get_annual_history`
 - `decide_annual_year`
+- `resume_annual_quiz_cleanup`
 - `get_calendar_settings`
 - `calendar_command`
 - `save_quiz_draft`
+
+- `resume_student_erasure`
+- `get_oral_workspace`
+- `save_oral_passage`
+- `save_oral_schedule`
+- `get_teacher_profile`
+- `update_teacher_profile`
+- `list_teacher_passkeys`
+- `delete_teacher_passkey`
+- `list_teacher_applications`
+- `revoke_teacher_application`
+- `begin_teacher_application_consent`
+- `get_class_grade_export_status`
+- `get_student_grade_export_status`
+- `list_quiz_rooms`
+- `get_quiz_room`
+- `get_quiz_room_candidates`
+- `open_quiz_room`
+- `command_quiz_room`
+- `set_quiz_archive`

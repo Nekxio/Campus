@@ -7,12 +7,19 @@
 	let {
 		form,
 		name,
+		label = 'Fichiers et liens associés',
+		description,
 		resources,
 		selected,
 		onchange
 	}: {
 		form: SuperForm<ModuleEditorInput, string>;
-		name: `studentContent.exercises[${number}].resourceIds` | `studentContent.dossiers[${number}].resourceIds`;
+		name:
+			| `studentContent.exercises[${number}].resourceIds`
+			| `studentContent.dossiers[${number}].resourceIds`
+			| 'readerSettings.hiddenResourceIds';
+		label?: string;
+		description?: string;
 		resources: ModuleEditorInput['resources'];
 		selected: string[];
 		onchange: (ids: string[]) => void;
@@ -21,7 +28,8 @@
 
 {#if resources.length}
 	<Form.Fieldset {form} {name}>
-		<Form.Legend>Fichiers et liens associés</Form.Legend>
+		<Form.Legend>{label}</Form.Legend>
+		{#if description}<Form.Description>{description}</Form.Description>{/if}
 		{#each resources as resource (resource.id)}
 			<Form.Control id={`${name}-${resource.id}`}>
 				{#snippet children({ props })}

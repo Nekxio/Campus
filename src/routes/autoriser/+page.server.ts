@@ -13,7 +13,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const teacher = requireTeacher(locals);
 	try {
 		const application = await withAuth((auth, client, origin) =>
-			readOAuthRequest(auth, client, query.toString(), origin)
+			readOAuthRequest(auth, client, query.toString(), origin, teacher.id)
 		);
 		return { application, name: teacher.name, issue: '' };
 	} catch (cause) {

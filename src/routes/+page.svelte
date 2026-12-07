@@ -11,4 +11,4 @@
 />
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
-<TeacherHome userName={data.user.name} {data} />
+<TeacherHome userName={data.user.name} calendarSession={data.calendarSession} {data} />

@@ -5,6 +5,7 @@ import {
 	expectedProductionOrigin,
 	productionWorkerName,
 	productionConfig,
+	productionDeploymentConfig,
 	productionSecrets,
 	validateRelease
 } from '../../../../scripts/production.js';
@@ -65,6 +66,17 @@ describe('production target and automatic release gates', () => {
 	it('uses the configured production Worker independently of a local Worker name', () => {
 		expect(source.name).toBe('campus-mds');
 		expect(productionConfig({ ...source, name: 'campus-local' }, target, '/tmp').name).toBe('campus-mds');
+	});
+
+	it('binds readiness to the checked deployment SHA and preserves offline preparation', () => {
+		expect(productionDeploymentConfig(source, { ...target, ...release }, '/tmp').vars).toEqual({
+			ORIGIN: expectedProductionOrigin,
+			CAMPUS_RELEASE_SHA: release.GITHUB_SHA
+		});
+		expect(productionDeploymentConfig(source, target, '/tmp').vars).toEqual({ ORIGIN: expectedProductionOrigin });
+		expect(() =>
+			productionDeploymentConfig(source, { ...target, ...release, COURSELY_CHECKED_SHA: 'b'.repeat(40) }, '/tmp')
+		).toThrow('COURSELY_CHECKED_SHA');
 	});
 
 	it.each([undefined, '', '0'.repeat(32), 'not-an-account'])(

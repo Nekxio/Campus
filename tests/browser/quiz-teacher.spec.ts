@@ -1,3 +1,9 @@
+import { pathToFileURL } from 'node:url';
+import { createClient } from '@libsql/client';
+import { eq } from 'drizzle-orm';
+import { createDatabase } from '../../src/lib/server/db/index.js';
+import { students } from '../../src/lib/server/db/schema.js';
+import { studentRosterMarker } from '../../src/lib/domain/roster-import.js';
 import { readFormActionCommand, fulfillFormAction } from './support/form-actions.js';
 import type { Page } from '@playwright/test';
 import type { QuizArchive, QuizDraft, QuizDraftWrite } from '../../src/lib/domain/quiz-content.js';
@@ -292,6 +298,7 @@ test('an empty quiz library gives one next step instead of a duplicate creation 
 
 test('teacher opens and operates a real durable room through authenticated HTTP while the roster updates live', async ({
 	app,
+	browser,
 	page,
 	context
 }, info) => {
@@ -326,6 +333,8 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	await expect(page.getByRole('heading', { name: `Quiz : ${fixture.content.title}`, exact: true })).toBeVisible();
 	const runId = new URL(page.url()).pathname.split('/').at(-1)!;
 	const roomUrl = `${app.origin}/api/quizzes/${fixture.contextId}/rooms/${runId}`;
+	const start = page.getByRole('button', { name: 'Démarrer avec ces étudiants', exact: true });
+	await expect(start).toBeDisabled();
 	const admission = {
 		headers: { Origin: app.origin },
 		data: { participantId: fixture.roster[0].id, fullscreenConfirmed: true }
@@ -334,13 +343,27 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	expect(prepared.status()).toBe(200);
 	const joined = await context.request.post(roomUrl, admission);
 	expect(joined.status()).toBe(200);
+	const second = await browser.newContext();
+	try {
+		const secondAdmission = { ...admission, data: { ...admission.data, participantId: fixture.roster[1].id } };
+		expect((await second.request.put(roomUrl, secondAdmission)).status()).toBe(200);
+		expect((await second.request.post(roomUrl, secondAdmission)).status()).toBe(200);
+	} finally {
+		await second.close();
+	}
 	await expect(
 		page.getByRole('row').filter({ hasText: fixture.roster[0].name }).getByText('Prêt', { exact: true })
 	).toBeVisible();
-	await page.getByRole('button', { name: 'Démarrer le quiz', exact: true }).click();
+	await expect(
+		page.getByRole('row').filter({ hasText: fixture.roster[1].name }).getByText('Prêt', { exact: true })
+	).toBeVisible();
+	await start.click();
 	await expect(page.getByRole('button', { name: 'Clôturer le quiz', exact: true })).toBeEnabled();
 	await expect(
 		page.getByRole('row').filter({ hasText: fixture.roster[0].name }).getByText('En cours', { exact: true })
+	).toBeVisible();
+	await expect(
+		page.getByRole('row').filter({ hasText: fixture.roster[1].name }).getByText('En cours', { exact: true })
 	).toBeVisible();
 	await page
 		.locator('[data-sonner-toast]')
@@ -372,7 +395,10 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 		const toolbarBounds = await toolbar.boundingBox();
 		expect(inspectorBounds!.y).toBeGreaterThanOrEqual(toolbarBounds!.y + toolbarBounds!.height);
 		expect(inspectorBounds!.width).toBeLessThanOrEqual(400);
-		expect((await page.getByRole('table').boundingBox())!.y).toBeLessThan(200);
+		const roster = page.getByRole('table');
+		expect((await roster.boundingBox())!.y).toBeGreaterThanOrEqual(toolbarBounds!.y + toolbarBounds!.height);
+		await expect(roster.getByRole('row').first()).toBeInViewport({ ratio: 1 });
+		await expect(roster.getByRole('row').nth(1)).toBeInViewport({ ratio: 1 });
 	}
 	await detail.getByLabel('Temps supplémentaire', { exact: true }).fill('120');
 	await detail.getByRole('button', { name: 'Ajouter du temps', exact: true }).click();
@@ -407,7 +433,7 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	await expect(page.getByRole('alertdialog')).toBeHidden();
 	await expect(page.getByText('Quiz clôturé', { exact: true }).filter({ visible: true })).toBeVisible();
 	await expect(page.getByRole('status', { name: 'Bilan du quiz', exact: true })).toHaveText(
-		'1 copie terminée · 11 absents'
+		'2 copies terminées · 10 absents'
 	);
 	await expect(page.getByText(/12 terminés sur 12|En direct/)).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Vérifier les notes', exact: true })).toBeVisible();
@@ -442,13 +468,14 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	await expect(retake.getByRole('button', { name: 'Créer la salle', exact: true })).toBeDisabled();
 	await retake.getByRole('button', { name: 'Réessayer', exact: true }).click();
 	await expect(retake.getByRole('group', { name: 'Sans note · 2', exact: true })).toBeVisible();
-	await expect(retake.getByRole('checkbox', { name: fixture.roster[0].name, exact: true })).toHaveCount(0);
-	await retake.getByRole('checkbox', { name: 'Maël', exact: true }).check();
-	await retake.getByRole('checkbox', { name: fixture.roster[1].name, exact: true }).check();
+	await expect(retake.getByRole('checkbox', { name: fixture.roster[0].name })).toHaveCount(0);
+	await expect(retake.getByRole('checkbox', { name: fixture.roster[1].name })).toHaveCount(0);
+	await retake.getByRole('checkbox', { name: 'Maël · repère' }).check();
+	await retake.getByRole('checkbox', { name: `${fixture.roster[2].name} · repère` }).check();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await retake.getByRole('button', { name: 'Créer la salle', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/enseignant/quiz/(?!${runId})[a-f0-9-]{36}$`));
-	await expect(page.getByRole('table').getByText(fixture.roster[1].name, { exact: true })).toBeVisible();
+	await expect(page.getByRole('table').getByText(fixture.roster[2].name, { exact: true })).toBeVisible();
 	await expect(page.getByRole('table').getByText(fixture.roster[0].name, { exact: true })).toHaveCount(0);
 	await expect(page.getByRole('table').getByText('Maël', { exact: true })).toBeVisible();
 	await expect(page.getByRole('table').getByText('New student left out', { exact: true })).toHaveCount(0);
@@ -456,4 +483,128 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	await page.getByRole('button', { name: `Consulter ${fixture.content.title}`, exact: true }).click();
 	await expect(page.getByText('Cette version est figée', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Enregistrer le quiz', exact: true })).toHaveCount(0);
+});
+
+test('reviews homonyms in person and requires a fresh review after an anonymous claim changes device', async ({
+	app,
+	browser,
+	context,
+	page
+}) => {
+	page.setDefaultTimeout(20000);
+	await activate(page, app);
+	const fixture = await app.call<NativeQuizFixture>('native-quiz');
+	const [original] = fixture.roster;
+	const classClient = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	const db = createDatabase(classClient);
+	const [record] = await db.select().from(students).where(eq(students.id, original.id));
+	const classUrl = `${app.origin}/enseignant/classes?classe=${record.classId}`;
+	await page.goto(classUrl);
+	await readyWorkspace(page);
+	await page.getByRole('button', { name: 'Importer une liste', exact: true }).click();
+	const preview = page.getByRole('dialog', { name: 'Importer les étudiants' });
+	await preview.getByLabel('Liste des étudiants', { exact: true }).fill(`${original.name}\n${original.name}`);
+	await expect(preview.getByRole('checkbox')).toHaveCount(2);
+	const [firstDuplicate, secondDuplicate] = await preview.getByRole('checkbox').all();
+	await expect(firstDuplicate).not.toBeChecked();
+	await expect(secondDuplicate).not.toBeChecked();
+	await secondDuplicate.check();
+	await expect(preview.getByRole('status').filter({ hasText: '1 doublon ignoré' })).toBeVisible();
+	const commandPath = '**/enseignant/classes?/importStudents';
+	let lostResponseStatus: number | undefined;
+	await page.route(commandPath, async (route) => {
+		if (lostResponseStatus !== undefined) return route.continue();
+		lostResponseStatus = (await route.fetch()).status();
+		await route.abort('failed');
+	});
+	await preview.getByRole('button', { name: 'Ajouter 1 étudiant', exact: true }).click();
+	await expect(preview.getByRole('alert')).toBeVisible();
+	expect(lostResponseStatus).toBe(200);
+	await preview.getByRole('button', { name: 'Ajouter 1 étudiant', exact: true }).click();
+	await expect(preview).toBeHidden();
+	await page.unroute(commandPath);
+	const peers = await db.select().from(students).where(eq(students.name, original.name));
+	classClient.close();
+	expect(peers).toHaveLength(2);
+	const peer = peers.find((student) => student.id !== original.id)!;
+	const markers = [original, peer].map(({ id }) => studentRosterMarker(id));
+	expect(markers[0]).not.toBe(markers[1]);
+	for (const marker of markers) await expect(page.getByText(`Repère ${marker}`, { exact: true })).toBeVisible();
+
+	const teacherPath = `${app.origin}/api/teaching/quiz-rooms/${fixture.runId}`;
+	const write = (type: string, extra?: Record<string, unknown>) =>
+		context.request.post(teacherPath, {
+			headers: { Origin: app.origin },
+			data: { type, requestId: crypto.randomUUID(), ...extra }
+		});
+	const opened = await context.request.post(`${app.origin}/api/teaching/quizzes/${fixture.quizId}/rooms`, {
+		headers: { Origin: app.origin },
+		data: { id: fixture.runId, quizId: fixture.quizId, expectedQuizRevision: fixture.quizRevision }
+	});
+	expect(opened.status()).toBe(200);
+	await page.goto(`${app.origin}/enseignant/quiz/${fixture.runId}`);
+	await expect(page.getByText(/En direct$/).filter({ visible: true })).toBeVisible();
+	const studentUrl = `${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`;
+	const devices = await Promise.all([browser.newContext(), browser.newContext(), browser.newContext()]);
+	try {
+		const [firstDevice, secondDevice, replacement] = await Promise.all(
+			devices.map(async (device) => {
+				device.setDefaultTimeout(20000);
+				await device.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }));
+				const studentPage = await device.newPage();
+				await studentPage.goto(studentUrl);
+				return studentPage;
+			})
+		);
+		const choose = (studentPage: Page) => studentPage.getByLabel('Votre prénom et nom', { exact: true });
+		const claim = async (studentPage: Page, marker: string) => {
+			await choose(studentPage).selectOption({ label: `${original.name} · repère ${marker}` });
+			await studentPage.getByRole('button', { name: 'Rejoindre la salle', exact: true }).click();
+			await expect(studentPage.getByRole('heading', { name: 'Vous êtes dans la salle' })).toBeVisible();
+			await expect(studentPage.getByText(`${original.name} · repère ${marker}`, { exact: true })).toBeVisible();
+		};
+		const review = (marker: string) =>
+			page.getByRole('checkbox', { name: `Inclure ${original.name}, repère ${marker}`, exact: true });
+		const connected = (marker: string) =>
+			page.getByRole('row').filter({ hasText: marker }).getByText('Connecté', { exact: true });
+		const start = page.getByRole('button', { name: 'Démarrer avec ces étudiants', exact: true });
+		await expect(start).toBeDisabled();
+		expect((await write('start')).status()).toBe(422);
+		await claim(firstDevice, markers[0]);
+		await expect(connected(markers[0])).toBeVisible();
+		await expect(review(markers[0])).toBeChecked();
+		await expect(start).toBeEnabled();
+		await claim(secondDevice, markers[1]);
+		await expect(connected(markers[1])).toBeVisible();
+		await expect(review(markers[1])).toBeChecked();
+		await review(markers[1]).uncheck();
+		await page.route(teacherPath, async (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			expect(route.request().postDataJSON().review.participantIds).toEqual([original.id]);
+			expect((await write('remove_lobby', { participantId: peer.id })).status()).toBe(200);
+			await replacement.reload();
+			await claim(replacement, markers[1]);
+			await route.fulfill({ response: await route.fetch() });
+		});
+		const staleStart = page.waitForResponse(
+			(response) => response.url() === teacherPath && response.request().method() === 'POST'
+		);
+		await start.click();
+		expect((await staleStart).status()).toBe(409);
+		await expect(start).toBeDisabled();
+		await page.unroute(teacherPath);
+		await page.getByRole('button', { name: 'Actualiser l’état de la salle', exact: true }).click();
+		await expect(connected(markers[1])).toBeVisible();
+		await expect(review(markers[1])).not.toBeChecked();
+		await expect(review(markers[0])).toBeChecked();
+		await start.click();
+		await expect(replacement.getByRole('heading', { name: 'Admission en attente' })).toBeVisible();
+		await expect(firstDevice.locator('#quiz-question-title')).toBeVisible();
+		const view = await (await context.request.get(teacherPath)).json();
+		expect(view.view.participants.find(({ id }: { id: string }) => id === peer.id).status).toBe('awaiting_admission');
+		expect((await write('admit_late', { participantId: peer.id })).status()).toBe(200);
+		await expect(replacement.locator('#quiz-question-title')).toBeVisible();
+	} finally {
+		await Promise.all(devices.map((device) => device.close()));
+	}
 });

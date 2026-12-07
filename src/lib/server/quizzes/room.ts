@@ -4,35 +4,46 @@ import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
 	createQuizSession,
+	eraseQuizParticipant,
 	expireQuizSession,
 	getQuizSessionDeadline,
+	retireEmptyQuizLobby,
 	projectQuizSessionForParticipant,
 	projectQuizSessionForTeacher,
+	quizDelegatedRoomCommandSchema,
+	quizDelegatedRoomGuardSchema,
 	quizSessionActorSchema,
 	quizSessionCommandSchema,
 	QuizSessionError,
+	replayDelegatedQuizRoomCommand,
+	type QuizDelegatedRoomGuard,
 	type QuizRetakeCreate,
+	type QuizLobbyRetirement,
 	type QuizSessionActor,
 	type QuizSessionCommand,
 	type QuizSessionState,
 	type QuizTeacherProjection
 } from '#lib/domain/quiz-session.js';
 import { idSchema } from '#lib/domain/contracts.js';
+import { importFingerprint } from '#lib/domain/module-import.js';
 import {
 	quizRoomErrorCodeSchema,
 	quizRoomRpcErrorSchema,
 	quizRoomRpcInputSchema,
+	quizDelegatedGradeTransferSchema,
+	quizDelegatedRoomReplaySchema,
 	quizGradeTransferSchema,
 	type QuizRoomRpcResult
 } from './rpc.js';
 import { z } from 'zod';
 import { quizTeacherIdentitySchema } from './rpc.js';
 import type { QuizAuthorization } from './authorization-worker.js';
-import { createDatabase, createTursoClient } from '../db/index.js';
+import { createDatabase, createTursoClient, type Database } from '../db/index.js';
 import { isQuizTeacherAuthorized } from './teacher-authorization.js';
 import { reportQuizRoomGrade } from '../teaching/quiz-rooms.js';
 import { privateFailureReason } from '../auth/failure-reason.js';
 import { readQuizConnectionExpiry } from './connection-lease.js';
+import { reportGrantQuizRoomGrade } from './room-grant.js';
 
 type QuizRoomInput = Parameters<typeof createQuizSession>[0];
 type ParticipantActor = Extract<QuizSessionActor, { kind: 'participant' }>;
@@ -56,6 +67,8 @@ const contentKey = 'quiz-content';
 const participantKeyPrefix = 'quiz-participant:';
 const initializationKey = 'quiz-initialization';
 const purgedKey = 'quiz-purged';
+const erasedKeyPrefix = 'quiz-erased:';
+const erasedKeyFor = async (id: string) => erasedKeyPrefix + (await importFingerprint({ participant: id }));
 const maxMessageBytes = 256 * 1024;
 const participantSocketCommands = new Set<QuizSessionCommand['type']>([
 	'save_answers',
@@ -106,6 +119,8 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 	declare protected ctx: DurableObject<Cloudflare.Env>['ctx'] & {
 		readonly exports: { QuizAuthorization: Service<QuizAuthorization> };
 	};
+	protected observeRoomStorage?: (operation: 'read' | 'serialize', key: string, bytes: number) => void;
+	#storedState: QuizSessionState | undefined;
 
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
@@ -136,11 +151,23 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 						method: input.method,
 						value: await this.reportGrade({ teacher: input.teacher, input: input.input })
 					};
+				case 'reportDelegatedGrade':
+					return {
+						ok: true,
+						method: input.method,
+						value: await this.reportDelegatedGrade({ principal: input.principal, input: input.input })
+					};
+				case 'replayTeacherCommand':
+					return {
+						ok: true,
+						method: input.method,
+						value: this.replayTeacherCommand({ command: input.command, owner: input.owner })
+					};
 				case 'command':
 					return {
 						ok: true,
 						method: input.method,
-						value: await this.command(input.actor, input.command)
+						value: await this.command(input.actor, input.command, input.delegated)
 					};
 				case 'createRetake':
 					return { ok: true, method: input.method, value: await this.createRetake(input.input) };
@@ -152,6 +179,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 					};
 				case 'admissionState':
 					return { ok: true, method: input.method, value: this.admissionState(input.actor) };
+				case 'eraseParticipant':
+					return {
+						ok: true,
+						method: input.method,
+						value: await this.eraseParticipant(input.participantId, input.retirement)
+					};
 				case 'purge':
 					await this.purge();
 					return { ok: true, method: input.method, value: null };
@@ -189,16 +222,22 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		if (candidate.sourceSessionId === candidate.id) throw new Error('quiz_room_identity_conflict');
 		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(initializationSnapshot(candidate)));
 		const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-		this.ctx.storage.transactionSync(() => {
+		const erasedKeys = await Promise.all(candidate.participants.map((entry) => erasedKeyFor(entry.id)));
+		const initialized = this.ctx.storage.transactionSync(() => {
 			if (this.ctx.storage.kv.get<boolean>(purgedKey)) throw new Error('quiz_room_purged');
 			const existing = this.ctx.storage.kv.get<string>(stateKey);
 			if (existing && this.ctx.storage.kv.get<string>(initializationKey) !== fingerprint)
 				throw new Error('quiz_room_identity_conflict');
 			if (!existing) {
+				candidate.participants = candidate.participants.filter(
+					(_, index) => !this.ctx.storage.kv.get(erasedKeys[index])
+				);
 				this.#writeState(candidate);
 				this.ctx.storage.kv.put(initializationKey, fingerprint);
 			}
+			return !existing;
 		});
+		if (initialized) this.#storedState = candidate;
 		await this.#settle();
 		return projectQuizSessionForTeacher(this.#load(), Date.now());
 	}
@@ -230,15 +269,67 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				// A retried SQL opening must never recreate an annually purged room.
 				this.ctx.storage.kv.put(purgedKey, true);
 			});
+			this.#storedState = undefined;
 		}
 		await this.ctx.storage.deleteAlarm();
 		await this.ctx.storage.sync();
 	}
 
-	async command(actor: QuizSessionActor, command: QuizSessionCommand) {
-		const response = await this.#execute(actor, command);
+	async eraseParticipant(value: string, retirement?: QuizLobbyRetirement) {
+		const participantId = idSchema.parse(value);
+		if (retirement) {
+			const rooms = this.env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom>;
+			if (!rooms.idFromName(retirement.id).equals(this.ctx.id)) throw new Error('quiz_room_identity_conflict');
+		}
+		const erasedKey = await erasedKeyFor(participantId);
+		let retired = false;
+		const changed = this.ctx.storage.transactionSync(() => {
+			if (this.ctx.storage.kv.get(purgedKey)) return false;
+			if (!this.ctx.storage.kv.get(erasedKey)) this.ctx.storage.kv.put(erasedKey, true);
+			const previous = this.ctx.storage.kv.get(stateKey) ? this.#load() : undefined;
+			const erased = previous && eraseQuizParticipant(previous, participantId);
+			const next = retirement ? retireEmptyQuizLobby(erased, retirement, Date.now()) : erased;
+			retired = next?.status === 'closed' && next.startedAt === null && !next.participants.length;
+			if (!next || next === previous) return false;
+			this.#writeState(next, previous);
+			return next;
+		});
+		if (changed) this.#storedState = changed;
+		for (const socket of this.ctx.getWebSockets()) {
+			const connection = quizRoomConnectionSchema.safeParse(socket.deserializeAttachment());
+			if (
+				connection.success &&
+				connection.data.actor.kind === 'participant' &&
+				connection.data.actor.participantId === participantId
+			) {
+				socket.serializeAttachment(null);
+				socket.close(1008, 'Participation removed');
+			}
+		}
+		if (changed) {
+			await this.#settle();
+			await this.#broadcast();
+		} else await this.ctx.storage.sync();
+		return retirement || retired ? { retired } : null;
+	}
+
+	async command(actor: QuizSessionActor, command: QuizSessionCommand, delegated?: QuizDelegatedRoomGuard) {
+		if (
+			delegated &&
+			(actor.kind !== 'teacher' ||
+				!quizDelegatedRoomGuardSchema.safeParse(delegated).success ||
+				!quizDelegatedRoomCommandSchema.safeParse(command).success)
+		)
+			error(422, 'Cette commande ne relève pas du pilotage enseignant.');
+		const response = await this.#execute(actor, command, false, delegated);
 		await this.#broadcast(actor.kind === 'participant' ? actor.participantId : undefined);
 		return response;
+	}
+
+	replayTeacherCommand(value: unknown) {
+		const checked = quizDelegatedRoomReplaySchema.safeParse(value);
+		if (!checked.success) error(422, 'La commande de quiz est invalide.');
+		return replayDelegatedQuizRoomCommand(this.#load(), checked.data.command, checked.data.owner);
 	}
 
 	async teacherState() {
@@ -250,23 +341,32 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		const checked = quizGradeTransferSchema.safeParse(value);
 		if (!checked.success) error(422, 'Le transfert de note est invalide.');
 		const { teacher, input } = checked.data;
+		return this.#withGradeDatabase(input.runId, async (db) => {
+			if (!(await isQuizTeacherAuthorized(db, { ...teacher, runId: input.runId }))) error(403, 'Accès refusé.');
+			return reportQuizRoomGrade(db, teacher.teacherId, projectQuizSessionForTeacher(this.#load(), Date.now()), input);
+		});
+	}
+
+	async reportDelegatedGrade(value: unknown) {
+		const checked = quizDelegatedGradeTransferSchema.safeParse(value);
+		if (!checked.success) error(422, 'Le transfert de note est invalide.');
+		const { principal, input } = checked.data;
+		return this.#withGradeDatabase(input.runId, (db) =>
+			reportGrantQuizRoomGrade(db, principal, () => projectQuizSessionForTeacher(this.#load(), Date.now()), input)
+		);
+	}
+
+	#withGradeDatabase = async <T>(runId: string, operation: (db: Database) => Promise<T>): Promise<T> => {
 		const state = this.#load();
 		const rooms = this.env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom>;
-		if (state.status !== 'closed' || state.id !== input.runId || !rooms.idFromName(input.runId).equals(this.ctx.id))
+		if (state.status !== 'closed' || state.id !== runId || !rooms.idFromName(runId).equals(this.ctx.id))
 			error(409, 'La salle ou les notes ont changé. Actualisez avant de réessayer.');
 		const settings = z.object({ TURSO_DATABASE_URL: z.string(), TURSO_AUTH_TOKEN: z.string() }).safeParse(this.env);
 		if (!settings.success) error(503, 'Le transfert des notes doit être configuré.');
 		let client: ReturnType<typeof createTursoClient> | undefined;
 		try {
 			client = createTursoClient(settings.data.TURSO_DATABASE_URL, settings.data.TURSO_AUTH_TOKEN);
-			const db = createDatabase(client);
-			if (!(await isQuizTeacherAuthorized(db, { ...teacher, runId: state.id }))) error(403, 'Accès refusé.');
-			return await reportQuizRoomGrade(
-				db,
-				teacher.teacherId,
-				projectQuizSessionForTeacher(this.#load(), Date.now()),
-				input
-			);
+			return await operation(createDatabase(client));
 		} catch (cause) {
 			if (isHttpError(cause)) throw cause;
 			console.error(
@@ -276,7 +376,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		} finally {
 			client?.close();
 		}
-	}
+	};
 
 	admissionState(actor: ParticipantActor) {
 		const parsed = quizSessionActorSchema.parse(actor);
@@ -424,11 +524,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 	}
 
 	#load = (): QuizSessionState => {
-		if (this.ctx.storage.kv.get<boolean>(purgedKey)) throw new Error('quiz_room_purged');
-		const raw = this.ctx.storage.kv.get<string>(stateKey);
+		if (this.#storedState) return this.#storedState;
+		if (this.#readKey<boolean>(purgedKey)) throw new Error('quiz_room_purged');
+		const raw = this.#readKey<string>(stateKey);
 		if (!raw) throw new Error('quiz_room_not_initialized');
 		const record: QuizRoomRecord = JSON.parse(raw);
-		return {
+		this.#storedState = {
 			...record.state,
 			content: this.#readRequired<QuizSessionState['content']>(contentKey),
 			participants: record.participantIds.map((id) => this.#readRequired(`${participantKeyPrefix}${id}`)),
@@ -436,15 +537,22 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				this.#readRequired(`${participantKeyPrefix}${id}`)
 			)
 		};
+		return this.#storedState;
+	};
+
+	#readKey = <T>(key: string) => {
+		this.observeRoomStorage?.('read', key, 0);
+		return this.ctx.storage.kv.get<T>(key);
 	};
 
 	#readRequired = <T>(key: string): T => {
-		const raw = this.ctx.storage.kv.get<string>(key);
+		const raw = this.#readKey<string>(key);
 		if (raw === undefined) throw new Error('quiz_room_storage_incomplete');
 		return JSON.parse(raw) as T;
 	};
 
-	#writeState = (state: QuizSessionState) => {
+	#writeState = (state: QuizSessionState, previous?: QuizSessionState) => {
+		if (state === previous) return;
 		const { content, participants, excludedParticipants, ...metadata } = state;
 		const record: QuizRoomRecord = {
 			storageVersion: 1,
@@ -452,39 +560,61 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 			participantIds: participants.map(({ id }) => id),
 			excludedParticipantIds: excludedParticipants.map(({ id }) => id)
 		};
-		const retained = new Set([...record.participantIds, ...record.excludedParticipantIds]);
-		const previous = this.ctx.storage.kv.get<string>(stateKey);
-		if (previous) {
-			const old: QuizRoomRecord = JSON.parse(previous);
-			for (const id of [...old.participantIds, ...old.excludedParticipantIds])
-				if (!retained.has(id)) this.ctx.storage.kv.delete(`${participantKeyPrefix}${id}`);
+		const original = new Map(
+			previous && [...previous.participants, ...previous.excludedParticipants].map((entry) => [entry.id, entry])
+		);
+		if (content !== previous?.content) this.#writeKey(contentKey, content);
+		for (const participant of [...participants, ...excludedParticipants]) {
+			if (participant !== original.get(participant.id))
+				this.#writeKey(`${participantKeyPrefix}${participant.id}`, participant);
+			original.delete(participant.id);
 		}
-		// Each bounded participant stays below the KV value limit; one answer rewrites only its row.
-		this.#writeChanged(contentKey, content);
-		for (const participant of [...participants, ...excludedParticipants])
-			this.#writeChanged(`${participantKeyPrefix}${participant.id}`, participant);
-		this.#writeChanged(stateKey, record);
+		for (const id of original.keys()) this.ctx.storage.kv.delete(`${participantKeyPrefix}${id}`);
+		this.#writeKey(stateKey, record);
 	};
 
-	#writeChanged = (key: string, value: unknown) => {
+	#writeKey = (key: string, value: unknown) => {
 		const serialized = JSON.stringify(value);
-		if (this.ctx.storage.kv.get<string>(key) !== serialized) this.ctx.storage.kv.put(key, serialized);
+		this.observeRoomStorage?.('serialize', key, new TextEncoder().encode(serialized).byteLength);
+		this.ctx.storage.kv.put(key, serialized);
 	};
 
-	#execute = async (actor: QuizSessionActor, command: QuizSessionCommand, socketValidated = false) => {
+	#execute = async (
+		actor: QuizSessionActor,
+		command: QuizSessionCommand,
+		socketValidated = false,
+		delegated?: QuizDelegatedRoomGuard
+	) => {
 		const parsedActor = quizSessionActorSchema.parse(actor);
-		const parsedCommand = quizSessionCommandSchema.parse(command);
+		let parsedCommand = quizSessionCommandSchema.parse(command);
+		const rosterKeys =
+			parsedCommand.type === 'set_roster'
+				? await Promise.all(parsedCommand.roster.map((entry) => erasedKeyFor(entry.id)))
+				: [];
 		const now = Date.now();
 		const result = this.ctx.storage.transactionSync(() => {
-			const transition = applyQuizSessionCommand(this.#load(), parsedActor, parsedCommand, now);
+			const previous = this.#load();
+			if (parsedCommand.type === 'set_roster')
+				parsedCommand = {
+					...parsedCommand,
+					roster: parsedCommand.roster.filter((_, index) => !this.ctx.storage.kv.get(rosterKeys[index]))
+				};
+			const transition = applyQuizSessionCommand(previous, parsedActor, parsedCommand, now, delegated);
 			// HTTP admission claims an identity, not a working realtime connection.
 			if (parsedActor.kind === 'participant' && ['join', 'reconnect'].includes(parsedCommand.type)) {
-				const participant = transition.state.participants.find((entry) => entry.id === parsedActor.participantId);
-				if (participant) participant.connected = socketValidated;
+				const participants = transition.state.participants.map((entry) =>
+					entry.id === parsedActor.participantId && entry.connected !== socketValidated
+						? { ...entry, connected: socketValidated }
+						: entry
+				);
+				if (participants.some((entry, index) => entry !== transition.state.participants[index]))
+					transition.state = { ...transition.state, participants };
 			}
-			this.#writeState(transition.state);
+			this.#writeState(transition.state, previous);
 			return transition;
 		});
+		// Publish only committed synchronous transactions. After an await, readers use the latest snapshot.
+		this.#storedState = result.state;
 		await this.#settle();
 		return {
 			receipt: result.receipt,
@@ -494,10 +624,11 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 	};
 
 	#expire = async () => {
-		this.ctx.storage.transactionSync(() => {
+		this.#storedState = this.ctx.storage.transactionSync(() => {
 			const state = this.#load();
 			const expired = expireQuizSession(state, Date.now());
-			if (expired.revision !== state.revision) this.#writeState(expired);
+			this.#writeState(expired, state);
+			return expired;
 		});
 		await this.#settle();
 	};
@@ -510,7 +641,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 			else await this.ctx.storage.setAlarm(deadline);
 		}
 		// Confirmation is emitted only after the durable commit, never from memory alone.
-		await this.ctx.storage.sync();
+		try {
+			await this.ctx.storage.sync();
+		} catch (cause) {
+			this.#storedState = undefined;
+			throw cause;
+		}
 	};
 
 	#connection = (socket: WebSocket): QuizRoomConnection | null => {

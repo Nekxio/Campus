@@ -9,6 +9,7 @@ import { activate } from './support/auth.js';
 
 test('the calendar shows the next lesson, browses real month data and handles year boundaries', async ({
 	app,
+	context,
 	page
 }, info) => {
 	page.setDefaultTimeout(15000);
@@ -65,14 +66,58 @@ const now = new Date(url.searchParams.has('noLesson') ? '2028-12-31T23:30:00Z' :
 return withTeacherDatabase(locals, (db) => getHomeData(db, now, validTeachingMonth(url.searchParams.get('mois'))));
 };`
 	);
+	const calendarUrl = app.origin + '/__precision-calendar';
+	const noScript = await context.browser()!.newContext({
+		javaScriptEnabled: false,
+		storageState: await context.storageState(),
+		viewport: { width: 1440, height: 900 }
+	});
+	try {
+		const initial = await noScript.newPage();
+		await initial.goto(calendarUrl);
+		const calendars = initial.locator('.lesson-calendar');
+		console.log(
+			'Calendar server-rendered descendants:',
+			await calendars.evaluateAll((elements) => elements.map((element) => element.querySelectorAll('*').length))
+		);
+		await expect(calendars).toHaveCount(1, { timeout: 5000 });
+		await expect(calendars.getByRole('button', { name: 'Mois précédent', exact: true })).toBeVisible();
+		await initial.setViewportSize({ width: 390, height: 844 });
+		const summary = initial.locator('summary').filter({ hasText: 'Afficher le calendrier du mois' });
+		await expect(calendars.getByRole('grid')).toHaveCount(0);
+		await summary.focus();
+		await summary.press('Enter');
+		await expect(calendars.getByRole('grid')).toBeVisible();
+		await summary.press('Space');
+		await expect(calendars.getByRole('grid')).toHaveCount(0);
+	} finally {
+		await noScript.close();
+	}
+
 	const openCalendar = async (query = '') => {
 		await page.goto(app.origin + '/__precision-calendar' + query);
 		await page.waitForLoadState('networkidle');
-		const disclosure = page.locator('.mobile-calendar:visible');
+		const disclosure = page.locator('.calendar-disclosure:has(> summary:visible)');
 		if (await disclosure.isVisible()) await disclosure.locator('summary').click();
 	};
+	const initialViewport = page.viewportSize()!;
+	await page.setViewportSize({ width: 1440, height: 900 });
 	await openCalendar();
-	const calendar = page.locator('.lesson-calendar:visible');
+	const calendar = page.locator('.lesson-calendar');
+	await expect(calendar).toHaveCount(1);
+	const day = calendar.getByRole('button', { name: 'lundi 2 novembre 2026, séance planifiée' });
+	await day.focus();
+	await expect(page.getByRole('tooltip')).toContainText('09 h 00 – 11 h 00');
+
+	for (const width of [820, 390, 1440]) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect(calendar).toHaveCount(1);
+		await expect(day).toBeFocused();
+		await expect(page.getByRole('tooltip')).toContainText('09 h 00 – 11 h 00');
+	}
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('tooltip')).toBeHidden();
+	await page.setViewportSize(initialViewport);
 	await expect(calendar.getByText('novembre 2026', { exact: true })).toBeVisible();
 	await expect(calendar.getByText('lundi 2 novembre 2026, séance planifiée', { exact: true })).toBeVisible();
 	await expect(calendar.getByText('dimanche 15 novembre 2026, séance planifiée', { exact: true })).toBeVisible();
@@ -94,7 +139,7 @@ return withTeacherDatabase(locals, (db) => getHomeData(db, now, validTeachingMon
 	await expect(calendar.getByText('décembre 2026', { exact: true })).toBeVisible();
 	await page.reload();
 	await page.waitForLoadState('networkidle');
-	const disclosure = page.locator('.mobile-calendar:visible');
+	const disclosure = page.locator('.calendar-disclosure:has(> summary:visible)');
 	if (await disclosure.isVisible()) await disclosure.locator('summary').click();
 	await expect(calendar.getByText('décembre 2026', { exact: true })).toBeVisible();
 	await openCalendar('?mois=2026-13');

@@ -4,11 +4,10 @@ import type { BetterAuthPlugin } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { mcp } from '@better-auth/mcp';
 import { extendOAuthProvider } from '@better-auth/oauth-provider';
-import { and, eq } from 'drizzle-orm';
 import { createDatabase } from '../db/index.js';
-import { oauthConsent, session } from '../db/schema.js';
 import { mcpScopes } from '../../domain/remote-mcp.js';
 import { isLoopbackHostname } from '../auth/config.js';
+import { hasLiveSession, isPersistentGrant, readOAuthGrant } from './grant.js';
 
 export const nativeOAuthPaths = new Set(['/oauth2/token', '/oauth2/register', '/oauth2/revoke', '/oauth2/introspect']);
 
@@ -54,7 +53,9 @@ export function remoteOAuth(origin: string) {
 		storeClientSecret: 'hashed',
 		allowDynamicClientRegistration: true,
 		allowUnauthenticatedClientRegistration: true,
-		clientRegistrationDefaultScopes: ['modules:read'],
+		// Registration describes what this public client may request. Only the
+		// signed authorization request and teacher consent can grant those rights.
+		clientRegistrationDefaultScopes: [...mcpScopes],
 		clientRegistrationAllowedScopes: [...mcpScopes],
 		clientPrivileges: () => false,
 		validateRedirectUri: (uri, registered, valid) =>
@@ -69,34 +70,27 @@ export function remoteOAuth(origin: string) {
 	});
 }
 
-// A signed access token names the exact consent row, so re-authorizing after a
-// revocation cannot revive an older JWT. Refresh and issuance also require a live session.
 export function teachingOAuthClaims(client: Client): BetterAuthPlugin {
 	return {
 		id: 'coursely-teaching-oauth',
 		init(ctx) {
 			extendOAuthProvider(ctx, {
 				claims: {
-					accessToken: async ({ user, client: application, scopes, sessionId }) => {
-						if (!user || user.role !== 'teacher' || !sessionId)
+					accessToken: async ({ user, client: application, scopes, sessionId, referenceId }) => {
+						if (!user || user.role !== 'teacher')
 							throw new APIError('FORBIDDEN', { message: 'Une session enseignant est requise.' });
-						const db = createDatabase(client);
-						const [live] = await db
-							.select()
-							.from(session)
-							.where(and(eq(session.id, sessionId), eq(session.userId, user.id)));
-						const [consent] = await db
-							.select()
-							.from(oauthConsent)
-							.where(and(eq(oauthConsent.clientId, application.clientId), eq(oauthConsent.userId, user.id)));
+						const consent = await readOAuthGrant(createDatabase(client), user.id, application.clientId, sessionId);
 						if (
-							!live ||
-							live.expiresAt.getTime() <= Date.now() ||
 							!consent ||
+							consent.reference !== (referenceId ?? null) ||
+							(!isPersistentGrant(consent.reference) && !hasLiveSession(consent)) ||
 							!scopes.every((s) => stringArray(consent.scopes).includes(s))
 						)
 							throw new APIError('FORBIDDEN', { message: 'Autorisation expirée ou révoquée.' });
-						return { coursely_consent: consent.id };
+						return {
+							coursely_consent: consent.id,
+							...(consent.reference ? { coursely_grant: consent.reference } : {})
+						};
 					}
 				}
 			});

@@ -1,3 +1,4 @@
+import { basicMcpScopes } from '../domain/remote-mcp.js';
 import { jwt } from 'better-auth/plugins/jwt';
 import { remoteOAuth, teachingOAuthClaims, nativeOAuthPaths, loopbackRedirect } from './mcp/oauth.js';
 import { loopbackSigning } from './mcp/loopback-signing.js';
@@ -6,7 +7,6 @@ import { agentConfigId } from '../domain/module-import.js';
 import type { Client } from '@libsql/client/web';
 import { betterAuth } from 'better-auth/minimal';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
-import { passkey } from '@better-auth/passkey';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { createDatabase } from './db/index.js';
 import * as schema from './db/schema.js';
@@ -15,9 +15,14 @@ import { invitationFromHeaders, invitationIdentifier, parseInvitation, readInvit
 import { consumeRateLimit } from './auth/rate-limit.js';
 import { cleanupUnusedOAuthClients, withOAuthRegistrationLimit } from './mcp/registration.js';
 import { withoutBackchannelLogout } from './mcp/backchannel.js';
+import { bindOAuthCode, withPersistentRefresh } from './mcp/grant.js';
+import { credentialWrites } from './auth/credential-writes.js';
+import { campusPasskeys } from './auth/passkeys.js';
+import { profileSchema } from '../domain/profile.js';
 import { z } from 'zod';
 
-export async function createAuth(settings: AuthSettings, client: Client) {
+export async function createAuth(settings: AuthSettings, databaseClient: Client) {
+	const { client, handle } = credentialWrites(databaseClient);
 	const origin = authOrigin(settings);
 	const hostname = new URL(origin).hostname;
 	const db = createDatabase(client);
@@ -118,6 +123,13 @@ export async function createAuth(settings: AuthSettings, client: Client) {
 					}
 				}
 				if (ctx.path === '/oauth2/register') await cleanupUnusedOAuthClients(client);
+				if (ctx.path === '/oauth2/authorize' && ctx.query && !ctx.query.scope)
+					return { context: { query: { ...ctx.query, scope: basicMcpScopes.join(' ') } } };
+				if (ctx.path !== '/update-user') return;
+				const parsed = profileSchema.safeParse(ctx.body);
+				if (!parsed.success)
+					throw new APIError('BAD_REQUEST', { message: 'Indiquez un nom de 1 à 100 caractères sur une ligne.' });
+				return { context: { body: parsed.data } };
 			}),
 			after: createAuthMiddleware(async (ctx) => {
 				if (ctx.path !== '/passkey/generate-authenticate-options') return;
@@ -143,7 +155,22 @@ export async function createAuth(settings: AuthSettings, client: Client) {
 			})
 		},
 		database: (options: Parameters<typeof database>[0]) =>
-			withOAuthRegistrationLimit(withoutBackchannelLogout(database(options))),
+			withOAuthRegistrationLimit(withoutBackchannelLogout(withPersistentRefresh(database(options)))),
+		databaseHooks: {
+			verification: {
+				create: {
+					before: async (data, ctx) => {
+						if (
+							ctx?.path === '/oauth2/authorize' ||
+							ctx?.path === '/oauth2/continue' ||
+							ctx?.path === '/oauth2/consent'
+						)
+							return { data: { ...data, value: await bindOAuthCode(db, data.value) } };
+						return undefined;
+					}
+				}
+			}
+		},
 		emailAndPassword: { enabled: false },
 		user: {
 			additionalFields: {
@@ -200,7 +227,7 @@ export async function createAuth(settings: AuthSettings, client: Client) {
 				rateLimit: { enabled: true, timeWindow: 60000, maxRequests: 60 },
 				permissions: { defaultPermissions: {} }
 			}),
-			passkey({
+			campusPasskeys(db, {
 				rpID: hostname,
 				rpName: 'Campus',
 				origin,
@@ -265,7 +292,7 @@ export async function createAuth(settings: AuthSettings, client: Client) {
 		}
 		logError(message, ...args);
 	};
-	return auth;
+	return { ...auth, handler: (request: Request) => handle(request, auth.handler) };
 }
 export type Auth = Awaited<ReturnType<typeof createAuth>>;
 export type AuthSession = Auth['$Infer']['Session'];

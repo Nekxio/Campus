@@ -1,4 +1,4 @@
-import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
+import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces.js';
 import type { FinalGradeExport } from '../domain/grade-export.js';
 import { formatMark } from '../domain/grade-calculation.js';
 

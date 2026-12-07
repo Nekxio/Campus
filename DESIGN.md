@@ -167,14 +167,23 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   bottom sheet, retained class/context/year/section, and existing dirty-navigation guards.
   Lesson forms place title/start/end in the first row and recap/to-do in the second row, with
   a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.
+  Under Contenu étudiant, Présentation du cours uses the existing module save and Formsnap fieldsets.
+  Labelled checkboxes hide resources. Each reader link has an origin, display text and destination,
+  with contextual anchor and dossier fields. Link controls stack in a single column on narrow screens.
 - **Classes/annual:** daily class choices contain only the current Paris academic year, starting
   on September 1. Creation assigns that year automatically; labels say “Classe”, without a year
   selector or repeated year suffix. A sole module class is static context, not a selection control.
   Keep the year explicit in annual management, historical reading and export/purge confirmation.
   Historical module baselines remain intact when reusable teaching content is edited.
-  Keep reviewed annual choices, actual counts and receipts.
+  Keep reviewed annual choices, actual counts and receipts. In a closed dossier with cleanup
+  pending, show the remaining room count and a keyboard-accessible resume action beside the year
+  summary. Keep the teaching history visible and distinguish pending cleanup from completion.
   The annual-management entry stays neutral; preparing permanent closure and confirming deletion
   use destructive treatment. Roster rows expose edit and delete directly, with deletion confirmation.
+  Place the short identity marker beside the student name. The same marker accompanies the room
+  roster and student name selection. In a quiz lobby, use labelled presence checkboxes on claimed
+  rows and a single start action. In an import preview, give each duplicate line its own labelled
+  checkbox and keep all such lines unchecked by default.
 - **Grading:** preserve rubric-table, grid-split, correction-bottom-summary, visible desktop
   context/summary and internal history scrolling. Separate roster and student summary by 24px.
   The rubric uses a 13rem section index beside expanded criterion entry from 58rem container width,
@@ -184,6 +193,15 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   their surface; the outer surface owns background and padding. The expanded criterion editor
   provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
+- **Oral defenses.** The Notation workspace opens a passage
+  from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
+  show one rubric criterion per row and one student per column. Use an individual sheet for a
+  solo passage or a narrow screen. Keep the active names, criteria and individual observations
+  together. The group chooser can collapse once a passage is open on mobile. Switching views
+  preserves every draft value and field error. Keep the timer and « Appliquer au groupe »
+  secondary to saving. The save summary identifies whose grades will be finalized
+  and whose corrections will stay « À évaluer ». One explicit submission saves those choices together
+  and returns focus to the free chooser for the same oral assessment.
 - **Publication:** preserve publish-sections, shared reviewed preview, scope/decision rail from
   64rem, internal desktop preview scrolling and mobile section sheet. Keep conflict drafts intact.
   Publication uses one publish command beside the class selector, without a duplicate decision
@@ -245,6 +263,9 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   Account routes share one persistent shell with two views: personal information/access, and
   connected applications (calendar and MCP). Keep existing URLs and native form actions. Protect
   unsaved profile and calendar input when changing views; retain route titles and active navigation.
+  Show the selectable Codex and Claude Code commands at the top of the existing applications
+  surface, above the granted rights and calendar. Use a native disclosure for the optional Codex
+  command that requests all available rights. Clipboard feedback confirms the copy only.
 - **Legal:** existing public shell, 70ch article, paragraphs and privacy notices capped at 58ch,
   collapsed native contents with 44px links, divided definitions and readable cookie inventory.
   The footer belongs to public course, legal and error pages. Private workspaces, access and the

@@ -308,3 +308,48 @@ test('publication names first publication and update from the selected saved sta
 	await expect(state).toContainText('Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.');
 	await expect(page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first()).toBeEnabled();
 });
+
+test('preparation saves reader links and hidden resources for the next publication', async ({ app, page }) => {
+	await activate(page, app);
+	const editor = `${app.origin}/enseignant/modules/${app.ids.publicationModule}?section=resources`;
+	const published = `${app.origin}/modules/${app.ids.publicationContext}?tab=ressources`;
+	await page.goto(editor);
+	await readyModuleEditor(page);
+	const section = page.getByLabel('Section du module', { exact: true });
+	if (await section.isVisible()) await section.selectOption('resources');
+	else await page.getByRole('tab', { name: /^Contenu étudiant/ }).click({ timeout: 15000 });
+	const reader = page.getByRole('group', { name: 'Présentation du cours' });
+	const resource = reader.getByRole('checkbox', { name: 'Documentation Svelte' });
+	await resource.press('Space', { timeout: 15000 });
+	await expect(resource).toBeChecked();
+	await reader.getByRole('button', { name: 'Ajouter un renvoi' }).click();
+	const source = reader.getByLabel('Afficher dans', { exact: true });
+	await expect(source).toBeFocused();
+	const [lessonChoice] = await source.selectOption({ label: 'Séance · Du brief à la navigation' });
+	const label = 'Reprendre les supports de la séance';
+	await reader.getByLabel('Texte du renvoi', { exact: true }).fill(label);
+	const destination = reader.getByLabel('Destination', { exact: true });
+	await expect(destination.locator('option[value="lesson:general"]')).toHaveCount(0);
+	await destination.selectOption({ label: 'Supports du cours' });
+	const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
+	await save.click();
+	await expect(save).toBeDisabled();
+	await page.reload();
+	await expect(resource).toBeChecked();
+	await expect(reader.getByLabel('Texte du renvoi', { exact: true })).toHaveValue(label);
+	const lesson = `${app.origin}/modules/${app.ids.publicationContext}?tab=suivi&seance=${lessonChoice.split(':')[1]}`;
+	await page.goto(lesson);
+	await expect(page.getByRole('link', { name: label })).toHaveCount(0);
+	await page.goto(published);
+	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toBeVisible();
+	await page.goto(
+		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
+	);
+	const publish = page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first();
+	await publish.click({ timeout: 15000 });
+	await expect(publish).toBeDisabled();
+	await page.goto(published);
+	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toHaveCount(0);
+	await page.goto(lesson);
+	await expect(page.getByRole('link', { name: label })).toHaveAttribute('href', /tab=supports/);
+});

@@ -17,6 +17,7 @@
 	import type { listApplications } from '#lib/server/mcp/consent.js';
 	let {
 		application,
+		latestActivity,
 		initialForm,
 		initialIssue = '',
 		initialStale = false,
@@ -24,6 +25,7 @@
 		onRevoked
 	}: {
 		application: Awaited<ReturnType<typeof listApplications>>[number];
+		latestActivity?: string;
 		initialForm?: SuperValidated<RevokeConsent>;
 		initialIssue?: string;
 		initialStale?: boolean;
@@ -141,7 +143,14 @@
 		</dl>
 	</div>
 	<footer class="grant-footer">
-		<p class="grant-date">Accordée le {grantedAt}</p>
+		<div>
+			<p class="grant-date">Accordée le {grantedAt}</p>
+			{#if latestActivity}
+				<p class="grant-date">
+					Dernière action le <time datetime={latestActivity}>{formatLessonDate(latestActivity)}</time>
+				</p>
+			{/if}
+		</div>
 		<details bind:open={confirmation} class="grant-confirmation">
 			<summary
 				class={cn(buttonVariants({ variant: 'destructive-outline' }), 'grant-summary')}

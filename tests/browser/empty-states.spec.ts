@@ -29,7 +29,7 @@ let ready = $state(false);
 onMount(() => { ready = true; });
 const emptyClass: ClassDetail = {
  id: '00000000-0000-4000-8000-000000000301', name: 'Classe fictive', academicYear: '2026-2027',
- revision: 1, studentCount: 0, moduleCount: 0, students: [], modules: []
+ revision: 1, studentCount: 0, moduleCount: 0, studentErasurePending: 0, students: [], modules: []
 };
 const module: ModuleDetail = {
  ...emptyModule(), id: '00000000-0000-4000-8000-000000000302', revision: 1,

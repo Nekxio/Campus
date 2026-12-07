@@ -242,19 +242,40 @@ test('harmonized surfaces contain their content and keep keyboard focus visible'
 		await expect(quizLink).toBeFocused();
 		await inspectSurface('module-navigation', 'light', quizLink);
 		await visit(rubricPath);
-		await openWithKeyboard(
-			page,
-			page.getByRole('tab', { name: new RegExp(`^${longAssessment}`) }),
-			page.getByRole('tabpanel', { name: new RegExp(`^${longAssessment}`) })
-		);
-		const maximum = page.getByLabel('Maximum du critère 1 (pts)', { exact: true }).first();
+		const select = page.getByRole('combobox', { name: 'Section du barème', exact: true });
+		const sectionName = page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true });
+		const chooseAssessment = async (id: string, name: string) => {
+			const label = new RegExp(`^${name}`);
+			if (await select.isVisible()) {
+				await expect(select.getByRole('option', { name: label })).toHaveAttribute('value', id);
+				await select.focus();
+				await expect(select).toBeFocused();
+				await expect(async () => {
+					await select.selectOption(id);
+					await expect(sectionName).toHaveValue(name, { timeout: 1000 });
+				}).toPass({ timeout: 60000 });
+				await expect(select).toHaveValue(id);
+			} else {
+				const tab = page.getByRole('tab', { name: label });
+				await openWithKeyboard(page, tab, page.getByRole('tabpanel', { name: label }));
+				await expect(tab).toHaveAttribute('aria-selected', 'true');
+			}
+			await expect(sectionName).toHaveValue(name);
+		};
+		await chooseAssessment(app.ids.project, longAssessment);
+		const maximum = page.getByRole('tabpanel').getByLabel('Maximum du critère 1 (pts)', { exact: true }).first();
 		const previousMaximum = await maximum.inputValue();
 		await maximum.fill('0');
+		await chooseAssessment(app.ids.oral, 'Soutenance');
+		await chooseAssessment(app.ids.project, longAssessment);
+		await expect(maximum).toHaveValue('0');
 		await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
 		await expect(maximum).toHaveAttribute('aria-invalid', 'true');
 		await inspectSurface('rubric-invalid', 'light', maximum);
 		await maximum.fill(previousMaximum);
 		await page.reload();
+		await chooseAssessment(app.ids.project, longAssessment);
+		await expect(maximum).toHaveValue(previousMaximum);
 		await visit('/enseignant/classes/annees?annee=2026-2027');
 		await openWithKeyboard(
 			page,

@@ -80,11 +80,9 @@ describe('sensitive teacher page actions', () => {
 	});
 	it('keeps durable quiz-room purges in the annual decision orchestration', async () => {
 		const input = { academicYear: '2026-2027', action: 'purge' };
-		spies.decideYear.mockImplementation(async (_db, _teacher, _input, options) =>
-			options.purgeQuizRuns([moduleId, otherId])
-		);
-		await expect(annualActions.decideYear(event(input, {}))).resolves.toEqual([moduleId, otherId]);
-		expect(spies.purge).toHaveBeenCalledTimes(2);
+		spies.decideYear.mockImplementation(async (_db, _teacher, _input, options) => options.purgeQuizRun(moduleId));
+		await expect(annualActions.decideYear(event(input, {}))).resolves.toBeUndefined();
+		expect(spies.purge).toHaveBeenCalledTimes(1);
 		expect(spies.decideYear).toHaveBeenCalledWith(expect.anything(), 'teacher', input, expect.anything());
 	});
 });

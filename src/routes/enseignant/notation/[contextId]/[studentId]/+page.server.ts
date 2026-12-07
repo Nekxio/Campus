@@ -2,6 +2,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { z } from 'zod';
 import { idSchema } from '#lib/domain/contracts.js';
 import { correctionWriteSchema, semesterCommentWriteSchema } from '#lib/domain/grading.js';
+import { correctionAssessmentParameter } from '#lib/domain/grading-selection.js';
 import { requireTeacherPage } from '#lib/server/auth/page-access.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
 import { getDetailedCorrection, saveCorrection, saveSemesterComment } from '#lib/server/teaching/grading.js';
@@ -32,9 +33,11 @@ export const actions = {
 		{ id: 'semester-comment' }
 	)
 } satisfies Actions;
-export const load: PageServerLoad = ({ locals, params }) => {
+export const load: PageServerLoad = async ({ locals, params, url }) => {
 	requireTeacherPage(locals);
-	return withTeacherDatabase(locals, (db) =>
+	const requested = idSchema.safeParse(url.searchParams.get(correctionAssessmentParameter));
+	const data = await withTeacherDatabase(locals, (db) =>
 		getDetailedCorrection(db, teachingId(params.contextId), teachingId(params.studentId))
 	);
+	return { ...data, requestedAssessmentId: requested.data ?? null };
 };

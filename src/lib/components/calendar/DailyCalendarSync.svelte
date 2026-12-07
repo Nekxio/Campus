@@ -1,43 +1,34 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { toDateInput } from '#lib/teaching/calendar.js';
-	import { checkDailyCalendar } from './commands.js';
+	import { checkCalendarForSession } from './daily-sync.js';
 
-	let dayChecked = '';
-	let pending = false;
+	let { session }: { session: string } = $props();
 	let notice = $state('');
+	let retry: ReturnType<typeof setTimeout>;
+	let checkVersion = 0;
+
 	const check = async () => {
-		if (document.visibilityState !== 'visible' || pending) return;
-		const today = toDateInput(new Date().toISOString()).slice(0, 10);
-		if (dayChecked === today) return;
-		dayChecked = today;
-		pending = true;
-		try {
-			const settings = await checkDailyCalendar();
-			if (settings.changed)
-				notice =
-					'Le calendrier de l’école a changé. Rechargez la page après avoir enregistré votre travail pour voir les nouvelles séances.';
-		} catch {
-			// Availability of the teaching workspace must not depend on the optional connection.
-		} finally {
-			pending = false;
-		}
+		clearTimeout(retry);
+		const version = ++checkVersion;
+		if (document.visibilityState !== 'visible') return;
+		const result = await checkCalendarForSession(session);
+		if (version !== checkVersion) return;
+		if (result.changed)
+			notice =
+				'Le calendrier de l’école a changé. Rechargez la page après avoir enregistré votre travail pour voir les nouvelles séances.';
+		if (result.retryAt !== undefined) retry = setTimeout(check, Math.max(0, result.retryAt - Date.now()));
 	};
-	onMount(() => {
-		void check();
-	});
-	afterNavigate(() => {
-		void check();
+
+	afterNavigate(() => void check());
+	onDestroy(() => {
+		checkVersion += 1;
+		clearTimeout(retry);
 	});
 </script>
 
-<svelte:document
-	onvisibilitychange={() => {
-		void check();
-	}}
-/>
+<svelte:document onvisibilitychange={() => void check()} />
 {#if notice}
 	<div
 		role="status"

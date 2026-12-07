@@ -140,7 +140,9 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 				})
 			).status()
 		).toBe(415);
-		await page.getByRole('checkbox', { name: 'Modifier les brouillons (optionnel)', exact: true }).uncheck();
+		const createDrafts = page.getByRole('checkbox', { name: 'Créer des brouillons (optionnel)', exact: true });
+		await expect(createDrafts).not.toBeChecked();
+		await createDrafts.check();
 		await page.locator('summary', { hasText: 'Connexion' }).click();
 		await page.getByRole('checkbox', { name: 'Renouveler la connexion (optionnel)', exact: true }).check();
 		await responsiveLayout(page);
@@ -169,6 +171,7 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 		await expect(
 			page.getByRole('checkbox', { name: 'Modifier les brouillons (optionnel)', exact: true })
 		).not.toBeChecked();
+		await expect(createDrafts).toBeChecked();
 		await page.unroute('**/autoriser?**/decideConsent');
 		await page.getByRole('button', { name: 'Autoriser Codex', exact: true }).click();
 		await expect(page).toHaveURL(new RegExp('^http://127\\.0\\.0\\.1:47913/callback\\?'));
@@ -315,34 +318,20 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 		await expect(page.getByRole('button', { name: 'Autoriser Codex', exact: true })).toBeEnabled();
 		await page.screenshot({ path: resolve(captures, `corrections-${suffix}.png`), fullPage: true });
 		await page.locator('summary', { hasText: 'Notes et corrections' }).click();
-		await expect(
-			page.getByRole('checkbox', {
-				name: 'Lire les corrections sélectionnées (optionnel)',
-				exact: true
-			})
-		).toBeChecked();
-		await page.getByRole('checkbox', { name: 'Lire les corrections sélectionnées (optionnel)', exact: true }).uncheck();
-		await page.getByRole('checkbox', { name: 'Proposer des corrections (optionnel)', exact: true }).check();
-		let invalidConsentRequests = 0;
-		const countConsent = (request: import('@playwright/test').Request) => {
-			if (request.method() === 'POST' && request.url().includes('/decideConsent')) invalidConsentRequests += 1;
-		};
-		page.on('request', countConsent);
-		await page.getByRole('button', { name: 'Autoriser Codex', exact: true }).click();
-		const scope = page.getByRole('checkbox', {
+		const readCorrections = page.getByRole('checkbox', {
 			name: 'Lire les corrections sélectionnées (optionnel)',
 			exact: true
 		});
-		await expect(scope).toHaveAttribute('aria-invalid', 'true');
-		await expect(scope).toBeFocused();
-		await expect(page.getByText('La proposition nécessite la lecture des corrections.', { exact: true })).toHaveCount(
-			1
-		);
-		await expect(
-			page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Vérifiez les droits signalés.' })
-		).toBeVisible();
-		expect(invalidConsentRequests).toBe(0);
-		page.off('request', countConsent);
+		const proposeCorrections = page.getByRole('checkbox', {
+			name: 'Proposer des corrections (optionnel)',
+			exact: true
+		});
+		await expect(readCorrections).not.toBeChecked();
+		await expect(proposeCorrections).not.toBeChecked();
+		await proposeCorrections.check();
+		await expect(readCorrections).toBeChecked();
+		await readCorrections.uncheck();
+		await expect(proposeCorrections).not.toBeChecked();
 		await page.getByRole('button', { name: 'Refuser', exact: true }).click();
 		await expect(page).toHaveURL(/error=access_denied/);
 		await page.goto(await pending(api, app.origin, clientId, 'modules:read roster:manage'));
@@ -354,14 +343,14 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 				name: 'Gérer mes classes et étudiants (optionnel)',
 				exact: true
 			})
-		).toBeChecked();
+		).not.toBeChecked();
 		await page.getByRole('button', { name: 'Refuser', exact: true }).click();
 		await expect(page).toHaveURL(/error=access_denied/);
 		const expired = new URL(await pending(api, app.origin, clientId));
 		expired.searchParams.set('exp', '0');
 		await page.goto(expired.href);
 		await expect(page.getByRole('heading', { name: 'La demande est indisponible' })).toBeVisible();
-		await expect(page.getByText('Relancez la connexion depuis Codex.', { exact: false })).toBeVisible();
+		await expect(page.getByText('Relancez la connexion', { exact: false })).toBeVisible();
 		await page.goto(app.origin + '/');
 		await expect(page.getByRole('heading', { name: 'Mon atelier', exact: true })).toBeVisible();
 		if (suffix === 'mobile') {

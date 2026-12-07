@@ -8,6 +8,7 @@ export async function requireRosterEntry(db: Pick<Database, 'select'>, contextId
 	const [entry] = await db
 		.select({
 			studentId: students.id,
+			name: students.name,
 			contextId: teachingContexts.id,
 			moduleId: teachingContexts.moduleId
 		})
