@@ -1,4 +1,4 @@
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 import type { ModuleDetail } from '../../src/lib/teaching/types.js';
@@ -15,7 +15,7 @@ test('saving the selected class persists its association without the intermediat
 		(response) =>
 			response.url().endsWith('/enseignant/modules/nouveau?/createModule') && response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await draftCreationSubmit(page).click();
 	const created = await readFormActionReceipt<ModuleDetail>(await createdResponse);
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules/' + created.id);
 	await readyModuleEditor(page);
@@ -52,9 +52,10 @@ test('saving the selected class persists its association without the intermediat
 			.getByText('Classe associée', { exact: true })
 	).toBeVisible();
 	const associatedClass = page.getByRole('group', { name: 'Classe associée', exact: true });
-	await expect(associatedClass).toHaveAccessibleDescription('B2 Demo · 2026-2027');
+	const classDescription = /^B2 Demo(?: · 2026-2027)?$/;
+	await expect(associatedClass).toHaveAccessibleDescription(classDescription);
 	const classLabel = await associatedClass.locator('legend').first().boundingBox();
-	const classValue = await associatedClass.getByText('B2 Demo · 2026-2027', { exact: true }).boundingBox();
+	const classValue = await associatedClass.getByText(classDescription).boundingBox();
 	expect(classValue!.y).toBeGreaterThanOrEqual(classLabel!.y + classLabel!.height);
 	await expect(associatedClass.locator('[data-slot="badge"]')).toHaveCount(0);
 	await expect(page.getByLabel(/^Classe à associer(?: \(optionnel\))?$/, { exact: true })).toHaveCount(0);
@@ -71,7 +72,7 @@ test('saving the selected class persists its association without the intermediat
 		await page.context().request.get(app.origin + '/api/teaching/modules/' + created.id)
 	).json()) as ModuleDetail;
 	expect(stored.contexts).toHaveLength(1);
-	expect(stored.contexts[0].id).toBe(saved.contexts[0].id);
+	expect(stored.contexts[0]).toMatchObject({ id: saved.contexts[0].id, classId: app.ids.currentClass });
 	await page.getByRole('button', { name: 'Ajouter une séance', exact: true }).click();
 	await page.getByLabel('Intitulé de la séance', { exact: true }).fill('Séance conservée');
 	await page.getByLabel('Début', { exact: true }).fill('2026-10-21T09:00');

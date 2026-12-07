@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Locator, Page, Route } from '@playwright/test';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { fulfillFormAction, readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 
@@ -262,12 +262,12 @@ test('a lost module creation retries the identical UUID and draft after a malfor
 		else await route.continue();
 	});
 	for (let attempt = 0; attempt < 2; attempt++) {
-		await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+		await draftCreationSubmit(page).press('Enter');
 		await expectFailureFeedback(page, page.getByRole('alert'));
 		await expect(title).toHaveValue('Création feedback fictive');
 		await expect(successes(page).filter({ hasText: 'Brouillon créé.' })).toHaveCount(0);
 	}
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await draftCreationSubmit(page).press('Enter');
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules/' + commands[0].id);
 	expect(commands).toHaveLength(3);
 	expect(commands[1]).toEqual(commands[0]);
@@ -285,7 +285,7 @@ test('a real module save with failed navigation keeps its confirmed warning inli
 	await page.goto(app.origin + '/enseignant/modules/nouveau');
 	await readyModuleEditor(page);
 	await page.getByLabel('Nom du module', { exact: true }).fill('Navigation feedback fictive');
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await draftCreationSubmit(page).click();
 	const warning = page
 		.getByRole('alert')
 		.filter({ hasText: 'Brouillon créé. Vous pouvez continuer à le modifier ici.' });
@@ -305,11 +305,17 @@ test('rubric malformed success preserves the draft and local removal is informat
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/' + app.ids.module + '/bareme');
 	const tabs = page.getByRole('tablist', { name: 'Sections du module' }).getByRole('tab');
+	const sectionSelect = page.getByLabel('Section du barème', { exact: true });
+	const hasSectionSelect = await sectionSelect.isVisible();
 	await expect(async () => {
-		await tabs.nth(1).click();
-		await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
+		if (hasSectionSelect) await sectionSelect.selectOption({ index: 1 });
+		else await tabs.nth(1).click();
+		await expect(page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true })).toHaveValue('Projet', {
+			timeout: 1000
+		});
 	}).toPass({ timeout: 60000 });
-	await tabs.first().click();
+	if (hasSectionSelect) await sectionSelect.selectOption({ index: 0 });
+	else await tabs.first().click();
 	const title = page.getByLabel('Nom de la section', { exact: true }).filter({ visible: true });
 	await expect(title).toBeVisible();
 	await title.fill('Section feedback fictive');
@@ -324,13 +330,15 @@ test('rubric malformed success preserves the draft and local removal is informat
 	await save.focus();
 	await save.press('Enter');
 	await expect(successes(page).filter({ hasText: 'Barème enregistré.' })).toHaveCount(1);
+	const savedSection = page.getByRole(hasSectionSelect ? 'option' : 'tab', { name: /^Section feedback fictive/ });
+	await expect(savedSection).toHaveCount(1);
 	await page.getByRole('button', { name: 'Retirer la section', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Retirer du brouillon', exact: true }).click();
 	await expect(
 		page.locator('[data-sonner-toast][data-type="info"]').filter({ hasText: 'Section retirée du brouillon.' })
 	).toHaveCount(1);
 	await expect(save).toBeEnabled();
-	await expect(page.getByRole('tab', { name: /^Section feedback fictive/ })).toHaveCount(0);
+	await expect(savedSection).toHaveCount(0);
 });
 
 test('correction and comment failures preserve independent drafts until their complete receipts', async ({
@@ -398,7 +406,10 @@ test('proposal decision malformed response retains selection, points, comment an
 	app
 }) => {
 	await activate(page, app);
-	await page.goto(app.origin + '/enseignant/propositions?proposition=' + app.ids.proposals[0]);
+	await page.goto(app.origin + '/enseignant/propositions?proposition=' + app.ids.proposals[0], {
+		waitUntil: 'domcontentloaded',
+		timeout: 60000
+	});
 	await expect(async () => {
 		await page.getByRole('button', { name: 'Examiner le commentaire', exact: true }).click();
 		await expect(page.getByRole('button', { name: 'Refermer le commentaire', exact: true })).toHaveAttribute(

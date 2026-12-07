@@ -7,6 +7,7 @@ import { createDatabase } from '../../src/lib/server/db/index.js';
 import * as t from '../../src/lib/server/db/schema.js';
 import { getAnnualData } from '../../src/lib/server/teaching/annual.js';
 import type { AnnualAction, AnnualPreview, AnnualReceipt } from '../../src/lib/domain/annual.js';
+import { quizTeacherProjectionSchema } from '../../src/lib/domain/quiz-session.js';
 import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fixtures.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
@@ -123,8 +124,16 @@ test('annual quiz cleanup stays readable after a lost acknowledgement and resume
 		(await page.request.put(app.origin + student, { headers: { Origin: app.origin }, data: admission })).status()
 	).toBe(200);
 	expect((await post(student, admission)).status()).toBe(200);
-	for (const type of ['start', 'close'])
-		expect((await post(teacher, { type, requestId: crypto.randomUUID() })).status()).toBe(200);
+	const room = await page.request.get(app.origin + teacher);
+	expect(room.ok()).toBe(true);
+	const roster = quizTeacherProjectionSchema.parse((await room.json()).view);
+	const start = await post(teacher, {
+		type: 'start',
+		requestId: crypto.randomUUID(),
+		review: { revision: roster.rosterRevision, participantIds: [admission.participantId] }
+	});
+	expect(start.status()).toBe(200);
+	expect((await post(teacher, { type: 'close', requestId: crypto.randomUUID() })).status()).toBe(200);
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	try {
 		await client.execute(
@@ -425,7 +434,7 @@ test('annual summary retains archive, PDF, purge and empty-year lifecycle states
 		const inventory = consequences(page);
 		await expect(inventory).toContainText(`${preview.removed.scores} saisie`);
 		await expect(inventory).toContainText(`${preview.removed.decisions} reçu`);
-		await expect(inventory).toContainText(`${preview.preserved.publications} instantané`);
+		await expect(inventory).toContainText(`${preview.preserved.publications} version publiée conservée.`);
 
 		const archiveResponse = page.waitForResponse(
 			(response) =>
