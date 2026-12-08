@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { reconcileCourseEdits, type CourseEditChoice } from '#lib/components/teaching/course-reconciliation.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -36,7 +36,7 @@
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import Minus from '@lucide/svelte/icons/minus';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
+	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
@@ -218,7 +218,11 @@
 	let notice = $state('');
 	let settingsOpen = $state(false);
 	let questionOpen = $state(false);
+	let interactive = $state(false);
 	let selectedQuestionId = $state<string | null>(null);
+	onMount(() => {
+		interactive = true;
+	});
 	let confirmOpen = $state(false);
 	let confirmKind = $state<'leave' | 'reload' | 'close'>('close');
 	let destination: ResolvedPathname = resolve('/');
@@ -229,6 +233,8 @@
 		$formData.content.questions.findIndex((question) => question.id === selectedQuestionId)
 	);
 	const question = $derived($formData.content.questions[questionIndex]);
+	const previewIndex = $derived(Math.max(0, questionIndex));
+	const previewQuestion = $derived($formData.content.questions[previewIndex]);
 	const line = $derived(lines.find((entry) => entry.id === $formData.lineId));
 	const lineMismatch = $derived(!!line && line.maxPoints !== $formData.content.questions.length);
 	const errorMessages = $derived([...new Set($allErrors.flatMap((entry) => entry.messages))]);
@@ -498,8 +504,8 @@
 </script>
 
 <svelte:window bind:online />
-<section class="space-y-6">
-	<div class="space-y-4">
+<section class="quiz-composer">
+	<header class="composer-head">
 		<Button variant="ghost" class="-ml-3" onclick={closeEditor}
 			><ArrowLeft data-icon="inline-start" />Tous les quiz</Button
 		>
@@ -526,8 +532,8 @@
 					>{/if}
 			</div>
 		</div>
-	</div>
-	<div class="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+	</header>
+	<div class="composer-status">
 		<p class="text-muted-foreground">
 			{$formData.content.questions.length} question{$formData.content.questions.length > 1 ? 's' : ''} · {formatDurationSeconds(
 				$formData.content.durationSeconds
@@ -612,65 +618,96 @@
 		novalidate
 		class="space-y-4"
 	>
-		<div class="overflow-hidden rounded-xl bg-card">
-			<ol class="divide-y">
-				{#each $formData.content.questions as item, index (item.id)}<li
-						class="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-4 p-4 sm:grid-cols-[1.5rem_minmax(0,1fr)_auto] sm:p-5"
-					>
-						<span class="mt-1 w-6 shrink-0 text-sm text-muted-foreground tabular-nums">{index + 1}</span>
-						<div class="min-w-0 flex-1 space-y-2">
-							<div class="flex flex-wrap items-center gap-2">
-								<Badge variant="secondary">{typeLabels[item.type]}</Badge><span class="text-xs text-muted-foreground"
-									>1 point</span
+		<div class="questions-spread">
+			<div class="question-index">
+				<h2>Questions</h2>
+				<nav class="question-list" aria-label="Index des questions">
+					<ol>
+						{#each $formData.content.questions as item, index (item.id)}
+							<li>
+								<button
+									type="button"
+									class="question-link"
+									disabled={!interactive}
+									aria-label={'Question ' + (index + 1) + ' · ' + (item.prompt || 'Question à rédiger')}
+									aria-pressed={item.id === previewQuestion?.id}
+									aria-controls={formId + '-question-preview'}
+									onclick={() => (selectedQuestionId = item.id)}
 								>
-							</div>
-							<p class="max-w-prose font-medium break-words whitespace-pre-wrap">
-								{item.prompt || 'Question à rédiger'}
-							</p>
-							{#if item.code}
-								<!-- Scrollable code must be reachable by keyboard. -->
-								<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-								<pre
-									tabindex="0"
-									role="region"
-									aria-label={`Code de la question ${index + 1}`}
-									class="max-h-28 overflow-auto rounded-md bg-muted p-3 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><code
-										>{item.code}</code
-									></pre>{/if}
-							<p class="text-sm text-muted-foreground">
-								{item.options.length} choix · {item.correctOptionIds.length} bonne{item.correctOptionIds.length > 1
-									? 's'
-									: ''} réponse{item.correctOptionIds.length > 1 ? 's' : ''}
-							</p>
-						</div>
-						<div class="col-start-2 flex flex-wrap items-center gap-1 self-center sm:col-start-auto">
-							<Button variant="outline" size="sm" type="button" onclick={() => editQuestion(item.id)}
-								>{frozen ? 'Consulter' : 'Modifier'}<span class="sr-only"> la question {index + 1}</span></Button
-							>{#if !frozen}<Button
-									variant="ghost"
-									size="icon"
-									type="button"
-									disabled={index === 0}
-									aria-label={`Remonter la question ${index + 1}`}
-									onclick={() => moveQuestion(index, -1)}><ArrowUp /></Button
-								><Button
-									variant="ghost"
-									size="icon"
-									type="button"
-									disabled={index === $formData.content.questions.length - 1}
-									aria-label={`Descendre la question ${index + 1}`}
-									onclick={() => moveQuestion(index, 1)}><ArrowDown /></Button
-								>{/if}
-						</div>
-					</li>{/each}
-			</ol>
+									<span>{index + 1}</span><strong>{item.prompt || 'Question à rédiger'}</strong>
+								</button>
+							</li>
+						{/each}
+					</ol>
+				</nav>
+				<div class="question-picker">
+					<label class="text-sm font-medium" for="quiz-preview-select">Question à consulter</label>
+					<NativeSelect.Root
+						id="quiz-preview-select"
+						disabled={!interactive}
+						aria-controls={formId + '-question-preview'}
+						class="w-full"
+						value={previewQuestion?.id ?? ''}
+						onchange={(event) => (selectedQuestionId = event.currentTarget.value)}
+					>
+						{#each $formData.content.questions as item, index (item.id)}<NativeSelect.Option value={item.id}
+								>{index + 1}. {item.prompt || 'Question à rédiger'}</NativeSelect.Option
+							>{/each}
+					</NativeSelect.Root>
+				</div>
+				{#if !frozen}<Button
+						variant="outline"
+						type="button"
+						disabled={$formData.content.questions.length >= 200}
+						onclick={addQuestion}><Plus data-icon="inline-start" />Ajouter une question</Button
+					>{/if}
+			</div>
+			{#if previewQuestion}
+				<section class="question-proof" id={formId + '-question-preview'} aria-label="Aperçu de la question">
+					<div class="proof-meta">
+						<span aria-live="polite" aria-atomic="true"
+							>Question {previewIndex + 1} sur {$formData.content.questions.length}</span
+						><span>{typeLabels[previewQuestion.type]} · 1 point</span>
+					</div>
+					<h2>{previewQuestion.prompt || 'Question à rédiger'}</h2>
+					{#if previewQuestion.code}<CodeBlock
+							label={'Code de la question ' + (previewIndex + 1)}
+							language={previewQuestion.codeLanguage || undefined}>{previewQuestion.code}</CodeBlock
+						>{/if}
+					<ul aria-label="Réponses proposées">
+						{#each previewQuestion.options as option, index (option.id)}
+							<li>
+								<span>{option.text || 'Réponse ' + (index + 1) + ' à rédiger'}</span>
+								{#if previewQuestion.correctOptionIds.includes(option.id)}<strong>Bonne réponse</strong>{/if}
+							</li>
+						{/each}
+					</ul>
+					<div class="proof-tools">
+						<Button variant="outline" size="sm" type="button" onclick={() => editQuestion(previewQuestion.id)}>
+							{frozen ? 'Consulter' : 'Modifier'}<span class="sr-only"> la question {previewIndex + 1}</span>
+						</Button>
+						{#if !frozen}
+							<Button
+								variant="ghost"
+								size="icon"
+								type="button"
+								disabled={previewIndex === 0}
+								aria-label={'Remonter la question ' + (previewIndex + 1)}
+								onclick={() => moveQuestion(previewIndex, -1)}><ArrowUp /></Button
+							>
+							<Button
+								variant="ghost"
+								size="icon"
+								type="button"
+								disabled={previewIndex >= $formData.content.questions.length - 1}
+								aria-label={'Descendre la question ' + (previewIndex + 1)}
+								onclick={() => moveQuestion(previewIndex, 1)}><ArrowDown /></Button
+							>
+						{/if}
+					</div>
+				</section>
+			{/if}
 		</div>
-		{#if !frozen}<Button
-				variant="outline"
-				type="button"
-				disabled={$formData.content.questions.length >= 200}
-				onclick={addQuestion}><Plus data-icon="inline-start" />Ajouter une question</Button
-			>{/if}
 	</form>
 </section>
 
@@ -681,105 +718,111 @@
 				>{classLabel}. Les questions et réponses sont toujours mélangées individuellement.</Sheet.Description
 			></Sheet.Header
 		>
-		<div class="space-y-5 px-4 pb-6">
+		<div class="settings-fields">
 			{@render sheetFeedback()}
-			<CorrectionField
-				{form}
-				name="content.title"
-				id={`${formId}-title`}
-				label="Titre du quiz"
-				maxlength={200}
-				disabled={frozen}
-				required
-				{formId}
-			/>
-			<Form.Field {form} name="content.durationSeconds"
-				><Form.Control
-					>{#snippet children({ props })}<Form.Label>Durée du quiz</Form.Label>
-						<InputGroup.Root class="h-11">
-							<InputGroup.Input
-								{...props}
-								form={formId}
-								type="text"
-								inputmode="text"
-								class="text-center tabular-nums"
-								value={durationInput}
-								disabled={frozen}
-								oninput={(event) => updateDuration(event.currentTarget.value)}
-								onblur={() => {
-									if (durationSeconds !== null) durationInput = formatDurationInput(durationSeconds);
-								}}
-							/>
-							<InputGroup.Addon class="py-0"
-								><Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									aria-label="Retirer 30 secondes"
-									disabled={frozen || (durationSeconds !== null && durationSeconds <= 30)}
-									onclick={() => stepDuration(-1)}><Minus /></Button
-								></InputGroup.Addon
-							>
-							<InputGroup.Addon align="inline-end" class="py-0"
-								><Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									aria-label="Ajouter 30 secondes"
-									disabled={frozen || (durationSeconds !== null && durationSeconds >= 14400)}
-									onclick={() => stepDuration(1)}><Plus /></Button
-								></InputGroup.Addon
-							>
-						</InputGroup.Root>{/snippet}</Form.Control
-				><Form.Description
-					>Minutes:secondes, de 0:30 à 240:00, par pas de 30 secondes (ex. 1:30). L’échéance est commune à la classe ;
-					un supplément individuel peut être accordé.</Form.Description
-				><Form.FieldErrors /></Form.Field
-			>
-			{#if context?.lessons.length}
-				<Form.Field {form} name="lessonId"
-					><Form.Control>
-						{#snippet children({ props })}<Form.Label>Séance facultative</Form.Label>
-							<NativeSelect.Root
-								{...props}
-								form={formId}
-								value={$formData.lessonId ?? ''}
-								disabled={frozen}
-								onchange={(event) => ($formData.lessonId = event.currentTarget.value || null)}
-							>
-								{#each lessonOptions as option (option.value)}<NativeSelect.Option value={option.value}
-										>{option.label}</NativeSelect.Option
-									>{/each}
-							</NativeSelect.Root>{/snippet}</Form.Control
+			<section class="settings-group">
+				<h3>Épreuve</h3>
+				<CorrectionField
+					{form}
+					name="content.title"
+					id={`${formId}-title`}
+					label="Titre du quiz"
+					maxlength={200}
+					disabled={frozen}
+					required
+					{formId}
+				/>
+				<Form.Field {form} name="content.durationSeconds"
+					><Form.Control
+						>{#snippet children({ props })}<Form.Label>Durée du quiz</Form.Label>
+							<InputGroup.Root class="h-11">
+								<InputGroup.Input
+									{...props}
+									form={formId}
+									type="text"
+									inputmode="text"
+									class="text-center tabular-nums"
+									value={durationInput}
+									disabled={frozen}
+									oninput={(event) => updateDuration(event.currentTarget.value)}
+									onblur={() => {
+										if (durationSeconds !== null) durationInput = formatDurationInput(durationSeconds);
+									}}
+								/>
+								<InputGroup.Addon class="py-0"
+									><Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										aria-label="Retirer 30 secondes"
+										disabled={frozen || (durationSeconds !== null && durationSeconds <= 30)}
+										onclick={() => stepDuration(-1)}><Minus /></Button
+									></InputGroup.Addon
+								>
+								<InputGroup.Addon align="inline-end" class="py-0"
+									><Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										aria-label="Ajouter 30 secondes"
+										disabled={frozen || (durationSeconds !== null && durationSeconds >= 14400)}
+										onclick={() => stepDuration(1)}><Plus /></Button
+									></InputGroup.Addon
+								>
+							</InputGroup.Root>{/snippet}</Form.Control
+					><Form.Description
+						>Minutes:secondes, de 0:30 à 240:00, par pas de 30 secondes (ex. 1:30). L’échéance est commune à la classe ;
+						un supplément individuel peut être accordé.</Form.Description
 					><Form.FieldErrors /></Form.Field
 				>
-			{/if}
-			<Form.Field {form} name="lineId"
-				><Form.Control
-					>{#snippet children({ props })}<Form.Label>Ligne du barème</Form.Label><NativeSelect.Root
-							{...props}
-							form={formId}
-							class="w-full"
-							value={$formData.lineId ?? ''}
-							disabled={frozen}
-							onchange={(event) => changeLine(event.currentTarget.value)}
-							><NativeSelect.Option value="">Choisir plus tard</NativeSelect.Option
-							>{#each availableLines as option (option.id)}<NativeSelect.Option value={option.id}
-									>{option.sectionTitle} · {option.label} / {option.maxPoints}</NativeSelect.Option
-								>{/each}</NativeSelect.Root
-						>{/snippet}</Form.Control
-				><Form.Description
-					>Pour lancer une salle notée, choisissez ou créez une ligne depuis la bibliothèque. Son maximum est de {$formData
-						.content.questions.length} point{$formData.content.questions.length > 1 ? 's' : ''}, soit un point par
-					question.</Form.Description
-				><Form.FieldErrors /></Form.Field
-			>
-			<Button
-				variant="outline"
-				href={resolve('/enseignant/modules/[moduleId]/bareme', {
-					moduleId: snapshot.data.module.id
-				})}>Gérer les lignes du barème</Button
-			>
+			</section>
+			<section class="settings-group">
+				<h3>Rattachement au cours</h3>
+				{#if context?.lessons.length}
+					<Form.Field {form} name="lessonId"
+						><Form.Control>
+							{#snippet children({ props })}<Form.Label>Séance facultative</Form.Label>
+								<NativeSelect.Root
+									{...props}
+									form={formId}
+									value={$formData.lessonId ?? ''}
+									disabled={frozen}
+									onchange={(event) => ($formData.lessonId = event.currentTarget.value || null)}
+								>
+									{#each lessonOptions as option (option.value)}<NativeSelect.Option value={option.value}
+											>{option.label}</NativeSelect.Option
+										>{/each}
+								</NativeSelect.Root>{/snippet}</Form.Control
+						><Form.FieldErrors /></Form.Field
+					>
+				{/if}
+				<Form.Field {form} name="lineId"
+					><Form.Control
+						>{#snippet children({ props })}<Form.Label>Ligne du barème</Form.Label><NativeSelect.Root
+								{...props}
+								form={formId}
+								class="w-full"
+								value={$formData.lineId ?? ''}
+								disabled={frozen}
+								onchange={(event) => changeLine(event.currentTarget.value)}
+								><NativeSelect.Option value="">Choisir plus tard</NativeSelect.Option
+								>{#each availableLines as option (option.id)}<NativeSelect.Option value={option.id}
+										>{option.sectionTitle} · {option.label} / {option.maxPoints}</NativeSelect.Option
+									>{/each}</NativeSelect.Root
+							>{/snippet}</Form.Control
+					><Form.Description
+						>Pour lancer une salle notée, choisissez ou créez une ligne depuis la bibliothèque. Son maximum est de {$formData
+							.content.questions.length} point{$formData.content.questions.length > 1 ? 's' : ''}, soit un point par
+						question.</Form.Description
+					><Form.FieldErrors /></Form.Field
+				>
+				<Button
+					variant="outline"
+					href={resolve('/enseignant/modules/[moduleId]/bareme', {
+						moduleId: snapshot.data.module.id
+					})}>Gérer les lignes du barème</Button
+				>
+			</section>
 			{#if !frozen}<Button type="submit" form={formId} disabled={pending || conflict}
 					>{pendingCommand ? 'Réessayer l’enregistrement' : 'Enregistrer le quiz'}</Button
 				>{/if}
@@ -1013,3 +1056,181 @@
 		>
 	</Dialog.Content>
 </Dialog.Root>
+
+<style>
+	.settings-fields {
+		display: grid;
+		gap: 1.55rem;
+		padding: 0 1.25rem 1.25rem;
+	}
+	.settings-group {
+		display: grid;
+		gap: 1.1rem;
+		border-top: 1px solid var(--border);
+		padding-top: 1.05rem;
+	}
+	.settings-group h3 {
+		font-size: 0.92rem;
+		font-weight: 650;
+	}
+
+	.quiz-composer {
+		display: grid;
+		gap: 1.15rem;
+		max-width: 90rem;
+		margin: auto;
+	}
+	.composer-head {
+		display: grid;
+		gap: 0.45rem;
+		justify-items: start;
+	}
+	.composer-head > div {
+		width: 100%;
+	}
+	.composer-status {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.55rem 0.9rem;
+		padding-block: 0.9rem;
+		border-block: 1px solid var(--border);
+		font-size: 0.875rem;
+	}
+	.questions-spread {
+		display: grid;
+		grid-template-columns: clamp(13rem, 25vw, 23rem) minmax(0, 1fr);
+		align-items: start;
+		gap: clamp(1.6rem, 6vw, 6.6rem);
+	}
+	.question-index,
+	.question-proof {
+		min-width: 0;
+	}
+	.question-index {
+		display: grid;
+		gap: 1rem;
+		justify-items: start;
+	}
+	.question-index h2 {
+		font-weight: 650;
+	}
+	.question-list {
+		width: 100%;
+		max-height: min(65vh, 44rem);
+		overflow: auto;
+	}
+	.question-list li {
+		border-bottom: 1px solid var(--border);
+	}
+	.question-link {
+		display: grid;
+		grid-template-columns: 1.6rem minmax(0, 1fr);
+		align-items: baseline;
+		gap: 0.5rem;
+		text-align: start;
+		padding: 0.75rem 0.45rem;
+		min-height: 44px;
+		width: 100%;
+		color: var(--muted-foreground);
+	}
+	.question-link strong {
+		font-weight: 500;
+		overflow-wrap: anywhere;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.question-link span {
+		font-variant-numeric: tabular-nums;
+	}
+	.question-link[aria-pressed='true'] {
+		color: var(--accent-foreground);
+		background: var(--accent);
+	}
+	.question-link[aria-pressed='true'] strong {
+		font-weight: 650;
+	}
+	.question-link:hover {
+		background: var(--muted);
+	}
+	.question-link:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: -3px;
+	}
+	.question-picker {
+		display: none;
+	}
+	.question-proof {
+		display: grid;
+		align-content: start;
+		gap: 1.15rem;
+		border-top: 2px solid var(--workspace-divider);
+		padding-top: 0.8rem;
+	}
+	.proof-meta,
+	.proof-tools,
+	.question-proof li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.3rem 1rem;
+	}
+	.proof-meta {
+		font-size: 0.875rem;
+		color: var(--muted-foreground);
+		font-variant-numeric: tabular-nums;
+	}
+	.question-proof h2 {
+		font: 500 clamp(1.7rem, 2.7vw, 2.8rem)/1.15 var(--font-reading);
+		letter-spacing: -0.02em;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+	.question-proof li {
+		padding: 0.75rem 0;
+		border-bottom: 1px solid var(--border);
+		min-height: 44px;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+	.question-proof li strong {
+		font-size: 0.78rem;
+		color: var(--primary);
+		font-weight: 650;
+	}
+	.proof-tools {
+		justify-content: flex-start;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	@media (max-width: 50rem) {
+		.questions-spread {
+			grid-template-columns: 1fr;
+			gap: 1.45rem;
+		}
+		.question-index {
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: end;
+			gap: 0.7rem;
+		}
+		.question-picker {
+			display: grid;
+			gap: 0.35rem;
+			width: 100%;
+			min-width: 0;
+		}
+		.question-list,
+		.question-index h2 {
+			display: none;
+		}
+	}
+	@media (max-width: 34rem) {
+		.question-index {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

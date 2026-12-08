@@ -127,16 +127,30 @@ test('an editor keeps pending changes until reloading a quiz archived in another
 	await page.getByRole('button', { name: `Modifier ${fixture.content.title}`, exact: true }).click();
 	await page.getByRole('button', { name: 'Paramètres', exact: true }).click();
 	const settings = page.getByRole('dialog', { name: 'Paramètres du quiz', exact: true });
+	const archived = Promise.withResolvers<void>();
+	let savePending = false;
+	await page.route(
+		(url) => url.search === '?/saveQuiz',
+		async (route) => {
+			savePending = true;
+			await archived.promise;
+			await route.continue();
+		}
+	);
 	await settings.getByLabel('Titre du quiz', { exact: true }).fill('Saisie en cours');
 	await page.keyboard.press('Escape');
+	await expect.poll(() => savePending).toBe(true);
 	const library = await context.newPage();
-	await library.goto(workspace);
-	await readyWorkspace(library);
-	const row = library.getByRole('row').filter({ hasText: fixture.content.title });
-	await row.getByRole('button', { name: `Archiver ${fixture.content.title}`, exact: true }).click();
-	await expect(row.getByText('Archivé', { exact: true }).filter({ visible: true })).toBeVisible();
-	await library.close();
-	await page.getByRole('button', { name: 'Enregistrer le quiz', exact: true }).click();
+	try {
+		await library.goto(workspace);
+		await readyWorkspace(library);
+		const row = library.getByRole('row').filter({ hasText: fixture.content.title });
+		await row.getByRole('button', { name: `Archiver ${fixture.content.title}`, exact: true }).click();
+		await expect(row.getByText('Archivé', { exact: true }).filter({ visible: true })).toBeVisible();
+	} finally {
+		archived.resolve();
+		await library.close();
+	}
 	await expect(page.getByRole('heading', { name: 'Saisie en cours', exact: true })).toBeVisible();
 	const reload = { name: 'Recharger la version enregistrée', exact: true };
 	await page.getByRole('button', reload).click();

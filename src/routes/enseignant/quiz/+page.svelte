@@ -13,6 +13,9 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import Library from '@lucide/svelte/icons/library';
 	import Plus from '@lucide/svelte/icons/plus';
+	import Search from '@lucide/svelte/icons/search';
+	import TeachingObject from '#lib/components/shared/TeachingObject.svelte';
+	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import Copy from '@lucide/svelte/icons/copy';
 
 	let { data }: PageProps = $props();
@@ -37,6 +40,11 @@
 				normalize(quiz.title + ' ' + quiz.course + ' ' + quiz.className).includes(normalize(query.trim()))
 		)
 	);
+	const coursesWithQuizzes = $derived.by(() => {
+		const groups: Record<string, typeof visible> = {};
+		for (const quiz of visible) (groups[quiz.moduleId] ??= []).push(quiz);
+		return Object.values(groups);
+	});
 	const years = $derived([...new Set(data.quizzes.map((quiz) => quiz.year))].sort().reverse());
 	const course = $derived(data.courses.find((item) => item.contextId === destination));
 	const workspace = (moduleId: string, contextId: string, parameters: Record<string, string>) =>
@@ -62,118 +70,137 @@
 </script>
 
 <PageHead title="Bibliothèque de quiz" description="Préparer, réutiliser et lancer les quiz des cours." />
-<section class="mx-auto page-sections w-full max-w-6xl">
-	<header class="flex flex-wrap items-end justify-between gap-4">
+<section class="quiz-catalogue">
+	<header class="catalogue-mast">
 		<div>
 			<h1 class="page-title">Bibliothèque de quiz</h1>
-			<p class="mt-2 text-sm text-muted-foreground">
-				Retrouvez les questions de vos cours et préparez leur prochaine utilisation.
-			</p>
+			<p class="catalogue-count">{data.quizzes.length} quiz dans la bibliothèque</p>
 		</div>
 		<Button onclick={() => choose()} disabled={!data.courses.length}
 			><Plus data-icon="inline-start" />Créer un quiz</Button
 		>
 	</header>
-	<div class="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(12rem,1fr)_auto_auto]">
-		<label class="col-span-2 grid gap-2 text-sm font-medium sm:col-span-1"
-			>Rechercher<Input type="search" bind:value={query} placeholder="Titre, cours ou classe" /></label
-		>
-		<label class="grid gap-2 text-sm font-medium"
-			>Année<NativeSelect.Root class="w-full" bind:value={year}
-				><NativeSelect.Option value="">Toutes</NativeSelect.Option>{#each years as item (item)}<NativeSelect.Option
-						value={item}>{item}</NativeSelect.Option
-					>{/each}</NativeSelect.Root
-			></label
-		>
-		<label class="grid gap-2 text-sm font-medium"
-			>État<NativeSelect.Root class="w-full" bind:value={archive}
-				><NativeSelect.Option value="active">Actifs</NativeSelect.Option><NativeSelect.Option value="archive"
-					>Archivés</NativeSelect.Option
-				><NativeSelect.Option value="all">Tous</NativeSelect.Option></NativeSelect.Root
-			></label
-		>
+	<div class="catalogue-search">
+		<Search aria-hidden="true" /><Input
+			type="search"
+			bind:value={query}
+			aria-label="Rechercher"
+			placeholder="Rechercher un titre, un cours, une classe…"
+		/>
 	</div>
-	{#if visible.length}
-		<ul class="divide-y rounded-xl border bg-card">
-			{#each visible as quiz (quiz.id)}
-				{@const active = activeContexts.has(quiz.contextId)}
-				<li
-					id={'quiz-' + quiz.id}
-					tabindex="-1"
-					class="flex min-w-0 flex-wrap items-center justify-between gap-3 p-4 sm:p-5"
+	<Tabs.Root bind:value={archive}>
+		<div class="catalogue-filters">
+			<Tabs.List variant="line" aria-label="État des quiz">
+				<Tabs.Trigger value="all">Tous</Tabs.Trigger><Tabs.Trigger value="active">Actifs</Tabs.Trigger><Tabs.Trigger
+					value="archive">Archivés</Tabs.Trigger
 				>
-					<div class="min-w-0">
-						<h2 class="font-semibold wrap-anywhere">{quiz.title}</h2>
-						<p class="mt-1 text-sm text-muted-foreground">{quiz.course} · {quiz.className} · {quiz.year}</p>
-						<p class="mt-1 text-sm text-muted-foreground">
-							{quiz.count} question{quiz.count > 1 ? 's' : ''} · {isArchived(quiz)
-								? 'Archivé'
-								: quiz.needsReview
-									? 'À vérifier'
-									: quiz.lineId
-										? 'Notation associée'
-										: 'Notation à préparer'}
-						</p>
-					</div>
-					<div class="flex flex-wrap gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={!data.courses.length}
-							onclick={() => choose(quiz.id, quiz.contextId)}
-							><Copy data-icon="inline-start" />Dupliquer<span class="sr-only"> {quiz.title}</span></Button
-						>
-						{#if active}<Button
-								size="sm"
-								variant="outline"
-								href={workspace(quiz.moduleId, quiz.contextId, { quiz: quiz.id })}
-								>Consulter<span class="sr-only"> {quiz.title}</span></Button
-							>
-							{#if quiz.roomId}<Button size="sm" href={resolve('/enseignant/quiz/[runId]', { runId: quiz.roomId })}
-									>{quiz.roomStatus === 'closed' ? 'Voir les résultats' : 'Voir la salle'}</Button
-								>
-							{:else if !quiz.archived}<Button
-									size="sm"
-									href={(workspace(
-										quiz.moduleId,
-										quiz.contextId,
-										quiz.needsReview ? { quiz: quiz.id } : quiz.lineId ? { ouvrir: quiz.id } : { notation: quiz.id }
-									) +
-										'#quiz-' +
-										quiz.id) as ResolvedPathname}
-									>{quiz.needsReview
-										? 'Vérifier le quiz'
-										: quiz.lineId
-											? 'Ouvrir une salle'
-											: 'Préparer la notation'}</Button
-								>{/if}
-						{:else}
-							<Button size="sm" variant="outline" onclick={() => consult(quiz)}
-								>Consulter<span class="sr-only"> {quiz.title}</span></Button
-							>
-							{#if quiz.roomId}<Button size="sm" href={resolve('/enseignant/quiz/[runId]', { runId: quiz.roomId })}
-									>{quiz.roomStatus === 'closed' ? 'Voir les résultats' : 'Voir la salle'}</Button
-								>{/if}
-						{/if}
-					</div>
-				</li>
-			{/each}
-		</ul>
-	{:else}
-		<Empty.Root variant="surface"
-			><Empty.Header
-				><Empty.Media variant="icon"><Library /></Empty.Media><Empty.Title
-					>{data.quizzes.length ? 'Aucun quiz pour ces filtres' : 'Votre bibliothèque est vide'}</Empty.Title
-				><Empty.Description
-					>{data.quizzes.length
-						? 'Essayez un autre titre, une autre année ou les quiz archivés.'
-						: data.courses.length
-							? 'Créez un quiz pour l’un de vos cours. La date et le barème peuvent être choisis plus tard.'
-							: 'Associez un cours à une classe de l’année en cours pour préparer un quiz.'}</Empty.Description
-				></Empty.Header
-			></Empty.Root
-		>
-	{/if}
+			</Tabs.List>
+			<label class="catalogue-year"
+				>Année<NativeSelect.Root bind:value={year}
+					><NativeSelect.Option value="">Toutes</NativeSelect.Option>{#each years as item (item)}<NativeSelect.Option
+							value={item}>{item}</NativeSelect.Option
+						>{/each}</NativeSelect.Root
+				></label
+			>
+		</div>
+		<Tabs.Content value={archive} class="min-w-0"
+			><div class="catalogue-index">
+				{#if visible.length}
+					{#each coursesWithQuizzes as courseQuizzes (courseQuizzes[0].moduleId)}
+						<section class="catalogue-course">
+							<header>
+								<h2>{courseQuizzes[0].course}</h2>
+								<span>{courseQuizzes.length} quiz</span>
+							</header>
+							<ul>
+								{#each courseQuizzes as quiz (quiz.id)}
+									{@const active = activeContexts.has(quiz.contextId)}
+									<li id={'quiz-' + quiz.id} tabindex="-1" class="catalogue-row">
+										<TeachingObject kind="quiz" />
+										<div class="min-w-0">
+											<h3 class="wrap-anywhere">{quiz.title}</h3>
+											<p class="mt-1 text-sm text-muted-foreground">{quiz.className} · {quiz.year}</p>
+											<p class="mt-1 text-sm text-muted-foreground">
+												{quiz.count} question{quiz.count > 1 ? 's' : ''} · {isArchived(quiz)
+													? 'Archivé'
+													: quiz.needsReview
+														? 'À vérifier'
+														: quiz.lineId
+															? 'Notation associée'
+															: 'Notation à préparer'}
+											</p>
+										</div>
+										<div class="catalogue-actions">
+											<Button
+												variant="ghost"
+												size="sm"
+												disabled={!data.courses.length}
+												onclick={() => choose(quiz.id, quiz.contextId)}
+												><Copy data-icon="inline-start" />Dupliquer<span class="sr-only"> {quiz.title}</span></Button
+											>
+											{#if active}<Button
+													size="sm"
+													variant="outline"
+													href={workspace(quiz.moduleId, quiz.contextId, { quiz: quiz.id })}
+													>Consulter<span class="sr-only"> {quiz.title}</span></Button
+												>
+												{#if quiz.roomId}<Button
+														size="sm"
+														href={resolve('/enseignant/quiz/[runId]', { runId: quiz.roomId })}
+														>{quiz.roomStatus === 'closed' ? 'Voir les résultats' : 'Voir la salle'}</Button
+													>
+												{:else if !quiz.archived}<Button
+														size="sm"
+														href={(workspace(
+															quiz.moduleId,
+															quiz.contextId,
+															quiz.needsReview
+																? { quiz: quiz.id }
+																: quiz.lineId
+																	? { ouvrir: quiz.id }
+																	: { notation: quiz.id }
+														) +
+															'#quiz-' +
+															quiz.id) as ResolvedPathname}
+														>{quiz.needsReview
+															? 'Vérifier le quiz'
+															: quiz.lineId
+																? 'Ouvrir une salle'
+																: 'Préparer la notation'}</Button
+													>{/if}
+											{:else}
+												<Button size="sm" variant="outline" onclick={() => consult(quiz)}
+													>Consulter<span class="sr-only"> {quiz.title}</span></Button
+												>
+												{#if quiz.roomId}<Button
+														size="sm"
+														href={resolve('/enseignant/quiz/[runId]', { runId: quiz.roomId })}
+														>{quiz.roomStatus === 'closed' ? 'Voir les résultats' : 'Voir la salle'}</Button
+													>{/if}
+											{/if}
+										</div>
+									</li>
+								{/each}
+							</ul>
+						</section>{/each}
+				{:else}
+					<Empty.Root variant="surface"
+						><Empty.Header
+							><Empty.Media variant="icon"><Library /></Empty.Media><Empty.Title
+								>{data.quizzes.length ? 'Aucun quiz pour ces filtres' : 'Votre bibliothèque est vide'}</Empty.Title
+							><Empty.Description
+								>{data.quizzes.length
+									? 'Essayez un autre titre, une autre année ou les quiz archivés.'
+									: data.courses.length
+										? 'Créez un quiz pour l’un de vos cours. La date et le barème peuvent être choisis plus tard.'
+										: 'Associez un cours à une classe de l’année en cours pour préparer un quiz.'}</Empty.Description
+							></Empty.Header
+						></Empty.Root
+					>
+				{/if}
+			</div></Tabs.Content
+		></Tabs.Root
+	>
 </section>
 <Dialog.Root bind:open={reading}>
 	<Dialog.Content class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
@@ -243,3 +270,158 @@
 		>
 	</Dialog.Content></Dialog.Root
 >
+
+<style>
+	.quiz-catalogue {
+		max-width: 90rem;
+		margin: auto;
+		display: grid;
+		grid-template-columns: minmax(0, 1.35fr) minmax(15rem, 0.65fr);
+		align-items: end;
+		gap: 1.55rem clamp(1.45rem, 4vw, 4rem);
+	}
+	.catalogue-mast {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+	.catalogue-count,
+	.catalogue-course header span {
+		font-size: 0.875rem;
+		color: var(--muted-foreground);
+		font-variant-numeric: tabular-nums;
+	}
+	.catalogue-count {
+		margin-top: 0.55rem;
+	}
+	.catalogue-search {
+		position: relative;
+		min-width: 0;
+	}
+	.catalogue-search :global(svg) {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-start: 0.85rem;
+		transform: translateY(-50%);
+		width: 1.05rem;
+		height: 1.05rem;
+		color: var(--muted-foreground);
+		pointer-events: none;
+	}
+	.catalogue-search :global(input) {
+		padding-inline-start: 2.55rem;
+		min-height: 2.9rem;
+	}
+	.quiz-catalogue :global([data-slot='tabs']) {
+		grid-column: 1/-1;
+		min-width: 0;
+	}
+	.catalogue-filters {
+		display: flex;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.45rem 1rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.catalogue-filters :global([role='tablist']) {
+		border: 0;
+	}
+	.catalogue-filters :global([role='tab']) {
+		min-height: 2.75rem;
+	}
+	.catalogue-year {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.85rem;
+		color: var(--muted-foreground);
+		min-width: 0;
+	}
+	.catalogue-index {
+		min-width: 0;
+		display: grid;
+		gap: 2.25rem;
+		padding-top: 1rem;
+	}
+	.catalogue-course header {
+		display: flex;
+		align-items: baseline;
+		gap: 0.65rem;
+		margin-bottom: 0.75rem;
+	}
+	.catalogue-course h2 {
+		font-size: clamp(1rem, 1.5vw, 1.34rem);
+		font-weight: 620;
+		letter-spacing: -0.018em;
+		overflow-wrap: anywhere;
+	}
+	.catalogue-course ul {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+		gap: 0.75rem;
+	}
+	.catalogue-row {
+		min-width: 0;
+		display: grid;
+		grid-template-columns: 4.25rem minmax(0, 1fr);
+		align-items: start;
+		gap: 0.8rem 1rem;
+		padding: 1.05rem;
+		border: 1px solid var(--border);
+		background: var(--card);
+		border-radius: var(--radius-container, 0.7rem);
+		scroll-margin-top: 6rem;
+	}
+	.catalogue-row h3 {
+		font-family: var(--font-display, var(--font-ui));
+		font-size: 1.1rem;
+		font-weight: 650;
+		letter-spacing: -0.016em;
+	}
+	.catalogue-actions {
+		grid-column: 1/-1;
+		display: flex;
+		justify-content: flex-end;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		padding-top: 0.7rem;
+		border-top: 1px solid var(--border);
+	}
+	@media (max-width: 62rem) {
+		.quiz-catalogue {
+			grid-template-columns: 1fr;
+			gap: 1rem;
+		}
+		.catalogue-search {
+			width: min(100%, 32rem);
+		}
+	}
+	@media (max-width: 35rem) {
+		.catalogue-row {
+			grid-template-columns: 3.25rem minmax(0, 1fr);
+			padding: 0.8rem;
+			gap: 0.65rem;
+		}
+		.catalogue-row :global(.teaching-object) {
+			width: 3.25rem;
+		}
+		.catalogue-filters {
+			align-items: flex-start;
+		}
+		.catalogue-actions {
+			justify-content: flex-start;
+		}
+		.catalogue-year {
+			padding-bottom: 0.35rem;
+		}
+	}
+	@media (forced-colors: active) {
+		.catalogue-row {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>
