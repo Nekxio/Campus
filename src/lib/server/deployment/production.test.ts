@@ -24,8 +24,7 @@ const release = {
 	GITHUB_REPOSITORY: 'Nekxio/Campus',
 	GITHUB_SHA: 'a'.repeat(40),
 	COURSELY_CHECKED_SHA: 'a'.repeat(40),
-	COURSELY_QUALITY_RESULT: 'success',
-	COURSELY_PRODUCTION_ENABLED: 'true'
+	COURSELY_QUALITY_RESULT: 'success'
 };
 
 describe('production target and automatic release gates', () => {
@@ -161,7 +160,7 @@ describe('production target and automatic release gates', () => {
 		).toThrow('revoir');
 	});
 
-	it('allows an enabled main push checked successfully at the same commit without manual inputs', () => {
+	it('allows a main push checked successfully at the same commit without a deployment toggle', () => {
 		expect(() => validateRelease(release, release.GITHUB_SHA)).not.toThrow();
 	});
 
@@ -176,7 +175,6 @@ describe('production target and automatic release gates', () => {
 		{ GITHUB_REPOSITORY: 'Nekxio/Coursely' },
 		{ COURSELY_CHECKED_SHA: 'b'.repeat(40) },
 		{ GITHUB_SHA: '' },
-		{ COURSELY_PRODUCTION_ENABLED: undefined },
 		{ COURSELY_QUALITY_RESULT: 'failure' },
 		{ COURSELY_QUALITY_RESULT: 'cancelled' },
 		{ COURSELY_QUALITY_RESULT: 'skipped' }

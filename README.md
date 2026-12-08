@@ -590,8 +590,8 @@ version to `.github/release-plan.json`. Commit both files. It does not upgrade p
 push or deploy. Release PRs into `main` must use a real merge commit; squash/rebase merges,
 feature PRs into `main` and direct pushes without release provenance cannot deploy.
 
-After the merged `main` commit passes checks, production deploys when
-`COURSELY_PRODUCTION_ENABLED=true`. The independent Gitflow job tags that exact commit as
+After the merged release commit on `main` passes checks, production deploys automatically.
+The independent Gitflow job tags that exact commit as
 `v<version>` and merges the release into `develop`, with `package.json.version` already set to
 the explicit next SNAPSHOT in the same merge commit. Its message is exactly
 `📷 <next-development-version>`. Existing tags are never moved.
@@ -620,7 +620,7 @@ preview after successful checks; the last successful serialized upload wins. Ope
 not deploy. Manual checks do not deploy production.
 
 Repository variables: `CLOUDFLARE_ACCOUNT_ID`, `COURSELY_PRODUCTION_ORIGIN`,
-`COURSELY_PRODUCTION_ENABLED`, `CAMPUS_PREVIEW_ORIGIN`, `CAMPUS_PREVIEW_ENABLED`.
+`CAMPUS_PREVIEW_ORIGIN`, `CAMPUS_PREVIEW_ENABLED`.
 The existing production secrets remain `BETTER_AUTH_SECRET`, `TURSO_DATABASE_URL`,
 `TURSO_AUTH_TOKEN` and `CLOUDFLARE_API_TOKEN`. Preview uses separate
 `CAMPUS_PREVIEW_CLOUDFLARE_API_TOKEN`, `CAMPUS_PREVIEW_AUTH_SECRET`,
@@ -634,9 +634,9 @@ change before enabling it. There is no fallback to the production token. Its qui
 to the separate Worker, without a production `script_name`. Prepare its config with
 `pnpm preview:prepare`, after setting the non-secret account and preview-origin variables.
 
-Before enabling either deployment flag, verify the selected database migration journal and
-configure its credentials/origin. A first upload creates the preview Worker. Its public HTTPS
-address still requires teacher passkeys for private pages. Preview uploads finish with HTTPS
+Before merging a release for production or enabling preview deployment, verify the target
+database migration journal and configure its credentials and origin. A first upload creates the
+preview Worker. Its public HTTPS address still requires teacher passkeys for private pages. Preview uploads finish with HTTPS
 checks of anonymous privacy and database-backed reads of randomly absent public links.
 Each route is logged before its request. Transport failures and HTTP 502/503/504 responses
 receive at most three attempts, each with a 15-second timeout and a one- then two-second delay.
@@ -663,8 +663,9 @@ seconds. HTTP 404, 502, 503 and 504 and transport errors are retried. Other unex
 fail the job immediately. A post-upload failure leaves the deployed version active for operator
 review. Qualify the live check during an authorized production deployment.
 
-Disable the relevant deployment flag to pause uploads; restoring a compatible prior Worker version
-does not restore SQL or quiz-room data. Do not change stable production origin/rpID/auth secrets.
+Keep the release PR open to defer production deployment. To pause preview uploads, set
+`CAMPUS_PREVIEW_ENABLED=false`. Restoring a compatible prior Worker version does not restore
+SQL or quiz-room data. Do not change stable production origin/rpID/auth secrets.
 
 ## Cloudflare
 
