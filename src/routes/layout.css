@@ -4,58 +4,66 @@
 @import 'shadcn-svelte/tailwind.css';
 @import '@fontsource-variable/inter';
 
+@font-face {
+	font-family: 'Instrument Sans';
+	font-style: normal;
+	font-weight: 400 700;
+	font-display: swap;
+	src: url('../lib/assets/instrument-sans.woff2') format('woff2');
+}
+
 @custom-variant dark (&:is(.dark *));
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
 
 :root {
 	color-scheme: light;
-	--background: #f1f4f2;
-	--foreground: #182725;
-	--card: #ffffff;
+	--background: #f5f4f0;
+	--foreground: #262528;
+	--card: #fdfcf9;
 	--card-foreground: var(--foreground);
 	--popover: var(--card);
 	--popover-foreground: var(--foreground);
-	--primary: #075c50;
-	--primary-foreground: #ffffff;
-	--primary-hover: #06483e;
+	--primary: #aa391d;
+	--primary-foreground: #fdfcf9;
+	--primary-hover: #842b16;
 	--secondary: var(--muted);
 	--secondary-foreground: var(--foreground);
-	--muted: #e5ece8;
-	--muted-foreground: #4c615b;
-	--accent: #d7efe5;
-	--accent-foreground: #074c40;
+	--muted: #ece9e3;
+	--muted-foreground: #5d5a58;
+	--accent: #f6e5db;
+	--accent-foreground: #883016;
 	--practice: #e8eaf4;
 	--practice-foreground: #464d75;
 	--deadline: #fff0cf;
 	--deadline-foreground: #75480b;
 	--destructive: #a23530;
 	--destructive-action: var(--destructive);
-	--destructive-action-foreground: #ffffff;
-	--border: #cad6d0;
+	--destructive-action-foreground: #fdfcf9;
+	--border: #d7d3cc;
 	--input: var(--card);
 	--ring: var(--primary);
-	--control-border: #74847d;
+	--control-border: #89847b;
 	--chart-1: var(--primary);
 	--chart-2: var(--practice-foreground);
 	--chart-3: var(--deadline-foreground);
 	--chart-4: var(--quiz-correct);
 	--chart-5: var(--muted-foreground);
-	--radius: 0.4rem;
-	--radius-panel: 0.875rem;
-	--font-reading: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+	--radius: 0.375rem;
+	--radius-panel: 0.75rem;
+	--font-ui: 'Inter Variable', sans-serif;
+	--font-display: 'Instrument Sans', 'Inter Variable', sans-serif;
+	--font-reading: var(--font-display);
+	--workspace-divider: color-mix(in srgb, var(--foreground) 47%, var(--background));
+	--workspace-band-height: 3.5rem;
+
 	--reading-paper: #fbfaf6;
-	--feature-surface: #174e42;
-	--feature-ink: #f2fbf4;
-	--feature-secondary: #c3ded0;
-	--feature-action: #d7ed9f;
-	--feature-action-text: #173c26;
 	--space-label: 0.5rem;
 	--space-content: 1rem;
 	--space-fields: 1.5rem;
 	--space-groups: 1.5rem;
 	--space-sections: 2rem;
-	--type-page: 2rem;
+	--type-page: clamp(2rem, 3.3vw, 3.3rem);
 	--type-section: 1.5rem;
 	--type-panel: 1.25rem;
 	--type-item: 1rem;
@@ -63,14 +71,14 @@
 	--type-supporting: 0.875rem;
 	--type-metadata: 0.75rem;
 	--surface-padding: 1.25rem;
-	--reading-measure: 75ch;
+	--reading-measure: 68ch;
 	--legal-reading-measure: 58ch;
-	--sidebar: #e6ede8;
+	--sidebar: #faf9f6;
 	--sidebar-foreground: var(--foreground);
 	--sidebar-primary: var(--primary);
 	--sidebar-primary-foreground: var(--primary-foreground);
-	--sidebar-accent: var(--accent);
-	--sidebar-accent-foreground: var(--accent-foreground);
+	--sidebar-accent: var(--muted);
+	--sidebar-accent-foreground: var(--foreground);
 	--sidebar-border: var(--border);
 	--sidebar-ring: var(--ring);
 	--quiz-correct: #276232;
@@ -89,17 +97,17 @@
 
 .dark {
 	color-scheme: dark;
-	--background: #111b19;
-	--foreground: #eaf2ed;
-	--card: #1a2824;
-	--primary: #8de1c4;
-	--primary-foreground: #0a3329;
-	--primary-hover: #b0ecd6;
+	--background: #1c1b1a;
+	--foreground: #f4f1ed;
+	--card: #252422;
+	--primary: #ffa184;
+	--primary-foreground: #381b11;
+	--primary-hover: #ffb9a2;
 	--secondary: var(--muted);
 	--secondary-foreground: var(--foreground);
-	--muted: #243630;
-	--muted-foreground: #b4c6bc;
-	--accent: #234d40;
+	--muted: #33312e;
+	--muted-foreground: #c3bfb9;
+	--accent: #4a3128;
 	--accent-foreground: var(--primary);
 	--practice: #31334b;
 	--practice-foreground: #d2d3ff;
@@ -107,23 +115,18 @@
 	--deadline-foreground: #f1cf88;
 	--destructive: #ffb3aa;
 	--destructive-action: #93312b;
-	--border: #3e5149;
-	--control-border: #839b8f;
-	--sidebar: #15221e;
+	--border: #4b4742;
+	--control-border: #9e9589;
+	--sidebar: #211f1e;
 	--quiz-correct: #a9de9d;
 	--overlay: rgb(0 0 0 / 55%);
 	--shadow-color: rgb(0 0 0 / 30%);
-	--reading-paper: #161e19;
-	--feature-surface: #254a3f;
-	--feature-ink: #f2fbf4;
-	--feature-secondary: #d0e4d7;
-	--feature-action: #c5e28c;
-	--feature-action-text: #143720;
+	--reading-paper: #23221f;
 }
 
 @theme inline {
 	--color-overlay: var(--overlay);
-	--font-sans: 'Inter Variable', sans-serif;
+	--font-sans: var(--font-ui);
 	--color-sidebar-ring: var(--sidebar-ring);
 	--color-sidebar-border: var(--sidebar-border);
 	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -182,10 +185,12 @@
 }
 
 @utility page-title {
+	font-family: var(--font-reading);
+	font-optical-sizing: auto;
 	font-size: var(--type-page);
-	line-height: 1.2;
-	font-weight: 600;
-	letter-spacing: -0.035em;
+	line-height: 1.04;
+	font-weight: 570;
+	letter-spacing: -0.038em;
 	overflow-wrap: anywhere;
 }
 @utility section-title {
@@ -294,7 +299,8 @@
 
 .work-surface {
 	min-width: 0;
-	border-radius: var(--radius-container);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-panel);
 	background: var(--card);
 	color: var(--card-foreground);
 }
@@ -613,4 +619,10 @@ svg.lucide {
 	height: var(--icon-size);
 	stroke-width: 2;
 	flex-shrink: 0;
+}
+
+@media (max-width: 47.99rem) {
+	:root {
+		--workspace-band-height: calc(3.25rem + env(safe-area-inset-top, 0px));
+	}
 }

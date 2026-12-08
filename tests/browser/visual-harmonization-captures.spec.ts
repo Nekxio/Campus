@@ -14,15 +14,17 @@ type Scheme = (typeof schemes)[number];
 const themeTrigger = (page: Page) => page.getByRole('button', { name: 'Choisir le thème', exact: true });
 
 const setNavigation = async (page: Page, open: boolean, mobile: boolean) => {
-	const profile = page.getByRole('button', { name: /^Menu utilisateur de / });
+	const trigger = page.locator('#sidebar-toggle, #context-sidebar-toggle').first();
+	const account = page.getByRole('button', { name: /^Menu utilisateur de / });
+	await expect(page.locator('[data-command-trigger]')).toBeEnabled();
 	await expect(async () => {
-		if ((await profile.isVisible()) !== open) {
-			if (open) await page.getByRole('button', { name: /^(Ouvrir|Afficher) la navigation$/ }).click();
-			else if (mobile) await page.keyboard.press('Escape');
-			else await page.getByRole('button', { name: 'Masquer la navigation', exact: true }).click();
+		if ((await trigger.getAttribute('aria-expanded')) !== String(open)) {
+			if (mobile && !open) await page.keyboard.press('Escape');
+			else await trigger.click();
 		}
-		if (open) await expect(profile).toBeVisible({ timeout: 1000 });
-		else await expect(profile).not.toBeVisible({ timeout: 1000 });
+		await expect(trigger).toHaveAttribute('aria-expanded', String(open), { timeout: 1000 });
+		if (open || !mobile) await expect(account).toBeVisible({ timeout: 1000 });
+		else await expect(account).toBeHidden({ timeout: 1000 });
 	}).toPass({ timeout: 60000 });
 };
 

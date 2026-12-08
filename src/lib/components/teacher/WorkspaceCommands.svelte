@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteMap } from 'svelte/reactivity';
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
@@ -43,6 +44,15 @@
 	const text = $derived(query.trim());
 	const key = $derived(JSON.stringify([text, moduleId, retry]));
 	const result = $derived(response?.key === key ? response : null);
+	const resultGroups = $derived.by(() => {
+		const groups = new SvelteMap<string, WorkspaceSearchResult[]>();
+		for (const match of result?.matches ?? []) {
+			const members = groups.get(match.kind);
+			if (members) members.push(match);
+			else groups.set(match.kind, [match]);
+		}
+		return [...groups];
+	});
 	const actions = $derived(
 		destinations.filter((item) =>
 			searchTerms(text).every((term) => normalizeSearch(item.title + ' ' + item.context).includes(term))
@@ -150,7 +160,7 @@
 <svelte:window onkeydown={onShortcut} />
 <Dialog.Root bind:open={navigation.commandsOpen}>
 	<Dialog.Content
-		class="command-dialog gap-3 p-4 sm:max-w-xl sm:p-5"
+		class="command-dialog gap-2 p-4 sm:max-w-2xl sm:p-5"
 		onOpenAutoFocus={openFocus}
 		onCloseAutoFocus={closeFocus}
 		onkeydown={move}
@@ -187,18 +197,23 @@
 					<Button variant="outline" onclick={() => retry++}>Réessayer</Button>
 				{:else if !result.matches.length}<p role="status">Aucun objet trouvé pour « {text} ».</p>
 				{:else}<p class="sr-only" role="status">{result.matches.length} résultats affichés.</p>
-					<ul>
-						{#each result.matches as item (item.kind + item.href + item.title)}
-							<li>
-								<a href={(resolve('/') + item.href.slice(1)) as ResolvedPathname} onclick={choose}
-									><span
-										><strong>{item.title}</strong><small>{item.kind}{item.context ? ' · ' + item.context : ''}</small
-										></span
-									><ArrowUpRight aria-hidden="true" /></a
-								>
-							</li>
-						{/each}
-					</ul>
+					{#each resultGroups as [kind, matches] (kind)}
+						<section class="result-kind" aria-label={kind}>
+							<h4>{kind}</h4>
+							<ul>
+								{#each matches as item (item.kind + item.href + item.title)}
+									<li>
+										<a href={(resolve('/') + item.href.slice(1)) as ResolvedPathname} onclick={choose}
+											><span
+												><strong>{item.title}</strong><small
+													>{item.kind}{item.context ? ' · ' + item.context : ''}</small
+												></span
+											><ArrowUpRight aria-hidden="true" /></a
+										>
+									</li>
+								{/each}
+							</ul>
+						</section>{/each}
 				{/if}
 			{/if}
 			{#if actions.length}<h3>Actions rapides</h3>
@@ -315,5 +330,30 @@
 		.command-help {
 			display: none;
 		}
+	}
+
+	.result-kind h4 {
+		padding: 0.6rem 0.65rem 0.25rem;
+		font-size: 0.74rem;
+		line-height: 1.35;
+		color: var(--primary);
+		font-weight: 620;
+	}
+	.result-kind + .result-kind {
+		margin-top: 0.35rem;
+		border-top: 1px solid var(--border);
+	}
+	.command-input :global(input) {
+		min-height: 3rem;
+		background: var(--card);
+		border-radius: var(--radius-control);
+		font-size: 1rem;
+	}
+	.command-results li a strong {
+		font-family: var(--font-display);
+		font-weight: 610;
+	}
+	.command-results li a:focus-visible {
+		outline: 2px solid var(--ring);
 	}
 </style>

@@ -71,9 +71,9 @@ test('proposal navigation keeps its full label and distinguishes the global queu
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(`${app.origin}/enseignant/notation?module=${app.ids.module}&contexte=${app.ids.currentContext}`);
 	const navigation = page.getByRole('navigation', { name: 'Navigation principale', exact: true });
-	const proposals = navigation.getByRole('link', { name: 'Propositions', exact: true });
+	const assessmentNavigation = navigation.getByRole('group', { name: 'Navigation · Évaluation', exact: true });
+	const proposals = assessmentNavigation.getByRole('link', { name: 'Propositions', exact: true });
 	await expect(proposals).toHaveAttribute('href', '/enseignant/propositions');
-	await expect(proposals.locator('xpath=ancestor::ul[1]')).toHaveAttribute('data-slot', 'sidebar-menu-sub');
 	await expect(page.getByRole('link', { name: 'Propositions de ce module', exact: true })).toHaveAttribute(
 		'href',
 		`/enseignant/propositions?contexte=${app.ids.currentContext}`
@@ -98,7 +98,9 @@ test('proposal navigation keeps its full label and distinguishes the global queu
 	await toggle.focus();
 	await toggle.press('Enter');
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-	await expect(proposals).toHaveCount(0);
+	await expect(label).toBeHidden();
+	await expect(proposals).toBeVisible();
+	await expect(proposals).toHaveAccessibleName('Propositions');
 	await toggle.press('Enter');
 	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 	await expect(proposals).toBeVisible();

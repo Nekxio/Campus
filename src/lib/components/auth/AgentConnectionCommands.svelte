@@ -110,12 +110,12 @@
 	</div>
 {/snippet}
 
-<div class="flex min-w-0 flex-col gap-3">
+<div class="@container flex min-w-0 flex-col gap-3">
 	<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
 		Exécutez la commande dans un terminal équipé de Codex ou de Claude Code. Puis choisissez les droits à accorder dans
 		Campus. Au premier accès, la lecture des modules suffit.
 	</p>
-	<div class="grid min-w-0 gap-4 md:grid-cols-2">
+	<div class="grid min-w-0 gap-4 @min-[40rem]:grid-cols-2">
 		{#each commands as command (command.key)}
 			{@render commandField(command)}
 		{/each}

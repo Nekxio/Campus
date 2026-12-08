@@ -276,16 +276,16 @@ test('home calendar, search and destinations retain keyboard and touch access', 
 	await page.goto(`${app.origin}/__module-library?state=one`);
 	const search = page.getByRole('searchbox', { name: 'Rechercher un cours', exact: true });
 	await search.fill('Introuvable');
-	await expect(page.getByRole('status')).toHaveText('0 cours affiché');
+	await expect(page.getByRole('status')).toHaveText('0 cours affiché sur 1');
 	await expect(page.getByText('Aucun cours trouvé', { exact: true })).toBeVisible();
 	await expect(page.getByText('Aucun cours créé', { exact: true })).toHaveCount(0);
 	const reset = page.getByRole('button', { name: 'Réinitialiser la recherche', exact: true });
 	await reset.focus();
 	await page.keyboard.press('Enter');
 	await expect(search).toHaveValue('');
-	await expect(page.getByRole('status')).toHaveText('1 cours affiché');
+	await expect(page.getByRole('status')).toHaveText('1 cours affiché sur 1');
 	await search.fill('  DESIGN  ');
-	await expect(page.getByRole('status')).toHaveText('1 cours affiché');
+	await expect(page.getByRole('status')).toHaveText('1 cours affiché sur 1');
 	await expect(page.getByRole('heading', { name: module.title, exact: true })).toBeVisible();
 	const preparation = page.getByRole('navigation', { name: `Travailler sur ${module.title}` }).getByRole('link', {
 		name: 'Préparer',

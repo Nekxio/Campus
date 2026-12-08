@@ -174,12 +174,12 @@ test('header theme stays reachable with closed navigation and preserves all thre
 	await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
 	await activate(page, app);
 	const hideNavigation = page.getByRole('button', {
-		name: 'Masquer la navigation',
+		name: 'Réduire la navigation',
 		exact: true
 	});
 	await expect(async () => {
 		if (await hideNavigation.isVisible()) await hideNavigation.click();
-		await expect(page.getByRole('button', { name: /^(Ouvrir|Afficher) la navigation$/ })).toBeVisible({
+		await expect(page.getByRole('button', { name: /^(Ouvrir|Déployer) la navigation$/ })).toBeVisible({
 			timeout: 1000
 		});
 	}).toPass({ timeout: 60000 });
@@ -241,7 +241,7 @@ test('header theme stays reachable with closed navigation and preserves all thre
 
 	if (info.project.name === 'desktop') {
 		const showNavigation = page.getByRole('button', {
-			name: 'Afficher la navigation',
+			name: 'Déployer la navigation',
 			exact: true
 		});
 		if (await showNavigation.isVisible()) await showNavigation.click();
@@ -286,7 +286,11 @@ test('publication candidates retain long titles and usable actions for six, one 
 		await page.getByRole('link', { name: 'Ouvrir mes cours', exact: true }).click();
 		await page.getByLabel('Rechercher un cours', { exact: true }).fill('');
 		const choices = page.locator('.module-index');
+		const activeCourses = choices
+			.getByRole('listitem')
+			.filter({ hasNot: page.getByText('Mis de côté · privé', { exact: true }) });
 		await expect(choices.getByRole('listitem')).toHaveCount(9);
+		await expect(activeCourses).toHaveCount(6);
 		if (info.project.name === 'desktop') expect((await choices.boundingBox())!.width).toBeGreaterThanOrEqual(640);
 		for (const candidate of candidates) {
 			const title = choices.getByText(candidate.title, { exact: true });
@@ -299,15 +303,17 @@ test('publication candidates retain long titles and usable actions for six, one 
 			const actionBounds = await action.boundingBox();
 			expect(titleBounds).not.toBeNull();
 			expect(actionBounds).not.toBeNull();
-			if (info.project.name === 'mobile')
-				expect(actionBounds!.y).toBeGreaterThanOrEqual(titleBounds!.y + titleBounds!.height - 1);
-			else expect(actionBounds!.x).toBeGreaterThanOrEqual(titleBounds!.x + titleBounds!.width - 1);
+			expect(actionBounds!.y).toBeGreaterThanOrEqual(titleBounds!.y + titleBounds!.height - 1);
+			const entryBounds = await row.boundingBox();
+			expect(actionBounds!.x).toBeGreaterThanOrEqual(entryBounds!.x);
+			expect(actionBounds!.x + actionBounds!.width).toBeLessThanOrEqual(entryBounds!.x + entryBounds!.width + 1);
 		}
 		await expectNoOverflow(page);
 		const remaining = candidates[0];
 		await db.update(tables.modules).set({ pausedAt: new Date() }).where(ne(tables.modules.id, remaining.id));
 		await page.reload();
 		await expect(choices.getByRole('listitem')).toHaveCount(9);
+		await expect(activeCourses).toHaveCount(1);
 		await expectUnclipped(choices.getByText(remaining.title, { exact: true }));
 		await choices
 			.getByRole('listitem')
