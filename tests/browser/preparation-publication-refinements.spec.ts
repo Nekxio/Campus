@@ -5,9 +5,9 @@ import { createDatabase } from '../../src/lib/server/db/index.js';
 import * as tables from '../../src/lib/server/db/schema.js';
 import type { ModuleDetail, ModuleDraft } from '../../src/lib/teaching/types.js';
 import { publicationDecisionSchema } from '../../src/lib/domain/publication.js';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
-import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
+import { fulfillFormAction, readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 
 const openPreparation = async (page: Page) => {
 	const select = page.getByLabel('Section du module', { exact: true });
@@ -46,7 +46,7 @@ test('module save follows real changes and returns to a clean disabled state', a
 	expect(writes).toHaveLength(1);
 });
 
-for (const failure of ['network', 'undecodable-applied'] as const) {
+for (const failure of ['network', 'invalid-receipt-applied'] as const) {
 	test(`existing module retains save and drafts after an uncertain ${failure} update returns to baseline`, async ({
 		app,
 		page
@@ -66,7 +66,7 @@ for (const failure of ['network', 'undecodable-applied'] as const) {
 			if (failure === 'network') return route.abort('failed');
 			const response = await route.fetch();
 			expect(response.status()).toBe(200);
-			await route.fulfill({ status: 200, contentType: 'application/json', body: '{invalid' });
+			await fulfillFormAction(route, { receipt: {} });
 		});
 		await title.fill(`${original} · réponse incertaine`);
 		await save.click();
@@ -226,7 +226,7 @@ test('creation can retry its exact captured command after the current form retur
 	await page.goto(`${app.origin}/enseignant/modules/nouveau`);
 	await readyModuleEditor(page);
 	const title = page.getByLabel('Nom du module', { exact: true });
-	const create = page.getByRole('button', { name: 'Créer le brouillon', exact: true });
+	const create = draftCreationSubmit(page);
 	await expect(create).toBeEnabled();
 	const commands: { id: string; payload: ModuleDraft }[] = [];
 	let stored: ModuleDetail | undefined;
@@ -241,7 +241,7 @@ test('creation can retry its exact captured command after the current form retur
 		await route.abort('failed');
 	});
 	await title.fill('Création fictive · tentative conservée');
-	await create.click();
+	await create.press('Enter');
 	await expect(
 		page
 			.locator('[aria-labelledby="module-feedback-title"]')
@@ -251,7 +251,7 @@ test('creation can retry its exact captured command after the current form retur
 	).toBeVisible();
 	await title.fill('');
 	await expect(create).toBeEnabled();
-	await create.click();
+	await create.press('Enter');
 	await expect(
 		page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
 			exact: true

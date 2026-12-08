@@ -4,13 +4,10 @@ import { activate } from './support/auth.js';
 
 test('lesson calendar keeps its title and weekday columns aligned in both themes', async ({ page, app }, info) => {
 	await activate(page, app);
-	const expandable = page.locator('details').filter({
-		has: page.getByText('Afficher le calendrier du mois', { exact: true })
-	});
-	if (await expandable.isVisible()) {
-		await expandable.locator('summary').focus();
-		await page.keyboard.press('Enter');
-		await expect(expandable).toHaveAttribute('open', '');
+	const summary = page.locator('details > summary').filter({ hasText: 'Afficher le calendrier du mois' });
+	if (await summary.isVisible()) {
+		await summary.press('Enter');
+		await expect(summary.locator('..')).toHaveAttribute('open', '');
 	}
 	const calendar = page.locator('.lesson-calendar:visible');
 	await expect(calendar).toHaveCount(1);
