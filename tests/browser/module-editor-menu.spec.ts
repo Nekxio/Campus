@@ -1,6 +1,6 @@
 import { openModulePages, closeModulePages } from './support/module-navigation.js';
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 import type { ModuleDetail, ModuleDraft } from '../../src/lib/teaching/types.js';
@@ -33,17 +33,17 @@ test('module links keep real scoped destinations, keyboard focus and clean cance
 			writes.push(request.method() + ' ' + new URL(request.url()).pathname);
 	});
 	await moduleSection(page, 'preparation', 'Notes privées');
-	const workflow = await openModulePages(page);
-	await expect(workflow).toBeVisible();
-	await expect(workflow.getByRole('link')).toHaveText(['Préparer', 'Quiz', 'Barème', 'Notation', 'Publication']);
-	for (const link of await workflow.getByRole('link').all()) await expectTarget(link);
-	await expect(page.getByRole('button', { name: actionName, exact: true })).toHaveCount(0);
-	await expect(page.locator('.module-editor').getByRole('link', { name: 'Barème', exact: true })).toHaveCount(1);
 	const published = page.getByRole('link', { name: /Voir la page publiée/ });
 	await expectTarget(published);
 	await expect(published).toHaveAttribute('href', `/modules/${app.ids.publicationContext}`);
 	await expect(published).toHaveAttribute('target', '_blank');
 	await expect(published).toHaveAttribute('rel', 'noopener noreferrer');
+	const workflow = await openModulePages(page);
+	await expect(workflow).toBeVisible();
+	await expect(workflow.getByRole('link')).toHaveText(['Préparer', 'Quiz', 'Barème', 'Notation', 'Publication']);
+	for (const link of await workflow.getByRole('link').all()) await expectTarget(link);
+	await expect(page.getByRole('button', { name: actionName, exact: true })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Barème', exact: true })).toHaveCount(1);
 	const scope = {
 		classe: app.ids.currentClass,
 		contexte: app.ids.publicationContext,
@@ -89,20 +89,19 @@ test('creation hides unavailable actions and recovered identity exposes only val
 	page,
 	app
 }) => {
-	test.setTimeout(90000);
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/nouveau');
 	await readyModuleEditor(page);
 	await expect(page.getByRole('button', { name: actionName, exact: true })).toHaveCount(0);
 	await expect(await openModulePages(page)).toHaveCount(0);
-	const save = page.getByRole('button', { name: 'Créer le brouillon', exact: true });
+	const save = draftCreationSubmit(page);
 	await expect(save).toHaveAttribute('form', 'module-form');
 	await expect(page.locator('.editor-save-bar').getByRole('button', { name: 'Annuler', exact: true })).toHaveAttribute(
 		'type',
 		'button'
 	);
 	const title = page.getByLabel('Nom du module', { exact: true });
-	await save.click();
+	await save.press('Enter');
 	await expect(page.locator('#module-feedback-title')).toHaveText('Des champs nécessitent votre attention');
 	await expect(title).toHaveAttribute('aria-invalid', 'true');
 	await title.fill('Création fictive menu original');
@@ -118,7 +117,7 @@ test('creation hides unavailable actions and recovered identity exposes only val
 		saved = await readFormActionReceipt<ModuleDetail>(response);
 		await route.abort('failed');
 	});
-	await save.click();
+	await save.press('Enter');
 	await expect(
 		page
 			.locator('[aria-labelledby="module-feedback-title"]')
@@ -131,7 +130,7 @@ test('creation hides unavailable actions and recovered identity exposes only val
 	await expect(title).toHaveValue('Création fictive menu original');
 	await expect(page.getByRole('button', { name: actionName, exact: true })).toHaveCount(0);
 	await title.fill('Création fictive menu local conservé');
-	await save.click();
+	await save.press('Enter');
 	await expect(
 		page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
 			exact: true
@@ -230,7 +229,9 @@ test('module editor batched light dark inspection preserves sections errors and 
 	await closeModulePages(page);
 	const objectives = page.getByLabel('Objectifs pédagogiques (optionnel)', { exact: true });
 	await inspect('last-field', async () => {
-		await objectives.focus();
+		await page.getByLabel('Description (optionnel)', { exact: true }).focus();
+		await page.keyboard.press('Tab');
+		await expect(objectives).toBeFocused();
 		const focus = await objectives.evaluate((node) => {
 			const field = node.getBoundingClientRect();
 			const footer = document.querySelector('.editor-save-bar')!.getBoundingClientRect();
@@ -247,16 +248,18 @@ test('module editor batched light dark inspection preserves sections errors and 
 		measurements.push({ state: 'focus-clearance', ...focus });
 	});
 	await moduleSection(page, 'preparation', 'Notes privées');
-	await page.getByLabel('Cadrage pédagogique', { exact: true }).fill('Cadrage fictif conservé');
-	await expect(page.getByLabel('Prochaines étapes', { exact: true })).toBeVisible();
+	const framing = page.getByLabel('Cadrage pédagogique (optionnel)', { exact: true });
+	await expect(framing).toBeVisible();
+	await framing.fill('Cadrage fictif conservé');
+	await expect(page.getByLabel('Prochaines étapes (optionnel)', { exact: true })).toBeVisible();
 	await page.locator('summary').filter({ hasText: 'Dossier et références privées' }).click();
-	await expect(page.getByLabel('Dossier source local', { exact: true })).toBeVisible();
+	await expect(page.getByLabel('Dossier source local (optionnel)', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Ajouter une référence', exact: true })).toBeVisible();
 	await moduleSection(page, 'planning', 'Classe et planning');
 	await expect(page.getByRole('button', { name: 'Ajouter une séance', exact: true })).toBeVisible();
 	await moduleSection(page, 'resources', 'Contenu étudiant');
-	await expect(page.getByLabel('Consignes du module', { exact: true })).toBeVisible();
-	await expect(page.getByLabel('Consignes du projet, si pertinent', { exact: true })).toBeVisible();
+	await expect(page.getByLabel('Consignes du module (optionnel)', { exact: true })).toBeVisible();
+	await expect(page.getByLabel('Consignes du projet, si pertinent (optionnel)', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Ajouter un exercice non noté', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Ajouter un support', exact: true }).click();
 	await page.getByLabel('Intitulé', { exact: true }).last().fill('Support fictif incomplet');
@@ -280,7 +283,7 @@ test('module editor batched light dark inspection preserves sections errors and 
 	expect(description).toMatch(/HTTPS/);
 	await inspect('other-section-error');
 	await moduleSection(page, 'preparation', 'Notes privées');
-	await expect(page.getByLabel('Cadrage pédagogique', { exact: true })).toHaveValue('Cadrage fictif conservé');
+	await expect(framing).toHaveValue('Cadrage fictif conservé');
 	expect(writes).toEqual([]);
 	await info.attach('module-editor-inspection-metrics', {
 		body: JSON.stringify(measurements, null, 2),

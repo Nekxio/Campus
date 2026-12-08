@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 
 const chooseTheme = async (page: Page, theme: 'clair' | 'sombre') => {
@@ -83,7 +83,7 @@ test('short form retains optional values when opening the full editor and cancel
 	await capture(page, info, 'dirty-exit-375');
 	await page.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
 	await expect(page.getByLabel('Description (optionnel)', { exact: true })).toHaveValue('Description à conserver');
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await draftCreationSubmit(page).click();
 	await expect(page).toHaveURL(/\/enseignant\/modules\/[a-f\d-]{36}\?/);
 	expect(new URL(page.url()).searchParams.get('classe')).toBe(app.ids.currentClass);
 	expect(new URL(page.url()).searchParams.get('annee')).toBe('2026-2027');

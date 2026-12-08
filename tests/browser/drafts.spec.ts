@@ -1,4 +1,4 @@
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
@@ -104,7 +104,7 @@ async function lostCreation(page: Page, app: BrowserFixture, name: string) {
 		committed.resolve(await readFormActionReceipt<ModuleDetail>(response));
 		await route.abort('failed');
 	});
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await draftCreationSubmit(page).press('Enter');
 	const saved = await committed.promise;
 	expect(saved.id).toBe(commands[0].id);
 	await expect(
@@ -145,7 +145,7 @@ test('module creation unchanged retry resolves the original command and navigate
 				response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
 				response.request().method() === 'POST'
 		);
-		await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+		await draftCreationSubmit(page).press('Enter');
 		expect((await replay).status()).toBe(200);
 		expect(commands).toHaveLength(2);
 		expect(commands[1]).toEqual(commands[0]);
@@ -209,7 +209,7 @@ test('module creation stale replay keeps its command through GET failures and 40
 			const read = page.waitForResponse(
 				(response) => response.url() === endpoint && response.request().method() === 'GET'
 			);
-			await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+			await draftCreationSubmit(page).press('Enter');
 			expect((await replay).status()).toBe(409);
 			expect((await read).status()).toBe(readStatus);
 			await expect(page.locator('#module-form')).toHaveAttribute('aria-busy', 'false');
@@ -265,7 +265,7 @@ test('module creation pending navigation retains identity with an invalid curren
 				response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
 				response.request().method() === 'POST'
 		);
-		await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+		await draftCreationSubmit(page).press('Enter');
 		expect((await replay).status()).toBe(200);
 		expect(commands[1]).toEqual(commands[0]);
 		await expect(title).toHaveValue('');
@@ -331,7 +331,7 @@ test('module creation recovers a committed lost response before saving later edi
 			committed.resolve(await readFormActionReceipt<ModuleDetail>(response));
 			await route.abort('failed');
 		});
-		await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+		await draftCreationSubmit(page).press('Enter');
 		diagnostic.phase('committed creation and lost delivery');
 		const saved = await committed.promise;
 		expect(saved.id).toBe(commands[0].id);
@@ -364,7 +364,7 @@ test('module creation recovers a committed lost response before saving later edi
 				response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
 				response.request().method() === 'POST'
 		);
-		await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+		await draftCreationSubmit(page).press('Enter');
 		const replayResponse = await replay;
 		console.info('Fictional module creation replay status:', replayResponse.status());
 		expect(replayResponse.status(), 'Exact original command should recover creation').toBe(200);

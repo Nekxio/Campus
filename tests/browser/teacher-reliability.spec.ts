@@ -5,7 +5,7 @@ import { createClient } from '@libsql/client';
 import { createDatabase } from '../../src/lib/server/db/index.js';
 import { createClass, createModule } from '../../src/lib/server/teaching/service.js';
 import { emptyModule, type ModuleDetail } from '../../src/lib/teaching/types.js';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readFormActionReceipt } from './support/form-actions.js';
 
@@ -110,7 +110,7 @@ test('the empty class module dialog preserves its class and year through draft c
 		(response) =>
 			response.url().endsWith('/enseignant/modules/nouveau?/createModule') && response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await draftCreationSubmit(page).click();
 	const response = await saved;
 	expect(response.status()).toBe(200);
 	const module = await readFormActionReceipt<ModuleDetail>(response);
