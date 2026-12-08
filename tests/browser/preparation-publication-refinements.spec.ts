@@ -355,6 +355,7 @@ test('preparation saves reader links and hidden resources for the next publicati
 		.getByRole('button', { name: 'Approuver les contenus et activer la diffusion', exact: true })
 		.first();
 	await publish.click({ timeout: 15000 });
+	await expect(page.getByRole('heading', { name: 'Diffusion automatique', exact: true })).toBeVisible();
 	await expect(publish).toHaveCount(0);
 	await page.goto(published);
 	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toHaveCount(0);

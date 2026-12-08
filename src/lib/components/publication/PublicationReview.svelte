@@ -635,9 +635,7 @@
 					<div class="hidden lg:block">{@render publishButton()}</div>
 				</div>
 			</Field.FieldGroup>
-			{#if preview}
-				<PublicationPreparationReview moduleId={review.module.id} selection={selected} {returnSection} {busy} />
-			{/if}
+
 			{#if selected.context.archived}
 				<Alert.Root
 					><Alert.Title>Classe archivée</Alert.Title><Alert.Description
@@ -730,6 +728,9 @@
 							{/if}
 						</div>
 					</div>
+					{#if preview}
+						<PublicationPreparationReview moduleId={review.module.id} selection={selected} {returnSection} {busy} />
+					{/if}
 					<div class="review-sections flex flex-col gap-3">
 						<h2 class="text-lg font-semibold tracking-tight">Contenu à vérifier</h2>
 						{#if differences.length}
@@ -942,28 +943,28 @@
 		gap: 0.5rem;
 	}
 	.review-rail {
-		padding: 1.25rem;
-		border-radius: var(--radius-container);
-		background: var(--card);
+		padding: 0.25rem 0 1rem;
+		background: transparent;
 	}
 	.review-sections {
 		padding-top: 0.5rem;
 	}
 	.preview-frame {
-		border-radius: var(--radius-container);
+		border-top: 1px solid var(--border);
 		background: var(--card);
-		overflow: hidden;
+		overflow: clip;
 	}
 	.preview-label {
 		padding: 0.75rem var(--surface-padding);
 		background: var(--muted);
+		color: var(--foreground);
 	}
 	.preview-content {
 		padding: var(--surface-padding);
 	}
 	@media (max-width: 39.99rem) {
 		.review-rail {
-			padding: 1rem;
+			padding: 0;
 		}
 	}
 	.publication-review {
@@ -1042,8 +1043,8 @@
 			display: none;
 		}
 		.review-layout {
-			grid-template-columns: minmax(0, 1fr) 18rem;
-			grid-template-areas: 'preview rail';
+			grid-template-columns: minmax(15rem, 0.82fr) minmax(0, 2fr);
+			grid-template-areas: 'rail preview';
 			grid-template-rows: auto;
 			align-items: start;
 		}
@@ -1056,7 +1057,7 @@
 	}
 	@media (min-width: 80rem) {
 		.review-layout {
-			grid-template-columns: minmax(0, 1fr) 20rem;
+			grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 2fr);
 			gap: 2rem;
 			align-items: start;
 		}
@@ -1076,5 +1077,24 @@
 		.publication-review :global([data-slot='native-select']) {
 			font-size: 0.875rem;
 		}
+	}
+
+	.publication-state h2 {
+		font: 500 clamp(1.5rem, 2.4vw, 2rem)/1.16 var(--font-display, var(--font-ui));
+	}
+	.review-sections {
+		border-top: 1px solid var(--border);
+		padding-top: 1rem;
+	}
+	.state-copy {
+		max-width: 65ch;
+	}
+	.scope-actions {
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.publication-removal {
+		border-top: 1px solid var(--border);
+		margin-top: 0.25rem;
 	}
 </style>

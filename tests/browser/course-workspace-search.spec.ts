@@ -189,3 +189,35 @@ test('the public reader searches only its released content and opens the exact l
 	await expect(page.getByRole('heading', { name: 'Du brief à la navigation' })).toBeFocused();
 	await expect(page.getByRole('button', { name: 'Rechercher dans Campus' })).toHaveCount(0);
 });
+
+test('reads the teaching outline, switches workshop materials and opens the exact editor field', async ({
+	app,
+	page
+}) => {
+	await activate(page, app);
+	const path = '/enseignant/modules/' + app.ids.publicationModule + '/atelier';
+	await page.goto(app.origin + path);
+	await expect(page.getByRole('heading', { name: 'Présentation du cours', exact: true })).toBeVisible();
+	const links = page.getByRole('navigation', { name: 'Rubriques de préparation' });
+	if (await links.isVisible()) {
+		await links.getByRole('link', { name: /^Supports et ressources/ }).click();
+	} else {
+		const materialSelector = page.getByLabel('Rubrique de préparation', { exact: true });
+		await expect(materialSelector).toHaveCSS('background-image', 'none');
+		await materialSelector.selectOption('supports');
+	}
+	await expect(page).toHaveURL(new RegExp('/atelier\\?.*rubrique=supports'));
+	const material = page
+		.getByRole('region', { name: 'Supports et ressources' })
+		.getByRole('link', { name: /Diaporama du module/ });
+	await expect(material).toBeVisible();
+	await material.click();
+	await expect(page).toHaveURL(/section=resources#/);
+	const field = page.locator('[id="' + new URL(page.url()).hash.slice(1) + '"]');
+	await expect(field).toHaveValue(/Diaporama/);
+	const content = page.getByRole('group', { name: 'Afficher les contenus étudiants' });
+	await expect(content.getByRole('button', { name: 'Liens', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await content.getByRole('button', { name: 'Consignes', exact: true }).click();
+	await expect(page.locator('#module-instructions')).toBeVisible();
+	await expect(field).toHaveCount(0);
+});

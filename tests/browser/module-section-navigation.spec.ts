@@ -65,7 +65,7 @@ test('library preparation shortcuts open preparation and section URLs survive re
 	await chooseSection(page, 'resources', 'Contenu étudiant');
 	await expect(
 		modulePanel(page, 'Contenu étudiant').getByText(
-			'Ces contenus apparaissent sur leur page uniquement après votre publication ou sa mise à jour.',
+			'Quand la diffusion est activée, chaque enregistrement met la page étudiante à jour.',
 			{
 				exact: false
 			}

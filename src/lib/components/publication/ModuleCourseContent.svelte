@@ -832,7 +832,7 @@
 	}
 	.lesson-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+		grid-template-columns: minmax(0, 1fr);
 		grid-auto-rows: 1fr;
 		gap: 1rem;
 	}
@@ -889,11 +889,14 @@
 		gap: 1rem;
 	}
 	.course-section-heading {
+		font: 450 clamp(1.8rem, 2.5vw, 2.7rem)/1.12 var(--font-display, var(--font-ui));
+		letter-spacing: -0.025em;
 		display: flex;
 		align-items: baseline;
 		gap: 0.75rem;
 	}
 	.course-section-heading :global(svg) {
+		display: none;
 		width: var(--icon-size);
 		height: var(--icon-size);
 		flex-shrink: 0;
@@ -911,7 +914,7 @@
 		margin-top: 0.75rem;
 	}
 	.instruction-copy {
-		color: color-mix(in oklch, var(--foreground) 75%, var(--muted-foreground));
+		color: var(--foreground);
 		min-width: 0;
 		font-weight: 400;
 		text-wrap: pretty;
@@ -1049,5 +1052,23 @@
 		.inline-resource:hover {
 			text-decoration-thickness: 2px;
 		}
+	}
+
+	.course-document :global(.course-detail) {
+		max-width: 68ch;
+		background: transparent;
+	}
+	.course-document :global(.course-detail h3) {
+		font-family: var(--font-display, var(--font-ui));
+		font-size: clamp(1.45rem, 2.1vw, 2.05rem);
+		font-weight: 500;
+		line-height: 1.2;
+	}
+	.lesson-grid :global([data-slot='card']) {
+		border-radius: 0;
+		border: 0;
+		border-bottom: 1px solid var(--border);
+		background: transparent;
+		box-shadow: none;
 	}
 </style>

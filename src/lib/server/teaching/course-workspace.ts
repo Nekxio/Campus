@@ -1,9 +1,12 @@
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { currentAcademicYear } from '#lib/domain/academic-year.js';
 import type { Database } from '../db/index.js';
-import { assessments, classes, modules, resources, teachingContexts } from '../db/schema.js';
+import { assessments, classes, modules, quizDrafts, resources, teachingContexts } from '../db/schema.js';
 import { getPublishedModulePath } from './student-views.js';
+
+const excerpt = (value: SQL) =>
+	sql<string>`case when length(${value}) > 600 then substr(${value}, 1, 600) || '…' else coalesce(${value}, '') end`;
 
 export const getCourseWorkspace = async (db: Database, moduleId: string, contextId?: string | null) => {
 	const [module] = await db
@@ -11,13 +14,18 @@ export const getCourseWorkspace = async (db: Database, moduleId: string, context
 			id: modules.id,
 			title: modules.title,
 			description: modules.description,
+			objectives: modules.objectives,
+			framing: excerpt(sql`json_extract(${modules.preparation}, '$.framing')`),
+			nextSteps: excerpt(sql`json_extract(${modules.preparation}, '$.nextSteps')`),
+			instructions: excerpt(sql`json_extract(${modules.studentContent}, '$.instructions')`),
+			projectInstructions: excerpt(sql`json_extract(${modules.studentContent}, '$.projectInstructions')`),
 			pausedAt: modules.pausedAt
 		})
 		.from(modules)
 		.where(eq(modules.id, moduleId))
 		.limit(1);
 	if (!module) error(404, 'Ce cours est introuvable.');
-	const [contexts, contents, links, evaluations, publishedPath] = await Promise.all([
+	const [contexts, contents, links, evaluations, quizTitles, publishedPath] = await Promise.all([
 		db
 			.select({
 				id: teachingContexts.id,
@@ -42,6 +50,23 @@ export const getCourseWorkspace = async (db: Database, moduleId: string, context
 			.from(assessments)
 			.where(and(eq(assessments.moduleId, moduleId), isNull(assessments.retiredAt)))
 			.orderBy(asc(assessments.position)),
+		db
+			.select({
+				id: quizDrafts.id,
+				contextId: quizDrafts.contextId,
+				title: sql<string>`json_extract(${quizDrafts.content}, '$.title')`
+			})
+			.from(quizDrafts)
+			.innerJoin(teachingContexts, eq(teachingContexts.id, quizDrafts.contextId))
+			.where(
+				and(
+					eq(quizDrafts.moduleId, moduleId),
+					eq(quizDrafts.archived, false),
+					isNull(teachingContexts.archivedAt),
+					eq(teachingContexts.academicYear, currentAcademicYear())
+				)
+			)
+			.orderBy(asc(quizDrafts.createdAt), asc(quizDrafts.id)),
 		getPublishedModulePath(db, moduleId)
 	]);
 	const context =
@@ -49,5 +74,6 @@ export const getCourseWorkspace = async (db: Database, moduleId: string, context
 		contexts.find((item) => item.academicYear === currentAcademicYear()) ??
 		contexts[0] ??
 		null;
-	return { module, context, contents, links, evaluations, publishedPath };
+	const quizzes = quizTitles.filter((quiz) => quiz.contextId === context?.id).map(({ id, title }) => ({ id, title }));
+	return { module, context, contents, links, evaluations, quizzes, publishedPath };
 };

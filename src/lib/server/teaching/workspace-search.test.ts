@@ -3,7 +3,7 @@ import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { eq } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
-import { academicYears, modules, resources } from '../db/schema.js';
+import { academicYears, modules, quizDrafts, resources } from '../db/schema.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import { getCourseWorkspace } from './course-workspace.js';
 import { searchTeacherWorkspace } from './workspace-search.js';
@@ -107,4 +107,39 @@ it('prioritizes the open course among equal titles, escapes wildcard searches, a
 	const assessment = new URL(oral.find((item) => item.kind === 'Évaluation')!.href, 'https://campus.test');
 	expect(assessment.searchParams.get('evaluation')).toBe(ids.oral);
 	expect(assessment.hash).toBe('#assessment-' + ids.oral + '-title');
+});
+
+it('returns short private preparation excerpts and preserves complete short entries in the workshop', async () => {
+	const longText = 'a'.repeat(650);
+	await db
+		.update(modules)
+		.set({
+			preparation: { framing: longText, nextSteps: 'Relire les critères', sourceLinks: [] },
+			objectives: ['Structurer le document'],
+			studentContent: { instructions: 'Rédiger le plan', projectInstructions: longText, exercises: [] }
+		})
+		.where(eq(modules.id, ids.module));
+	const { module } = await getCourseWorkspace(db, ids.module, ids.currentContext);
+	expect(module.objectives).toEqual(['Structurer le document']);
+	expect(module.framing).toBe('a'.repeat(600) + '…');
+	expect(module.projectInstructions).toBe(module.framing);
+	expect(module.nextSteps).toBe('Relire les critères');
+	expect(module.instructions).toBe('Rédiger le plan');
+});
+
+it('lists active quiz titles in the selected workshop, including quizzes prepared without a scoring line or a lesson', async () => {
+	const id = crypto.randomUUID();
+	const archivedId = crypto.randomUUID();
+	const quiz = {
+		moduleId: ids.module,
+		contextId: ids.currentContext,
+		content: { version: 1 as const, title: 'Vérifier la compréhension', durationSeconds: 120, questions: [] }
+	};
+	await db.insert(quizDrafts).values([
+		{ ...quiz, id },
+		{ ...quiz, id: archivedId, archived: true }
+	]);
+	const workspace = await getCourseWorkspace(db, ids.module, ids.currentContext);
+	expect(workspace.quizzes).toEqual([{ id, title: quiz.content.title }]);
+	expect((await getCourseWorkspace(db, ids.secondModule)).quizzes).toEqual([]);
 });
