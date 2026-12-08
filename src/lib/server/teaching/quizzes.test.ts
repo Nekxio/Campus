@@ -3,15 +3,23 @@ import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { eq } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
+import { copyCourseQuizzes } from './quiz-library.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import * as t from '../db/schema.js';
-import { saveQuizDraft, patchQuizDraft, getQuizDraft, applyQuizGrade, setQuizArchive } from './quizzes.js';
+import {
+	saveQuizDraft,
+	patchQuizDraft,
+	getQuizDraft,
+	applyQuizGrade,
+	setQuizArchive,
+	bindQuizLine
+} from './quizzes.js';
 import type { QuizContent, QuizDraftWrite, QuizGradeWrite } from '../../domain/quiz-content.js';
 
 let client: Client;
 let db: Database;
 let ids: Awaited<ReturnType<typeof seedFoundationFixtures>>;
-let input: QuizDraftWrite;
+let input: QuizDraftWrite & { assessmentId: string; lineId: string; lessonId: string };
 let correctionId: string;
 let otherLineId: string;
 
@@ -114,6 +122,121 @@ beforeEach(async () => {
 afterEach(() => client.close());
 
 describe('private native quiz drafts', () => {
+	it('carries linked and independent quiz questions into another year without identities, grades or rooms', async () => {
+		await saveQuizDraft(db, ids.teacher, input);
+		const loose = {
+			...input,
+			id: crypto.randomUUID(),
+			requestId: crypto.randomUUID(),
+			lessonId: null,
+			assessmentId: null,
+			lineId: null,
+			content: { ...input.content, title: 'Independent questions' }
+		};
+		await saveQuizDraft(db, ids.teacher, loose);
+		await db.update(t.quizDrafts).set({ archived: true, needsReview: true }).where(eq(t.quizDrafts.id, loose.id));
+		await applyQuizGrade(db, ids.teacher, grade(await run()));
+		const target = { moduleId: ids.module, contextId: ids.oldContext };
+		await db.transaction((tx) => copyCourseQuizzes(tx, ids.currentContext, target));
+		const copies = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.contextId, target.contextId));
+		expect(copies).toHaveLength(2);
+		const linked = copies.find((quiz) => quiz.content.title === input.content.title)!;
+		expect(linked).toMatchObject({
+			...target,
+			lessonId: null,
+			lineId: input.lineId,
+			assessmentId: input.assessmentId,
+			revision: 1
+		});
+		expect(linked.id).not.toBe(input.id);
+		const first = linked.content.questions[0];
+		expect(first.id).not.toBe(input.content.questions[0].id);
+		expect(first.prompt).toBe(input.content.questions[0].prompt);
+		expect(first.correctOptionIds).toEqual([first.options[0].id]);
+		expect(copies.find((quiz) => quiz.content.title === loose.content.title)).toMatchObject({
+			archived: true,
+			needsReview: true,
+			lineId: null,
+			assessmentId: null,
+			lessonId: null
+		});
+		expect(await db.select().from(t.quizRuns).where(eq(t.quizRuns.contextId, target.contextId))).toEqual([]);
+		expect(
+			await db.select().from(t.quizGradeReports).where(eq(t.quizGradeReports.contextId, target.contextId))
+		).toEqual([]);
+	});
+
+	it('creates one scoring line from a saved quiz, retaining the existing rubric and replaying the command', async () => {
+		const oralGroup = crypto.randomUUID();
+		await db.insert(t.rubricGroups).values({ id: oralGroup, assessmentId: ids.oral, title: 'Presentation' });
+		await db.insert(t.rubricLines).values({
+			id: crypto.randomUUID(),
+			assessmentId: ids.oral,
+			groupId: oralGroup,
+			label: 'Delivery',
+			maxPoints: 10
+		});
+		await saveQuizDraft(db, ids.teacher, { ...input, lessonId: null, lineId: null, assessmentId: null });
+		const [module] = await db.select().from(t.modules).where(eq(t.modules.id, input.moduleId));
+		const command = {
+			moduleId: input.moduleId,
+			quizId: input.id,
+			requestId: crypto.randomUUID(),
+			expectedRevision: 1,
+			expectedRubricRevision: module.revision,
+			assessmentId: ids.quiz,
+			lineId: null
+		};
+		const before = await db.select().from(t.rubricLines);
+		const receipt = await bindQuizLine(db, ids.teacher, command);
+		expect(await bindQuizLine(db, ids.teacher, command)).toEqual(receipt);
+		const bound = await getQuizDraft(db, input.id);
+		const after = await db.select().from(t.rubricLines);
+		expect(after).toHaveLength(before.length + 1);
+		expect(after.find(({ id }) => id === bound.lineId)).toMatchObject({
+			label: input.content.title,
+			assessmentId: ids.quiz,
+			maxPoints: 1
+		});
+		expect(bound.lessonId).toBeNull();
+	});
+	it('keeps content in the library without a lesson or grading line and binds it later', async () => {
+		const unbound = { ...input, lessonId: null, assessmentId: null, lineId: null };
+		await saveQuizDraft(db, ids.teacher, unbound);
+		expect(await db.select().from(t.quizRuns)).toHaveLength(0);
+		expect(await getQuizDraft(db, input.id)).toMatchObject({
+			lessonId: null,
+			assessmentId: null,
+			lineId: null,
+			content: input.content
+		});
+		const patch = {
+			id: input.id,
+			requestId: crypto.randomUUID(),
+			expectedRevision: 1,
+			patch: { title: 'Reused questions' }
+		};
+		await patchQuizDraft(db, ids.teacher, patch);
+		const saved = await getQuizDraft(db, input.id);
+		expect(saved.content.questions).toEqual(input.content.questions);
+		await expect(
+			saveQuizDraft(db, ids.teacher, {
+				...unbound,
+				requestId: crypto.randomUUID(),
+				expectedRevision: 2,
+				lineId: input.lineId
+			})
+		).rejects.toMatchObject({ status: 422 });
+		await saveQuizDraft(db, ids.teacher, {
+			...input,
+			lessonId: null,
+			expectedRevision: 2,
+			requestId: crypto.randomUUID(),
+			content: saved.content
+		});
+		expect(await getQuizDraft(db, input.id)).toMatchObject({ lessonId: null, lineId: input.lineId, revision: 3 });
+	});
+
 	it('saves a private draft with a durable identity and replays the original receipt after a later edit', async () => {
 		const first = await saveQuizDraft(db, ids.teacher, input);
 		expect(first.revision).toBe(1);

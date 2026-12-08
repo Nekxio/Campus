@@ -167,6 +167,8 @@ export const publicationSelectionSchema = z.strictObject({
 	status: z.enum(['draft', 'published', 'unpublished', 'legacy']),
 	publishedAt: z.iso.datetime({ offset: true }).nullable(),
 	unpublishedAt: z.iso.datetime({ offset: true }).nullable(),
+	continuous: z.boolean().optional(),
+	previous: publicationSnapshotSchema.nullable().optional(),
 	changed: z.boolean(),
 	// Public identities can outlive the annual context and class that first created them.
 	publicPath: publicationPathSchema('/modules/'),

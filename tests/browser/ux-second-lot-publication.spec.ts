@@ -82,7 +82,7 @@ test('publication preparation identifies long context and only counts student-vi
 	await expect(summary.getByRole('listitem').filter({ hasText: 'Barème' })).toContainText('Absent');
 	await expect(summary.getByRole('listitem').filter({ hasText: 'Séances' })).toContainText('Absent');
 	await expect(summary).not.toContainText('PRIVATE_PREPARATION');
-	await expect(page.getByRole('button', { name: 'Publier pour cette classe', exact: true }).first()).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	await expect(identity).toHaveCSS('white-space', 'normal');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 	expect(await identity.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -140,6 +140,6 @@ test('publication preparation identifies long context and only counts student-vi
 	await expect(summary.getByRole('heading', { name: 'Contenus absents de l’aperçu' })).toHaveCount(0);
 	await expect(summary.getByRole('link')).toHaveCount(6);
 	await presentContents.locator('summary').click();
-	await expect(page.getByRole('button', { name: 'Publier pour cette classe', exact: true }).first()).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	await page.screenshot({ path: info.outputPath('publication-ready.png'), fullPage: true });
 });

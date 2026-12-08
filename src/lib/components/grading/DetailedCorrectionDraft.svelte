@@ -2,7 +2,7 @@
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import StudentGradeExport from './StudentGradeExport.svelte';
 	import CorrectionCalculationDetails from './CorrectionCalculationDetails.svelte';
@@ -26,8 +26,11 @@
 		assessmentStatusLabels,
 		correctionWriteSchema,
 		semesterCommentWriteSchema,
-		type StudentGrading
+		type StudentGrading,
+		type CorrectionWrite
 	} from '#lib/domain/grading.js';
+	import { blockingCorrectionQueue, gradeExportStatus } from '#lib/domain/grade-export.js';
+	import { gradePolicyLabel } from '#lib/domain/grade-policy.js';
 	import { calculateStudent } from '#lib/domain/grade-calculation.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
@@ -121,6 +124,20 @@
 	let commentBaseline = $state(untrack(() => $commentDraft.content));
 	let pending = $state(false);
 	let savingComment = $state(false);
+	let backgroundSaving = $state(false);
+	let ready = $state(false);
+	onMount(() => {
+		ready = true;
+	});
+	let retryAssessment = $state.raw<{
+		requestId: string;
+		assessmentId: string;
+		correction: CorrectionWrite;
+		input: string;
+	}>();
+	let retryComment = $state.raw<{ requestId: string; expectedRevision: number; content: string }>();
+	let autoBlocked = $state(false);
+	const inputLocked = $derived(pending && !backgroundSaving);
 	let commentOpen = $state(false);
 	let submissionOpen = $state(false);
 	let historyOpen = $state(false);
@@ -158,7 +175,16 @@
 	const dirty = $derived(dirtyCount > 0 || commentDirty);
 	const activeGroup = $derived(groupSelections[assessment.id] ?? assessment.groups[0].id);
 	const deadline = $derived(context?.deadlines.find((item) => item.assessmentId === assessment.id));
-	const position = $derived(data.students.findIndex((item) => item.id === initial.student.id));
+	const sequence = $derived.by(() => {
+		if (data.queueMode === 'blocages') {
+			const grid = { rubric, contextId: initial.contextId, students: data.students };
+			return blockingCorrectionQueue(grid, gradeExportStatus(grid));
+		}
+		return data.students.map((member) => ({ studentId: member.id, assessmentId: assessment.id }));
+	});
+	const position = $derived(
+		sequence.findIndex((item) => item.studentId === initial.student.id && item.assessmentId === assessment.id)
+	);
 	const navigationQuery = gradingSelectionQuery({
 		academicYear: context?.academicYear,
 		classId: context?.classId,
@@ -166,7 +192,15 @@
 		contextId: initial.contextId,
 		studentId: initial.student.id
 	});
-	const gridLink = resolve('/enseignant/notation') + `?${navigationQuery}`;
+	const gridLink = $derived(
+		resolve('/enseignant/notation') +
+			`?${navigationQuery}` +
+			(data.queueMode === 'blocages'
+				? '&vue=blocages'
+				: data.queueMode === 'evaluations'
+					? '&vue=evaluations&evaluation=' + assessment.id
+					: '')
+	);
 	const rubricQuery = `retour=notation&${navigationQuery}`;
 
 	const preview = $derived({
@@ -181,7 +215,9 @@
 		)
 	});
 	const submittedAt = $derived(preview.corrections.find((item) => item.assessmentId === assessment.id)?.submittedAt);
-	const calculated = $derived(calculateStudent(rubric.assessments, rubric.results, preview, context?.deadlines));
+	const calculated = $derived(
+		calculateStudent(rubric.assessments, rubric.results, preview, context?.deadlines, context?.latenessPolicy)
+	);
 	const summary = $derived(summarizeCorrection(rubric, $draft, calculated, invalidScoreIds));
 	const statusOptions = Object.entries(assessmentStatusLabels).map(([value, label]) => ({
 		value,
@@ -205,12 +241,12 @@
 		await tick();
 		errorSummary?.focus();
 	}
-	function applyErrors(fields: Record<string, string>) {
+	function applyErrors(fields: Record<string, string>, index: number) {
 		const snapshot = form.capture();
 		for (const [raw, text] of Object.entries(fields)) {
 			const path = raw.replace(/\.(\d+)(?=\.|$)/g, '[$1]');
 			const scoped = /^(scores|status|submissionUrl|submittedAt|latenessDecision)(\.|\[|$)/.test(path)
-				? `assessments[${selectedIndex}].${path}`
+				? `assessments[${index}].${path}`
 				: '';
 			setError(snapshot, scoped as FormPathLeavesWithErrors<CorrectionDraft> | '', text, {
 				overwrite: true
@@ -218,36 +254,52 @@
 		}
 		errors.set(snapshot.errors);
 	}
-	async function save(event: SubmitEvent) {
-		event.preventDefault();
+	async function save(event?: SubmitEvent, requestedIndex = selectedIndex) {
+		event?.preventDefault();
 		if (pending || conflict) return;
 		pending = true;
 		savingComment = false;
 		errorMessage = '';
 		message = '';
-		const index = selectedIndex;
+		const index = retryAssessment
+			? rubric.assessments.findIndex((entry) => entry.id === retryAssessment?.assessmentId)
+			: requestedIndex;
+		backgroundSaving = !event;
 		try {
-			const validated = await form.validateForm({ update: true, focusOnError: false });
-			if (!validated.valid) {
-				errorMessage = 'Vérifiez les champs indiqués. Toutes vos saisies sont conservées.';
-				await focusError();
-				return;
+			if (!retryAssessment) {
+				const validated = event
+					? await form.validateForm({ update: true, focusOnError: false })
+					: { valid: validAt(index), data: $draft };
+				if (!validated.valid) {
+					errorMessage = 'Vérifiez les champs indiqués. Toutes vos saisies sont conservées.';
+					await focusError();
+					return;
+				}
+				const input = validated.data.assessments[index];
+				const payload = correctionWriteSchema.parse(
+					correctionPayload(
+						input,
+						rubric.module.revision,
+						savedStudent.corrections.find((record) => record.assessmentId === input.assessmentId),
+						savedDates[input.assessmentId]
+					)
+				);
+				retryAssessment = {
+					requestId: crypto.randomUUID(),
+					assessmentId: input.assessmentId,
+					correction: payload,
+					input: JSON.stringify(input)
+				};
 			}
-			const input = validated.data.assessments[index];
-			const payload = correctionWriteSchema.parse(
-				correctionPayload(
-					input,
-					rubric.module.revision,
-					savedStudent.corrections.find((record) => record.assessmentId === input.assessmentId),
-					savedDates[input.assessmentId]
-				)
-			);
+			const command = retryAssessment;
 			const saved = await actionTransport.submit(
 				correctionPath + '?/saveAssessment',
-				{ assessmentId: input.assessmentId, correction: payload },
-				studentGradingResponse(initial.student.id, input.assessmentId)
+				{ assessmentId: command.assessmentId, correction: command.correction, requestId: command.requestId },
+				studentGradingResponse(initial.student.id, command.assessmentId)
 			);
-			savedStudent = mergeSavedAssessment(savedStudent, saved, input.assessmentId);
+			retryAssessment = undefined;
+			autoBlocked = false;
+			savedStudent = mergeSavedAssessment(savedStudent, saved, command.assessmentId);
 			if (!commentDirty) {
 				commentForm.reset({
 					data: { expectedRevision: saved.comment.revision, content: saved.comment.content }
@@ -258,65 +310,112 @@
 			savedDates = submissionMetadata(savedStudent);
 			const fresh = correctionInput(rubric, savedStudent).assessments[index];
 			draft.update((value) => ({
-				assessments: value.assessments.map((item, itemIndex) => (itemIndex === index ? fresh : item))
+				assessments: value.assessments.map((item, itemIndex) =>
+					itemIndex === index && JSON.stringify(item) === command.input ? fresh : item
+				)
 			}));
 			baselines[index] = JSON.stringify(fresh);
 			form.errors.set({});
 			message = `${rubric.assessments[index].title} enregistré.`;
 		} catch (error) {
+			autoBlocked = true;
 			if (error instanceof TeachingRequestError) {
+				if (error.decodedServerError && error.status >= 400 && error.status < 500) retryAssessment = undefined;
 				conflict = error.status === 409;
 				applyErrors(
 					Object.fromEntries(
 						Object.entries(error.fields).map(([path, text]) => [path.replace(/^correction\./, ''), text])
-					)
+					),
+					index
 				);
 				errorMessage = conflict
 					? 'La correction ou le barème a changé depuis son ouverture. Vos saisies sont conservées. Rechargez la version actuelle avant de reprendre.'
 					: error.message;
 			} else errorMessage = 'Enregistrement impossible. Vos saisies sont conservées ; réessayez.';
-			await focusError();
+			if (event || conflict) await focusError();
 		} finally {
 			pending = false;
+			backgroundSaving = false;
 		}
 	}
-	async function saveComment(event: SubmitEvent) {
-		event.preventDefault();
+	async function saveComment(event?: SubmitEvent) {
+		event?.preventDefault();
+
 		if (pending || conflict) return;
 		pending = true;
 		savingComment = true;
+		backgroundSaving = !event;
 		errorMessage = '';
 		message = '';
 		try {
-			const validated = await commentForm.validateForm({ update: true, focusOnError: false });
-			if (!validated.valid) {
-				errorMessage = 'Vérifiez le commentaire. Votre texte est conservé.';
-				await focusError();
-				return;
+			if (!retryComment) {
+				const validated = await commentForm.validateForm({ update: true, focusOnError: false });
+				if (!validated.valid) {
+					errorMessage = 'Vérifiez le commentaire. Votre texte est conservé.';
+					await focusError();
+					return;
+				}
+				retryComment = { ...validated.data, requestId: crypto.randomUUID() };
 			}
+			const command = retryComment;
 			const saved = await commentTransport.submit(
 				correctionPath + '?/saveComment',
-				validated.data,
+				command,
 				commentReceiptSchema.parse
 			);
-			commentForm.reset({ data: { expectedRevision: saved.revision, content: saved.content } });
+			retryComment = undefined;
+			autoBlocked = false;
+			commentDraft.update((value) => ({
+				expectedRevision: saved.revision,
+				content: value.content === command.content ? saved.content : value.content
+			}));
 			commentBaseline = saved.content;
 			savedStudent = { ...savedStudent, comment: saved };
 			message = 'Commentaire privé enregistré.';
 		} catch (error) {
+			autoBlocked = true;
 			if (error instanceof TeachingRequestError) {
+				if (error.decodedServerError && error.status >= 400 && error.status < 500) retryComment = undefined;
 				conflict = error.status === 409;
 				commentErrors.set(error.fields.content ? { content: [error.fields.content] } : {});
 				errorMessage = conflict
 					? 'Le commentaire a changé depuis son ouverture. Votre texte est conservé. Rechargez la version actuelle avant de reprendre.'
 					: error.message;
 			} else errorMessage = 'Enregistrement du commentaire impossible. Votre texte est conservé ; réessayez.';
-			await focusError();
+			if (event || conflict) await focusError();
 		} finally {
 			pending = false;
+			backgroundSaving = false;
 			savingComment = false;
 		}
 	}
+	const schemasByAssessment = rubric.assessments.map((_, index) =>
+		makeCorrectionSchema(
+			rubric,
+			() => index,
+			() => savedDates,
+			initial.contextId
+		)
+	);
+	const validAt = (index: number) => schemasByAssessment[index].safeParse($draft).success;
+	$effect(() => {
+		const comment = $commentDraft.content;
+		if (pending || conflict || autoBlocked || confirmOpen) return;
+		const target = retryAssessment
+			? rubric.assessments.findIndex((entry) => entry.id === retryAssessment?.assessmentId)
+			: $draft.assessments.findIndex(
+					(entry, index) =>
+						JSON.stringify(entry) !== baselines[index] &&
+						!savedStudent.corrections.find((record) => record.assessmentId === entry.assessmentId)?.needsReview &&
+						validAt(index)
+				);
+		if (target < 0 && !commentDirty && !retryComment) return;
+		const timer = setTimeout(() => {
+			if (target >= 0) void save(undefined, target);
+			else if (comment === $commentDraft.content) void saveComment();
+		}, 900);
+		return () => clearTimeout(timer);
+	});
 	async function copyComment() {
 		message = '';
 		errorMessage = '';
@@ -362,10 +461,12 @@
 		}
 	}
 	function studentLink(index: number) {
-		return resolve('/enseignant/notation/[contextId]/[studentId]', {
-			contextId: initial.contextId,
-			studentId: data.students[index].id
-		});
+		return (
+			resolve('/enseignant/notation/[contextId]/[studentId]', {
+				contextId: initial.contextId,
+				studentId: sequence[index].studentId
+			}) + `?evaluation=${sequence[index].assessmentId}&file=${data.queueMode ?? 'etudiants'}`
+		);
 	}
 	async function revealPanel(id: string) {
 		await tick();
@@ -413,10 +514,15 @@
 	}
 </script>
 
+<svelte:window
+	ononline={() => {
+		autoBlocked = false;
+	}}
+/>
 <ActionNotice {message} />
 
 <div class="correction flex min-w-0 flex-col gap-4" data-bounded={true} {@attach reserveDesktopViewport}>
-	<div class="flex flex-wrap items-center justify-between gap-3">
+	<div class="correction-links flex flex-wrap items-center justify-between gap-1">
 		<Button href={gridLink} variant="ghost" class="min-h-11" disabled={pending}
 			><ChevronLeftIcon data-icon="inline-start" />Retour à la grille</Button
 		>
@@ -441,7 +547,7 @@
 			<Field.Field class="gap-1"
 				><Field.FieldLabel for="assessment-choice">Évaluation</Field.FieldLabel><NativeSelect.Root
 					id="assessment-choice"
-					disabled={pending}
+					disabled={pending || !!retryAssessment}
 					value={String(selectedIndex)}
 					class="w-full"
 					onchange={(event) => changeAssessment(Number(event.currentTarget.value))}
@@ -457,7 +563,7 @@
 				{form}
 				id="assessment-status"
 				formId="correction-form"
-				disabled={pending}
+				disabled={inputLocked}
 				name={`assessments[${selectedIndex}].status`}
 				label="Statut de l’évaluation"
 				options={statusOptions}
@@ -466,25 +572,45 @@
 				<Button
 					type="button"
 					variant="outline"
+					class="correction-jump min-h-11"
+					aria-label="Aller aux points"
+					aria-controls="correction-entry"
+					disabled={!ready}
+					onclick={() => {
+						const input = Array.from(
+							document.querySelectorAll<HTMLInputElement>('#correction-form input[inputmode="numeric"]:not(:disabled)')
+						).find((field) => field.getClientRects().length);
+						if (input) {
+							input.scrollIntoView({ block: 'center', behavior: 'instant' });
+							input.focus({ preventScroll: true });
+						} else jumpTo('correction-entry');
+					}}>Points</Button
+				>
+				<Button
+					type="button"
+					variant="outline"
 					class="correction-jump mr-auto min-h-11"
 					aria-controls="correction-summary"
 					onclick={() => jumpTo('correction-summary')}>Bilan</Button
 				>
-				<span class="mr-1 text-sm text-muted-foreground tabular-nums">{position + 1} / {data.students.length}</span
+				<span class="mr-1 text-sm text-muted-foreground tabular-nums"
+					>{data.queueMode === 'blocages' ? 'Blocage ' : ''}{position + 1} / {sequence.length}</span
 				><Button
 					href={position > 0 ? studentLink(position - 1) : undefined}
 					disabled={pending || position <= 0}
 					variant="ghost"
 					size="icon"
 					class="min-h-11 min-w-11"
-					aria-label="Étudiant précédent"><ChevronLeftIcon /></Button
+					aria-label={data.queueMode === 'blocages' ? 'Blocage précédent' : 'Étudiant précédent'}
+					><ChevronLeftIcon /></Button
 				><Button
-					href={position < data.students.length - 1 ? studentLink(position + 1) : undefined}
-					disabled={pending || position >= data.students.length - 1}
+					href={position < sequence.length - 1 ? studentLink(position + 1) : undefined}
+					disabled={pending || position >= sequence.length - 1}
 					variant="ghost"
 					size="icon"
 					class="min-h-11 min-w-11"
-					aria-label="Étudiant suivant"><ChevronRightIcon /></Button
+					aria-label={data.queueMode === 'blocages' ? 'Blocage suivant' : 'Étudiant suivant'}
+					><ChevronRightIcon /></Button
 				>
 			</nav>
 		</div>
@@ -533,10 +659,6 @@
 		</div>
 	</section>
 	<div class="correction-body flex min-w-0 flex-col gap-4">
-		<PrivacyNotice>
-			Les notes, absences, liens et dates de remise ainsi que les commentaires sont des données privées utilisées pour
-			l’évaluation et le suivi pédagogique.
-		</PrivacyNotice>
 		{#if errorMessage || $allErrors.length}
 			<Alert.Root
 				variant="destructive"
@@ -589,13 +711,13 @@
 			aria-busy={pending && !savingComment}
 			class="flex min-w-0 flex-col gap-4"
 		>
-			<fieldset disabled={pending} class="correction-fields min-w-0" data-submission={submissionOpen}>
+			<fieldset disabled={inputLocked} class="correction-fields min-w-0" data-submission={submissionOpen}>
 				<CorrectionCriteria
 					{form}
 					{assessment}
 					assessmentIndex={selectedIndex}
 					{current}
-					{pending}
+					pending={inputLocked}
 					{activeGroup}
 					onGroupChange={(value) => (groupSelections[assessment.id] = value)}
 				/>
@@ -626,7 +748,7 @@
 								id="submission-delay"
 								label="Décision de retard ou non-remise"
 								options={delayOptions}
-								description="De 1 à 5 jours calendaires : −1 point par jour sur le projet /20 ; au-delà de 5 jours : zéro. Le plancher est zéro."
+								description={gradePolicyLabel(context?.latenessPolicy)}
 							/>{/if}
 						{#if deadline?.submissionInstructions}<p
 								class="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground"
@@ -664,7 +786,11 @@
 							description="Conservé pour cet étudiant et ce module, prêt à copier dans le formulaire de l’école."
 						/>
 						<div class="flex flex-wrap items-center gap-3">
-							<Button type="submit" variant="outline" class="min-h-11" disabled={pending || conflict || !commentDirty}
+							<Button
+								type="submit"
+								variant="outline"
+								class="min-h-11"
+								disabled={pending || conflict || (!commentDirty && !retryComment)}
 								>{#if savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer le commentaire</Button
 							><Button
 								type="button"
@@ -727,6 +853,10 @@
 						</div>{/each}
 				</section>{/if}
 		</section>
+		<PrivacyNotice>
+			Les notes, absences, liens et dates de remise ainsi que les commentaires sont des données privées utilisées pour
+			l’évaluation et le suivi pédagogique.
+		</PrivacyNotice>
 	</div>
 	<section
 		id="correction-summary"
@@ -773,7 +903,9 @@
 									? 'Enregistrement du commentaire…'
 									: 'Enregistrement de l’évaluation…'
 								: dirtyCount
-									? `${dirtyCount} évaluation${dirtyCount > 1 ? 's' : ''} non enregistrée${dirtyCount > 1 ? 's' : ''}`
+									? autoBlocked
+										? 'Sauvegarde interrompue. Réessayez.'
+										: 'Sauvegarde automatique en attente…'
 									: commentDirty
 										? 'Commentaire non enregistré.'
 										: 'Aucune modification en attente.'}
@@ -791,7 +923,7 @@
 				type="submit"
 				form="correction-form"
 				class="min-h-11"
-				disabled={pending || conflict || (!selectedDirty && !reviewRequired)}
+				disabled={pending || conflict || (!selectedDirty && !reviewRequired && !retryAssessment)}
 				>{#if pending && !savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer {assessment.title}</Button
 			>
 		</div>
@@ -855,6 +987,9 @@
 		justify-content: flex-end;
 	}
 	@media (max-width: 39.99rem) {
+		.correction-links :global(a) {
+			padding-inline: 0.5rem;
+		}
 		.correction-body,
 		.bottom-summary {
 			padding: 1rem;

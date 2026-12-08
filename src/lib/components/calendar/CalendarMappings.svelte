@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { formatLessonDate } from '#lib/teaching/calendar.js';
@@ -53,12 +52,6 @@
 		if (busy) return;
 		attempted = true;
 		if (!selected.length || unresolved) {
-			notify(
-				!selected.length
-					? 'Choisissez au moins un cours à importer.'
-					: 'Choisissez les séances existantes signalées avant de connecter le calendrier.',
-				'error'
-			);
 			await tick();
 			controls?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
 			return;
@@ -107,6 +100,13 @@
 		</div>
 		{@render connectAction()}
 	</header>
+	{#if attempted && (!selected.length || unresolved)}
+		<p role="alert" class="text-sm text-destructive">
+			{!selected.length
+				? 'Choisissez au moins un cours à importer.'
+				: 'Associez les séances signalées avant de connecter le calendrier.'}
+		</p>
+	{/if}
 	{#if !availableContexts.length}
 		<p class="text-sm text-muted-foreground">
 			Associez d’abord une classe de l’année en cours à votre module dans « Classe et planning », puis revenez ici.

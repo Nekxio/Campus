@@ -1,4 +1,5 @@
 <script lang="ts">
+	import QuizAdmissionCards from './QuizAdmissionCards.svelte';
 	import { isQuizSocketHeartbeat, startQuizSocketHeartbeat } from '#lib/quizzes/socket-heartbeat.js';
 	import { onMount, untrack } from 'svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
@@ -9,6 +10,7 @@
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { quizAccessCodeSchema, formatQuizAccessCode } from '#lib/domain/quiz-admission.js';
 	import { quizDraftSchema } from '#lib/domain/quiz-content.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import { rosterHomonymNames, rosterNameKey, studentRosterMarker } from '#lib/domain/roster-import.js';
@@ -33,6 +35,7 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import TeacherHeader from '#lib/components/teacher/TeacherHeader.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -60,6 +63,8 @@
 	let connection = $state<'connecting' | 'live' | 'paused'>('connecting');
 	let selectedId = $state<string | null>(null);
 	let detailOpen = $state(false);
+	let personalAccess = $state.raw<{ id: string; code: string } | null>(null);
+	let loadingAccess = $state<string | null>(null);
 	let detailTrigger: HTMLElement | undefined;
 	const wideScreen = new MediaQuery('(min-width: 1280px)');
 	let inspectorTop = $state(88);
@@ -101,10 +106,40 @@
 	let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 	let stopped = false;
 	let retryCount = 0;
+	let rosterQuery = $state('');
+	let rosterFilter = $state('');
+	const filters = [
+		{ id: '', label: 'Toute la classe', states: [] },
+		{ id: 'admission', label: 'À admettre', states: ['not_joined', 'awaiting_admission'] },
+		{ id: 'ready', label: 'Prêts', states: ['lobby'] },
+		{ id: 'active', label: 'En cours', states: ['active'] },
+		{ id: 'incidents', label: 'Signalements', states: ['interrupted'] },
+		{ id: 'complete', label: 'Terminés', states: ['submitted', 'expired', 'closed'] },
+		{ id: 'absent', label: 'Absents', states: ['absent'] }
+	];
+	const filteredRoster = $derived.by(() => {
+		const filter = filters.find((entry) => entry.id === rosterFilter);
+		const query = rosterNameKey(rosterQuery);
+		return view.participants.filter(
+			(entry) =>
+				(!query || rosterNameKey(entry.name + ' ' + studentRosterMarker(entry.id)).includes(query)) &&
+				(!filter?.id ||
+					filter.states.includes(entry.status) ||
+					(filter.id === 'incidents' && entry.incidents.focus + entry.incidents.fullscreen > 0))
+		);
+	});
 	const homonyms = $derived(rosterHomonymNames(view.participants.map(({ name }) => name)));
 	const roomName = ({ id, name }: { id: string; name: string }) =>
 		homonyms.has(rosterNameKey(name)) ? `${name}, repère ${studentRosterMarker(id)}` : name;
 	const selected = $derived(view.participants.find((participant) => participant.id === selectedId));
+	const decisionName = $derived.by(() => {
+		const command = confirmCommand;
+		const person =
+			command && 'participantId' in command
+				? view.participants.find((entry) => entry.id === command.participantId)
+				: null;
+		return person ? roomName(person) : '';
+	});
 	const readyCount = $derived(view.participants.filter((participant) => participant.status === 'lobby').length);
 	const startReview = $derived({
 		revision: view.rosterRevision,
@@ -133,6 +168,7 @@
 	});
 	const busy = $derived(pending || !!pendingCommand || blocked);
 	const showDetail = (participantId: string, trigger: EventTarget | null) => {
+		personalAccess = null;
 		selectedId = participantId;
 		detailTrigger = trigger instanceof HTMLElement ? trigger : undefined;
 		detailOpen = true;
@@ -263,6 +299,7 @@
 				confirmQuizRoomCommand(initial.run.id, command, payload)
 			);
 			acceptView(result.view);
+			if (command.type === 'remove_lobby' || command.type === 'replace_device') personalAccess = null;
 			if (result.grades) grades = result.grades;
 			pendingCommand = null;
 			notice =
@@ -289,13 +326,13 @@
 			| Omit<Extract<QuizSessionCommand, { type: 'start' }>, 'requestId'>
 			| { type: 'close' }
 			| {
-					type: 'admit_late' | 'interrupt' | 'remove_lobby' | 'remove_expected';
+					type: 'admit_late' | 'interrupt' | 'remove_lobby' | 'remove_expected' | 'replace_device';
 					participantId: string;
 			  }
 	) => {
 		if (busy) return;
 		const input: QuizSessionCommand = { ...command, requestId: crypto.randomUUID() };
-		if (['close', 'interrupt', 'remove_expected', 'remove_lobby'].includes(command.type)) {
+		if (['close', 'interrupt', 'remove_expected', 'remove_lobby', 'replace_device'].includes(command.type)) {
 			confirmCommand = input;
 			confirmOpen = true;
 		} else void execute(input);
@@ -317,6 +354,31 @@
 			seconds: checked.data.seconds,
 			expectedExtraSeconds: selected.extraSeconds
 		});
+	};
+	const revealAccess = async (id: string) => {
+		loadingAccess = id;
+		errorMessage = '';
+		try {
+			const response = await fetch(endpoint + '/admissions', {
+				method: 'POST',
+				credentials: 'same-origin',
+				cache: 'no-store',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ participantId: id })
+			});
+			if (!response.ok) throw new Error('Le code individuel est indisponible. Actualisez la salle et réessayez.');
+			const { code } = z.object({ code: quizAccessCodeSchema }).parse(await response.json());
+			if (selectedId === id && detailOpen) personalAccess = { id, code };
+		} catch (cause) {
+			if (selectedId === id) errorMessage = cause instanceof Error ? cause.message : 'Code indisponible.';
+		} finally {
+			if (loadingAccess === id) loadingAccess = null;
+		}
+	};
+	const copyPersonalLink = async (code: string) => {
+		const url = new SvelteURL(studentPath, window.location.origin);
+		url.hash = 'code=' + code;
+		await navigator.clipboard.writeText(url.href);
 	};
 	const copyLink = async () => {
 		errorMessage = '';
@@ -493,10 +555,12 @@
 		>{/if}
 	<ActionNotice message={notice} />
 	<ActionNotice message={errorMessage} kind="error" />
-	{#if view.status === 'lobby'}<p class="text-sm text-muted-foreground">
-			Les étudiants choisissent leur nom puis attendent votre démarrage. Les questions et les réponses seront mélangées
-			pour chacun.
-		</p>{/if}
+	{#if view.status === 'lobby'}<div class="flex flex-wrap items-center justify-between gap-3">
+			<p class="text-sm text-muted-foreground">
+				Distribuez les codes individuels en privé, puis vérifiez les présences avant le démarrage.
+			</p>
+			<QuizAdmissionCards {endpoint} participants={view.participants} copyLink={copyPersonalLink} />
+		</div>{/if}
 	{#if view.status === 'closed'}
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<p class="text-sm text-muted-foreground">
@@ -533,6 +597,20 @@
 		Les noms, réponses, horaires et signalements servent au suivi et à l’évaluation du quiz. Les changements de fenêtre
 		et sorties du plein écran ne prouvent pas, à eux seuls, une fraude.
 	</PrivacyNotice>
+	{#if view.participants.length > 1}
+		<div class="grid gap-3 sm:grid-cols-[minmax(12rem,1fr)_auto]">
+			<label class="grid gap-1 text-sm font-medium"
+				>Rechercher un étudiant<Input type="search" bind:value={rosterQuery} placeholder="Nom ou repère" /></label
+			>
+			<label class="grid gap-1 text-sm font-medium"
+				>Suivi des étudiants<NativeSelect.Root bind:value={rosterFilter} class="w-full"
+					>{#each filters as filter (filter.id)}<NativeSelect.Option value={filter.id}
+							>{filter.label}</NativeSelect.Option
+						>{/each}</NativeSelect.Root
+				></label
+			>
+		</div>
+	{/if}
 	<div class="overflow-hidden rounded-xl bg-card">
 		<Table.Root
 			><Table.Caption class="sr-only">Suivi individuel du quiz {view.title}</Table.Caption><Table.Header
@@ -543,7 +621,7 @@
 					><Table.Head class="text-right"><span class="sr-only">Détail</span></Table.Head></Table.Row
 				></Table.Header
 			><Table.Body>
-				{#each view.participants as participant (participant.id)}<Table.Row
+				{#each filteredRoster as participant (participant.id)}<Table.Row
 						data-state={selectedId === participant.id && detailOpen ? 'selected' : undefined}
 						><Table.Cell class="max-w-72 whitespace-normal"
 							><button
@@ -617,9 +695,11 @@
 							></Table.Cell
 						></Table.Row
 					>{/each}
-				{#if !view.participants.length}<Table.Row
+				{#if !filteredRoster.length}<Table.Row
 						><Table.Cell colspan={5} class="py-12 text-center text-muted-foreground"
-							>Aucun étudiant attendu. Vérifiez la liste de la classe.</Table.Cell
+							>{view.participants.length
+								? 'Aucun étudiant ne correspond à la recherche et au filtre.'
+								: 'Aucun étudiant attendu. Vérifiez la liste de la classe.'}</Table.Cell
 						></Table.Row
 					>{/if}
 			</Table.Body></Table.Root
@@ -649,6 +729,40 @@
 		>
 		{#if selected}<div class="flex flex-col gap-4 px-6 pb-6">
 				{@render roomFeedback()}
+				{#if view.status !== 'closed' && ['not_joined', 'lobby', 'awaiting_admission', 'active'].includes(selected.status)}
+					<section class="grid gap-3 rounded-lg border p-4" aria-label="Admission individuelle">
+						<h3 class="font-semibold">Admission individuelle</h3>
+						{#if personalAccess?.id === selected.id}
+							<output class="font-mono text-lg font-semibold tracking-wider" aria-label="Code individuel"
+								>{formatQuizAccessCode(personalAccess.code)}</output
+							>
+							<Button
+								variant="outline"
+								onclick={async () => {
+									if (!personalAccess) return;
+									try {
+										await copyPersonalLink(personalAccess.code);
+										notice = 'Lien individuel copié.';
+									} catch {
+										errorMessage = 'Copie impossible. Remettez le code affiché à cet étudiant.';
+									}
+								}}>Copier le lien individuel</Button
+							>
+						{:else}<Button
+								variant="outline"
+								disabled={loadingAccess === selected.id || busy}
+								onclick={() => selected && revealAccess(selected.id)}
+								>{loadingAccess === selected.id ? 'Chargement…' : 'Afficher le code individuel'}</Button
+							>{/if}
+						{#if selected.status === 'active' || selected.status === 'not_joined'}<Button
+								size="sm"
+								variant="ghost"
+								disabled={busy}
+								onclick={() => selected && issue({ type: 'replace_device', participantId: selected.id })}
+								>{selected.status === 'active' ? 'Autoriser un nouvel appareil' : 'Remplacer le code perdu'}</Button
+							>{/if}
+					</section>
+				{/if}
 				<div class="flex flex-col gap-3">
 					<p class="text-sm font-medium">Progression actuelle</p>
 					<p class="text-sm text-muted-foreground">
@@ -761,22 +875,34 @@
 		><AlertDialog.Header
 			><AlertDialog.Title
 				>{confirmCommand?.type === 'close'
-					? 'Clôturer ce quiz ?'
+					? 'Clôturer « ' + view.title + ' » ?'
 					: confirmCommand?.type === 'interrupt'
-						? 'Interrompre avec zéro point ?'
+						? 'Interrompre ' + decisionName + ' avec zéro point ?'
 						: confirmCommand?.type === 'remove_lobby'
-							? 'Libérer cette identité ?'
-							: 'Retirer cet étudiant de la salle ?'}</AlertDialog.Title
-			><AlertDialog.Description
+							? 'Libérer l’accès de ' + decisionName + ' ?'
+							: confirmCommand?.type === 'replace_device'
+								? 'Remplacer l’accès de ' + decisionName + ' ?'
+								: 'Retirer ' + decisionName + ' de la salle ?'}</AlertDialog.Title
+			>
+			<AlertDialog.Description
 				>{confirmCommand?.type === 'close'
-					? 'Les réponses confirmées sont notées, les absents reçoivent zéro et les notes sont transférées vers la grille. Les étudiants encore actifs ne pourront plus répondre.'
+					? 'Les réponses confirmées seront notées. Les absents recevront zéro et les notes seront transférées vers la grille de ' +
+						classLabel +
+						'. Les étudiants encore actifs ne pourront plus répondre.'
 					: confirmCommand?.type === 'interrupt'
-						? 'La tentative est arrêtée avec zéro point. Cette décision sera reportée à la clôture.'
+						? decisionName + ' recevra zéro pour cette tentative à la clôture.'
 						: confirmCommand?.type === 'remove_lobby'
-							? 'L’accès actuel est révoqué. L’étudiant pourra reprendre son identité depuis le lien du quiz.'
-							: 'Cet étudiant sort de la cohorte à noter. Aucun zéro d’absence ne sera créé pour lui.'}</AlertDialog.Description
-			></AlertDialog.Header
-		><AlertDialog.Footer
+							? 'L’ancien code et l’accès actuel seront révoqués. Remettez un nouveau code à ' +
+								decisionName +
+								' pour rejoindre la salle.'
+							: confirmCommand?.type === 'replace_device'
+								? 'L’ancien code et l’appareil précédent perdront leur accès. Remettez le nouveau code à ' +
+									decisionName +
+									'. Les réponses confirmées et le temps restant seront conservés.'
+								: decisionName +
+									' sortira de la cohorte à noter. Aucun zéro d’absence ne sera créé.'}</AlertDialog.Description
+			>
+		</AlertDialog.Header><AlertDialog.Footer
 			><AlertDialog.Cancel>Annuler</AlertDialog.Cancel><AlertDialog.Action
 				disabled={busy}
 				onclick={() => {

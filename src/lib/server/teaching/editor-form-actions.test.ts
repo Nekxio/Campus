@@ -129,23 +129,38 @@ describe('Teaching editor page actions', () => {
 			latenessDecision: 'automatic',
 			scores: [{ lineId: ids.lineId, points: 0 }]
 		};
-		const command = { assessmentId: ids.assessmentId, correction };
+		const command = { assessmentId: ids.assessmentId, correction, requestId: crypto.randomUUID() };
 		vi.mocked(saveCorrection).mockResolvedValue({ id: ids.studentId } as never);
 		await expect(correctionPage.actions.saveAssessment(request(command))).resolves.toHaveProperty('receipt');
-		expect(saveCorrection).toHaveBeenCalledWith(database, ids.contextId, ids.studentId, ids.assessmentId, correction);
+		expect(saveCorrection).toHaveBeenCalledWith(
+			database,
+			ids.contextId,
+			ids.studentId,
+			ids.assessmentId,
+			correction,
+			true,
+			command.requestId
+		);
 		expect(saveSemesterComment).not.toHaveBeenCalled();
 	});
 
 	it('saves the private semester comment independently of assessment writes', async () => {
 		vi.mocked(saveSemesterComment).mockResolvedValue({ revision: 5, content: 'Commentaire fictif' });
-		const command = { expectedRevision: 4, content: 'Commentaire fictif' };
+		const command = { expectedRevision: 4, content: 'Commentaire fictif', requestId: crypto.randomUUID() };
 		await expect(correctionPage.actions.saveComment(request(command))).resolves.toMatchObject({
 			receipt: { revision: 5, content: 'Commentaire fictif' }
 		});
-		expect(saveSemesterComment).toHaveBeenCalledWith(database, ids.contextId, ids.studentId, {
-			expectedRevision: 4,
-			content: 'Commentaire fictif'
-		});
+		expect(saveSemesterComment).toHaveBeenCalledWith(
+			database,
+			ids.contextId,
+			ids.studentId,
+			{
+				expectedRevision: 4,
+				content: 'Commentaire fictif'
+			},
+			true,
+			command.requestId
+		);
 		expect(saveCorrection).not.toHaveBeenCalled();
 	});
 

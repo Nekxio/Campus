@@ -4,10 +4,10 @@ import { activate } from './support/auth.js';
 test('module task actions and proposal detail rows keep independent controls', async ({ page, app }, info) => {
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules');
-	const search = page.getByRole('searchbox', { name: 'Rechercher un module' });
+	const search = page.getByRole('searchbox', { name: 'Rechercher un cours' });
 	await expect(async () => {
 		await search.fill('aucun-module-de-test');
-		await expect(page.getByText('Aucun module trouvé')).toBeVisible({ timeout: 1000 });
+		await expect(page.getByText('Aucun cours trouvé')).toBeVisible({ timeout: 1000 });
 	}).toPass({ timeout: 60000 });
 	await search.fill('');
 	const desktop = info.project.name === 'desktop';

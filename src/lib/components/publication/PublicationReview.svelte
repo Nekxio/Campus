@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { comparePublicCourses } from '#lib/domain/publication-differences.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
@@ -65,6 +66,13 @@
 	const contextLabel = $derived(
 		selected ? `${selected.context.className}${historicalContext ? ` · ${selected.context.academicYear}` : ''}` : ''
 	);
+	const decisionDate = $derived(
+		selected?.status === 'published'
+			? selected.publishedAt
+			: selected?.status === 'unpublished'
+				? selected.unpublishedAt
+				: null
+	);
 	const preview = $derived(selected?.draft ?? selected?.published ?? null);
 	const publicationMode = $derived(
 		selected?.context.archived
@@ -72,7 +80,9 @@
 			: selected?.status === 'draft'
 				? 'Première publication'
 				: selected?.status === 'published'
-					? 'Mise à jour de la publication'
+					? selected.continuous
+						? 'Diffusion automatique'
+						: 'Activation de la diffusion'
 					: 'Remise en ligne'
 	);
 	const idPrefix = $derived(`review-${selected?.context.id ?? review.module.id}`);
@@ -87,11 +97,15 @@
 			: null
 	);
 
+	const comparisonBase = $derived(selected?.changed ? selected.published : (selected?.previous ?? null));
+	let showDifferences = $state(false);
+	let differenceLimit = $state(30);
+	const differences = $derived(comparisonBase && preview ? comparePublicCourses(comparisonBase, preview) : []);
 	const identityChanged = $derived(
 		!!selected?.draft &&
-			!!selected.published &&
+			!!comparisonBase &&
 			JSON.stringify([selected.draft.title, selected.draft.description, selected.draft.objectives]) !==
-				JSON.stringify([selected.published.title, selected.published.description, selected.published.objectives])
+				JSON.stringify([comparisonBase.title, comparisonBase.description, comparisonBase.objectives])
 	);
 	const initialCommand = untrack(() => commandFor(data.selected, 'publish', '00000000-0000-4000-8000-000000000000'));
 	const decisionForm = superForm<PublicationDecision>(defaults(initialCommand, zod4Client(publicationDecisionSchema)), {
@@ -244,9 +258,20 @@
 		return 'Non publié';
 	}
 	function sectionChanged(id: string) {
-		if (!selected?.draft || !selected.published) return false;
-		const before = selected.published;
-		const after = selected.draft;
+		if (!preview || !comparisonBase) return false;
+		const before = comparisonBase;
+		const after = preview;
+		const readerParts = (row: PublicationSnapshot) =>
+			id === 'supports'
+				? [row.reader?.exerciseLinks, row.reader?.moduleHeadings]
+				: id === 'dossiers'
+					? [row.reader?.dossiers, row.reader?.assessmentNote, row.reader?.pdfTemplate]
+					: id === 'ressources'
+						? [row.reader?.resourceDescriptions, row.reader?.watchResources]
+						: id === 'suivi'
+							? row.reader?.lessonLinks
+							: undefined;
+		if (JSON.stringify(readerParts(before)) !== JSON.stringify(readerParts(after))) return true;
 		if (id === 'objectives') return JSON.stringify(before.objectives) !== JSON.stringify(after.objectives);
 		const supports = ({ studentContent, lessonNotes }: PublicationSnapshot) => [
 			studentContent.exercises,
@@ -410,17 +435,13 @@
 <svelte:window onresize={closeDesktopSections} onhashchange={restoreHashSection} />
 
 {#snippet publishButton()}
-	{#if selected && !selected.context.archived}
-		<Button
-			type="submit"
-			class="min-h-11"
-			disabled={!canPublish || (selected.status === 'published' && !selected.changed)}
-		>
+	{#if selected && !selected.continuous && !selected.context.archived}
+		<Button type="submit" class="min-h-11" disabled={!canPublish}>
 			{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
 				? 'Enregistrement…'
 				: selected.status === 'published'
-					? 'Publier la mise à jour'
-					: 'Publier pour cette classe'}<ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+					? 'Approuver les contenus et activer la diffusion'
+					: 'Activer le partage étudiant'}<ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
 		</Button>
 	{/if}
 {/snippet}
@@ -486,7 +507,7 @@
 	>
 		<div class="flex flex-wrap items-start justify-between gap-4">
 			<div class="flex min-w-0 flex-col gap-2">
-				<h1 class="page-title">Publication du module</h1>
+				<h1 class="page-title">Partage du cours</h1>
 				<p class="text-sm text-muted-foreground">{review.module.title}</p>
 			</div>
 			{#if !selected}{@render refreshButton()}{/if}
@@ -600,8 +621,18 @@
 					</Form.Field>
 				</Field.Field>
 				<div class="scope-actions" role="group" aria-label="Actions de publication">
+					{#if preview}<a
+							href="#course-preview"
+							class="inline-flex min-h-11 items-center text-sm underline lg:hidden"
+							onclick={(event) => {
+								event.preventDefault();
+								const frame = document.getElementById('course-preview');
+								frame?.focus();
+								frame?.scrollIntoView({ block: 'start' });
+							}}>Consulter l’aperçu étudiant</a
+						>{/if}
 					{@render refreshButton()}
-					{@render publishButton()}
+					<div class="hidden lg:block">{@render publishButton()}</div>
 				</div>
 			</Field.FieldGroup>
 			{#if preview}
@@ -627,16 +658,18 @@
 					<div class="publication-state flex flex-col items-start gap-2">
 						<h2 class="text-lg font-semibold tracking-tight">{publicationMode}</h2>
 						<Badge variant={selected.status === 'published' ? 'outline' : 'secondary'}>
-							{stateLabel(selected)}{#if selected.status === 'published' && selected.publishedAt}
-								le <time datetime={selected.publishedAt}>{formatTeachingDate(selected.publishedAt)}</time
-								>{:else if selected.status === 'unpublished' && selected.unpublishedAt}
-								le <time datetime={selected.unpublishedAt}>{formatTeachingDate(selected.unpublishedAt)}</time>{/if}
+							<span>{stateLabel(selected)}</span>
+							{#if decisionDate}
+								<span>le <time datetime={decisionDate}>{formatTeachingDate(decisionDate)}</time></span>
+							{/if}
 						</Badge>
 						{#if selected.status === 'published'}
 							<p class="state-copy text-muted-foreground">
-								{selected.changed
-									? 'Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.'
-									: 'Le brouillon enregistré correspond à la version publiée.'}
+								{selected.continuous
+									? 'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
+									: selected.changed
+										? 'Des modifications privées sont en attente. Comparez les versions avant d’activer leur diffusion.'
+										: 'Le lien présente les contenus approuvés. Vous pouvez activer leur actualisation automatique.'}
 							</p>
 						{:else if selected.status === 'unpublished'}
 							<p class="state-copy text-muted-foreground">La page du module n’est plus consultable.</p>
@@ -699,6 +732,41 @@
 					</div>
 					<div class="review-sections flex flex-col gap-3">
 						<h2 class="text-lg font-semibold tracking-tight">Contenu à vérifier</h2>
+						{#if differences.length}
+							<details class="rounded-control border border-input" bind:open={showDifferences}>
+								<summary class="min-h-11 cursor-pointer px-3 py-2 text-sm font-medium"
+									>{selected.changed ? 'Comparer avec la page en ligne' : 'Dernières modifications diffusées'} ({differences.length})</summary
+								>
+								{#if showDifferences}
+									<ul class="grid gap-3 p-3 pt-1 text-sm">
+										{#each differences.slice(0, differenceLimit) as change, index (index)}
+											<li class="grid gap-1 border-t pt-2">
+												<strong class="wrap-anywhere">{change.path}</strong>
+												<dl class="grid gap-1">
+													<div>
+														<dt class="text-xs text-muted-foreground">Avant</dt>
+														<dd class="wrap-anywhere whitespace-pre-wrap">{change.before}</dd>
+													</div>
+													<div>
+														<dt class="text-xs text-muted-foreground">
+															{selected.changed ? 'Après activation' : 'En ligne'}
+														</dt>
+														<dd class="wrap-anywhere whitespace-pre-wrap">{change.after}</dd>
+													</div>
+												</dl>
+											</li>
+										{/each}
+									</ul>
+									{#if differences.length > differenceLimit}<Button
+											type="button"
+											class="m-2 min-h-11"
+											variant="outline"
+											onclick={() => (differenceLimit += 30)}>Afficher la suite</Button
+										>{/if}
+								{/if}
+							</details>
+						{/if}
+
 						{#if identityChanged}<Badge variant="secondary">Titre, description ou objectifs modifiés</Badge>{/if}
 						{#if preview}
 							<nav aria-label="Sections de l’aperçu" class="desktop-sections flex-col gap-1">
@@ -772,12 +840,17 @@
 						</div>
 					{/if}
 				</aside>
-				<section class="preview-frame min-w-0" aria-label="Aperçu privé du contenu étudiant">
+				<section
+					id="course-preview"
+					tabindex="-1"
+					class="preview-frame min-w-0"
+					aria-label="Aperçu privé du contenu étudiant"
+				>
 					<div class="preview-label flex min-h-11 flex-wrap items-center gap-2 text-xs text-muted-foreground">
 						<LockKeyholeIcon class="size-4" aria-hidden="true" />{selected.draft
-							? 'Aperçu du brouillon enregistré · privé'
+							? 'Aperçu étudiant du contenu enregistré'
 							: 'Aperçu de la dernière publication · privé'}{#if selected.changed}<Badge variant="secondary"
-								>Modifications à publier</Badge
+								>Changements à approuver</Badge
 							>{/if}
 					</div>
 					<!-- The desktop scroll region must be directly reachable by keyboard. -->
@@ -809,6 +882,7 @@
 					</div>
 				</section>
 			</div>
+			<div class="flex justify-end lg:hidden">{@render publishButton()}</div>
 		</form>
 	{/if}
 	<p role="status" aria-live="polite" class={cn('text-sm text-muted-foreground', !busy && !status && 'sr-only')}>

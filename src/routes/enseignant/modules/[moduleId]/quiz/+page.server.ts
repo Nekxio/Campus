@@ -1,5 +1,5 @@
 import { error, isHttpError } from '@sveltejs/kit';
-import { quizArchiveSchema, quizDraftWriteSchema } from '#lib/domain/quiz-content.js';
+import { quizArchiveSchema, quizDraftWriteSchema, quizLineBindingSchema } from '#lib/domain/quiz-content.js';
 import { quizRoomOpenSchema } from '#lib/domain/quiz-session.js';
 import { requireTeacher } from '#lib/server/auth/access.js';
 import { quizRoomStub } from '#lib/server/quizzes/http.js';
@@ -12,7 +12,13 @@ import { withTeacherDatabase } from '#lib/server/teaching/database.js';
 import { getModule } from '#lib/server/teaching/service.js';
 import { getRubric } from '#lib/server/teaching/grading.js';
 import { teachingId } from '#lib/server/teaching/http.js';
-import { getQuizDraft, listQuizDrafts, saveQuizDraft, setQuizArchive } from '#lib/server/teaching/quizzes.js';
+import {
+	bindQuizLine,
+	getQuizDraft,
+	listQuizDrafts,
+	saveQuizDraft,
+	setQuizArchive
+} from '#lib/server/teaching/quizzes.js';
 import { quizDrafts, quizRuns } from '#lib/server/db/schema.js';
 import { currentAcademicYear } from '#lib/domain/academic-year.js';
 
@@ -66,11 +72,35 @@ export const load: PageServerLoad = ({ locals, params, url, setHeaders }) => {
 				}
 			})
 		);
-		return { module, rubric, quizzes: currentQuizzes, runs: availableRuns, selectedContextId, academicYear };
+		const sourceId = url.searchParams.get('dupliquer');
+		const copyContent = sourceId ? (await getQuizDraft(db, sourceId)).content : null;
+		const editId = selectedContextId
+			? currentQuizzes.find(
+					(entry) => entry.contextId === selectedContextId && entry.id === url.searchParams.get('quiz')
+				)?.id
+			: null;
+		return {
+			module,
+			rubric,
+			quizzes: currentQuizzes,
+			runs: availableRuns,
+			selectedContextId,
+			academicYear,
+			copyContent,
+			sourceId,
+			editId,
+			bindingId: url.searchParams.get('notation'),
+			openId: url.searchParams.get('ouvrir'),
+			create: url.searchParams.has('creer')
+		};
 	});
 };
 
 export const actions = {
+	bindLine: teacherFormAction(quizLineBindingSchema, (input, event) => {
+		if (input.moduleId !== teachingId(event.params.moduleId)) error(422, 'Choisissez le cours exact.');
+		return withTeacherDatabase(event.locals, (db) => bindQuizLine(db, requireTeacher(event.locals).id, input));
+	}),
 	saveQuiz: teacherFormAction(quizDraftWriteSchema, (input, event) => {
 		if (input.moduleId !== teachingId(event.params.moduleId)) error(422, 'Choisissez le module exact.');
 		return withTeacherDatabase(event.locals, (db) => saveQuizDraft(db, requireTeacher(event.locals).id, input));

@@ -6,7 +6,7 @@
 </script>
 
 <PageHead
-	title="Mes modules"
-	description="Retrouver les modules et ouvrir leur préparation, leur barème ou leur publication."
+	title="Mes cours"
+	description="Retrouver les cours, leurs contenus, leurs évaluations et leurs liens étudiants."
 />
 <ModuleLibrary modules={data.modules} />

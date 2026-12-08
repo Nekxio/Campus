@@ -6,7 +6,7 @@
 </script>
 
 <PageHead
-	title="Publication · {data.module.title}"
-	description="Relire le contenu étudiant avant de le publier ou de retirer sa publication."
+	title="Partage du cours · {data.module.title}"
+	description="Examiner la page étudiante, les changements diffusés et les liens de partage."
 />
 {#key `${data.module.id}:${data.selected?.context.id ?? 'none'}`}<PublicationReview {data} />{/key}

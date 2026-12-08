@@ -278,9 +278,7 @@ automatically regenerate Workers types.
 
 ## Teacher Workspace
 
-The selected “Prochaine intervention” home composition uses stored module summaries and the next
-lesson. Its module search opens the actual draft editor. Narrow layouts use a module list and a
-mobile navigation sheet. Notation opens the private grade grid.
+The teacher home connects the next lesson, course workshops and classes. Open `/enseignant/modules/[moduleId]/atelier` to find teaching material, the class context, grading and quizzes. The private command menu searches across courses and opens scoped destinations. `/enseignant/quiz` searches the reusable quiz library. Narrow screens expose the same destinations from the mobile menu.
 
 `/enseignant/classes` selects a class from the current Paris academic year (September 1 boundary),
 with its common roster beside associated modules. New web classes receive that year automatically.
@@ -301,12 +299,10 @@ is a textual reference; the website does not read the Mac's files. Paris lesson 
 in UTC, and invalid or ambiguous daylight-saving times are reported instead of silently adjusted.
 
 Forms retain a draft on failed saves. Optimistic revisions prevent an older window from replacing
-a newer edit, and reloading a conflicting module asks before discarding local changes. Retried
-module creation uses the same request key to avoid duplicate drafts. Saving does not publish a
-student page or modify Drive sharing.
+a newer edit. Existing courses save after a pause and show the acknowledged result. A conflicting window retains local input and compares the shared baseline, local edit and server value. Retried
+module creation uses the same request key to avoid duplicate drafts. An authorized course save updates an active continuous student link in the same transaction. The first activation, greater visibility and historical divergences require a sharing decision. Drive permissions belong to Drive.
 
-The shell retains the dashboard-01 arrangement and luma theme: an inset page, a header toggle and
-an 18rem offcanvas sidebar. The authenticated name and initials appear beside the account menu,
+The teacher shell uses the Campus green ink palette, an inset workspace, a keyboard search command and a collapsible sidebar. The student reader uses a paper surface and serif course headings. The authenticated name and initials appear beside the account menu,
 which supports sign-out. Its light/dark/system selector uses `mode-watcher` and the shadcn-svelte
 Toggle Group; system mode follows operating-system changes.
 
@@ -324,8 +320,7 @@ absence, delay and retained-history rules; [GLOSSARY.md](GLOSSARY.md) defines th
 `/enseignant/notation` selects a module and annual class; `module` and `contexte` query parameters
 retain this context. Search and completion filters narrow the roster. Open
 `/enseignant/notation/[contextId]/[studentId]` for criterion points, submission details and direct
-previous/next student navigation. Save corrections explicitly; save or copy the private semester
-comment separately. Dirty navigation asks before discarding edits; save errors and HTTP 409 retain
+previous/next student navigation. The grading workspace saves valid private edits with revision checks and provides separate controls for the copyable semester comment. Its blocking queue links to the specific student and assessment. Dirty navigation asks before discarding edits; save errors and HTTP 409 retain
 the draft. [DESIGN.md](DESIGN.md#approved-compositions) defines the grading layouts. Keep concise
 summary issue counts and complete, deduplicated diagnostics in the work body; Formsnap associates
 each input with its rubric description, maximum/range guidance and errors.
@@ -335,15 +330,17 @@ separate semester comment. They require the same origin and strict payloads, sco
 and assessment identities, and transaction-backed revision checks for rubrics, contexts, corrections
 and comments. [Final PDF export](#final-pdf-export) uses saved, revalidated results.
 
-### Module Publication and Student View
+### Course sharing and student view
 
-Open **Publication** from a saved module to review its student-facing sections for one class/year.
+A course starts private. On activation the teacher reviews the public projection for that class. In continuous mode, a successful authorized save updates public fields transactionally. Private-only changes do not replace the student projection. Migration 0024 retains every existing snapshot and marks older links for explicit opt-in. The teacher can compare against the page in use or the previous public version, including internal reading links. Withdrawing the link remains an explicit decision.
+
+Open **Partage** from a saved course to review its student-facing sections for one class/year.
 The private review and public page share the snapshot-content renderer; their layouts follow
 [DESIGN.md](DESIGN.md#approved-compositions). Live quiz-room status is separate from the reviewed
 snapshot. Document labels and actions remain distinct; a PDF badge requires evidence in the selected
 URL. Formsnap/Superforms/Zod handle context selection and explicit publish/unpublish decisions.
 
-The previous snapshot stays public during draft edits. Module/context/class/publication revisions
+A legacy or withheld snapshot stays public until a reviewed transition. Continuous authorized edits advance the student projection and retain the preceding public version for review. Module/context/class/publication revisions
 prevent an older review from publishing unseen changes, and identical retries have transactional
 receipts. HTTP 409 retains the reviewed preview until explicit refresh. Public
 `/modules/[contextId]` and `/classes/[classId]` pages expose only validated published content,
@@ -354,6 +351,8 @@ external-file boundaries.
 
 ### Final PDF export
 
+The teacher’s grading workspace can explicitly finalize complete results or reopen them. Finalization freezes the rubric, rule inputs, class roster and calculated results. Saved class and individual PDF projections use those frozen values. The selected year’s configurable Paris calendar delay policy is shared by the simulator, grading and export.
+
 Use the export controls below the module/class selectors and above filters. The complete-class and
 individual document scopes are defined in [PRODUCT.md](PRODUCT.md#current-approved-scope).
 
@@ -363,6 +362,8 @@ block export. Browser PDF rendering reuses the calculation rules, one-decimal fo
 fonts and lazy loading; no rendering service or server-side PDF storage is used.
 
 ### Annual lifecycle
+
+Closure retains classes, teaching preparation and lessons. It deactivates only the selected year’s calendar associations. Continuing a course copies its approved durable public material into a clean context and carries reusable quiz content with fresh identities. The stable public link addresses the new cohort. Historical deadlines and session notes stay with their original year. A paused course becomes unavailable at its student link.
 
 Select the year explicitly. Archived years retain read-only history and PDF access and can be
 reopened. Annual closure reviews every module's continue/pause decision, requires the exact typed

@@ -36,7 +36,7 @@ export const readGradeExportContext = async (tx: Pick<Database, 'select'>, conte
 export const getFinalGradeExport = (db: Pick<Database, '$client'>, contextId: string) =>
 	createDatabase(withReadTransactions(db.$client)).transaction(async (tx) => {
 		const { moduleId } = await readGradeExportContext(tx, contextId);
-		const grid = await getGradeGrid(tx, moduleId, contextId, true);
+		const grid = await getGradeGrid(tx, moduleId, contextId, true, false);
 		const document = projectFinalGradeExport(grid, new Date());
 		if (!document) error(409, gradeExportStatus(grid).reason);
 		return document;

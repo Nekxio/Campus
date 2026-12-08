@@ -93,14 +93,14 @@
 					></Empty.Header
 				></Empty.Root
 			>{/each}
-		<aside class="applications-guidance">
-			<h3>Vos autorisations</h3>
+		<section aria-labelledby="grant-guidance" class="applications-guidance">
+			<h3 id="grant-guidance">Vos autorisations</h3>
 			<p class="text-sm leading-relaxed text-muted-foreground">
 				Ces autorisations concernent les applications externes. Votre clé d’accès reste le moyen de vous connecter à
 				Campus.
 			</p>
 			<p>Une révocation retire les droits de l’application. Elle conserve vos modules, vos notes et votre session.</p>
-		</aside>
+		</section>
 	</WorkSurface>
 	<WorkSurface aria-labelledby="activity-heading" class="flex min-w-0 flex-col gap-3">
 		<h3 id="activity-heading" class="panel-title">Activité récente</h3>

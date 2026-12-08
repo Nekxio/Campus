@@ -235,9 +235,9 @@ test('harmonized surfaces contain their content and keep keyboard focus visible'
 		await visit(modulePath);
 		await readyModuleEditor(page);
 		const moduleNavigation = await openModulePages(page);
-		await expect(moduleNavigation.getByRole('link')).toHaveCount(5);
+		await expect(moduleNavigation.getByRole('link')).toHaveCount(6);
 		const quizLink = moduleNavigation.getByRole('link', { name: 'Quiz', exact: true });
-		await moduleNavigation.getByRole('link').first().focus();
+		await moduleNavigation.getByRole('link', { name: 'Préparer', exact: true }).focus();
 		await page.keyboard.press('Tab');
 		await expect(quizLink).toBeFocused();
 		await inspectSurface('module-navigation', 'light', quizLink);

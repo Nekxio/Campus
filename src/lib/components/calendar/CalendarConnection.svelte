@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { z } from 'zod';
-	import { notify } from '#lib/client/notifications.js';
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
@@ -31,6 +30,7 @@
 	let previewedUrl = $state('');
 	let mappingDirty = $state(false);
 	let issue = $state('');
+	let confirmation = $state('');
 	let confirmingDisconnect = $state(false);
 	let issueElement = $state<HTMLDivElement | null>(null);
 	let urlInput = $state<HTMLInputElement | null>(null);
@@ -68,6 +68,7 @@
 	const execute = async (command: CalendarSettingsCommand, success: string) => {
 		if (busy) return;
 		busy = true;
+		confirmation = '';
 		issue = '';
 		try {
 			const previousPreview = settings.connection?.previewAt;
@@ -76,10 +77,7 @@
 				command,
 				calendarSettingsSchema.parse
 			);
-			const message = settings.connection?.error && command.action === 'sync' ? '' : success;
-			if (message) notify(message);
-			else if (settings.connection?.error)
-				notify(`${settings.connection.error} Les dernières séances disponibles sont conservées.`, 'error');
+			confirmation = settings.connection?.error && command.action === 'sync' ? '' : success;
 			if (command.action === 'preview') {
 				previewedUrl = command.url.trim();
 				if (previousPreview !== settings.connection?.previewAt) mappingDirty = false;
@@ -97,7 +95,6 @@
 				cause instanceof TeachingRequestError
 					? cause.message
 					: 'Le calendrier est indisponible. Vos choix sont conservés ; réessayez.';
-			notify(issue, 'error');
 			if (command.action === 'preview' && cause instanceof TeachingRequestError && cause.status === 422) {
 				errors.set({ url: [issue] });
 				issue = '';
@@ -115,7 +112,7 @@
 		const formElement = event.currentTarget;
 		const checked = await form.validateForm({ update: true });
 		if (!checked.valid) {
-			notify('Vérifiez le lien d’abonnement iCalendar.', 'error');
+			confirmation = '';
 			await focusFirstInvalidField(formElement);
 			return;
 		}
@@ -184,6 +181,7 @@
 				>
 			{/if}
 		</header>
+		<p role="status" class={confirmation ? 'text-sm font-medium text-foreground' : 'sr-only'}>{confirmation}</p>
 		<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
 			Retrouvez les séances de l’école dans vos modules et sur l’accueil. Seuls les événements avec des horaires sont
 			importés ; les journées entières sont ignorées.

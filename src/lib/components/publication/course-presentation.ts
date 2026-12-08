@@ -1,6 +1,7 @@
 import type { PublicationSnapshot } from '#lib/domain/publication.js';
 import type { Resource } from '#lib/domain/contracts.js';
 import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
+import { normalizeSearch } from '#lib/teaching/workspace-search.js';
 
 type Deadline = PublicationSnapshot['deadlines'][number];
 type Exercise = PublicationSnapshot['studentContent']['exercises'][number];
@@ -94,12 +95,6 @@ export const courseSupportFilters = (supports: readonly CourseSupport[]) => {
 		lessons: [...lessons.values()].sort(compareLessons)
 	};
 };
-
-const normalizeSearch = (text: string) =>
-	text
-		.normalize('NFD')
-		.replace(/\p{Diacritic}/gu, '')
-		.toLocaleLowerCase('fr');
 
 const matchesScope = (support: CourseSupport, scope: CourseSupportScope) => {
 	if (scope === 'all') return true;

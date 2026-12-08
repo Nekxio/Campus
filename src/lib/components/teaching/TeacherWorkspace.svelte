@@ -5,6 +5,7 @@
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import TeacherNavigation from '#lib/components/teacher/TeacherNavigation.svelte';
 	import TeacherHeader from '#lib/components/teacher/TeacherHeader.svelte';
+	import WorkspaceCommands from '#lib/components/teacher/WorkspaceCommands.svelte';
 	import { useWorkspaceNavigation } from './workspace-navigation.svelte.js';
 	let {
 		userName,
@@ -16,7 +17,7 @@
 		children
 	}: {
 		userName: string;
-		active?: 'home' | 'classes' | 'modules' | 'grading' | 'student-view' | 'applications' | 'account';
+		active?: 'home' | 'classes' | 'modules' | 'quiz' | 'grading' | 'student-view' | 'applications' | 'account';
 		title?: string;
 		boundedCorrection?: boolean;
 		quizRoom?: boolean;
@@ -42,11 +43,12 @@
 <a href="#workspace-content" class="skip-link">Aller au contenu principal</a>
 <Sidebar.Provider
 	bind:open={navigation.sidebarOpen}
-	style="--sidebar-width: 13.5rem;"
+	style="--sidebar-width: 14rem;"
 	class="min-h-dvh"
 	onOpenChange={restoreSidebarFocus}
 >
 	<TeacherNavigation {userName} {active} />
+	<WorkspaceCommands />
 	<Sidebar.Inset element="div" class="min-w-0 md:overflow-clip">
 		<TeacherHeader {title} {parentLink} class={quizRoom ? 'xl:hidden' : undefined} />
 		<main

@@ -1,6 +1,8 @@
 import type { CorrectionRecord, RubricAssessment, RubricResult, StudentGrading } from './grading.js';
 
-export const projectLatenessLimit = 5;
+import { defaultGradePolicy, applyProjectDelay, type GradePolicy } from './grade-policy.js';
+
+export const projectLatenessLimit = defaultGradePolicy.limitDays;
 
 export type CalculatedGrade = {
 	rawPoints: number | null;
@@ -27,7 +29,8 @@ export function calendarLateness(dueAt: string, submittedAt: string) {
 export function calculateAssessment(
 	assessment: RubricAssessment,
 	correction?: CorrectionRecord,
-	dueAt?: string
+	dueAt?: string,
+	policy: GradePolicy = defaultGradePolicy
 ): CalculatedGrade {
 	const maxPoints = assessment.lines.reduce((sum, line) => sum + line.maxPoints, 0);
 	const base: CalculatedGrade = {
@@ -98,18 +101,16 @@ export function calculateAssessment(
 			issues: ['Renseignez la date de remise ou accordez une exception de retard.']
 		};
 	const latenessDays = project && dueAt && correction.submittedAt ? calendarLateness(dueAt, correction.submittedAt) : 0;
-	const penalty =
+	const { mark, penalty } =
 		project && correction.latenessDecision === 'automatic'
-			? latenessDays > projectLatenessLimit
-				? rawMark
-				: latenessDays
-			: 0;
+			? applyProjectDelay(rawMark, latenessDays, policy)
+			: { mark: rawMark, penalty: 0 };
 	return {
 		...base,
 		state: 'ready',
 		rawPoints: partial,
 		rawMark,
-		mark: Math.max(0, rawMark - penalty),
+		mark,
 		latenessDays,
 		penalty
 	};
@@ -177,19 +178,27 @@ export function calculateResult(
 	const mark = total < 0 ? 0 : total > 20 ? 20 : total;
 	return { ...base, state: 'ready', mark, rawMark: total };
 }
+export type StudentCalculation = {
+	assessments: Record<string, CalculatedGrade>;
+	results: Record<string, CalculatedGrade>;
+	complete: boolean;
+};
 export function calculateStudent(
 	assessments: RubricAssessment[],
 	results: RubricResult[],
 	student: StudentGrading,
-	deadlines: { assessmentId: string; dueAt: string }[] = []
-) {
+	deadlines: { assessmentId: string; dueAt: string }[] = [],
+	policy: GradePolicy = defaultGradePolicy
+): StudentCalculation {
+	if (student.finalCalculation) return student.finalCalculation;
 	const grades = Object.fromEntries(
 		assessments.map((assessment) => [
 			assessment.id,
 			calculateAssessment(
 				assessment,
 				student.corrections.find((c) => c.assessmentId === assessment.id),
-				deadlines.find((d) => d.assessmentId === assessment.id)?.dueAt
+				deadlines.find((d) => d.assessmentId === assessment.id)?.dueAt,
+				policy
 			)
 		])
 	);

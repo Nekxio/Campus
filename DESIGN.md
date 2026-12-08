@@ -2,10 +2,7 @@
 
 ## Direction
 
-A calm, warm teaching workspace: cobalt actions, warm paper surfaces and clear course reading.
-Campus itself is the reference. Keep the approved home, sidebar, preparation, grading and public
-course compositions. One teacher prepares, assesses and publishes; students read courses without
-an account. No promotional sections, invented evidence, stock photography or external reference.
+The teacher works in a compact course workshop. Deep green ink identifies actions and selected navigation. The public course uses a reading-paper surface, serif titles and clear content links. The sidebar, reader and grading workstation share semantic tokens and accessible states.
 
 ## Colors
 
@@ -15,31 +12,34 @@ The self-contained fatal-error HTML mirrors these core variables with a system-f
 it must remain readable when the application bundle cannot load. Static identity assets derive
 their colors from the same palette.
 
-| Role                            | Light                | Dark                  |
-| ------------------------------- | -------------------- | --------------------- |
-| Primary cobalt                  | oklch(0.48 0.19 263) | oklch(0.78 0.111 260) |
-| Primary text                    | #FFFFFF              | #17253F               |
-| Primary hover                   | oklch(0.42 0.18 263) | oklch(0.85 0.074 260) |
-| Background                      | #F7F6F2              | #202226               |
-| Card / input                    | #FFFFFF              | #292C31               |
-| Foreground                      | #282C33              | #F2F1ED               |
-| Muted surface                   | #EEEDE7              | #303338               |
-| Supporting text                 | #5A6068              | #B3B6BE               |
-| Sidebar                         | #EEEDE7              | #1B1D21               |
-| Separator                       | #D5D4CC              | #4D5157               |
-| Control border                  | #8B8E95              | #8B9098               |
-| Selected action surface         | #E8EDFC              | #283B5D               |
-| Selected action text            | #1E43B8              | primary               |
-| Amber accent / deadline text    | #805416              | #E7C47F               |
-| Amber accent / deadline surface | #FCF0D7              | #3B3222               |
-| Practice text / surface         | #43536A / #E9EDF2    | #C4CFDF / #333A45     |
-| Incorrect / destructive text    | #B32E29              | #FFA59A               |
-| Destructive action / text       | #B32E29 / #FFFFFF    | #A92B27 / #FFFFFF     |
-| Correct quiz answer             | #17623B              | #8CDDB0               |
-| Modal scrim                     | rgb(20 24 30 / 35%)  | rgb(0 0 0 / 55%)      |
-| Floating shadow color           | rgb(20 24 30 / 16%)  | rgb(0 0 0 / 30%)      |
+| Role                    | Token                   | Light               | Dark             |
+| ----------------------- | ----------------------- | ------------------- | ---------------- |
+| Action                  | `--primary`             | #075c50             | #8de1c4          |
+| Action text             | `--primary-foreground`  | #ffffff             | #0a3329          |
+| Action hover            | `--primary-hover`       | #06483e             | #b0ecd6          |
+| Workspace               | `--background`          | #f1f4f2             | #111b19          |
+| Card                    | `--card`                | #ffffff             | #1a2824          |
+| Text                    | `--foreground`          | #182725             | #eaf2ed          |
+| Muted surface           | `--muted`               | #e5ece8             | #243630          |
+| Supporting text         | `--muted-foreground`    | #4c615b             | #b4c6bc          |
+| Sidebar                 | `--sidebar`             | #e6ede8             | #15221e          |
+| Separator               | `--border`              | #cad6d0             | #3e5149          |
+| Field border            | `--control-border`      | #74847d             | #839b8f          |
+| Selection               | `--accent`              | #d7efe5             | #234d40          |
+| Student reading surface | `--reading-paper`       | #fbfaf6             | #161e19          |
+| Featured lesson         | `--feature-surface`     | #174e42             | #254a3f          |
+| Featured action         | `--feature-action`      | #d7ed9f             | #c5e28c          |
+| Exercise                | `--practice`            | #e8eaf4             | #31334b          |
+| Exercise text           | `--practice-foreground` | #464d75             | #d2d3ff          |
+| Deadline                | `--deadline`            | #fff0cf             | #41351c          |
+| Deadline text           | `--deadline-foreground` | #75480b             | #f1cf88          |
+| Destructive message     | `--destructive`         | #a23530             | #ffb3aa          |
+| Destructive button      | `--destructive-action`  | #a23530             | #93312b          |
+| Correct quiz answer     | `--quiz-correct`        | #276232             | #a9de9d          |
+| Modal scrim             | `--overlay`             | rgb(20 24 30 / 35%) | rgb(0 0 0 / 55%) |
+| Floating shadow         | `--shadow-color`        | rgb(20 24 30 / 16%) | rgb(0 0 0 / 30%) |
 
-Cobalt identifies actions, links, focus and active navigation. Amber is the single warm accent,
+Green ink identifies actions, links, focus and active navigation. Amber is the single warm accent,
 used for real deadlines. Practice, correctness and destructive roles convey content or state;
 labels and icons repeat their meaning. Syntax uses primary for tags/keywords, correct-answer ink
 for strings, supporting ink for comments and amber for numbers. The shadcn accent token means
@@ -48,9 +48,11 @@ existing roles. Long-form ink mixes 75% foreground and 25% supporting ink.
 Content cards use muted fill by default, selection fill for learning resources and a quiet blue-gray
 practice fill for exercises. Hover and keyboard focus mix 8% semantic ink into that fill; pressing mixes 10%.
 
+At large text settings, the teacher header keeps its current destination on one line and condenses the parent link to its accessible icon. The palette reserves a separate area for its close control and keeps results reachable below the search field.
+
 ## Typography and writing
 
-- Bundled **Inter Variable** throughout; existing system monospace only for code and commands.
+- Bundled **Inter Variable** for working UI, system serif for the public reading titles and system monospace for code and commands.
   No additional font dependency.
 - Sizes: page titles 32px (28px below 48rem), sections 24px, panels/results 20px, body/items 16px,
   labels/supporting text 14px, captions/table headings 12px. Correction titles retain 20px,
@@ -81,7 +83,7 @@ practice fill for exercises. Hover and keyboard focus mix 8% semantic ink into t
   `--space-fields`, `--space-groups`, `--space-sections` and their layout utilities. Filled work
   surfaces use `--surface-padding`: 20px, increasing to 32px from 48rem. Compact rails, tables
   and correction panels retain their task-specific density. Borders 1px; keyboard focus 2px.
-- One cobalt primary button, one bordered secondary button. Outline and secondary variants share
+- One green primary button, one bordered secondary button. Outline and secondary variants share
   the latter. Quiet icon controls/text links remain quiet; destructive variants retain their
   semantic color. No pill controls. Long labels wrap.
 - Touch targets at least 44px; narrow/coarse-pointer fields use at least 16px text and 44px height.
@@ -102,7 +104,7 @@ practice fill for exercises. Hover and keyboard focus mix 8% semantic ink into t
   summaries, live-quiz controls, local item actions and dialog footers retain their task-specific positions.
   Row deletion uses the quiet destructive button: destructive ink, transparent rest state and
   a 10% destructive fill on hover. Dialog visual order follows DOM order on mobile and desktop.
-  Editable fields darken their neutral border on pointer hover, retain cobalt keyboard focus and
+  Editable fields darken their neutral border on pointer hover, retain green keyboard focus and
   use full destructive ink for errors in both themes. Read-only fields use the muted fill.
   Compact module creation keeps its single action directly after its short set of fields.
 
@@ -112,7 +114,7 @@ practice fill for exercises. Hover and keyboard focus mix 8% semantic ink into t
   Student course section headings repeat their navigation icon, size and primary ink. Their
   20px headings use a 12px icon gap and 20px before content across all course views.
   Existing Codex/Claude marks identify real integrations and retain their licenses.
-- Campus wordmark and a simple cobalt **C** monogram. SVG favicon; 16/32/48px PNGs and ICO fallback;
+- Campus wordmark and a open-book monogram. SVG favicon; 16/32/48px PNGs and ICO fallback;
   180px Apple touch icon, 192/512px app PNGs. Raster assets derive from the same vector.
   The teacher navigation's Campus wordmark pairs its 24px text with a 24px book icon.
   Run `pnpm assets:identity` after changing palette tokens to refresh the SVG colors and raster assets.
@@ -133,6 +135,14 @@ Spinners/pulses run only while loading. No scroll entrance, parallax, bounce, cu
 route snapshots. Reduced motion removes animation/transition duration. Focus and actions never
 wait; motion never remounts an editor or resets a draft.
 
+## Course navigation and decisions
+
+The home groups the selected day, courses and classes. The course workshop opens preparation, resources, quiz, rubric, correction and student sharing with a retained class and year. The search command is available from the shell and with Command-K or Control-K. It restores focus and supports keyboard navigation. The public reader searches only its validated class or course data.
+
+Keep progress local to the edits. Ordinary course saves debounce, with a manual retry and visible offline, pending, acknowledged and conflict states. A conflict names the field, displays each revision and keeps both choices reachable. Active public links show the most recent student-visible changes next to their preview. Calendar confirmations appear in the content flow.
+
+The grading workstation keeps context available, supports assessment and student modes, and links to the next unresolved item. The simulator is private and uses fictional scores. Finalization, reopening, annual purge and removal each have their own confirmation and consequences. The oral desk retains the rubric, timing and individual participant context during a passage. Quiz admissions display a single private invite to the teacher for each participant.
+
 ## Approved compositions
 
 Keep existing layouts and the product/access/grading contracts in PRODUCT.md and AGENTS.md.
@@ -143,7 +153,7 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   return as a 44px icon button with its accessible label retained, leaving room for the page title.
 - **Home/library:** next lesson beside calendar, compact empty state, actual drafts; preserve
   calendar URL state. Module library uses searchable divided rows and precise task links;
-  module titles are static. Mobile rows show three equal task actions with icons and visible labels.
+  module titles open their course workshop. Mobile rows show three equal task actions with icons and visible labels.
   Published-page lists share the library's available width, row spacing and interaction grammar.
 - **Empty states:** distinguish first use from an empty search or missing selection. Name the
   missing content and the next available action; do not offer a selection from an empty list.
@@ -271,7 +281,7 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   The footer belongs to public course, legal and error pages. Private workspaces, access and the
   fatal fallback use their established shells. Keep truthful disclosures of connected AI tools
   and data processing.
-- **Quizzes:** keep visible library actions, contextual drawers, explicit saves/frozen state,
+- **Quizzes:** keep visible library actions, contextual drawers, acknowledged autosaves with reconciliation, an explicit room opening and a visible frozen state,
   eligible-student selection with loading/error/empty states, and factual incident wording.
   Library actions keep their column positions across quiz states. On narrow screens, the
   room or results action sits on a second line within the same cell.
@@ -281,7 +291,7 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
 - **Personal review:** retain 15-minute expiry, one open correction, two-column option order,
   mobile icon placement, text/icon feedback, focus/visibility/print hiding and clearing private
   state before full-page return. Never claim screenshot prevention.
-- **Forms/time:** preserve Formsnap/Superforms, integer entry, blank versus zero, explicit saves,
+- **Forms/time:** preserve Formsnap/Superforms, integer entry, blank versus zero, acknowledged draft saves and explicit consequential decisions,
   independent comments, HTTP 409 drafts, field-error focus and action toasts. Save bars stay in
   flow on narrow/coarse-pointer layouts; keep safe areas. Preserve French/Paris dates, seconds
   through 60 seconds and existing quiz-duration steps/bounds.

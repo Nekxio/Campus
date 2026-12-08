@@ -8,7 +8,7 @@ import { test, expect, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { showGradingContext } from './support/grading.js';
 
-const labels = ['Préparer', 'Quiz', 'Barème', 'Notation', 'Publication'];
+const labels = ['Vue d’ensemble', 'Préparer', 'Quiz', 'Barème', 'Notation', 'Partage'];
 const navigation = (page: Page) => page.getByRole('navigation', { name: 'Pages du module', exact: true });
 const breadcrumb = (page: Page) => page.getByRole('navigation', { name: 'Fil d’Ariane du module', exact: true });
 const chooseSection = async (page: Page, section: string, label: string) => {
@@ -81,7 +81,7 @@ test('module page links distinguish the parent and retain scope through every ch
 		['Quiz', 'quiz'],
 		['Barème', 'rubric'],
 		['Notation', 'grading'],
-		['Publication', 'publication']
+		['Partage', 'publication']
 	]) {
 		const destination = (await openModulePages(page)).getByRole('link', {
 			name: label,
@@ -241,7 +241,7 @@ test('module sibling and library navigation preserve a dirty draft when leaving 
 		(await openModulePages(page)).getByRole('link', { name: 'Quiz', exact: true }),
 		page
 			.getByRole('navigation', { name: 'Navigation principale', exact: true })
-			.getByRole('link', { name: 'Modules', exact: true })
+			.getByRole('link', { name: 'Mes cours', exact: true })
 	];
 	for (const destination of destinations) {
 		await destination.click();
@@ -307,7 +307,7 @@ test('rubric page navigation keeps its unsaved changes when the leave confirmati
 		await expect(page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first()).toBeEnabled({
 			timeout: 1000
 		});
-		await expect(page.getByRole('status').filter({ hasText: 'Modifications non enregistrées.' })).toBeVisible({
+		await expect(page.getByRole('status').filter({ hasText: 'Modifications en cours d’enregistrement.' })).toBeVisible({
 			timeout: 1000
 		});
 	}).toPass({ timeout: 60000 });
@@ -427,7 +427,7 @@ test('the mobile page selector exposes five keyboard usable destinations with a 
 		await page.screenshot({ path: info.outputPath(`module-pages-${width}.png`), fullPage: true });
 		await closeModulePages(page);
 	}
-	await (await openModulePages(page)).getByRole('link', { name: 'Publication', exact: true }).focus();
+	await (await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true }).focus();
 	await page.keyboard.press('Enter');
 	await expectCurrent(page, 'Publication');
 });

@@ -40,24 +40,22 @@ test('short creation keeps its primary action next to the required name at every
 			await chooseTheme(page, theme);
 			await page.evaluate(() => window.scrollTo(0, 0));
 			await capture(page, info, `short-${size.width}-${theme}`);
-			await expect
-				.soft(page.getByRole('button', { name: 'Créer le brouillon', exact: true }))
-				.toBeInViewport({ ratio: 1 });
+			await expect.soft(page.getByRole('button', { name: 'Créer le cours', exact: true })).toBeInViewport({ ratio: 1 });
 		}
 	}
 	await page.setViewportSize({ width: 375, height: 667 });
-	await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+	await page.getByRole('button', { name: 'Créer le cours', exact: true }).click();
 	await expect(page.getByLabel('Nom du module', { exact: true })).toHaveAttribute('aria-invalid', 'true');
 	await page.getByRole('button', { name: /^Nom du module ·/ }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByLabel('Nom du module', { exact: true })).toBeFocused();
 	await page.getByLabel('Nom du module', { exact: true }).fill('Brouillon de finition fictif');
-	const submit = page.getByRole('button', { name: 'Créer le brouillon', exact: true });
+	const submit = page.getByRole('button', { name: 'Créer le cours', exact: true });
 	await submit.focus();
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/enseignant\/modules\/[a-f\d-]{36}$/);
 	await expect(page.getByRole('heading', { name: 'Brouillon de finition fictif', exact: true })).toBeVisible();
-	await expect(page.getByText('Brouillon créé.', { exact: true }).first()).toBeVisible();
+	await expect(page.getByText('Cours créé.', { exact: true }).first()).toBeVisible();
 });
 
 test('short form retains optional values when opening the full editor and cancelling a dirty exit', async ({

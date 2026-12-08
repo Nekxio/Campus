@@ -37,7 +37,7 @@ for (const rejectEmptyFirst of [true, false]) {
 		await activate(page, app);
 		await page.goto(app.origin + '/enseignant/modules/nouveau');
 		await readyNavigation(page);
-		const submit = page.getByRole('button', { name: 'Créer le brouillon', exact: true });
+		const submit = page.getByRole('button', { name: 'Créer le cours', exact: true });
 		await expect(page.getByRole('tablist', { name: 'Sections du module' })).toHaveCount(0);
 		await expect(page.getByLabel('Description (optionnel)', { exact: true })).not.toBeVisible();
 		const optional = page.locator('summary').filter({ hasText: 'Informations facultatives' });
@@ -56,7 +56,7 @@ for (const rejectEmptyFirst of [true, false]) {
 			await page.keyboard.press('Enter');
 			await expect(title).toBeFocused();
 		}
-		const name = 'Test UX — Nouveau brouillon';
+		const name = 'Test UX — Nouveau cours privé';
 		await title.fill(name);
 		if (rejectEmptyFirst) {
 			await optional.focus();
@@ -75,11 +75,11 @@ for (const rejectEmptyFirst of [true, false]) {
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/enseignant\/modules\/[a-f\d-]{36}$/);
 		await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
-		await expect(page.getByText('Brouillon créé.', { exact: true }).first()).toBeVisible();
+		await expect(page.getByText('Cours créé.', { exact: true }).first()).toBeVisible();
 		await page.evaluate(
 			() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 		);
-		expect(await page.getByText('Brouillon créé.', { exact: true }).count()).toBe(1);
+		expect(await page.getByText('Cours créé.', { exact: true }).count()).toBe(1);
 		const accessible = await page.locator('body').ariaSnapshot();
 		expect(accessible.match(/Brouillon créé\./g)).toHaveLength(1);
 		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
@@ -112,7 +112,7 @@ test('optional values and originating class survive the short form, full editor 
 	await page.goto(`${app.origin}/enseignant/modules/nouveau?classe=${app.ids.currentClass}&annee=2026-2027`);
 	await readyNavigation(page);
 	await expect(async () => {
-		await page.getByRole('button', { name: 'Créer le brouillon', exact: true }).click();
+		await page.getByRole('button', { name: 'Créer le cours', exact: true }).click();
 		await expect(page.getByRole('button', { name: /^Nom du module ·/ })).toBeVisible({
 			timeout: 1000
 		});
@@ -164,7 +164,7 @@ test('optional values and originating class survive the short form, full editor 
 	await nextSteps.fill('Test UX — Préparer les exemples');
 	await nextSteps.focus();
 	await expect(nextSteps).toBeFocused();
-	const submit = page.locator('.editor-save-bar').getByRole('button', { name: 'Créer le brouillon', exact: true });
+	const submit = page.locator('.editor-save-bar').getByRole('button', { name: 'Créer le cours', exact: true });
 	await submit.focus();
 	await expect(submit).toBeFocused();
 	await page.keyboard.press('Enter');

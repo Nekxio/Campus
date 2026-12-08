@@ -90,6 +90,25 @@ const joined = () => apply(session(), student(), { type: 'join' }).state;
 const started = () => apply(joined(), teacher, { type: 'start' }, 10000).state;
 
 describe('supervised lobby review', () => {
+	it('lets the teacher replace a device during the exam without losing answers or extending the deadline', () => {
+		const previous = apply(
+			started(),
+			student(),
+			{ type: 'save_answers', version: 1, answers: correctAnswers() },
+			11000
+		).state;
+		const released = apply(previous, teacher, { type: 'replace_device', participantId: id(1) }, 12000).state;
+		expect(() => apply(released, student(), { type: 'reconnect' }, 12500)).toThrow();
+		const next = { ...student(), credentialHash: 'c'.repeat(64), connectionId: id(103) };
+		const resumed = apply(released, next, { type: 'join' }, 13000).state;
+		expect(resumed.participants[0]).toMatchObject({
+			status: 'active',
+			answerVersion: 1,
+			answers: correctAnswers(),
+			startedAt: 10000,
+			deadlineAt: 70000
+		});
+	});
 	it('starts only checked claims and lets an unselected claimant start only by late admission', () => {
 		const peer = student(id(2), id(101));
 		const lobby = apply(joined(), peer, { type: 'join' }).state;

@@ -18,7 +18,13 @@
 	const students = $derived(
 		(grid?.students ?? []).map((student) => ({
 			student,
-			calculation: calculateStudent(rubric?.assessments ?? [], rubric?.results ?? [], student, context?.deadlines)
+			calculation: calculateStudent(
+				rubric?.assessments ?? [],
+				rubric?.results ?? [],
+				student,
+				context?.deadlines,
+				context?.latenessPolicy
+			)
 		}))
 	);
 
@@ -124,8 +130,10 @@
 			>
 		{:else}
 			<p class="max-w-prose text-sm text-muted-foreground">
-				La grille reprend les données enregistrées. Les résultats sont recalculés avec le barème actuel du module, qui
-				peut avoir changé ; les points bruts et les commentaires restent consultables ci-dessous.
+				{#if grid.finalization?.finalizedAt}Résultats finalisés le {formatLessonDate(grid.finalization.finalizedAt)} avec
+					le barème et la politique conservés au moment de la décision.
+				{:else}Résultats en cours de calcul avec le barème disponible. Les points bruts sont conservés. Une note
+					historique peut différer si le barème a changé.{/if}
 			</p>
 			{#if rubric?.results.length}
 				<Table.Root>

@@ -216,7 +216,7 @@ test('module creation stale replay keeps its command through GET failures and 40
 			await expect(title).toHaveValue('Modifications locales conservées');
 			expect(commands.at(-1)).toEqual(commands[0]);
 			expect(patches).toHaveLength(0);
-			await expect(page.getByRole('heading', { name: 'Créer un module', exact: true })).toBeVisible();
+			await expect(page.getByRole('heading', { name: 'Créer un cours', exact: true })).toBeVisible();
 			if (readStatus !== 200)
 				await expect(
 					page
@@ -271,7 +271,7 @@ test('module creation pending navigation retains identity with an invalid curren
 		await expect(title).toHaveValue('');
 		await expect(page).toHaveURL((url) => url.origin === app.origin && url.pathname === '/enseignant/modules/nouveau');
 		await expect(
-			page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+			page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 				exact: true
 			})
 		).toBeVisible();
@@ -372,7 +372,7 @@ test('module creation recovers a committed lost response before saving later edi
 		await expect(title).toHaveValue('Création fictive avec modifications locales');
 		await expect(page).toHaveURL(app.origin + '/enseignant/modules/nouveau?section=information');
 		await expect(
-			page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+			page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 				exact: true
 			})
 		).toBeVisible();
@@ -391,9 +391,9 @@ test('module creation recovers a committed lost response before saving later edi
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await supportUrl.fill(original.resources[0].url);
 		await moduleSection(page, 'information', 'Informations');
-		await expect(page.getByText('Brouillon créé.', { exact: true })).toBeVisible();
+		await expect(page.getByText('Cours créé.', { exact: true })).toBeVisible();
 		await expect(
-			page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+			page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 				exact: true
 			})
 		).not.toBeVisible();
@@ -487,7 +487,10 @@ test('module creation recovers a committed lost response before saving later edi
 	}
 });
 
-test('draft module saves, reloads and retains typed text on HTTP 409', async ({ app, page }, testInfo) => {
+test('course saves, reloads and reapplies a compatible edit after a revision-only conflict', async ({
+	app,
+	page
+}, testInfo) => {
 	const diagnostic = clientDiagnostics(page, app, testInfo);
 	try {
 		await activate(page, app);
@@ -509,19 +512,21 @@ test('draft module saves, reloads and retains typed text on HTTP 409', async ({ 
 		await readyModuleEditor(page);
 		await expect(title).toHaveValue('Brouillon fictif enregistré');
 		await title.fill('Modification ordinaire après sauvegarde');
-		await expect(page.getByText('Modifications non enregistrées.', { exact: true })).toBeVisible();
+		await expect(page.getByText('Modifications en cours d’enregistrement.', { exact: true })).toBeVisible();
 		await title.fill('Brouillon fictif enregistré');
-		await expect(page.getByText('Modifications non enregistrées.', { exact: true })).not.toBeVisible();
+		await expect(page.getByText('Modifications en cours d’enregistrement.', { exact: true })).not.toBeVisible();
 		diagnostic.phase('HTTP409 draft retention');
-		await title.fill('Texte fictif conservé pendant le conflit');
 		await app.call('conflict-module');
 		const conflict = page.waitForResponse(
 			(response) =>
 				response.url().endsWith('/enseignant/modules/' + app.ids.module + '?/saveModule') && response.status() === 409
 		);
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+		await title.fill('Texte fictif conservé pendant le conflit');
 		await conflict;
-		await expect(page.getByText('Version à actualiser', { exact: true })).toBeVisible();
+		await expect(page.getByText('Toutes les modifications sont enregistrées.', { exact: true })).toBeVisible();
+		await expect(page.getByText('Version à actualiser', { exact: true })).toHaveCount(0);
+		await page.reload();
+		await readyModuleEditor(page);
 		await expect(title).toHaveValue('Texte fictif conservé pendant le conflit');
 	} catch (error) {
 		await diagnostic.failure();
@@ -546,5 +551,5 @@ test('draft dirty navigation can be cancelled then confirmed with keyboard acces
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules');
 	const mobileNavigation = page.getByRole('button', { name: 'Ouvrir la navigation', exact: true });
 	if (await mobileNavigation.isVisible()) await mobileNavigation.click();
-	await expect(page.getByRole('link', { name: 'Modules', exact: true })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('link', { name: 'Mes cours', exact: true })).toHaveAttribute('aria-current', 'page');
 });

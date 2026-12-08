@@ -265,7 +265,7 @@ test('a lost module creation retries the identical UUID and draft after a malfor
 		await draftCreationSubmit(page).press('Enter');
 		await expectFailureFeedback(page, page.getByRole('alert'));
 		await expect(title).toHaveValue('Création feedback fictive');
-		await expect(successes(page).filter({ hasText: 'Brouillon créé.' })).toHaveCount(0);
+		await expect(successes(page).filter({ hasText: 'Cours créé.' })).toHaveCount(0);
 	}
 	await draftCreationSubmit(page).press('Enter');
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules/' + commands[0].id);
@@ -286,9 +286,7 @@ test('a real module save with failed navigation keeps its confirmed warning inli
 	await readyModuleEditor(page);
 	await page.getByLabel('Nom du module', { exact: true }).fill('Navigation feedback fictive');
 	await draftCreationSubmit(page).click();
-	const warning = page
-		.getByRole('alert')
-		.filter({ hasText: 'Brouillon créé. Vous pouvez continuer à le modifier ici.' });
+	const warning = page.getByRole('alert').filter({ hasText: 'Cours créé. Vous pouvez continuer à le modifier ici.' });
 	await expectFailureFeedback(page, warning);
 	await page.waitForTimeout(8500);
 	await expect(warning).toBeVisible();

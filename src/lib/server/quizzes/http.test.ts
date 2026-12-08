@@ -182,7 +182,9 @@ const studentEvent = (credential?: string) => {
 	return current;
 };
 
+const accessCode = 'ABCDEFGHJKMN';
 const mockRoom = (methods: {
+	participantId?: string;
 	teacherState?: () => Promise<unknown>;
 	command?: (...args: unknown[]) => Promise<unknown>;
 	admissionState?: (
@@ -192,19 +194,26 @@ const mockRoom = (methods: {
 }) => {
 	namespace.get.mockReturnValue({
 		fetch: methods.fetch,
-		rpc: async (input: Extract<QuizRoomRpcInput, { method: 'teacherState' | 'command' | 'admissionState' }>) => ({
+		rpc: async (
+			input: Extract<
+				QuizRoomRpcInput,
+				{ method: 'teacherState' | 'claimAccessCode' | 'resolveAccessCode' | 'admissionState' }
+			>
+		) => ({
 			ok: true,
 			method: input.method,
 			value:
-				input.method === 'teacherState'
-					? await methods.teacherState!()
-					: input.method === 'admissionState'
-						? await (methods.admissionState?.(input.actor) ?? {
-								joined: true,
-								participantId: input.actor.participantId,
-								available: true
-							})
-						: await methods.command!(input.actor, input.command)
+				input.method === 'resolveAccessCode'
+					? (methods.participantId ?? crypto.randomUUID())
+					: input.method === 'teacherState'
+						? await methods.teacherState!()
+						: input.method === 'admissionState'
+							? await (methods.admissionState?.(input.actor) ?? {
+									joined: true,
+									participantId: input.actor.participantId,
+									available: true
+								})
+							: await methods.command!(input.actor, input.code)
 		})
 	});
 };
@@ -215,7 +224,7 @@ describe('student quiz admission and projection', () => {
 		current.request = new Request(current.url, {
 			method: 'POST',
 			headers: { origin, 'content-type': 'application/json' },
-			body: JSON.stringify({ participantId: crypto.randomUUID(), fullscreenConfirmed: true })
+			body: JSON.stringify({ code: accessCode, fullscreenConfirmed: true })
 		});
 		vi.mocked(withPublicDatabase).mockResolvedValue(undefined);
 		const command = vi.fn(async () => ({}));
@@ -231,18 +240,22 @@ describe('student quiz admission and projection', () => {
 		current.request = new Request(current.url, {
 			method: 'POST',
 			headers: { origin, 'content-type': 'application/json' },
-			body: JSON.stringify({ participantId: id, fullscreenConfirmed })
+			body: JSON.stringify({ code: accessCode, fullscreenConfirmed })
 		});
 		vi.mocked(withPublicDatabase).mockResolvedValue(undefined);
-		const command = vi.fn(async () => ({}));
-		mockRoom({ command, admissionState: async () => ({ joined: false, participantId: null, available: true }) });
+		const command = vi.fn(async () => ({ joined: true }));
+		mockRoom({
+			command,
+			participantId: id,
+			admissionState: async () => ({ joined: false, participantId: null, available: true })
+		});
 		const response = await studentJoin(current);
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ joined: true });
 		expect(withPublicDatabase).toHaveBeenCalledOnce();
 		expect(command).toHaveBeenCalledWith(
 			expect.objectContaining({ kind: 'participant', participantId: id }),
-			expect.objectContaining({ type: 'join' })
+			accessCode
 		);
 		expect(current.cookies.set).not.toHaveBeenCalled();
 	});
@@ -253,14 +266,14 @@ describe('student quiz admission and projection', () => {
 			current.request = new Request(current.url, {
 				method: 'POST',
 				headers: { origin, 'content-type': 'application/json' },
-				body: JSON.stringify({ participantId: crypto.randomUUID(), fullscreenConfirmed })
+				body: JSON.stringify({ code: accessCode, fullscreenConfirmed })
 			});
 			expect((await studentJoin(current)).status).toBe(422);
 			expect(withPublicDatabase).not.toHaveBeenCalled();
 			expect(namespace.get).not.toHaveBeenCalled();
 		}
 	);
-	it('offers unclaimed roster names for a late arrival without exposing answers or marks', async () => {
+	it('keeps all roster names, identifiers, answers and marks out of the public room projection', async () => {
 		const current = studentEvent();
 		const id = crypto.randomUUID();
 		vi.mocked(withPublicDatabase).mockResolvedValue(undefined);
@@ -281,9 +294,7 @@ describe('student quiz admission and projection', () => {
 			id: current.params.runId,
 			title: 'Fictional quiz',
 			status: 'running',
-			roster: [{ id, name: 'Unclaimed name' }],
-			joined: false,
-			preparedParticipantId: null
+			joined: false
 		});
 	});
 	it('reuses an existing room credential for a retry without reclaiming another identity', async () => {
@@ -292,15 +303,15 @@ describe('student quiz admission and projection', () => {
 		current.request = new Request(current.url, {
 			method: 'POST',
 			headers: { origin, 'content-type': 'application/json' },
-			body: JSON.stringify({ participantId: id, fullscreenConfirmed: true })
+			body: JSON.stringify({ code: accessCode, fullscreenConfirmed: true })
 		});
 		vi.mocked(withPublicDatabase).mockResolvedValue(undefined);
-		const command = vi.fn(async () => ({}));
-		mockRoom({ command });
+		const command = vi.fn(async () => ({ joined: true }));
+		mockRoom({ command, participantId: id });
 		expect((await studentJoin(current)).status).toBe(200);
 		expect(command).toHaveBeenCalledWith(
 			expect.objectContaining({ kind: 'participant', participantId: id }),
-			expect.objectContaining({ type: 'reconnect' })
+			accessCode
 		);
 		expect(current.cookies.set).not.toHaveBeenCalled();
 	});

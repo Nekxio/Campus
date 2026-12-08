@@ -9,6 +9,8 @@
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import { useWorkspaceNavigation } from '#lib/components/teaching/workspace-navigation.svelte.js';
 
 	let {
 		title = 'Mon espace',
@@ -26,6 +28,7 @@
 		actions?: Snippet;
 	} = $props();
 	const sidebar = Sidebar.useSidebar();
+	const navigation = useWorkspaceNavigation();
 	const expanded = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
 	const toggleLabel = $derived(
 		sidebar.isMobile
@@ -44,26 +47,41 @@
 		<Separator orientation="vertical" class="mx-2 data-vertical:h-4 data-vertical:self-auto" />
 		{#if parentLink}<Button
 				href={parentLink.href}
+				aria-label={parentLink.label}
 				variant="ghost"
 				size="icon"
 				class="header-parent shrink-0 sm:h-auto sm:w-auto sm:gap-2 sm:px-3"
-				><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /><span class="sr-only sm:not-sr-only"
-					>{parentLink.label}</span
+				><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /><span
+					class="header-parent-label sr-only sm:not-sr-only">{parentLink.label}</span
 				></Button
 			><Separator orientation="vertical" class="mx-1 hidden sm:block data-vertical:h-4 data-vertical:self-auto" />{/if}
 		<div class="flex min-w-0 flex-1 items-center gap-2">
 			{#if context}
 				<div class="min-w-0 py-2">{@render context()}</div>
 			{:else}
-				<span class="min-w-0 text-sm font-medium wrap-anywhere">{title}</span>
+				<span class="header-title min-w-0 truncate text-sm font-medium" {title}>{title}</span>
 			{/if}
-			<div class="flex size-4 shrink-0 items-center justify-center">
-				{#if navigating.to}<span role="status" class="flex text-muted-foreground"
+			{#if navigating.to}<div class="flex size-4 shrink-0 items-center justify-center">
+					<span role="status" class="flex text-muted-foreground"
 						><Spinner /><span class="sr-only">Chargement de la page…</span></span
-					>{/if}
-			</div>
+					>
+				</div>{/if}
 		</div>
 		{@render actions?.()}
+		<Button
+			data-command-trigger
+			disabled={!navigation.commandsReady}
+			variant="outline"
+			class="command-trigger min-h-11 shrink-0 gap-2 px-3"
+			aria-label="Rechercher dans Campus"
+			aria-haspopup="dialog"
+			aria-keyshortcuts="Meta+K Control+K"
+			onclick={() => (navigation.commandsOpen = true)}
+		>
+			<SearchIcon aria-hidden="true" /><span class="command-label hidden lg:inline">Rechercher</span><kbd
+				class="command-label hidden text-xs text-muted-foreground xl:inline">⌘/Ctrl K</kbd
+			>
+		</Button>
 		{#if demo}<Badge variant="outline" class="shrink-0">Données fictives</Badge>{/if}
 		<ThemeSwitcher />
 	</div>
@@ -80,6 +98,7 @@
 
 <style>
 	.teacher-header {
+		container: workspace-header / inline-size;
 		position: sticky;
 		top: 0;
 		z-index: 20;
@@ -98,6 +117,30 @@
 			/* Include the trigger's negative inline margin in the safe-area clearance. */
 			padding-left: max(1rem, calc(env(safe-area-inset-left, 0px) + 0.25rem));
 			padding-right: max(1rem, env(safe-area-inset-right, 0px));
+		}
+	}
+	@container workspace-header (max-width: 38em) {
+		.header-parent-label,
+		.command-label,
+		.header-controls :global([data-slot='separator']) {
+			display: none;
+		}
+		.header-controls :global(.header-parent),
+		.header-controls :global(.command-trigger) {
+			width: 2.75rem;
+			max-width: none;
+			padding-inline: 0;
+		}
+	}
+	@container workspace-header (max-width: 22em) {
+		.header-controls {
+			gap: 0.15em;
+			padding-inline: max(0.45em, env(safe-area-inset-left, 0px)) max(0.45em, env(safe-area-inset-right, 0px));
+		}
+		.header-controls :global(:is([data-sidebar='trigger'], .header-parent, .command-trigger, .theme-switcher button)) {
+			width: max(44px, 1.75em);
+			min-width: max(44px, 1.75em);
+			padding-inline: 0;
 		}
 	}
 </style>

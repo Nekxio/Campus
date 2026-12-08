@@ -31,6 +31,8 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
+	import CourseSearch from './CourseSearch.svelte';
+	import CopyLink from '#lib/components/shared/CopyLink.svelte';
 	import LegalFooter from '#lib/components/legal/LegalFooter.svelte';
 	import ModuleCourseContent from '#lib/components/publication/ModuleCourseContent.svelte';
 	import QuizCourseRooms from '#lib/components/quizzes/QuizCourseRooms.svelte';
@@ -349,11 +351,13 @@
 		tabindex="-1"
 		class={['public-course mx-auto', { preview }]}
 	>
-		{#if data.classPath && !preview}
-			<Button href={data.classPath} variant="link" class="mb-4 min-h-11 px-0"
-				><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour à la classe</Button
-			>
-		{/if}
+		{#if !preview}<div class="course-utilities">
+				{#if data.classPath}
+					<Button href={data.classPath} variant="link" class="min-h-11 px-0"
+						><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour à la classe</Button
+					>
+				{/if}<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
+			</div>{/if}
 		<header class="course-introduction">
 			<div class="course-heading">
 				<svelte:element
@@ -384,6 +388,7 @@
 				{/if}
 			</div>
 		</header>
+		{#if !preview}<CourseSearch snapshot={data.snapshot} {href} {onCourseLink} />{/if}
 		{#if railDeadline && !(location.dossier === railDossier?.id && location.section === 'remise')}
 			<section class="deadline-reminder" aria-label={upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'}>
 				<div class="deadline-copy">
@@ -518,13 +523,21 @@
 	{@render content()}
 {:else}
 	<div class="public-reading-shell min-h-screen">
-		<PublicHeader mainId={idPrefix} />
+		<PublicHeader mainId={idPrefix} className={data.snapshot.className} academicYear={data.snapshot.academicYear} />
 		{@render content()}
 		<LegalFooter />
 	</div>
 {/if}
 
 <style>
+	.course-utilities {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1rem;
+		justify-content: space-between;
+		align-items: start;
+		margin-bottom: 0.85rem;
+	}
 	.public-course {
 		container: course / inline-size;
 		width: min(100%, 80rem);
@@ -546,6 +559,12 @@
 		line-height: 1.4;
 		letter-spacing: -0.035em;
 		text-wrap: balance;
+	}
+	.public-course:not(.preview) .course-title {
+		font-family: var(--font-reading);
+		font-weight: 550;
+		line-height: 1.12;
+		font-size: clamp(2.15rem, 3.2vw, 3.3rem);
 	}
 	.course-heading > p {
 		margin-top: 1rem;

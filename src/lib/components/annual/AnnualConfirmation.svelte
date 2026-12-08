@@ -155,8 +155,8 @@
 						<dt class="font-medium">Reprendre</dt>
 						<dd class="text-muted-foreground">
 							Garde les identités publiques et crée une promotion vide, sans étudiants, notes, planning ni échéances
-							copiés. L’ancien contenu publié et ses anciennes dates restent visibles jusqu’à une nouvelle publication
-							manuelle.
+							copiés. Vous approuvez la reprise des contenus déjà visibles. Les dates, échéances et suivis de l’ancienne
+							promotion restent dans son historique.
 						</dd>
 					</div>
 					<div>

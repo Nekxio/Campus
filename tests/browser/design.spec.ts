@@ -375,7 +375,7 @@ test('finish corrections preserve theme selection, class provenance and responsi
 	await expect(page).toHaveURL(new RegExp(`contexte=${secondContext}`));
 	await inspectResponsiveBounds();
 	await rubricReturn('Retour au module', `/enseignant/modules/${secondModule}\\?`);
-	await (await openModulePages(page)).getByRole('link', { name: 'Publication', exact: true }).click();
+	await (await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`contexte=${secondContext}`));
 	await expect(page.getByLabel('Classe sélectionnée', { exact: true })).toHaveText('C3 Fictional provenance');
 	await (await openModulePages(page)).getByRole('link', { name: 'Préparer', exact: true }).click();

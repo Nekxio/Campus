@@ -6,11 +6,11 @@ teacher's private grading. These terms reflect the business scope agreed during 
 ## Language
 
 **Module**:
-A durable body of teaching content, preparation, materials and assessment definitions belonging to one class. Another class receives an independent copy. Its teaching content survives annual student-data removal.
+A course (the UI’s _cours_) is a durable body of teaching content, preparation, materials and assessment definitions belonging to one class. Another class receives an independent copy. Its teaching content survives annual student-data removal.
 _Avoid_: Yearly class, grade grid
 
 **Module draft**:
-The private working content of a module, prepared manually or by an agent and reviewed before publication. Updating a draft does not replace the published student page.
+The editable course data, including private preparation and explicitly student-facing fields. An authorized save synchronizes a continuous, active student link. Historical divergent edits remain private pending a sharing decision.
 _Avoid_: Published course, student results
 
 **Class**:
@@ -76,7 +76,7 @@ copying into the school's form.
 _Avoid_: Criterion justification, public student feedback
 
 **Module publication**:
-The approved version of a Campus course page and its links, visible to students. Sharing
+The allowlisted version of a course page served at a stable student link. Continuous sharing updates this projection on an authorized valid save. Sharing
 and replacing the linked Drive files remain separate actions.
 _Avoid_: Grade publication, Drive file sharing
 
@@ -84,12 +84,20 @@ _Avoid_: Grade publication, Drive file sharing
 The explicitly confirmed close of a selected year, removing its student grading data in Campus while retaining every module. Each module is continued with an empty new cohort or put aside privately.
 _Avoid_: Module deletion, teacher account deletion
 
+**Grade finalization**
+
+The teacher’s recorded decision to freeze the rubric, calculation and results for a module and annual context. Reopening resumes editing. Individual erasure and annual closure include the private frozen rows.
+
+**Annual lateness policy**
+
+The selected year’s project deduction per Paris calendar day, the last penalty day and the outcome after the limit. Rubric simulations use the same calculation as saved grades.
+
 **Quiz section**:
 A set of native or external quiz scores. Each whole quiz occupies one scoring line and has the same weight after normalization, regardless of its question-count maximum.
 _Avoid_: Question bank, raw-point aggregate across unequal quizzes
 
 **Quiz draft**:
-The teacher's editable questions, correct options and duration for a graded quiz associated with a lesson and one quiz scoring line. Opening its first room freezes that content for the examination and its retakes.
+Reusable questions, correct options and duration in a course’s quiz library. The lesson and the pair of grading references are optional during authoring. A graded sitting needs a valid scoring line. Opening its first room freezes that content for the examination and its retakes.
 _Avoid_: Published correction, quiz attempt
 
 **Quiz room**:

@@ -85,7 +85,7 @@ for (const theme of ['light', 'dark'] as const) {
 		await page.goto(
 			`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
 		);
-		await expect(page.getByRole('heading', { name: 'Mise à jour de la publication', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Activation de la diffusion', exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
 		await expectNoOverflow(page);
 		await page.screenshot({ path: info.outputPath(`publication-${theme}.png`), fullPage: true });
@@ -150,10 +150,10 @@ const data = $derived({ ...fixture, nextLesson: page.url.searchParams.has('empty
 		await chooseTheme(page, theme);
 		for (const empty of [false, true]) {
 			await page.goto(`${app.origin}/__home-focus${empty ? '?empty' : ''}`);
-			const create = page.getByRole('link', { name: 'Créer un module', exact: true });
+			const create = page.getByRole('link', { name: 'Créer un cours', exact: true });
 			const next = page.getByRole('region', { name: 'Prochaine séance', exact: true });
 			await expect(next).toBeVisible();
-			await expect(page.getByLabel('Rechercher un module', { exact: true })).toHaveCount(0);
+			await expect(page.getByLabel('Rechercher un cours', { exact: true })).toHaveCount(0);
 			await expectNoOverflow(page);
 			await create.focus();
 			await page.keyboard.press('Tab');

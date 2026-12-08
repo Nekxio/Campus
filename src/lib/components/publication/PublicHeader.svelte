@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import ThemeSwitcher from '#lib/components/teacher/ThemeSwitcher.svelte';
+	import BrandMark from '#lib/components/shared/BrandMark.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	let {
 		className = null,
@@ -25,9 +26,9 @@
 <header class="public-header">
 	<div class="header-inner">
 		{#if homeLink}
-			<a class="campus-wordmark" href={resolve('/')}>Campus</a>
+			<a class="inline-flex items-center gap-2 campus-wordmark" href={resolve('/')}><BrandMark />Campus</a>
 		{:else}
-			<span class="campus-wordmark">Campus</span>
+			<span class="inline-flex items-center gap-2 campus-wordmark"><BrandMark />Campus</span>
 		{/if}
 		{#if className}
 			<p class="public-context min-w-0 text-sm text-muted-foreground">

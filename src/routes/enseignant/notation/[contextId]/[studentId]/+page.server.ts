@@ -11,7 +11,7 @@ import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
 
 export const actions = {
 	saveAssessment: teacherFormAction(
-		z.strictObject({ assessmentId: idSchema, correction: correctionWriteSchema }),
+		z.strictObject({ assessmentId: idSchema, correction: correctionWriteSchema, requestId: z.uuid().optional() }),
 		(input, { locals, params }) =>
 			withTeacherDatabase(locals, (db) =>
 				saveCorrection(
@@ -19,16 +19,18 @@ export const actions = {
 					teachingId(params.contextId),
 					teachingId(params.studentId),
 					input.assessmentId,
-					input.correction
+					input.correction,
+					true,
+					input.requestId
 				)
 			),
 		{ id: 'assessment-correction' }
 	),
 	saveComment: teacherFormAction(
-		semesterCommentWriteSchema,
-		(input, { locals, params }) =>
+		semesterCommentWriteSchema.extend({ requestId: z.uuid().optional() }),
+		({ requestId, ...input }, { locals, params }) =>
 			withTeacherDatabase(locals, (db) =>
-				saveSemesterComment(db, teachingId(params.contextId), teachingId(params.studentId), input)
+				saveSemesterComment(db, teachingId(params.contextId), teachingId(params.studentId), input, true, requestId)
 			),
 		{ id: 'semester-comment' }
 	)
@@ -39,5 +41,14 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const data = await withTeacherDatabase(locals, (db) =>
 		getDetailedCorrection(db, teachingId(params.contextId), teachingId(params.studentId))
 	);
-	return { ...data, requestedAssessmentId: requested.data ?? null };
+	return {
+		...data,
+		requestedAssessmentId: requested.data ?? null,
+		queueMode:
+			url.searchParams.get('file') === 'blocages'
+				? 'blocages'
+				: url.searchParams.get('file') === 'evaluations'
+					? 'evaluations'
+					: 'etudiants'
+	};
 };

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { snapshot } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import BookIcon from '@lucide/svelte/icons/book-open';
@@ -36,18 +37,18 @@
 	<header class="library-heading">
 		<div>
 			<div class="flex flex-wrap items-center gap-3">
-				<h1 id="modules" class="page-title" tabindex="-1">Mes modules</h1>
+				<h1 id="modules" class="page-title" tabindex="-1">Mes cours</h1>
 			</div>
-			<p>Préparez vos cours, leurs évaluations et leur publication.</p>
+			<p>Retrouvez les contenus, les évaluations et l’accès étudiant de chaque cours.</p>
 		</div>
 		{#if modules.length}<Button href="/enseignant/modules/nouveau"
-				><PlusIcon data-icon="inline-start" />Créer un module</Button
+				><PlusIcon data-icon="inline-start" />Créer un cours</Button
 			>{/if}
 	</header>
 	{#if modules.length}
 		<Field.FieldGroup class="library-tools control-toolbar">
 			<Field.Field
-				><Field.FieldLabel for="module-search">Rechercher un module</Field.FieldLabel><Input
+				><Field.FieldLabel for="module-search">Rechercher un cours</Field.FieldLabel><Input
 					id="module-search"
 					type="search"
 					placeholder="Nom ou classe…"
@@ -59,14 +60,14 @@
 					id="module-filter"
 					bind:value={filter}
 				>
-					<option value="all">Tous les modules</option><option value="review">À relire</option><option
-						value="unassigned">Sans classe</option
+					<option value="all">Tous les cours</option><option value="review">À relire</option><option value="unassigned"
+						>Sans classe</option
 					><option value="paused">Mis de côté</option>
 				</NativeSelect.Root></Field.Field
 			>
 		</Field.FieldGroup>
 		<p class="library-count tabular-nums" role="status">
-			{visible.length} module{visible.length > 1 ? 's' : ''} affiché{visible.length > 1 ? 's' : ''}
+			{visible.length} cours affiché{visible.length > 1 ? 's' : ''}
 		</p>
 	{/if}
 	{#if visible.length}
@@ -74,7 +75,9 @@
 			{#each visible as module (module.id)}
 				<li class="module-entry data-row">
 					<div class="module-identity">
-						<h2 class="module-name">{module.title}</h2>
+						<h2 class="module-name">
+							<a href={resolve('/enseignant/modules/[moduleId]/atelier', { moduleId: module.id })}>{module.title}</a>
+						</h2>
 						{#if module.description}<p class="module-description">{module.description}</p>{/if}
 						<div class="module-meta">
 							{#if module.needsReview}<Badge variant="outline">À relire</Badge>{/if}
@@ -98,7 +101,7 @@
 							><ListChecksIcon data-icon="inline-start" />Barème</Button
 						>
 						<Button variant="ghost" href={`/enseignant/modules/${module.id}/publication`}
-							><GlobeIcon data-icon="inline-start" />Publication</Button
+							><GlobeIcon data-icon="inline-start" />Partage</Button
 						>
 					</nav>
 				</li>
@@ -108,15 +111,15 @@
 		<Empty.Root variant="surface" class="mt-6"
 			><Empty.Header
 				><Empty.Media variant="icon"><BookIcon aria-hidden="true" /></Empty.Media><Empty.Title
-					>{modules.length ? 'Aucun module trouvé' : 'Aucun module créé'}</Empty.Title
+					>{modules.length ? 'Aucun cours trouvé' : 'Aucun cours créé'}</Empty.Title
 				><Empty.Description
 					>{modules.length
-						? 'Essayez un autre nom ou affichez tous les modules.'
-						: 'Créez un premier brouillon. Il restera disponible d’une année à l’autre.'}</Empty.Description
+						? 'Essayez un autre nom ou affichez tous les cours.'
+						: 'Préparez vos objectifs, vos supports et vos exercices dans votre premier cours.'}</Empty.Description
 				></Empty.Header
 			><Empty.Content
 				>{#if modules.length}<Button variant="outline" onclick={clear}>Réinitialiser la recherche</Button>{:else}<Button
-						href="/enseignant/modules/nouveau">Créer un module</Button
+						href="/enseignant/modules/nouveau">Créer un cours</Button
 					>{/if}</Empty.Content
 			></Empty.Root
 		>

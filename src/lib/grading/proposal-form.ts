@@ -110,12 +110,12 @@ export function makeProposalPointsSchema(selection: () => ProposalReviewSelectio
 		}
 		if (draft.status === 'graded') {
 			const preview = proposalPreview(review, draft);
+			const context = review.rubric.contexts.find((item) => item.id === review.contextId);
 			const grade = calculateAssessment(
 				assessment,
 				preview.corrections.find((item) => item.assessmentId === assessment.id),
-				review.rubric.contexts
-					.find((item) => item.id === review.contextId)
-					?.deadlines.find((item) => item.assessmentId === assessment.id)?.dueAt
+				context?.deadlines.find((item) => item.assessmentId === assessment.id)?.dueAt,
+				context?.latenessPolicy
 			);
 			if (grade.issues.some((message) => message.startsWith('Renseignez la date de remise'))) {
 				issue(

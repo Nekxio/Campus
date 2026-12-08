@@ -8,7 +8,8 @@ import { withTeacherDatabase } from '../teaching/database.js';
 import { readTeachingJson, teachingId } from '../teaching/http.js';
 import { withPublicDatabase } from '../teaching/public-database.js';
 import { requirePublicQuizRun } from '../teaching/quiz-public.js';
-import { getPendingRoomErasureIds, wasStudentErased } from '../teaching/student-erasure.js';
+import { getPendingRoomErasureIds } from '../teaching/student-erasure.js';
+import { quizAccessCodeSchema } from '../../domain/quiz-admission.js';
 import { reportQuizRoomGrade } from '../teaching/quiz-rooms.js';
 import { hashQuizCredential, issueQuizCredential, readQuizCredential } from './credentials.js';
 import {
@@ -83,6 +84,11 @@ export const quizRoomStub = (event: RequestEvent, runId: string) => {
 		createRetake: (input: QuizRetakeCreate) => rpc({ method: 'createRetake', input }),
 		admissionState: (actor: Extract<QuizSessionActor, { kind: 'participant' }>) =>
 			rpc({ method: 'admissionState', actor }),
+		admissionCodes: (exclude: string[]) => rpc({ method: 'admissionCodes', exclude }),
+		accessCode: (participantId: string) => rpc({ method: 'accessCode', participantId }),
+		resolveAccessCode: (code: string) => rpc({ method: 'resolveAccessCode', code }),
+		claimAccessCode: (actor: Extract<QuizSessionActor, { kind: 'participant' }>, code: string) =>
+			rpc({ method: 'claimAccessCode', actor, code }),
 		participantState: (actor: Extract<QuizSessionActor, { kind: 'participant' }>) =>
 			rpc({ method: 'participantState', actor }),
 		purge: () => rpc({ method: 'purge' }),
@@ -95,21 +101,22 @@ export const quizRoomStub = (event: RequestEvent, runId: string) => {
 const cookieName = 'coursely_quiz';
 const roomCookiePath = (contextId: string, runId: string) => `/api/quizzes/${contextId}/rooms/${runId}`;
 
-const admissionSchema = z.strictObject({ participantId: z.uuid(), fullscreenConfirmed: z.boolean() });
+const admissionSchema = z.strictObject({ code: quizAccessCodeSchema, fullscreenConfirmed: z.boolean() });
 const readAdmission = async (event: RequestEvent) => {
 	requireQuizOrigin(event);
 	const input = admissionSchema.safeParse(await readTeachingJson(event.request));
-	if (!input.success) error(422, 'Choisissez votre nom et rejoignez la salle depuis le formulaire.');
+	if (!input.success) error(422, 'Saisissez le code individuel transmis par l’enseignant.');
 	const contextId = teachingId(event.params.contextId);
 	const runId = teachingId(event.params.runId);
-	const participantId = input.data.participantId;
-	await withPublicDatabase(async (db) => {
+	const blocked = await withPublicDatabase(async (db) => {
 		const run = await requirePublicQuizRun(db, contextId, runId);
-		if (await wasStudentErased(db, run.contextId, participantId)) error(404, 'Accès au quiz indisponible.');
+		return getPendingRoomErasureIds(db, run.contextId, runId);
 	});
+	const participantId = await quizRoomStub(event, runId).resolveAccessCode(input.data.code);
+	if (new Set(blocked).has(participantId)) error(403, 'Code individuel invalide ou expiré.');
 	const credential = event.cookies.get(cookieName);
 	const parsed = readQuizCredential(credential);
-	return { contextId, runId, participantId, credential, parsed };
+	return { contextId, runId, participantId, credential, parsed, code: input.data.code };
 };
 const studentActor = async (runId: string, credential: string, participantId: string) => ({
 	kind: 'participant' as const,
@@ -144,13 +151,12 @@ export const prepareStudentQuiz = quizEndpoint(async (event) => {
 });
 
 export const joinStudentQuiz = quizEndpoint(async (event) => {
-	const { runId, participantId, credential, parsed } = await readAdmission(event);
+	const { runId, participantId, credential, parsed, code } = await readAdmission(event);
 	if (!parsed || !credential) error(428, 'Préparez votre accès depuis le formulaire, puis réessayez.');
 	const actor = await studentActor(runId, credential, participantId);
 	const stub = quizRoomStub(event, runId);
-	const { joined } = await requireAdmission(stub, actor);
-	await stub.command(actor, { type: joined ? 'reconnect' : 'join', requestId: crypto.randomUUID() });
-	return quizJson({ joined: true });
+	await requireAdmission(stub, actor);
+	return quizJson(await stub.claimAccessCode(actor, code));
 });
 
 export const readStudentQuizRoom = quizEndpoint(async (event) => {
@@ -176,23 +182,16 @@ export const readStudentQuizRoom = quizEndpoint(async (event) => {
 			id: view.id,
 			title: view.title,
 			status: view.status,
-			roster:
-				view.status === 'lobby' || view.status === 'running'
-					? view.participants
-							.filter((entry) => entry.status === 'not_joined' && !excluded.has(entry.id))
-							.map((entry) => ({ id: entry.id, name: entry.name }))
-					: [],
-			joined: admission?.joined ?? false,
-			preparedParticipantId: parsed && !admission?.joined && admission?.available ? parsed.participantId : null
+			joined: admission?.joined ?? false
 		});
 	}
 	const credential = event.cookies.get(cookieName);
 	const parsed = readQuizCredential(credential);
-	if (!parsed || !credential) error(401, 'Rejoignez la salle avec votre nom.');
+	if (!parsed || !credential) error(401, 'Rejoignez la salle avec votre code individuel.');
 	const preparedActor = await studentActor(runId, credential, parsed.participantId);
 	const admission = await stub.admissionState(preparedActor);
-	if (!admission.participantId) error(401, 'Rejoignez la salle avec votre nom.');
-	if (excluded.has(admission.participantId)) error(401, 'Rejoignez la salle avec votre nom.');
+	if (!admission.participantId || excluded.has(admission.participantId))
+		error(401, 'Rejoignez la salle avec votre code individuel.');
 	const actor = { ...preparedActor, participantId: admission.participantId };
 	const issuedAt = Date.now();
 	// Reconnect only inside the room after the WebSocket request has been validated.

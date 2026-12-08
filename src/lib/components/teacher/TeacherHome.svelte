@@ -10,7 +10,8 @@
 	import type { HomeData } from '#lib/teaching/types.js';
 	import { formatLessonDate } from '#lib/teaching/calendar.js';
 	import TeacherWorkspace from '#lib/components/teaching/TeacherWorkspace.svelte';
-	import * as Alert from '#lib/components/ui/alert/index.js';
+	import BookOpen from '@lucide/svelte/icons/book-open';
+	import Users from '@lucide/svelte/icons/users';
 	let { userName, data, calendarSession }: { userName: string; data: HomeData; calendarSession?: string } = $props();
 	const scope = $derived(
 		new URLSearchParams({
@@ -18,7 +19,8 @@
 			...(data.nextLesson?.contextId ? { contexte: data.nextLesson.contextId } : {})
 		}).toString()
 	);
-	const reviewModules = $derived(data.modules.filter((module) => module.needsReview));
+	const courses = $derived(data.modules.filter((module) => !module.paused).slice(0, 5));
+	const classes = $derived((data.classes ?? []).slice(0, 5));
 	afterNavigate(({ to }) => {
 		if (to?.url.hash === '#modules') void goto(resolve('/enseignant/modules'), { replace: true });
 	});
@@ -30,7 +32,9 @@
 		<div>
 			<h1 class="page-title">Mon atelier</h1>
 		</div>
-		<Button href="/enseignant/modules/nouveau"><PlusIcon data-icon="inline-start" />Créer un module</Button>
+		<Button variant="outline" href="/enseignant/modules/nouveau"
+			><PlusIcon data-icon="inline-start" />Créer un cours</Button
+		>
 	</header>
 	<div class="home-stage">
 		<section class={['next-lesson', { empty: !data.nextLesson }]} aria-label="Prochaine séance">
@@ -47,29 +51,34 @@
 				</p>
 				<p class="lesson-title">{data.nextLesson.title}</p>
 				<div class="lesson-actions">
-					<Button href={`/enseignant/modules/${data.nextLesson.moduleId}?section=preparation&${scope}`}
+					<Button
+						class="feature-action"
+						href={`/enseignant/modules/${data.nextLesson.moduleId}/atelier?${scope}${data.nextLesson.id ? '&seance=' + data.nextLesson.id : ''}`}
 						>Ouvrir la préparation<ArrowRightIcon data-icon="inline-end" /></Button
-					><Button variant="outline" href={`/enseignant/modules/${data.nextLesson.moduleId}?section=planning&${scope}`}
+					><Button
+						variant="ghost"
+						class="feature-secondary"
+						href={`/enseignant/modules/${data.nextLesson.moduleId}?section=planning&${scope}${data.nextLesson.id ? '#' + data.nextLesson.id + '-title' : ''}`}
 						>Voir le planning</Button
 					>
 				</div>
 			{:else}
-				<h2>{data.modules.length ? 'Aucune séance à venir' : 'Votre premier module'}</h2>
+				<h2>{data.modules.length ? 'Aucune séance à venir' : 'Votre premier cours'}</h2>
 				<p class="lesson-title">
 					{data.modules.length
-						? 'Ajoutez une date dans « Classe et planning » d’un module.'
-						: 'Commencez par créer un module pour préparer vos cours, puis associez-lui une classe.'}
+						? 'Vos cours et leurs contenus sont disponibles dans l’atelier.'
+						: 'Créez un cours pour préparer vos objectifs, vos supports et vos exercices.'}
 				</p>
 				{#if data.modules.length}
 					<div class="lesson-actions">
-						<Button variant="outline" href="/enseignant/modules"
-							>Choisir un module<ArrowRightIcon data-icon="inline-end" /></Button
+						<Button class="feature-action" href="/enseignant/modules"
+							>Choisir un cours<ArrowRightIcon data-icon="inline-end" /></Button
 						>
 					</div>
 				{/if}
 			{/if}
 		</section>
-		<aside class="home-calendar" aria-label="Calendrier des séances">
+		<section class="home-calendar" aria-label="Calendrier des séances">
 			<details
 				class="calendar-disclosure"
 				onfocusin={(event) => {
@@ -80,17 +89,58 @@
 				<summary>Afficher le calendrier du mois</summary>
 				<LessonCalendar data={data.calendar} nextLesson={data.nextLesson} />
 			</details>
-		</aside>
+		</section>
 	</div>
-	{#if reviewModules.length}<Alert.Root role="region" aria-label="Brouillons à relire" class="mb-8"
-			><Alert.Title>Brouillons à relire avant publication</Alert.Title><Alert.Description
-				><ul class="flex flex-wrap gap-3">
-					{#each reviewModules as module (module.id)}<li>
-							<Button variant="link" href={`/enseignant/modules/${module.id}`}>{module.title}</Button>
-						</li>{/each}
-				</ul></Alert.Description
-			></Alert.Root
-		>{/if}
+	<div class="home-directory">
+		<section>
+			<header>
+				<h2 class="section-title">Mes cours</h2>
+				<Button href="/enseignant/modules" variant="link">Tous les cours</Button>
+			</header>
+			<ul>
+				{#each courses as item (item.id)}<li>
+						<a href={resolve('/enseignant/modules/[moduleId]/atelier', { moduleId: item.id })}
+							><BookOpen aria-hidden="true" /><span
+								><strong>{item.title}</strong><small
+									>{item.classes.map((c) => c.name).join(' · ') || 'Sans classe associée'}</small
+								></span
+							><ArrowRightIcon aria-hidden="true" /></a
+						>
+					</li>{:else}<li class="directory-empty">Aucun cours préparé.</li>{/each}
+			</ul>
+		</section>
+		<section>
+			<header>
+				<h2 class="section-title">Mes classes</h2>
+				<Button href="/enseignant/classes" variant="link">Toutes les classes</Button>
+			</header>
+			<ul>
+				{#each classes as item (item.id)}<li>
+						<a href={resolve(`/enseignant/classes?classe=${item.id}`)}
+							><Users aria-hidden="true" /><span>{item.name}</span><ArrowRightIcon aria-hidden="true" /></a
+						>
+					</li>{:else}<li class="directory-empty">Aucune classe pour l’année en cours.</li>{/each}
+			</ul>
+		</section>
+	</div>
+	{#if data.upcomingDeadlines?.length}
+		<section class="home-deadlines">
+			<h2 class="section-title">Échéances à venir</h2>
+			<ul>
+				{#each data.upcomingDeadlines as item (item.id)}<li>
+						<a
+							href={resolve(
+								`/enseignant/modules/[moduleId]/bareme?contexte=${item.contextId}&classe=${item.classId}#echeances`,
+								{ moduleId: item.moduleId }
+							)}
+							><CalendarIcon aria-hidden="true" /><span
+								><strong>{item.title}</strong><small>{item.moduleTitle} · {item.className}</small></span
+							><time datetime={item.dueAt}>{formatLessonDate(item.dueAt)}</time></a
+						>
+					</li>{/each}
+			</ul>
+		</section>
+	{/if}
 </TeacherWorkspace>
 
 <style>
@@ -111,21 +161,24 @@
 		grid-template-columns: minmax(0, 1fr) 21rem;
 		margin-top: var(--space-sections);
 		margin-bottom: var(--space-sections);
-		background: var(--card);
+		align-items: stretch;
+		background: var(--feature-surface);
 		border-radius: var(--radius-xl);
 	}
 	.next-lesson {
-		padding: var(--surface-padding);
+		padding: clamp(1.3rem, 3.2vw, 3.25rem);
+		color: var(--feature-ink);
 		min-width: 0;
 		grid-column: 1;
 	}
 	.next-lesson h2 {
 		font-size: 0.875rem;
 		font-weight: 600;
-		color: var(--muted-foreground);
+		color: var(--feature-secondary);
 	}
 	.next-lesson h3 {
-		font-size: 2rem;
+		font-family: var(--font-reading);
+		font-size: clamp(2rem, 3.2vw, 3.4rem);
 		line-height: 1.2;
 		font-weight: 600;
 		letter-spacing: -0.03em;
@@ -138,7 +191,7 @@
 	}
 	.next-lesson.empty h2 {
 		font-size: 1.25rem;
-		color: var(--foreground);
+		color: var(--feature-ink);
 	}
 	.next-lesson.empty .lesson-actions {
 		margin-top: var(--space-content);
@@ -148,7 +201,7 @@
 		align-items: center;
 		gap: 0.5rem;
 		margin-top: 1.5rem;
-		color: var(--primary);
+		color: var(--feature-secondary);
 		font-size: 0.875rem;
 		font-weight: 600;
 	}
@@ -163,7 +216,7 @@
 	}
 	.lesson-title {
 		margin-top: 0.5rem;
-		color: var(--muted-foreground);
+		color: var(--feature-secondary);
 		max-width: 55ch;
 		overflow-wrap: anywhere;
 	}
@@ -177,7 +230,7 @@
 		grid-column: 2;
 		grid-row: 1;
 		padding: 1.5rem;
-		background: var(--muted);
+		background: var(--card);
 		border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
 		min-width: 0;
 	}
@@ -208,7 +261,7 @@
 			background: transparent;
 		}
 		.next-lesson {
-			background: var(--card);
+			background: var(--feature-surface);
 			border-radius: var(--radius-xl);
 		}
 		.home-calendar {
@@ -221,6 +274,102 @@
 		.home-heading {
 			align-items: start;
 			flex-direction: column;
+		}
+	}
+	.next-lesson :global(.feature-action) {
+		background: var(--feature-action);
+		color: var(--feature-action-text);
+	}
+	.next-lesson :global(.feature-secondary) {
+		color: var(--feature-ink);
+		text-decoration: underline;
+		text-underline-offset: 0.25rem;
+	}
+	.next-lesson :global(.feature-secondary:hover) {
+		background: var(--feature-action);
+		color: var(--feature-action-text);
+	}
+	.next-lesson :global(a:focus-visible) {
+		outline: 3px solid var(--feature-ink);
+		outline-offset: 3px;
+	}
+	.home-directory {
+		display: grid;
+		grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+		gap: clamp(1.5rem, 4vw, 4rem);
+	}
+	.home-directory header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+	.home-directory ul,
+	.home-deadlines ul {
+		margin-top: 0.5rem;
+	}
+	.home-directory li,
+	.home-deadlines li {
+		border-top: 1px solid var(--border);
+	}
+	.home-directory li a,
+	.home-deadlines a {
+		display: flex;
+		min-height: 3rem;
+		padding: 0.65rem 0.15rem;
+		gap: 0.8rem;
+		align-items: center;
+		overflow-wrap: anywhere;
+	}
+	.home-directory li a:hover,
+	.home-deadlines a:hover {
+		color: var(--primary);
+	}
+	.home-directory li a span,
+	.home-deadlines a span {
+		flex: 1;
+		min-width: 0;
+	}
+	.home-directory :global(svg),
+	.home-deadlines :global(svg) {
+		width: 1rem;
+		color: var(--primary);
+		flex-shrink: 0;
+	}
+	.home-directory strong,
+	.home-directory small,
+	.home-deadlines strong,
+	.home-deadlines small {
+		display: block;
+	}
+	.home-directory strong,
+	.home-deadlines strong {
+		font-weight: 550;
+	}
+	.home-directory small,
+	.home-deadlines small,
+	.directory-empty,
+	.home-deadlines time {
+		color: var(--muted-foreground);
+		font-size: 0.82rem;
+	}
+	.directory-empty {
+		padding: 0.7rem 0;
+	}
+	.home-deadlines {
+		margin-top: var(--space-sections);
+	}
+	@media (max-width: 50rem) {
+		.home-directory {
+			grid-template-columns: 1fr;
+		}
+		.home-deadlines a {
+			flex-wrap: wrap;
+		}
+		.home-deadlines time {
+			flex-basis: 100%;
+			padding-left: 1.8rem;
 		}
 	}
 </style>

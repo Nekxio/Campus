@@ -7,7 +7,10 @@ export function studentGradePdfDefinition(document: StudentGradeExport): TDocume
 	const content: Content[] = [
 		{ text: document.moduleTitle, fontSize: 18, bold: true, margin: [0, 0, 0, 8] },
 		{ text: document.name, fontSize: 14, bold: true },
-		{ text: `${document.className} · ${document.academicYear}`, margin: [0, 4, 0, 18] }
+		{
+			text: `${document.className} · ${document.academicYear}${document.finalizedAt ? ' · Résultats finalisés le ' + new Date(document.finalizedAt).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' }) : ''}`,
+			margin: [0, 4, 0, 18]
+		}
 	];
 	for (const section of document.sections) {
 		content.push(
@@ -66,7 +69,7 @@ export function studentGradePdfDefinition(document: StudentGradeExport): TDocume
 						? 'Exception de retard accordée'
 						: section.latenessDecision === 'refused'
 							? 'Production explicitement non remise ou refusée : zéro'
-							: `${section.latenessDays} jour(s) de retard · ${section.latenessDays > 5 ? 'plus de cinq jours : projet à zéro' : 'pénalité : −' + formatMark(section.penalty) + ' /20'}`,
+							: `${section.latenessDays} jour${section.latenessDays > 1 ? 's' : ''} de retard · pénalité de −${formatMark(section.penalty)} /20`,
 				margin: [0, 0, 0, 4]
 			});
 		for (const contribution of section.contributions)

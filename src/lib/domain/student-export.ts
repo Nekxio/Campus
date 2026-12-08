@@ -7,6 +7,7 @@ import { sectionWeight, sectionWeightLabel } from './grade-export.js';
 const mark = z.number().finite().min(0).max(20).nullable();
 export const studentGradeExportSchema = z.strictObject({
 	moduleTitle: z.string(),
+	finalizedAt: z.iso.datetime().optional(),
 	className: z.string(),
 	academicYear: z.string(),
 	name: z.string(),
@@ -42,17 +43,24 @@ export const studentGradeExportSchema = z.strictObject({
 });
 export type StudentGradeExport = z.infer<typeof studentGradeExportSchema>;
 export function projectStudentGradeExport(
-	grid: Pick<GradeGridData, 'rubric' | 'contextId' | 'students'>,
+	grid: Pick<GradeGridData, 'rubric' | 'contextId' | 'students' | 'finalization'>,
 	studentId: string
 ): StudentGradeExport | null {
 	const rubric = grid.rubric;
 	const context = rubric?.contexts.find((item) => item.id === grid.contextId);
 	const student = grid.students.find((item) => item.id === studentId);
 	if (!rubric || !context || !student) return null;
-	const calculated = calculateStudent(rubric.assessments, rubric.results, student, context.deadlines);
+	const calculated = calculateStudent(
+		rubric.assessments,
+		rubric.results,
+		student,
+		context.deadlines,
+		context.latenessPolicy
+	);
 	if (!calculated.complete) return null;
 	return studentGradeExportSchema.parse({
 		moduleTitle: rubric.module.title,
+		...(grid.finalization?.finalizedAt ? { finalizedAt: grid.finalization.finalizedAt } : {}),
 		className: context.className,
 		academicYear: context.academicYear,
 		name: student.name,

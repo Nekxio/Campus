@@ -71,7 +71,7 @@ test('rendered page controls remain available during navigation with motion enab
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules');
-	await expect(page.getByRole('heading', { name: 'Mes modules', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Mes cours', exact: true })).toBeVisible();
 	const theme = page.getByRole('button', { name: 'Choisir le thème', exact: true });
 	await expect(async () => {
 		await theme.click();
@@ -81,7 +81,7 @@ test('rendered page controls remain available during navigation with motion enab
 	const results: RenderProbe[] = [];
 	for (const [href, title] of [
 		['/enseignant/classes', 'Mes classes'],
-		['/enseignant/modules', 'Mes modules'],
+		['/enseignant/modules', 'Mes cours'],
 		['/enseignant/classes', 'Mes classes']
 	]) {
 		if (info.project.name === 'mobile') {

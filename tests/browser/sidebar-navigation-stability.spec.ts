@@ -33,10 +33,10 @@ test('collapsed desktop navigation keeps the same workspace width across home an
 	});
 	await page
 		.getByRole('navigation', { name: 'Navigation principale', exact: true })
-		.getByRole('link', { name: 'Modules', exact: true })
+		.getByRole('link', { name: 'Mes cours', exact: true })
 		.click();
 	await expect(page).toHaveURL(`${app.origin}/enseignant/modules`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Mes modules', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Mes cours', exact: true })).toBeVisible();
 	await expect(async () => {
 		if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
 		await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 1000 });
@@ -50,7 +50,7 @@ test('collapsed desktop navigation keeps the same workspace width across home an
 
 	await page.goForward();
 	await expect(page).toHaveURL(`${app.origin}/enseignant/modules`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Mes modules', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Mes cours', exact: true })).toBeVisible();
 	const modules = await measureWorkspace(page);
 	await info.attach('workspace-geometry', {
 		body: JSON.stringify({ initial, home, modules, documents }, null, 2),

@@ -29,10 +29,10 @@ test('cancelling historical module preparation returns to its annual dossier and
 		await expect(page.getByLabel('Année à consulter', { exact: true })).toHaveValue(academicYear);
 		await expect(async () => {
 			await page.getByRole('button', { name: 'Consulter l’historique et les PDF', exact: true }).click();
-			await expect(page.getByRole('link', { name: 'Publication', exact: true })).toBeVisible({ timeout: 1000 });
+			await expect(page.getByRole('link', { name: 'Partage', exact: true })).toBeVisible({ timeout: 1000 });
 		}).toPass({ timeout: 60000 });
-		await page.getByRole('link', { name: 'Publication', exact: true }).click();
-		await expect(page.getByRole('heading', { name: 'Publication du module', exact: true })).toBeVisible();
+		await page.getByRole('link', { name: 'Partage', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Partage du cours', exact: true })).toBeVisible();
 		await expect(page.getByLabel('Classe sélectionnée', { exact: true })).toContainText(academicYear);
 		await (await openModulePages(page)).getByRole('link', { name: 'Préparer', exact: true }).click();
 		await expect(page).toHaveURL(new RegExp(`/enseignant/modules/${module.id}\\?`));
