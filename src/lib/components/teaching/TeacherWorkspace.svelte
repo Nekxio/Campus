@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { tick } from 'svelte';
-	import { cn } from '#lib/utils.js';
+
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import TeacherNavigation from '#lib/components/teacher/TeacherNavigation.svelte';
 	import TeacherHeader from '#lib/components/teacher/TeacherHeader.svelte';
@@ -43,22 +43,20 @@
 <a href="#workspace-content" class="skip-link">Aller au contenu principal</a>
 <Sidebar.Provider
 	bind:open={navigation.sidebarOpen}
-	style="--sidebar-width: 14rem;"
 	class="min-h-dvh"
+	style="--sidebar-width: 14.5rem; --sidebar-width-icon: 3.5rem"
 	onOpenChange={restoreSidebarFocus}
 >
 	<TeacherNavigation {userName} {active} />
 	<WorkspaceCommands />
-	<Sidebar.Inset element="div" class="min-w-0 md:overflow-clip">
-		<TeacherHeader {title} {parentLink} class={quizRoom ? 'xl:hidden' : undefined} />
+	<Sidebar.Inset element="div" class="min-w-0">
+		<TeacherHeader {title} {parentLink} />
 		<main
 			id="workspace-content"
 			data-bounded-correction={boundedCorrection}
+			data-quiz-room={quizRoom}
 			tabindex="-1"
-			class={cn(
-				'workspace-body mx-auto w-full max-w-[100rem] px-4 pt-6 pb-10 sm:px-7 sm:pt-8 xl:px-10',
-				quizRoom && 'xl:px-0 xl:pt-0 xl:pb-0'
-			)}
+			class="workspace-body"
 		>
 			{@render children()}
 		</main>
@@ -66,19 +64,28 @@
 </Sidebar.Provider>
 
 <style>
+	.workspace-body {
+		width: 100%;
+		min-width: 0;
+		max-width: 95rem;
+		margin-inline: auto;
+		padding: clamp(1.5rem, 3.8vw, 3.75rem) clamp(1.25rem, 3.9vw, 4.7rem) 3rem;
+	}
+	.workspace-body[data-bounded-correction='true'] {
+		padding: 1rem clamp(0.75rem, 1.8vw, 2rem) 0;
+	}
+	.workspace-body[data-quiz-room='true'] {
+		padding: 0;
+	}
 	:global(html:has(.teacher-header)) {
-		scroll-padding-block-start: 4.75rem;
+		scroll-padding-block-start: calc(var(--workspace-band-height) + 0.75rem);
 	}
-	@media (max-width: 767px) {
-		:global(html:has(.teacher-header)) {
-			/* Leave focused fields and anchor targets below the compact navigation header. */
-			scroll-padding-block-start: calc(3.25rem + env(safe-area-inset-top, 0px) + 0.75rem);
+	@media (max-width: 47.99rem) {
+		.workspace-body {
+			padding: 1.4rem max(1rem, env(safe-area-inset-right)) 2rem max(1rem, env(safe-area-inset-left));
 		}
-	}
-	@media (min-width: 80rem) and (min-height: 36rem) {
-		#workspace-content[data-bounded-correction='true'] {
-			/* The editor height already reserves the sidebar inset's bottom margin. */
-			padding-bottom: 0;
+		.workspace-body[data-bounded-correction='true'] {
+			padding: 0.75rem 0.7rem 0;
 		}
 	}
 </style>

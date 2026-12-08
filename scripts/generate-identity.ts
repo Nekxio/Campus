@@ -1,8 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { chromium } from '@playwright/test';
 
-const require = createRequire(import.meta.url);
 const generateIdentity = async () => {
 	const css = await readFile(new URL('../src/routes/layout.css', import.meta.url), 'utf8');
 	const tokens = css.match(/:root\s*\{[\s\S]*?\n\}/)?.[0];
@@ -15,7 +13,8 @@ const generateIdentity = async () => {
 	});
 	const svg = (await readFile(iconSource, 'utf8')).replace(/:root\s*\{[^}]*\}/, `:root { ${iconColors.join(' ')} }`);
 	await writeFile(iconSource, svg);
-	const font = await readFile(require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
+	const font = await readFile(new URL('../src/lib/assets/instrument-sans.woff2', import.meta.url));
+	const objects = await readFile(new URL('../src/lib/assets/teaching-objects.webp', import.meta.url));
 	const iconDirectory = new URL('../static/icons/', import.meta.url);
 	await mkdir(iconDirectory, { recursive: true });
 	const browser = await chromium.launch({ channel: 'chrome' });
@@ -51,12 +50,12 @@ const generateIdentity = async () => {
 		await page.setViewportSize({ width: 1200, height: 630 });
 		await page.setContent(`<style>
 			${tokens}
-			@font-face { font-family: Inter; src: url(data:font/woff2;base64,${font.toString('base64')}); font-weight: 100 900; }
-			* { box-sizing: border-box; } body { margin: 0; background: var(--background); color: var(--foreground); font-family: Inter, sans-serif; }
-			main { height: 630px; padding: 80px 96px; display: flex; flex-direction: column; justify-content: space-between; }
+			@font-face { font-family: Instrument; src: url(data:font/woff2;base64,${font.toString('base64')}); font-weight: 100 900; }
+			* { box-sizing: border-box; } body { margin: 0; background: var(--background); color: var(--foreground); font-family: Instrument, sans-serif; }
+			main { position:relative; height: 630px; padding: 80px 96px; display: flex; flex-direction: column; justify-content: space-between; }
 			header { display: flex; align-items: center; gap: 24px; color: var(--primary); font-size: 56px; font-weight: 600; letter-spacing: -0.025em; }
-			svg { width: 64px; height: 64px; } p { margin: 0; font-size: 56px; line-height: 1.25; letter-spacing: -0.025em; font-weight: 400; }
-		</style><main><header>${svg}<span>Campus</span></header><p>Préparer, évaluer,<br>partager les cours.</p></main>`);
+			svg { width: 64px; height: 64px; } .course-object{position:absolute;right:75px;top:125px;width:365px;height:365px;background:url(data:image/webp;base64,${objects.toString('base64')}) 0 0 / 200% 200% no-repeat} p { margin: 0; font-size: 56px; line-height: 1.25; letter-spacing: -0.025em; font-weight: 400; }
+		</style><main><header>${svg}<span>Campus</span></header><p>Préparer, évaluer,<br>partager les cours.</p><span class="course-object" aria-hidden="true"></span></main>`);
 		await page.evaluate(() => document.fonts.ready);
 		await page.screenshot({ path: new URL('../static/campus-og.png', import.meta.url).pathname });
 		console.log('Generated Campus icons and the 1200 × 630 sharing image.');

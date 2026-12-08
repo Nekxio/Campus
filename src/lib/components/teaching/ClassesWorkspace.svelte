@@ -12,6 +12,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import TeachingObject from '#lib/components/shared/TeachingObject.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { ClassesData, ClassSummary } from '#lib/teaching/types.js';
 	import ClassRoster from './ClassRoster.svelte';
@@ -111,11 +112,18 @@
 						<li>
 							<a
 								href={resolve(`/enseignant/classes?classe=${encodeURIComponent(record.id)}`)}
+								aria-label={record.name}
 								aria-current={selected?.id === record.id ? 'page' : undefined}
 								onclick={(event) => {
 									event.preventDefault();
 									void chooseClass(record.id);
-								}}><span>{record.name}</span><ChevronRightIcon aria-hidden="true" /></a
+								}}
+								><TeachingObject kind="class" size="small" />
+								<div>
+									<span>{record.name}</span><small
+										>{record.academicYear} · {record.studentCount} étudiant{record.studentCount > 1 ? 's' : ''}</small
+									>
+								</div></a
 							>
 						</li>
 					{/each}
@@ -222,10 +230,6 @@
 						<Button variant="outline" class="mt-(--space-content) min-h-11 w-full" onclick={() => (attachOpen = true)}>
 							<PlusIcon data-icon="inline-start" aria-hidden="true" />Rattacher un module
 						</Button>
-						<p class="mt-6 text-sm leading-relaxed text-muted-foreground">
-							<strong class="mb-1 block font-medium text-foreground">Une classe pour l’année.</strong>Les modules
-							restent disponibles et peuvent être réutilisés avec d’autres classes.
-						</p>
 					</section>
 				</div>
 			{:else}
@@ -270,8 +274,8 @@
 	.class-directory-layout {
 		display: grid;
 		min-width: 0;
-		gap: 1.5rem;
-		margin-top: var(--space-sections);
+		gap: 1.35rem;
+		margin-top: 1.65rem;
 	}
 	.class-directory {
 		display: none;
@@ -279,77 +283,79 @@
 	.class-detail {
 		min-width: 0;
 	}
-	.class-directory ul {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-	}
-	.class-directory a {
-		display: flex;
-		min-height: 3rem;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.5rem;
-		padding: 0.75rem;
-		border-radius: var(--radius-control);
-		font-size: 0.875rem;
-		transition: background-color var(--motion-fast) var(--ease-work);
-	}
-	.class-directory a span {
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-	.class-directory a :global(svg) {
-		width: 1rem;
-		height: 1rem;
-		flex-shrink: 0;
-	}
-	@media (hover: hover) and (pointer: fine) {
-		.class-directory a:hover {
-			background: var(--muted);
-		}
-	}
-	.class-directory a[aria-current='page'] {
-		background: var(--accent);
-		color: var(--accent-foreground);
-		font-weight: 600;
-	}
 	.class-context {
-		padding-block: 0 1.5rem;
-		border-block-end: 1px solid var(--border);
+		padding: 0.35rem 0 1.1rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.class-context h2 {
+		font: 600 clamp(1.45rem, 2.4vw, 2.2rem)/1.18 var(--font-display);
+		letter-spacing: -0.032em;
 	}
 	.class-body {
 		display: grid;
-		min-width: 0;
-		gap: var(--space-sections);
-		margin-top: 1.5rem;
+		gap: 1.4rem;
+		margin-top: 1.15rem;
+		align-items: start;
 	}
 	.modules-panel {
-		align-self: start;
-		padding-block: 1.5rem;
-		border-block-start: 1px solid var(--border);
+		padding: 0.35rem 0;
+	}
+	.modules-panel :global(ul a) {
+		min-height: 3.5rem;
+		padding: 0.65rem 0.15rem;
 	}
 	.class-sections {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
-		margin-top: 1rem;
+		gap: 0.45rem;
+		margin-top: 0.85rem;
 	}
 	.classes-workspace :global([data-slot='native-select']) {
-		min-height: 2.75rem;
+		min-height: 44px;
 	}
 	@media (min-width: 64rem) {
-		.class-directory-layout:has(.class-directory) {
-			grid-template-columns: 12rem minmax(0, 1fr);
-			gap: 2rem;
-		}
 		.class-directory {
 			display: block;
-			align-self: start;
-			position: sticky;
-			top: 5rem;
-			max-height: calc(100dvh - 6rem);
-			overflow-y: auto;
+		}
+		.class-directory ul {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0.45rem;
+			align-items: center;
+			padding-bottom: 1rem;
+			border-bottom: 1px solid var(--border);
+		}
+		.class-directory a {
+			display: flex;
+			align-items: center;
+			gap: 0.65rem;
+			min-height: 44px;
+			min-width: 8rem;
+			border: 1px solid var(--border);
+			border-radius: var(--radius-control);
+			padding: 0.4rem 0.8rem;
+			font-weight: 550;
+			font-size: 0.88rem;
+			background: var(--card);
+		}
+		.class-directory a div {
+			display: grid;
+		}
+		.class-directory a small {
+			font-weight: 450;
+			font-size: 0.74rem;
+			color: var(--muted-foreground);
+		}
+		.class-directory a[aria-current] {
+			background: var(--accent);
+			border-color: var(--primary);
+			color: var(--accent-foreground);
+		}
+		.class-directory a:hover {
+			border-color: var(--control-border);
+		}
+		.class-directory a :global(svg) {
+			width: 1rem;
 		}
 		.classes-workspace :global(.class-scope) {
 			display: none;
@@ -357,14 +363,9 @@
 		.class-context {
 			margin-top: 0;
 		}
-	}
-	@media (min-width: 90rem) {
 		.class-body {
-			grid-template-columns: minmax(0, 1.65fr) minmax(16rem, 1fr);
-		}
-		.modules-panel {
-			padding-block: 0;
-			border-block-start: 0;
+			grid-template-columns: minmax(0, 1.5fr) minmax(13rem, 0.85fr);
+			gap: clamp(1.3rem, 3vw, 3rem);
 		}
 		.class-sections {
 			display: none;
@@ -374,12 +375,13 @@
 		.classes-heading > div:last-child {
 			width: 100%;
 		}
-		.classes-heading > div:last-child :global([data-slot='button']) {
+		.classes-heading > div:last-child :global(button),
+		.classes-heading > div:last-child :global(a) {
 			flex: 1;
 		}
 	}
-	@media (max-width: 767px), (pointer: coarse) {
-		.classes-workspace :global([data-slot='native-select']) {
+	@media (pointer: coarse) {
+		.classes-workspace :global(select) {
 			font-size: 1rem;
 		}
 	}

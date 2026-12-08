@@ -622,212 +622,221 @@
 			{/if}
 		</Empty.Root>
 	{:else}
-		<AnnualDecision
-			status={selected.status}
-			{canArchive}
-			{canPurge}
-			canRead={hydrated && !busy && !needsRefresh && retryCommand === null}
-			empty={!selected.classes.length && !selected.contexts.length}
-			bind:choice={reviewChoice}
-		/>
+		<div class={['annual-decision-layout', (reviewChoice || selected.status !== 'active') && 'detail-active']}>
+			<AnnualDecision
+				status={selected.status}
+				{canArchive}
+				{canPurge}
+				canRead={hydrated && !busy && !needsRefresh && retryCommand === null}
+				empty={!selected.classes.length && !selected.contexts.length}
+				bind:choice={reviewChoice}
+			/>
 
-		<div id="annual-choice-details" class="flex min-w-0 flex-col gap-5">
-			{#if reviewChoice || selected.status !== 'active'}
-				{#if reviewChoice !== 'history'}<AnnualSummary preview={selected} closing={reviewChoice === 'close'} />{/if}
-				{#if selected.quizCleanupPending}
-					<Alert.Root>
-						<CircleAlertIcon aria-hidden="true" />
-						<Alert.Title>Nettoyage des salles de quiz en attente</Alert.Title>
-						<Alert.Description class="flex flex-col gap-3">
-							<p role="status">
-								{selected.quizCleanupPending}
-								{selected.quizCleanupPending === 1 ? 'salle reste à nettoyer.' : 'salles restent à nettoyer.'}
-							</p>
-							<form
-								method="POST"
-								use:cleanupTransport.enhance
-								onsubmit={cleanupTransport.handleSubmit(resumeQuizCleanup)}
-								aria-busy={cleanupPending}
-							>
-								<Form.Button variant="outline" class="min-h-11" disabled={!hydrated || busy}>
-									{#if cleanupPending}<Spinner data-icon="inline-start" />{/if}
-									{cleanupPending ? 'Nettoyage…' : 'Reprendre le nettoyage des salles'}
-								</Form.Button>
-							</form>
-						</Alert.Description>
-					</Alert.Root>
-				{/if}
-				{#if reviewChoice === 'archive' && selected.status === 'active'}
-					<form
-						method="POST"
-						use:archiveTransport.enhance
-						onsubmit={archiveTransport.handleSubmit((event) => submitOrdinary(event, 'archive'))}
-						aria-busy={pending}
-					>
-						<Form.Button variant="outline" disabled={!canArchive}
-							><ArchiveIcon data-icon="inline-start" />{pending
-								? 'Archivage…'
-								: `Archiver ${selected.academicYear}`}</Form.Button
+			<div id="annual-choice-details" class="flex min-w-0 flex-col gap-5">
+				{#if reviewChoice || selected.status !== 'active'}
+					{#if reviewChoice !== 'history'}<AnnualSummary preview={selected} closing={reviewChoice === 'close'} />{/if}
+					{#if selected.quizCleanupPending}
+						<Alert.Root>
+							<CircleAlertIcon aria-hidden="true" />
+							<Alert.Title>Nettoyage des salles de quiz en attente</Alert.Title>
+							<Alert.Description class="flex flex-col gap-3">
+								<p role="status">
+									{selected.quizCleanupPending}
+									{selected.quizCleanupPending === 1 ? 'salle reste à nettoyer.' : 'salles restent à nettoyer.'}
+								</p>
+								<form
+									method="POST"
+									use:cleanupTransport.enhance
+									onsubmit={cleanupTransport.handleSubmit(resumeQuizCleanup)}
+									aria-busy={cleanupPending}
+								>
+									<Form.Button variant="outline" class="min-h-11" disabled={!hydrated || busy}>
+										{#if cleanupPending}<Spinner data-icon="inline-start" />{/if}
+										{cleanupPending ? 'Nettoyage…' : 'Reprendre le nettoyage des salles'}
+									</Form.Button>
+								</form>
+							</Alert.Description>
+						</Alert.Root>
+					{/if}
+					{#if reviewChoice === 'archive' && selected.status === 'active'}
+						<form
+							method="POST"
+							use:archiveTransport.enhance
+							onsubmit={archiveTransport.handleSubmit((event) => submitOrdinary(event, 'archive'))}
+							aria-busy={pending}
 						>
-					</form>
-				{/if}
+							<Form.Button variant="outline" disabled={!canArchive}
+								><ArchiveIcon data-icon="inline-start" />{pending
+									? 'Archivage…'
+									: `Archiver ${selected.academicYear}`}</Form.Button
+							>
+						</form>
+					{/if}
 
-				<div class="annual-dossier flex min-w-0 flex-col gap-8">
-					<section aria-labelledby="annual-pdf-title" class="flex min-w-0 flex-col gap-3">
-						<div>
-							<h2 id="annual-pdf-title" class="panel-title" tabindex="-1">
-								{selected.status === 'purged' ? 'Suivis de module et séances manuelles conservés' : 'Historique et PDF'}
-							</h2>
-						</div>
-						{#if selected.contexts.length}
-							<ul class="min-w-0 divide-y border-y">
-								{#each selected.contexts as context (context.id)}
-									<li class="annual-context-row flex min-w-0 flex-col gap-3 py-4">
-										<div class="annual-pdf-row min-w-0">
-											<p class="flex min-w-0 items-center gap-3 text-sm font-medium">
-												<FileTextIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span
-													class="min-w-0 wrap-anywhere">{context.moduleTitle}</span
-												>
-											</p>
-											<p class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
-												{context.className}
-											</p>
-											<p class="text-sm text-muted-foreground">
-												{!context.rosterRetained
-													? 'Données purgées'
-													: context.pdf.ready
-														? 'PDF prêt'
-														: `${context.pdf.complete}/${context.pdf.total} résultats complets`}
-											</p>
-											<div class="flex min-w-0 flex-wrap items-center gap-2">
-												<Button
-													variant="outline"
-													disabled={scopeLocked || needsRefresh}
-													href={resolve('/enseignant/modules/[moduleId]/publication', { moduleId: context.moduleId }) +
-														`?contexte=${encodeURIComponent(context.id)}`}
-												>
-													Publication
-												</Button>
-												<Button
-													variant="outline"
-													class="min-h-11"
-													disabled={busy ||
-														needsRefresh ||
-														retryCommand !== null ||
-														!context.pdf.ready ||
-														!context.rosterRetained}
-													onclick={() => download(context)}
-													aria-label={`Télécharger le PDF ${context.moduleTitle} pour ${context.className}, ${selected.academicYear}`}
-												>
-													{#if pdfPending === context.id}<Spinner data-icon="inline-start" />{:else}<DownloadIcon
-															data-icon="inline-start"
-														/>{/if}{pdfPending === context.id ? 'Préparation…' : 'Télécharger le PDF'}
-												</Button>
-												<Button
-													variant="ghost"
-													size="icon-lg"
-													class="size-11"
-													disabled={busy || needsRefresh || retryCommand !== null}
-													aria-expanded={openHistory === context.id}
-													aria-controls={`annual-history-${context.id}`}
-													aria-label={`${openHistory === context.id ? 'Masquer' : 'Consulter'} l’historique de ${context.moduleTitle} pour ${context.className}, ${selected.academicYear}`}
-													onclick={() => inspect(context)}><HistoryIcon aria-hidden="true" /></Button
-												>
-											</div>
-										</div>
-										{#if context.rosterRetained && !context.pdf.ready}<p
-												class="max-w-prose text-sm wrap-anywhere text-muted-foreground"
-											>
-												{context.pdf.reason}
-											</p>{/if}
-										{#if pdfFeedback[context.id]?.message}{#if pdfFeedback[context.id].failed}<Alert.Root
-													variant="destructive"
-													id={`annual-pdf-error-${context.id}`}
-													tabindex={-1}
-													><CircleAlertIcon aria-hidden="true" /><Alert.Title>PDF indisponible</Alert.Title
-													><Alert.Description>{pdfFeedback[context.id].message}</Alert.Description></Alert.Root
-												>{:else}<p role="status" class="text-sm text-muted-foreground">
-													{pdfFeedback[context.id].message}
-												</p>{/if}{/if}
-										<div
-											id={`annual-history-${context.id}`}
-											hidden={openHistory !== context.id && !historyErrors[context.id]}
-										>
-											{#if openHistory === context.id || historyErrors[context.id]}{#if historyPending === context.id}<p
-														role="status"
-														class="flex min-h-11 items-center gap-2 text-sm text-muted-foreground"
-													>
-														<Spinner />Chargement de l’historique…
-													</p>{:else if historyErrors[context.id]}<Alert.Root
-														variant="destructive"
-														id={`annual-history-error-${context.id}`}
-														tabindex={-1}
-														><CircleAlertIcon aria-hidden="true" /><Alert.Title>Historique indisponible</Alert.Title
-														><Alert.Description class="flex flex-col gap-3"
-															><p>{historyErrors[context.id]}</p>
-															{#if !needsRefresh}<Button
-																	variant="outline"
-																	class="min-h-11 self-start"
-																	onclick={() => {
-																		openHistory = null;
-																		void inspect(context);
-																	}}>Réessayer</Button
-																>{/if}</Alert.Description
-														></Alert.Root
-													>{:else if histories[context.id]}<AnnualHistory data={histories[context.id]} />{/if}{/if}
-										</div>
-									</li>
-								{/each}
-							</ul>
-						{:else}<Empty.Root
-								><Empty.Header
-									><Empty.Title>Aucun suivi de module pour cette année</Empty.Title><Empty.Description
-										>Aucun PDF de module ni calendrier annuel à consulter.</Empty.Description
-									></Empty.Header
-								></Empty.Root
-							>{/if}
-					</section>
-					<section aria-label="Décisions sur l’année">
-						<div class="flex min-w-0 flex-col gap-3 border-t pt-5">
-							<div class="flex flex-wrap items-center gap-4">
-								{#if selected.status === 'archived'}<form
-										method="POST"
-										use:reopenTransport.enhance
-										onsubmit={reopenTransport.handleSubmit((event) => submitOrdinary(event, 'reopen'))}
-										aria-busy={pending}
-									>
-										<Form.Button variant="outline" class="min-h-11" disabled={!canReopen}
-											><ArchiveRestoreIcon data-icon="inline-start" />{pending && retryCommand?.action === 'reopen'
-												? 'Réouverture…'
-												: 'Rouvrir l’année'}</Form.Button
-										>
-									</form>
-									<p class="max-w-prose text-sm text-muted-foreground">
-										Rouvrez l’année pour reprendre le travail.
-									</p>{/if}
-								{#if reviewChoice === 'close'}<Button
-										variant="destructive"
-										class="min-h-11 sm:ml-auto"
-										disabled={!canPurge}
-										onclick={() => {
-											errorMessage = '';
-											confirmOpen = true;
-										}}><Trash2Icon data-icon="inline-start" />Vérifier et confirmer la clôture</Button
-									>{/if}
+					<div class="annual-dossier flex min-w-0 flex-col gap-8">
+						<section aria-labelledby="annual-pdf-title" class="flex min-w-0 flex-col gap-3">
+							<div>
+								<h2 id="annual-pdf-title" class="panel-title" tabindex="-1">
+									{selected.status === 'purged'
+										? 'Suivis de module et séances manuelles conservés'
+										: 'Historique et PDF'}
+								</h2>
 							</div>
-							{#if $archiveAllErrors.length || $reopenAllErrors.length}<p role="alert" class="text-sm text-destructive">
-									{[...$archiveAllErrors, ...$reopenAllErrors].flatMap((entry) => entry.messages).join(' ')}
-								</p>{/if}
-							{#if reviewChoice === 'close' && selected.classes.length}<p class="text-sm text-muted-foreground">
-									Confirmation protégée ensuite : saisir « {selected.academicYear} » et confirmer avoir conservé les PDF nécessaires.
-								</p>{/if}
-							<p role="status" class="sr-only">
-								{pending ? `Décision en cours pour l’année ${selected.academicYear}…` : ''}
-							</p>
-						</div>
-					</section>
-				</div>
-			{/if}
+							{#if selected.contexts.length}
+								<ul class="min-w-0 divide-y border-y">
+									{#each selected.contexts as context (context.id)}
+										<li class="annual-context-row flex min-w-0 flex-col gap-3 py-4">
+											<div class="annual-pdf-row min-w-0">
+												<p class="flex min-w-0 items-center gap-3 text-sm font-medium">
+													<FileTextIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span
+														class="min-w-0 wrap-anywhere">{context.moduleTitle}</span
+													>
+												</p>
+												<p class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
+													{context.className}
+												</p>
+												<p class="text-sm text-muted-foreground">
+													{!context.rosterRetained
+														? 'Données purgées'
+														: context.pdf.ready
+															? 'PDF prêt'
+															: `${context.pdf.complete}/${context.pdf.total} résultats complets`}
+												</p>
+												<div class="flex min-w-0 flex-wrap items-center gap-2">
+													<Button
+														variant="outline"
+														disabled={scopeLocked || needsRefresh}
+														href={resolve('/enseignant/modules/[moduleId]/publication', {
+															moduleId: context.moduleId
+														}) + `?contexte=${encodeURIComponent(context.id)}`}
+													>
+														Publication
+													</Button>
+													<Button
+														variant="outline"
+														class="min-h-11"
+														disabled={busy ||
+															needsRefresh ||
+															retryCommand !== null ||
+															!context.pdf.ready ||
+															!context.rosterRetained}
+														onclick={() => download(context)}
+														aria-label={`Télécharger le PDF ${context.moduleTitle} pour ${context.className}, ${selected.academicYear}`}
+													>
+														{#if pdfPending === context.id}<Spinner data-icon="inline-start" />{:else}<DownloadIcon
+																data-icon="inline-start"
+															/>{/if}{pdfPending === context.id ? 'Préparation…' : 'Télécharger le PDF'}
+													</Button>
+													<Button
+														variant="ghost"
+														size="icon-lg"
+														class="size-11"
+														disabled={busy || needsRefresh || retryCommand !== null}
+														aria-expanded={openHistory === context.id}
+														aria-controls={`annual-history-${context.id}`}
+														aria-label={`${openHistory === context.id ? 'Masquer' : 'Consulter'} l’historique de ${context.moduleTitle} pour ${context.className}, ${selected.academicYear}`}
+														onclick={() => inspect(context)}><HistoryIcon aria-hidden="true" /></Button
+													>
+												</div>
+											</div>
+											{#if context.rosterRetained && !context.pdf.ready}<p
+													class="max-w-prose text-sm wrap-anywhere text-muted-foreground"
+												>
+													{context.pdf.reason}
+												</p>{/if}
+											{#if pdfFeedback[context.id]?.message}{#if pdfFeedback[context.id].failed}<Alert.Root
+														variant="destructive"
+														id={`annual-pdf-error-${context.id}`}
+														tabindex={-1}
+														><CircleAlertIcon aria-hidden="true" /><Alert.Title>PDF indisponible</Alert.Title
+														><Alert.Description>{pdfFeedback[context.id].message}</Alert.Description></Alert.Root
+													>{:else}<p role="status" class="text-sm text-muted-foreground">
+														{pdfFeedback[context.id].message}
+													</p>{/if}{/if}
+											<div
+												id={`annual-history-${context.id}`}
+												hidden={openHistory !== context.id && !historyErrors[context.id]}
+											>
+												{#if openHistory === context.id || historyErrors[context.id]}{#if historyPending === context.id}<p
+															role="status"
+															class="flex min-h-11 items-center gap-2 text-sm text-muted-foreground"
+														>
+															<Spinner />Chargement de l’historique…
+														</p>{:else if historyErrors[context.id]}<Alert.Root
+															variant="destructive"
+															id={`annual-history-error-${context.id}`}
+															tabindex={-1}
+															><CircleAlertIcon aria-hidden="true" /><Alert.Title>Historique indisponible</Alert.Title
+															><Alert.Description class="flex flex-col gap-3"
+																><p>{historyErrors[context.id]}</p>
+																{#if !needsRefresh}<Button
+																		variant="outline"
+																		class="min-h-11 self-start"
+																		onclick={() => {
+																			openHistory = null;
+																			void inspect(context);
+																		}}>Réessayer</Button
+																	>{/if}</Alert.Description
+															></Alert.Root
+														>{:else if histories[context.id]}<AnnualHistory data={histories[context.id]} />{/if}{/if}
+											</div>
+										</li>
+									{/each}
+								</ul>
+							{:else}<Empty.Root
+									><Empty.Header
+										><Empty.Title>Aucun suivi de module pour cette année</Empty.Title><Empty.Description
+											>Aucun PDF de module ni calendrier annuel à consulter.</Empty.Description
+										></Empty.Header
+									></Empty.Root
+								>{/if}
+						</section>
+						<section aria-label="Décisions sur l’année">
+							<div class="flex min-w-0 flex-col gap-3 border-t pt-5">
+								<div class="flex flex-wrap items-center gap-4">
+									{#if selected.status === 'archived'}<form
+											method="POST"
+											use:reopenTransport.enhance
+											onsubmit={reopenTransport.handleSubmit((event) => submitOrdinary(event, 'reopen'))}
+											aria-busy={pending}
+										>
+											<Form.Button variant="outline" class="min-h-11" disabled={!canReopen}
+												><ArchiveRestoreIcon data-icon="inline-start" />{pending && retryCommand?.action === 'reopen'
+													? 'Réouverture…'
+													: 'Rouvrir l’année'}</Form.Button
+											>
+										</form>
+										<p class="max-w-prose text-sm text-muted-foreground">
+											Rouvrez l’année pour reprendre le travail.
+										</p>{/if}
+									{#if reviewChoice === 'close'}<Button
+											variant="destructive"
+											class="min-h-11 sm:ml-auto"
+											disabled={!canPurge}
+											onclick={() => {
+												errorMessage = '';
+												confirmOpen = true;
+											}}><Trash2Icon data-icon="inline-start" />Vérifier et confirmer la clôture</Button
+										>{/if}
+								</div>
+								{#if $archiveAllErrors.length || $reopenAllErrors.length}<p
+										role="alert"
+										class="text-sm text-destructive"
+									>
+										{[...$archiveAllErrors, ...$reopenAllErrors].flatMap((entry) => entry.messages).join(' ')}
+									</p>{/if}
+								{#if reviewChoice === 'close' && selected.classes.length}<p class="text-sm text-muted-foreground">
+										Confirmation protégée ensuite : saisir « {selected.academicYear} » et confirmer avoir conservé les PDF
+										nécessaires.
+									</p>{/if}
+								<p role="status" class="sr-only">
+									{pending ? `Décision en cours pour l’année ${selected.academicYear}…` : ''}
+								</p>
+							</div>
+						</section>
+					</div>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </div>
@@ -849,28 +858,32 @@
 {/if}
 
 <style>
+	.annual-workspace {
+		min-width: 0;
+	}
 	.annual-scope {
-		padding: 1.25rem;
-		border-radius: var(--radius);
-		background: var(--muted);
+		padding: 1.3rem;
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-panel);
+	}
+	.annual-decision-layout {
+		display: grid;
+		gap: 1.5rem;
+		min-width: 0;
+		align-items: start;
 	}
 	.annual-dossier {
-		padding: 1.5rem;
-		border-radius: var(--radius);
+		padding: clamp(1rem, 2vw, 2rem);
 		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-panel);
 	}
 	.annual-context-row + .annual-context-row {
 		margin: 0;
 	}
-	@media (max-width: 39.99rem) {
-		.annual-scope,
-		.annual-dossier {
-			padding: 1rem;
-		}
-	}
-
 	.annual-workspace :global([data-slot='native-select']) {
-		min-height: 2.75rem;
+		min-height: 44px;
 	}
 	.annual-pdf-row {
 		display: grid;
@@ -878,7 +891,17 @@
 		align-items: center;
 		gap: 0.75rem;
 	}
-	@media (min-width: 64rem) {
+	@media (min-width: 75rem) {
+		.annual-decision-layout.detail-active {
+			grid-template-columns: minmax(14rem, 0.72fr) minmax(0, 1.8fr);
+			gap: clamp(1.45rem, 2.5vw, 3rem);
+		}
+		.annual-decision-layout.detail-active :global(.annual-decision) {
+			position: sticky;
+			top: calc(var(--workspace-band-height) + 1rem);
+		}
+	}
+	@media (min-width: 90rem) {
 		.annual-pdf-row {
 			grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr);
 			gap: 0.75rem 1.25rem;

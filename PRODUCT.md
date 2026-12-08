@@ -197,7 +197,7 @@ remains preserved on unapplied `wip/database-auth`; it must not be overlaid on t
 ## Brand Commitments
 
 The product name is Campus. No bespoke logo, marketing claims or additional brand identity has
-been approved. [DESIGN.md](DESIGN.md) records the incumbent visual system and approved compositions.
+been approved. [DESIGN.md](DESIGN.md) records the shadcn workspace, the Prompt Library visual direction and the approved compositions.
 Each new page or visual workflow requires an Impeccable brief, layout alternatives and Léo's explicit
 design choice before implementation, including access-management screens.
 

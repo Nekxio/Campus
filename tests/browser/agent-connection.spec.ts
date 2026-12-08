@@ -118,7 +118,7 @@ test('native setup and explicit OAuth expansion keep configured, granted and usa
 			`claude mcp add --transport http --scope user campus-local '${app.origin}/mcp' && claude mcp login campus-local`
 		);
 		await expect(reader.getByRole('button', { name: 'Copier la commande Codex', exact: true })).toHaveCount(0);
-		await reader.getByText('Demander des droits supplémentaires avec Codex', { exact: true }).click();
+		await reader.getByText('Reconnecter Codex ou modifier ses droits', { exact: true }).click();
 		const expansion = reader.getByRole('textbox', { name: 'Commande Codex pour demander tous les droits' });
 		await expect(expansion).toBeVisible();
 		const command = await expansion.inputValue();

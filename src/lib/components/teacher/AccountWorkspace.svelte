@@ -17,13 +17,10 @@
 <div class="account-workspace page-sections">
 	<header>
 		<h1 class="page-title">Compte</h1>
-		<p class="mt-2 max-w-prose supporting-text text-muted-foreground">
-			Gérez vos informations, votre accès et vos applications connectées.
-		</p>
+		<p class="account-name">{userName}</p>
 	</header>
 	<div class="account-columns">
 		<nav class="account-navigation" aria-label="Sections du compte">
-			<p class="account-name panel-title">{userName}</p>
 			<div class="account-links">
 				<Button
 					variant="ghost"
@@ -49,49 +46,54 @@
 
 <style>
 	.account-workspace {
-		max-width: 70rem;
+		max-width: 78rem;
 	}
-	.account-columns {
-		display: grid;
-		min-width: 0;
-		gap: 2rem;
+	.account-workspace header {
+		display: flex;
+		align-items: center;
+		gap: 0.85rem;
+		flex-wrap: wrap;
 	}
-	.account-navigation,
+	.account-name {
+		font: 0.87rem var(--font-ui);
+		color: var(--muted-foreground);
+		overflow-wrap: anywhere;
+	}
+	.account-columns,
 	.account-content {
 		min-width: 0;
 	}
-	.account-name {
-		margin-bottom: 1rem;
-		overflow-wrap: anywhere;
+	.account-navigation {
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 1.5rem;
 	}
 	.account-links {
 		display: flex;
+		align-items: end;
+		gap: 1rem;
 		flex-wrap: wrap;
-		gap: 0.5rem;
 	}
 	.account-links :global(a) {
-		justify-content: start;
-		min-height: 2.75rem;
+		min-height: 44px;
+		padding: 0.5rem 0.1rem;
+		border-radius: 0;
+		color: var(--muted-foreground);
+		font-size: 0.865rem;
 		white-space: normal;
 		text-align: start;
 	}
 	.account-links :global(a[aria-current='page']) {
-		color: var(--accent-foreground);
-		background: var(--accent);
-		font-weight: 600;
+		font-weight: 620;
+		color: var(--foreground);
+		box-shadow: inset 0 -2px var(--primary);
 	}
-	@media (min-width: 64rem) {
-		.account-columns {
-			grid-template-columns: 13rem minmax(0, 1fr);
-		}
-		.account-navigation {
-			position: sticky;
-			top: 6rem;
-			align-self: start;
-		}
+	.account-links :global(a:hover) {
+		background: transparent;
+		color: var(--primary);
+	}
+	@media (max-width: 30rem) {
 		.account-links {
-			flex-direction: column;
-			align-items: stretch;
+			gap: 0.65rem;
 		}
 	}
 </style>

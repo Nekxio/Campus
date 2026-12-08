@@ -17,6 +17,14 @@
 	} = $props();
 </script>
 
+{#snippet indexLinks()}
+	<ul>
+		{#each sections as section (section.id)}<li>
+				<a href={'#' + section.id}>{section.title}</a>
+			</li>{/each}
+	</ul>
+{/snippet}
+
 <PageHead {title} {description} publicContent />
 <svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 
@@ -28,26 +36,28 @@
 			<p class="introduction">{description}</p>
 			<p class="updated">Version du <time datetime="2026-11-12">12 novembre 2026</time></p>
 		</header>
-		<nav aria-label="Sommaire" class="legal-contents work-surface">
-			<details class="group">
-				<summary class="flex min-h-11 items-center justify-between gap-3 rounded-control">
-					<span class="item-title">Sommaire</span>
-					<ChevronDownIcon
-						class="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
-						aria-hidden="true"
-					/>
-				</summary>
-				<ul>
-					{#each sections as section (section.id)}<li>
-							<a href={'#' + section.id}>{section.title}</a>
-						</li>{/each}
-				</ul>
-			</details>
-		</nav>
-		<div
-			class="legal-copy prose max-w-none prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none"
-		>
-			{@render children()}
+		<div class="legal-layout">
+			<nav aria-label="Sommaire" class="legal-contents work-surface">
+				<details class="group compact-contents">
+					<summary class="flex min-h-11 items-center justify-between gap-3 rounded-control">
+						<span class="item-title">Sommaire</span>
+						<ChevronDownIcon
+							class="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+							aria-hidden="true"
+						/>
+					</summary>
+					{@render indexLinks()}
+				</details>
+				<div class="wide-contents">
+					<h2 class="item-title">Sommaire</h2>
+					{@render indexLinks()}
+				</div>
+			</nav>
+			<div
+				class="legal-copy prose max-w-none prose-headings:font-semibold prose-code:before:content-none prose-code:after:content-none"
+			>
+				{@render children()}
+			</div>
 		</div>
 	</main>
 	<LegalFooter class="mt-auto" />
@@ -227,6 +237,57 @@
 		.legal-copy :global(.storage-duration) {
 			grid-column: 2;
 			grid-row: 1 / 3;
+		}
+	}
+	.legal-layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+	}
+	.legal-contents {
+		align-self: start;
+		border-radius: var(--radius-control);
+		padding: 0.5rem 1rem;
+	}
+	.wide-contents {
+		display: none;
+	}
+	@media (min-width: 64rem) {
+		main {
+			width: min(calc(100% - 5rem), 72rem);
+		}
+		main > header {
+			max-width: 66ch;
+			margin-bottom: clamp(2rem, 4vw, 3.8rem);
+		}
+		.legal-layout {
+			grid-template-columns: minmax(10rem, 15.5rem) minmax(0, 65ch);
+			align-items: start;
+			gap: clamp(2.5rem, 5vw, 5.5rem);
+		}
+		.legal-contents {
+			position: sticky;
+			top: 1.5rem;
+			max-height: calc(100dvh - 3rem);
+			overflow: auto;
+			padding: 1rem 1.15rem;
+		}
+		.compact-contents {
+			display: none;
+		}
+		.wide-contents {
+			display: block;
+		}
+		.legal-contents ul {
+			list-style: none;
+			padding-left: 0;
+		}
+		.legal-contents a {
+			min-height: 44px;
+			padding: 0.45rem 0;
+		}
+		.legal-copy :global(section:first-child) {
+			margin-top: 0;
 		}
 	}
 </style>

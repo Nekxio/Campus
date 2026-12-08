@@ -1,4 +1,7 @@
 <script lang="ts">
+	import BrandMark from '#lib/components/shared/BrandMark.svelte';
+	import MoreIcon from '@lucide/svelte/icons/chevrons-up-down';
+	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import { notifyAfterNavigation } from '#lib/client/notifications.js';
 	import PlugIcon from '@lucide/svelte/icons/plug';
@@ -10,9 +13,9 @@
 	import BookIcon from '@lucide/svelte/icons/book-open';
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import QuizIcon from '@lucide/svelte/icons/list-checks';
-	import BrandMark from '#lib/components/shared/BrandMark.svelte';
+
 	import PenIcon from '@lucide/svelte/icons/clipboard-pen';
-	import DotsIcon from '@lucide/svelte/icons/ellipsis-vertical';
+
 	import UserIcon from '@lucide/svelte/icons/user-round';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
@@ -30,12 +33,26 @@
 		active?: 'home' | 'classes' | 'modules' | 'quiz' | 'grading' | 'student-view' | 'applications' | 'account';
 	} = $props();
 	const sidebar = Sidebar.useSidebar();
+	const proposalsOpen = $derived(page.url.pathname === '/enseignant/propositions');
+	const destinationsList = [
+		{ key: 'home', label: 'Accueil', href: '/', icon: HomeIcon },
+		{ key: 'modules', label: 'Mes cours', href: '/enseignant/modules', icon: BookIcon },
+		{ key: 'classes', label: 'Classes', href: '/enseignant/classes', icon: UsersIcon },
+		{ key: 'quiz', label: 'Quiz', href: '/enseignant/quiz', icon: QuizIcon },
+		{ key: 'grading', label: 'Notation', href: '/enseignant/notation', icon: PenIcon },
+		{ key: 'student-view', label: 'Liens étudiants', href: '/enseignant/vue-etudiante', icon: GlobeIcon }
+	] as const;
+	const navigationGroups = [
+		{ name: 'Enseignement', items: destinationsList.slice(0, 3) },
+		{ name: 'Évaluation', items: destinationsList.slice(3, 5) },
+		{ name: 'Publication', items: destinationsList.slice(5) }
+	];
 	const initials = $derived(getInitials(userName));
 	let signingOut = $state(false);
 	let signOutFailed = $state(false);
 	let userMenuOpen = $state(false);
 	let signOutSummary = $state<HTMLDivElement | null>(null);
-	const navigationVisible = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
+	const navigationVisible = $derived(!sidebar.isMobile || sidebar.openMobile);
 	const inlineSignOutVisible = $derived(navigationVisible && !userMenuOpen);
 
 	$effect(() => {
@@ -95,155 +112,76 @@
 	</div>
 {/snippet}
 
-<Sidebar.Root
-	variant="sidebar"
-	collapsible="offcanvas"
-	inert={!sidebar.isMobile && !sidebar.open}
-	aria-hidden={!sidebar.isMobile && !sidebar.open ? true : undefined}
->
-	<Sidebar.Header class="h-16 shrink-0 justify-center px-4 py-2">
+<Sidebar.Root variant="sidebar" collapsible="icon" class="campus-sidebar">
+	<Sidebar.Header class="min-h-16 justify-center px-4 py-2">
 		<nav aria-label="Accueil de Campus">
-			<Sidebar.Menu>
-				<Sidebar.MenuItem>
-					<Sidebar.MenuButton class="[&_svg]:size-6">
-						{#snippet child({ props })}
-							<a {...props} href={resolve('/')} onclick={closeNavigation}>
-								<BrandMark /><span class="campus-wordmark">Campus</span>
-							</a>
-						{/snippet}
-					</Sidebar.MenuButton>
-				</Sidebar.MenuItem>
-			</Sidebar.Menu>
+			<a href={resolve('/')} onclick={closeNavigation} class="brand-home" aria-label="Campus" title="Campus"
+				><BrandMark /><span class="nav-label">Campus</span></a
+			>
 		</nav>
 	</Sidebar.Header>
-	<Sidebar.Content class="pt-4">
-		<Sidebar.Group>
-			<Sidebar.GroupContent>
-				<nav aria-label="Navigation principale">
+	<Sidebar.Content>
+		<nav aria-label="Navigation principale" class="pt-3">
+			{#each navigationGroups as group (group.name)}
+				<Sidebar.Group role="group" aria-label={`Navigation · ${group.name}`} class="sidebar-section"
+					><p class="sidebar-caption">{group.name}</p>
 					<Sidebar.Menu>
-						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={active === 'home'}>
-								{#snippet child({ props })}
-									<a
-										{...props}
-										href={resolve('/')}
-										aria-current={active === 'home' ? 'page' : undefined}
-										onclick={closeNavigation}
-									>
-										<HomeIcon aria-hidden="true" /><span>Accueil</span>
-									</a>
-								{/snippet}
-							</Sidebar.MenuButton>
-						</Sidebar.MenuItem>
-						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={active === 'modules'}>
-								{#snippet child({ props })}
-									<a
-										aria-current={active === 'modules' ? 'page' : undefined}
-										{...props}
-										href={resolve('/enseignant/modules')}
-										onclick={closeNavigation}
-									>
-										<BookIcon aria-hidden="true" /><span>Mes cours</span>
-									</a>
-								{/snippet}
-							</Sidebar.MenuButton>
-						</Sidebar.MenuItem>
-						<Sidebar.MenuItem
-							><Sidebar.MenuButton isActive={active === 'classes'}>
-								{#snippet child({ props })}<a
-										{...props}
-										href={resolve('/enseignant/classes')}
-										aria-current={active === 'classes' ? 'page' : undefined}
-										onclick={closeNavigation}><UsersIcon aria-hidden="true" /><span>Classes</span></a
-									>{/snippet}
-							</Sidebar.MenuButton></Sidebar.MenuItem
-						>
-						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={active === 'quiz'}>
-								{#snippet child({ props })}<a
-										{...props}
-										href={resolve('/enseignant/quiz')}
-										aria-current={active === 'quiz' ? 'page' : undefined}
-										onclick={closeNavigation}><QuizIcon aria-hidden="true" /><span>Quiz</span></a
-									>{/snippet}
-							</Sidebar.MenuButton>
-						</Sidebar.MenuItem>
-						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={active === 'grading'}>
-								{#snippet child({ props })}
-									<a
-										{...props}
-										href={resolve('/enseignant/notation')}
-										aria-current={active === 'grading' && page.url.pathname !== '/enseignant/propositions'
-											? 'page'
-											: undefined}
-										onclick={closeNavigation}><PenIcon aria-hidden="true" /><span>Notation</span></a
-									>
-								{/snippet}
-							</Sidebar.MenuButton>
-							{#if active === 'grading'}
-								<Sidebar.MenuSub>
-									<Sidebar.MenuSubItem>
-										<Sidebar.MenuSubButton
-											href={resolve('/enseignant/propositions')}
-											isActive={page.url.pathname === '/enseignant/propositions'}
-											aria-current={page.url.pathname === '/enseignant/propositions' ? 'page' : undefined}
+						{#each group.items as item (item.href)}
+							{@const selected = active === item.key && !(item.key === 'grading' && proposalsOpen)}
+							<Sidebar.MenuItem
+								><Sidebar.MenuButton isActive={selected} tooltipContent={item.label}>
+									{#snippet child({ props })}<a
+											{...props}
+											href={resolve(item.href)}
+											aria-label={item.label}
+											aria-current={selected ? 'page' : undefined}
 											onclick={closeNavigation}
-											class="h-auto min-h-11 gap-1.5 px-2.5 py-1 [&>span:last-child]:wrap-anywhere [&>span:last-child]:whitespace-normal!"
-											><ListChecksIcon aria-hidden="true" /><span>Propositions</span></Sidebar.MenuSubButton
 										>
-									</Sidebar.MenuSubItem>
-								</Sidebar.MenuSub>
-							{/if}
-						</Sidebar.MenuItem>
-						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={active === 'student-view'}>
-								{#snippet child({ props })}
-									<a
-										{...props}
-										href={resolve('/enseignant/vue-etudiante')}
-										aria-current={active === 'student-view' ? 'page' : undefined}
-										onclick={closeNavigation}
-									>
-										<BookIcon aria-hidden="true" /><span>Liens étudiants</span>
-									</a>
-								{/snippet}
-							</Sidebar.MenuButton>
-						</Sidebar.MenuItem>
+											<item.icon aria-hidden="true" /><span class="nav-label">{item.label}</span>
+										</a>{/snippet}
+								</Sidebar.MenuButton></Sidebar.MenuItem
+							>
+						{/each}
+						{#if group.name === 'Évaluation' && active === 'grading'}
+							<Sidebar.MenuItem
+								><Sidebar.MenuButton isActive={proposalsOpen} tooltipContent="Propositions">
+									{#snippet child({ props })}<a
+											{...props}
+											href={resolve('/enseignant/propositions')}
+											aria-label="Propositions"
+											aria-current={proposalsOpen ? 'page' : undefined}
+											onclick={closeNavigation}
+											><ListChecksIcon aria-hidden="true" /><span class="nav-label">Propositions</span></a
+										>{/snippet}
+								</Sidebar.MenuButton></Sidebar.MenuItem
+							>
+						{/if}
 					</Sidebar.Menu>
-				</nav>
-			</Sidebar.GroupContent>
-		</Sidebar.Group>
+				</Sidebar.Group>
+			{/each}
+		</nav>
 	</Sidebar.Content>
-	<Sidebar.Footer class="gap-3 p-3">
-		<Sidebar.Menu>
-			<Sidebar.MenuItem>
+	<Sidebar.Footer class="px-2 py-3">
+		<Sidebar.Menu
+			><Sidebar.MenuItem>
 				<DropdownMenu.Root bind:open={userMenuOpen}>
-					<DropdownMenu.Trigger>
-						{#snippet child({ props })}
-							<Sidebar.MenuButton
+					<DropdownMenu.Trigger
+						>{#snippet child({ props })}<Sidebar.MenuButton
 								{...props}
 								size="lg"
-								class="grid h-auto min-h-14 grid-cols-[1.5rem_minmax(0,1fr)_1rem] gap-x-2 gap-y-1 py-2"
+								tooltipContent={userName}
+								class="flex w-full items-center gap-2"
 								aria-label={`Menu utilisateur de ${userName}`}
 							>
-								<Avatar.Root aria-hidden="true" class="size-6">
-									<Avatar.Fallback style="--muted-foreground: var(--foreground)">{initials}</Avatar.Fallback>
-								</Avatar.Root>
-								<span class="min-w-0 truncate text-start text-sm font-medium text-foreground">{userName}</span>
-								<DotsIcon aria-hidden="true" class="size-4" />
-								<span
-									class="col-span-3 min-w-0 text-start text-xs wrap-anywhere whitespace-normal! text-muted-foreground"
-									style="--muted-foreground: var(--foreground)">Espace enseignant</span
-								>
-							</Sidebar.MenuButton>
-						{/snippet}
-					</DropdownMenu.Trigger>
+								<span class="identity-initials" aria-hidden="true">{initials}</span><span class="identity-label"
+									><b>{userName}</b><small>Espace enseignant</small></span
+								><MoreIcon class="account-more ml-auto size-4" aria-hidden="true" /></Sidebar.MenuButton
+							>{/snippet}</DropdownMenu.Trigger
+					>
 					<DropdownMenu.Content
 						id="sidebar-account-menu"
 						class="min-w-56"
-						side={sidebar.isMobile ? 'bottom' : 'right'}
+						side={sidebar.isMobile ? 'top' : 'right'}
 						align="end"
 						sideOffset={4}
 						onCloseAutoFocus={restoreMenuFocus}
@@ -285,15 +223,106 @@
 						</DropdownMenu.Group>
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
-			</Sidebar.MenuItem>
-		</Sidebar.Menu>
-		{#if signOutFailed && inlineSignOutVisible}
-			<Alert.Root bind:ref={signOutSummary} tabindex={-1}>
-				<Alert.Title>Déconnexion non aboutie</Alert.Title>
-				<Alert.Description
-					>La déconnexion n’a pas pu être confirmée. Réessayez depuis le menu utilisateur.</Alert.Description
-				>
-			</Alert.Root>
-		{/if}
+			</Sidebar.MenuItem></Sidebar.Menu
+		>
+		{#if signOutFailed && inlineSignOutVisible}<Alert.Root bind:ref={signOutSummary} tabindex={-1}
+				><Alert.Title>Déconnexion non aboutie</Alert.Title><Alert.Description
+					>Réessayez depuis le menu utilisateur.</Alert.Description
+				></Alert.Root
+			>{/if}
 	</Sidebar.Footer>
 </Sidebar.Root>
+
+<style>
+	.brand-home {
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+		gap: 0.62rem;
+		color: var(--foreground);
+		font: 650 1.3rem/1.1 var(--font-display);
+		letter-spacing: -0.036em;
+	}
+	.brand-home :global(img) {
+		width: 1.75rem;
+		height: 1.75rem;
+	}
+	.sidebar-section {
+		padding-inline: 0.5rem;
+	}
+	.sidebar-caption {
+		color: var(--muted-foreground);
+		font-size: 0.73rem;
+		font-weight: 580;
+		margin: 0.55rem 0.65rem;
+	}
+	:global(.campus-sidebar [data-slot='sidebar-header']) {
+		border-bottom: 1px solid var(--sidebar-border);
+	}
+	:global(.campus-sidebar [data-sidebar='menu-button']) {
+		color: var(--sidebar-foreground);
+		font-size: 0.88rem;
+		min-height: 44px;
+		justify-content: start;
+		padding-inline: 0.65rem;
+	}
+	:global(.campus-sidebar [data-sidebar='menu-button'][aria-current='page']) {
+		background: var(--sidebar-accent);
+		color: var(--sidebar-accent-foreground);
+		font-weight: 620;
+	}
+	:global(.campus-sidebar [data-sidebar='menu-button'][aria-current='page'] svg) {
+		color: var(--primary);
+	}
+	:global(.campus-sidebar [data-slot='sidebar-footer']) {
+		border-top: 1px solid var(--sidebar-border);
+	}
+	:global(.campus-sidebar .identity-initials) {
+		display: inline-grid;
+		flex: none;
+		place-items: center;
+		width: 1.95rem;
+		height: 1.95rem;
+		background: var(--muted);
+		color: var(--foreground);
+		border: 1px solid var(--border);
+		border-radius: 0.5rem;
+		font: 600 0.76rem var(--font-ui);
+	}
+	.identity-label {
+		min-width: 0;
+		display: grid;
+		line-height: 1.32;
+	}
+	.identity-label b {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-size: 0.81rem;
+		font-weight: 600;
+	}
+	.identity-label small {
+		font-size: 0.72rem;
+		color: var(--muted-foreground);
+	}
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .nav-label),
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .sidebar-caption),
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .identity-label),
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .account-more) {
+		display: none;
+	}
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar [data-sidebar='menu-button']) {
+		width: 44px;
+		height: 44px;
+		justify-content: center;
+		padding: 0;
+	}
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .sidebar-section) {
+		padding-inline: 0.3rem;
+	}
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .brand-home) {
+		justify-content: center;
+	}
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar [data-slot='sidebar-header']) {
+		padding-inline: 0.25rem;
+	}
+</style>
