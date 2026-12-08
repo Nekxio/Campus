@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { GradeGridData, RubricAssessment } from './grading.js';
 import { rubricDraftSchema } from './grading.js';
-import { gradeExportStatus, projectFinalGradeExport, finalGradeExportSchema } from './grade-export.js';
+import {
+	firstBlockingCorrection,
+	gradeExportStatus,
+	projectFinalGradeExport,
+	finalGradeExportSchema
+} from './grade-export.js';
 
 function completeGrid(): GradeGridData {
 	return {
@@ -87,6 +92,38 @@ const scoredGrid = (sections: { kind: RubricAssessment['kind']; maxPoints: numbe
 	return grid;
 };
 const date = new Date('2026-10-13T12:00:00Z');
+describe('First actionable PDF blocker', () => {
+	it('uses roster order and skips valid zeroes, justified absences and formative work', () => {
+		const grid = completeGrid();
+		grid.students[0].corrections[0].status = 'absent_unjustified';
+		grid.students[1].corrections[0].status = 'absent_justified';
+		grid.students[2].corrections[0].status = 'to_evaluate';
+		grid.students[3].corrections[0].scores[0].points = 16;
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))).toEqual({
+			studentId: 'student-2',
+			name: 'Étudiant fictif 2',
+			assessmentId: 'assessment-0'
+		});
+		grid.students[2].corrections[0].status = 'graded';
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))?.studentId).toBe('student-3');
+		grid.students[3].corrections[0].scores[0].points = 0;
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))).toBeNull();
+		grid.students[1].corrections[0].status = 'absent_unjustified';
+		expect(gradeExportStatus(grid).ready).toBe(true);
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))).toBeNull();
+	});
+	it('never directs a rubric or result-configuration problem to a student', () => {
+		const grid = completeGrid();
+		grid.students[0].corrections = [];
+		grid.rubric!.assessments[0].lines = [];
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))).toBeNull();
+		grid.rubric!.assessments[0].lines = completeGrid().rubric!.assessments[0].lines;
+		grid.rubric!.results[0].rule = { kind: 'points_ratio', assessmentIds: ['assessment-0', 'missing'] };
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))).toBeNull();
+		grid.rubric!.results = [];
+		expect(firstBlockingCorrection(grid, gradeExportStatus(grid))).toBeNull();
+	});
+});
 describe('Final module export', () => {
 	it('exports equal quiz weights despite different quiz point maxima', () => {
 		const grid = scoredGrid([

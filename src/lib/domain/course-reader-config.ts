@@ -1,7 +1,11 @@
+import { z } from 'zod';
+import { idSchema } from './contracts.js';
+import { courseAnchorSchema, semesterSchema, type StudentContent } from './pedagogy.js';
 import type { publicationSections, PublicationSnapshot } from './publication.js';
 
 export type CourseTab = (typeof publicationSections)[number]['id'] | 'objectives' | 'quiz';
-export type DossierSection = 'consignes' | 'bareme' | 'remise' | 'fichiers';
+const dossierSectionSchema = z.enum(['consignes', 'bareme', 'remise', 'fichiers']);
+export type DossierSection = z.infer<typeof dossierSectionSchema>;
 export type CourseDestination = {
 	tab: CourseTab;
 	exercise?: string;
@@ -12,120 +16,165 @@ export type CourseDestination = {
 	anchor?: string;
 };
 export const canonicalCourseTab = (tab: string | null) => (tab === 'consignes' || tab === 'remise' ? 'dossiers' : tab);
-export type CourseReference = {
-	label: string;
-	target: CourseDestination | { exerciseAnchor: string };
-};
 
-type Headings = Record<string, string>;
-type DossierReference = {
-	semester?: 'S1' | 'S2';
-	headings?: Headings;
-	introLinks?: CourseReference[];
-	sectionLinks?: Record<string, CourseReference[]>;
-	sectionDownloads?: Record<string, { filename: string; label: string }>;
-};
-
-export type CourseReaderReferences = {
-	hiddenResourceIds?: readonly string[];
-	moduleHeadings?: Headings;
-	dossiers?: Record<string, DossierReference>;
-	pdfTemplate?: string;
-	assessmentNote?: { lessonId: string; text: string; anchor: string };
-	watchResources?: { lessonId: string; anchor: string; title: string };
-	resourceDescriptions?: Record<string, string>;
-	exerciseLinks?: Record<string, CourseReference[]>;
-	lessonLinks?: Record<string, CourseReference[]>;
-};
-
-const s1 = 'b9853eeb-a3a4-49e4-8c60-b15f81bc42be';
-const s2 = '6a102ebd-eb91-4555-88ef-3eee15690252';
-const watchLesson = 'd2e68628-166c-41ff-83fb-d6b523b0fc7a';
-const openBrief: CourseReference = {
-	label: 'Ouvrir le brief Pixel & Manette',
-	target: { tab: 'dossiers', anchor: 'pixel-manette' }
-};
-const openS2: CourseReference = {
-	label: 'Ouvrir le dossier S2',
-	target: { tab: 'dossiers', dossier: s2, section: 'consignes' }
-};
-
-const professionalDevelopment = {
-	hiddenResourceIds: ['ed07ddd1-dd13-48de-ab73-3c1f8e23cc67'],
-	moduleHeadings: {
-		'Remise sur Teams': 'remise-teams',
-		'Mise en page': 'mise-en-page-du-pdf',
-		'Mise en page du PDF': 'mise-en-page-du-pdf',
-		'Évaluation de chaque semestre': 'evaluation-du-semestre',
-		'Pixel & Manette · Commande du premier site de vente': 'pixel-manette',
-		'Annexe 3 · Relevés de l’équipe de référence, vendredis 15 et 29 janvier 2027': 'pixel-manette-releves'
-	},
-	dossiers: {
-		[s1]: { semester: 'S1' },
-		[s2]: {
-			semester: 'S2',
-			headings: {
-				'Demande de l’association': 'passerelle',
-				'Demande de l’association Passerelle': 'passerelle',
-				'Relevés du cas Passerelle': 'passerelle-releves'
-			},
-			introLinks: [
-				{ label: 'Lire le brief Passerelle', target: { tab: 'dossiers', dossier: s2, anchor: 'passerelle' } },
-				{
-					label: 'Voir les relevés Passerelle',
-					target: { tab: 'dossiers', dossier: s2, anchor: 'passerelle-releves' }
-				}
-			],
-			sectionLinks: {
-				'passerelle-releves': [
-					{ label: 'Ouvrir l’atelier sur le filtre', target: { exerciseAnchor: 'passerelle-filtre' } }
-				]
-			},
-			sectionDownloads: {
-				'passerelle-releves': { filename: 'cas-portail-donnees.xlsx', label: 'Télécharger le classeur' }
-			}
-		}
-	},
-	pdfTemplate: '/documents/gabarit-dossier.docx',
-	assessmentNote: {
-		lessonId: 'f9e9b164-f2a9-4c24-978e-209499f49516',
-		text: 'Le quiz 1 du 3 décembre remplacera ce résultat dans la note du semestre.',
-		anchor: 'evaluation-du-semestre'
-	},
-	watchResources: { lessonId: watchLesson, anchor: 'veille', title: 'Veille' },
-	exerciseLinks: {
-		'472d0f61-fb02-4d67-b9a2-9269666bf126': [openBrief],
-		'4958b30b-a73e-4196-8228-cc16b09c9560': [openBrief],
-		'853cf5a6-355d-4724-a0f3-8cccd80418e5': [
-			openBrief,
-			{ label: 'Voir les relevés de suivi', target: { tab: 'dossiers', anchor: 'pixel-manette-releves' } }
-		],
-		'3970c815-635a-4389-a9f1-3843ccaa1f26': [
-			{ label: 'Comparer les fiches', target: { tab: 'supports', exercise: '9c4d417f-98ac-4230-b42a-210cf2645b78' } }
-		],
-		'd84ee9b4-5076-4716-bff5-2a6112b29bec': [
-			{ label: 'Ouvrir le dossier S1', target: { tab: 'dossiers', dossier: s1, section: 'consignes' } }
-		],
-		'53739053-8c70-4393-9e04-bdaf4db7ddab': [
-			{ label: 'Voir les modalités de remise', target: { tab: 'dossiers', dossier: s2, section: 'remise' } }
-		]
-	},
-	lessonLinks: {
-		[watchLesson]: [{ label: 'Ouvrir les ressources de veille', target: { tab: 'ressources', anchor: 'veille' } }],
-		'1a58ec27-2e87-4de6-ba25-93cbb8ca3c9e': [openS2],
-		'9f0ac563-7671-4d43-8049-18f237fc0975': [openS2],
-		'8f5f252d-4b9a-4a64-b210-744d600cf43a': [openS2]
-	}
-} satisfies CourseReaderReferences;
-
-const references = new Map<string, CourseReaderReferences>([
-	['c8a5f1a8-b4f1-431f-b048-2f581caf34a7', professionalDevelopment]
+const label = z.string().trim().min(1).max(200);
+const anchor = courseAnchorSchema.optional();
+const lessonIdentity = z.union([idSchema, z.literal('general')]);
+const destinationSchema = z.union([
+	z
+		.strictObject({ tab: z.literal('supports'), anchor, exercise: idSchema.optional(), document: idSchema.optional() })
+		.refine(({ exercise, document }) => !exercise || !document),
+	z
+		.strictObject({
+			tab: z.literal('dossiers'),
+			anchor,
+			dossier: idSchema.optional(),
+			section: dossierSectionSchema.optional()
+		})
+		.refine(({ dossier, section }) => !section || Boolean(dossier)),
+	z.strictObject({ tab: z.literal('suivi'), anchor, lesson: lessonIdentity.optional() }),
+	z.strictObject({ tab: z.literal('ressources'), anchor }),
+	z.strictObject({ tab: z.literal('objectives') })
 ]);
+const authoredTargetSchema = z.union([destinationSchema, z.strictObject({ exerciseAnchor: courseAnchorSchema })]);
+export const authoredCourseReferenceSchema = z.strictObject({ label, target: authoredTargetSchema });
+export type CourseReference = { label: string; target: CourseDestination | { exerciseAnchor: string } };
 
-export const courseReaderReferences = (publicId: string): CourseReaderReferences => references.get(publicId) ?? {};
+const limitedRecord = <K extends z.ZodString | z.ZodUUID, V extends z.ZodType>(key: K, value: V) =>
+	z.record(key, value).refine((entries) => Object.keys(entries).length <= 200, 'Limitez cette liste à 200 entrées.');
+const headings = limitedRecord(z.string().min(1).max(300), courseAnchorSchema);
+const download = z.strictObject({
+	filename: z
+		.string()
+		.max(200)
+		.regex(/^[\p{L}\p{N}][\p{L}\p{N} _.-]*\.[a-zA-Z0-9]+$/u),
+	label
+});
+const presentation = {
+	moduleHeadings: headings.optional(),
+	pdfTemplate: z.literal('/documents/gabarit-dossier.docx').optional(),
+	assessmentNote: z
+		.strictObject({ lessonId: idSchema, text: z.string().trim().min(1).max(1000), anchor: courseAnchorSchema })
+		.optional(),
+	watchResources: z.strictObject({ lessonId: idSchema, anchor: courseAnchorSchema, title: label }).optional(),
+	resourceDescriptions: limitedRecord(idSchema, z.string().trim().min(1).max(1000)).optional()
+};
+const readerSchema = <Target extends z.ZodType>(target: Target) => {
+	const links = z.array(z.strictObject({ label, target })).max(50);
+	return z.strictObject({
+		...presentation,
+		dossiers: limitedRecord(
+			idSchema,
+			z.strictObject({
+				semester: semesterSchema.optional(),
+				headings: headings.optional(),
+				introLinks: links.optional(),
+				sectionLinks: limitedRecord(courseAnchorSchema, links).optional(),
+				sectionDownloads: limitedRecord(courseAnchorSchema, download).optional()
+			})
+		).optional(),
+		exerciseLinks: limitedRecord(idSchema, links).optional(),
+		lessonLinks: limitedRecord(idSchema, links).optional()
+	});
+};
+export const publicCourseReaderSchema = readerSchema(destinationSchema);
+export const moduleCourseReaderSchema = readerSchema(authoredTargetSchema).extend({
+	hiddenResourceIds: z
+		.array(idSchema)
+		.max(200)
+		.refine((ids) => new Set(ids).size === ids.length, 'Retirez les références en double.')
+		.optional()
+});
+export type CourseReaderReferences = z.infer<typeof moduleCourseReaderSchema>;
+type AuthoredReference = z.infer<typeof authoredCourseReferenceSchema>;
+export const legacyCourseReaderSchema = z.strictObject({ publicId: idSchema, reader: moduleCourseReaderSchema });
 
-export const visibleCourseSnapshot = (snapshot: PublicationSnapshot, publicId: string): PublicationSnapshot => {
-	const hidden = new Set(courseReaderReferences(publicId).hiddenResourceIds);
+export type ReaderIdentities = Record<
+	'dossier' | 'exercise' | 'document' | 'lesson' | 'resource',
+	ReadonlyMap<string, string>
+>;
+export const identityMap = (ids: Iterable<string>) => new Map(Array.from(ids, (id) => [id, id]));
+export const readerIdentityMaps = (
+	content: StudentContent,
+	resources: { id: string }[],
+	lessons: { id: string }[]
+): ReaderIdentities => ({
+	dossier: identityMap((content.dossiers ?? []).map(({ assessmentId }) => assessmentId)),
+	exercise: identityMap(content.exercises.map(({ id }) => id)),
+	document: identityMap((content.referenceDocuments ?? []).map(({ id }) => id)),
+	lesson: identityMap(lessons.map(({ id }) => id)),
+	resource: identityMap(resources.map(({ id }) => id))
+});
+const populated = <T>(entries: [string, T][]) => (entries.length ? Object.fromEntries(entries) : undefined);
+export const remapCourseReader = (
+	reader: CourseReaderReferences,
+	ids: ReaderIdentities,
+	onMissing?: () => void
+): CourseReaderReferences => {
+	const mappedId = (id: string, pool: ReadonlyMap<string, string>) => {
+		const mapped = pool.get(id);
+		if (!mapped) onMissing?.();
+		return mapped;
+	};
+	const links = (items: AuthoredReference[] | undefined) => {
+		const retained = items?.flatMap<AuthoredReference>(({ label, target }) => {
+			if ('exerciseAnchor' in target) return [{ label, target }];
+			const mapped = { ...target };
+			for (const key of ['exercise', 'document', 'dossier', 'lesson'] as const) {
+				if (!(key in target)) continue;
+				const id = (target as CourseDestination)[key];
+				if (!id || (key === 'lesson' && id === 'general')) continue;
+				const next = mappedId(id, ids[key]);
+				if (!next) return [];
+				Object.assign(mapped, { [key]: next });
+			}
+			return [{ label, target: mapped }];
+		});
+		return retained?.length ? retained : undefined;
+	};
+	const remap = <Input, Output>(
+		entries: Record<string, Input> | undefined,
+		map: ReadonlyMap<string, string>,
+		transform: (item: Input) => Output | undefined
+	): Record<string, Output> | undefined =>
+		populated(
+			Object.entries(entries ?? {}).flatMap(([key, item]) => {
+				const id = mappedId(key, map);
+				if (!id) return [];
+				const value = transform(item);
+				return value !== undefined ? [[id, value]] : [];
+			})
+		);
+	const remapLesson = <T extends { lessonId: string }>(value: T | undefined) => {
+		const lessonId = value && mappedId(value.lessonId, ids.lesson);
+		return value && lessonId ? { ...value, lessonId } : undefined;
+	};
+	const hidden = reader.hiddenResourceIds?.flatMap((key) => {
+		const id = mappedId(key, ids.resource);
+		return id ? [id] : [];
+	});
+	return {
+		moduleHeadings: reader.moduleHeadings,
+		pdfTemplate: reader.pdfTemplate,
+		assessmentNote: remapLesson(reader.assessmentNote),
+		watchResources: remapLesson(reader.watchResources),
+		resourceDescriptions: remap(reader.resourceDescriptions, ids.resource, (value) => value),
+		dossiers: remap(reader.dossiers, ids.dossier, ({ introLinks, sectionLinks, ...dossier }) => ({
+			...dossier,
+			introLinks: links(introLinks),
+			sectionLinks: remap(sectionLinks, identityMap(Object.keys(sectionLinks ?? {})), links)
+		})),
+		exerciseLinks: remap(reader.exerciseLinks, ids.exercise, links),
+		lessonLinks: remap(reader.lessonLinks, ids.lesson, links),
+		hiddenResourceIds: hidden?.length ? hidden : undefined
+	};
+};
+
+export const visibleCourseSnapshot = (
+	snapshot: PublicationSnapshot,
+	hiddenResourceIds: string[] = []
+): PublicationSnapshot => {
+	const hidden = new Set(hiddenResourceIds);
 	if (!snapshot.resources.some(({ id }) => hidden.has(id))) return snapshot;
 	const visible = (id: string) => !hidden.has(id);
 	return {

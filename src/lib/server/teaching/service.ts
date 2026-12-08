@@ -1,4 +1,8 @@
+import { finishTeacherActivityCleanup, recordTeacherActivity, recordBrowserTeacherActivity } from '../mcp/activity.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewStudentErasure } from '../mcp/teaching-impact.js';
 import { error } from '@sveltejs/kit';
+import type { z } from 'zod';
 import { and, asc, desc, eq, gte, gt, lt, inArray, isNull, ne, notInArray, sql, count } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import {
@@ -12,7 +16,8 @@ import {
 	rubricGroups,
 	rubricLines,
 	resultDefinitions,
-	publicModuleLinks
+	publicModuleLinks,
+	studentErasures
 } from '../db/schema.js';
 import type {
 	ClassSummary,
@@ -23,18 +28,32 @@ import type {
 	HomeData
 } from '../../teaching/types.js';
 import { editableModule } from '../../teaching/types.js';
-import { previewRoster } from '../../domain/roster-import.js';
+import { moduleCourseReaderSchema, readerIdentityMaps, remapCourseReader } from '../../domain/course-reader-config.js';
+import { previewRoster, reviewRosterImport, rosterNameKey } from '../../domain/roster-import.js';
 import { teachingCalendarMonth, lessonDatesInMonth } from '../../teaching/calendar.js';
 
 import { activeClassFilter, requireActiveYear } from './annual-access.js';
 import { getRubric } from './grading.js';
-import { batches } from '../db/batches.js';
+import { batches, jsonIdSet } from '../db/batches.js';
+import { advanceQuizRoomCleanup } from '../quizzes/cleanup.js';
 import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
 import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
 import type { RubricAssessment } from '../../domain/grading.js';
-import { moduleDraftSchema, moduleUpdateSchema } from '../../domain/teaching.js';
+import { moduleDraftSchema, moduleUpdateSchema, type rosterInputSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
+import { importFingerprint } from '../../domain/module-import.js';
+import {
+	findPendingClassStudentErasure,
+	countPendingStudentErasures,
+	findStudentErasure,
+	getEmptyQuizLobbyRetirement,
+	recordEmptyQuizLobbyRetirement,
+	requireNewStudentIds,
+	stageStudentErasure,
+	studentErasureTarget,
+	type QuizParticipantCleanup
+} from './student-erasure.js';
 
 type Store = Pick<Database, 'select' | 'update' | 'insert' | 'delete'>;
 export const listDossierAssessments = (db: Pick<Database, 'select'>, moduleId: string) =>
@@ -150,26 +169,34 @@ export async function listModules(db: Store): Promise<ModuleSummary[]> {
 		classes: attached.filter((v) => v.moduleId === id).map(({ id, name, academicYear }) => ({ id, name, academicYear }))
 	}));
 }
-export const getClassesData = async (db: Store, selectedId?: string, academicYear?: string): Promise<ClassesData> => {
+export const getClassesData = async (
+	db: Store,
+	selectedId?: string | null,
+	academicYear?: string
+): Promise<ClassesData> => {
 	const [allClasses, allModules] = await Promise.all([listClasses(db, academicYear), listModules(db)]);
-	const selected = selectedId ? allClasses.find((v) => v.id === selectedId) : allClasses[0];
+	const selected = selectedId === undefined ? allClasses[0] : allClasses.find((v) => v.id === selectedId);
 	if (selectedId && !selected) missing();
 	if (!selected) return { classes: allClasses, selected: null, modules: allModules };
-	const roster = await db
-		.select({
-			id: students.id,
-			name: students.name,
-			revision: students.revision,
-			position: students.position
-		})
-		.from(students)
-		.where(eq(students.classId, selected.id))
-		.orderBy(asc(students.position), asc(students.name));
+	const [roster, studentErasurePending] = await Promise.all([
+		db
+			.select({
+				id: students.id,
+				name: students.name,
+				revision: students.revision,
+				position: students.position
+			})
+			.from(students)
+			.where(eq(students.classId, selected.id))
+			.orderBy(asc(students.position), asc(students.name)),
+		countPendingStudentErasures(db, selected.id)
+	]);
 	return {
 		classes: allClasses,
 		selected: {
 			...selected,
 			students: roster,
+			studentErasurePending,
 			modules: allModules.filter((v) => v.classes.some((c) => c.id === selected.id))
 		},
 		modules: allModules
@@ -188,6 +215,7 @@ export const createClassRecord = async (
 		.insert(classes)
 		.values({ ...input, id })
 		.returning({ id: classes.id });
+	await recordTeacherActivity(tx, 'create_class');
 	return record;
 };
 export const createClass = (db: Database, input: { name: string; academicYear: string }) =>
@@ -209,19 +237,37 @@ export async function updateClass(
 			.update(teachingContexts)
 			.set({ className: input.name, revision: sql`${teachingContexts.revision} + 1` })
 			.where(and(eq(teachingContexts.classId, id), isNull(teachingContexts.archivedAt)));
+		await recordTeacherActivity(tx, 'update_class');
 		return { id };
 	});
 }
+type RosterCommand = z.infer<typeof rosterInputSchema>;
+type IdentifiedStudent = { id: string; name: string; allowHomonym?: true };
+type ReviewedRosterImport = Extract<RosterCommand, { kind: 'import' }> & {
+	review: NonNullable<Extract<RosterCommand, { kind: 'import' }>['review']>;
+};
+
 export const addStudentRecords = async (
 	tx: Store,
 	classId: string,
-	input:
-		| { kind: 'add'; name: string; expectedRevision: number }
-		| { kind: 'import'; source: string; expectedRevision: number }
-		| { kind: 'identified'; students: { id: string; name: string }[]; expectedRevision: number }
+	input: RosterCommand | { kind: 'identified'; students: IdentifiedStudent[]; expectedRevision: number }
 ) => {
 	await claimClass(tx, classId, input.expectedRevision);
+	if (input.kind === 'identified')
+		await requireNewStudentIds(
+			tx,
+			input.students.map(({ id }) => id)
+		);
 	const existing = await tx.select().from(students).where(eq(students.classId, classId));
+	if (input.kind === 'identified') {
+		const names = new Set(existing.map((student) => rosterNameKey(student.name)));
+		for (const student of input.students) {
+			const name = rosterNameKey(student.name);
+			if (names.has(name) && !student.allowHomonym)
+				error(409, 'Confirmez explicitement la création de cet homonyme après avoir vérifié la classe.');
+			names.add(name);
+		}
+	}
 	const preview =
 		input.kind === 'import'
 			? previewRoster(
@@ -247,40 +293,168 @@ export const addStudentRecords = async (
 				position: firstPosition + i + offset
 			}))
 		);
+	await recordTeacherActivity(tx, 'add_class_students');
 	return { added: preview.names.length, skipped: preview.duplicates.length };
 };
-export const addStudents = (
+const applyReviewedRosterImport = async (tx: Store, classId: string, input: ReviewedRosterImport) => {
+	const { source, expectedRevision, review } = input;
+	const parsed = reviewRosterImport(source, []);
+	if (parsed.errors.length) error(422, 'Corrigez les lignes signalées dans l’aperçu.');
+	const lines = new Map(parsed.rows.map((row) => [row.line, row.name]));
+	const approved = new Set(review.approvedHomonymLines);
+	// Exact retries can recover the same identities without storing the source roster or an extra receipt row.
+	const fingerprint = await importFingerprint({ classId, ...input });
+	const entries = await Promise.all(
+		review.selectedLines.map(async (line): Promise<IdentifiedStudent> => {
+			const name = lines.get(line);
+			if (!name) return conflict();
+			const hash = await importFingerprint({ fingerprint, line });
+			const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+			return { id, name, allowHomonym: approved.has(line) ? true : undefined };
+		})
+	);
+	const namesById = new Map(entries.map(({ id, name }) => [id, name]));
+	const previous = await tx
+		.select()
+		.from(students)
+		.where(inArray(students.id, jsonIdSet([...namesById.keys()])));
+	const result = { added: entries.length, skipped: lines.size - entries.length };
+	if (previous.length) {
+		if (
+			previous.length !== entries.length ||
+			previous.some(({ id, classId: previousClass, name }) => previousClass !== classId || namesById.get(id) !== name)
+		)
+			conflict();
+		const [record] = await tx.select().from(classes).where(eq(classes.id, classId));
+		await requireActiveYear(tx, record.academicYear);
+		return result;
+	}
+
+	const current = await tx.select({ name: students.name }).from(students).where(eq(students.classId, classId));
+	const checked = reviewRosterImport(
+		source,
+		current.map(({ name }) => name),
+		review.approvedHomonymLines
+	);
+	if (
+		checked.errors.length ||
+		checked.entries.length !== review.selectedLines.length ||
+		checked.entries.some(({ line }, index) => line !== review.selectedLines[index])
+	)
+		conflict();
+	await addStudentRecords(tx, classId, { kind: 'identified', students: entries, expectedRevision });
+	return result;
+};
+
+export const addStudents = (db: Database, classId: string, input: RosterCommand) =>
+	db.transaction((tx) =>
+		input.kind === 'import' && input.review
+			? applyReviewedRosterImport(tx, classId, { ...input, review: input.review })
+			: addStudentRecords(tx, classId, input)
+	);
+const advanceStudentErasure = async (
 	db: Database,
-	classId: string,
-	input:
-		| { kind: 'add'; name: string; expectedRevision: number }
-		| { kind: 'import'; source: string; expectedRevision: number }
-) => db.transaction((tx) => addStudentRecords(tx, classId, input));
-export async function changeStudent(
+	erasure: typeof studentErasures.$inferSelect,
+	cleanup?: QuizParticipantCleanup
+) => {
+	const participantId = erasure.pendingParticipantId;
+	if (!participantId || !cleanup) return erasure.pendingRoomIds.length;
+	const retiredRooms = new Set<string>();
+	try {
+		return await advanceQuizRoomCleanup(
+			erasure.pendingRoomIds,
+			async (roomId) => {
+				const retirement = await getEmptyQuizLobbyRetirement(db, roomId);
+				const retired = retirement
+					? await cleanup(roomId, participantId, retirement)
+					: await cleanup(roomId, participantId);
+				if (retired) retiredRooms.add(roomId);
+			},
+			(roomId) =>
+				db.transaction(async (tx) => {
+					const current = await findStudentErasure(tx, erasure.target);
+					if (!current) return [];
+					if (!current.pendingRoomIds.includes(roomId)) return current.pendingRoomIds;
+					if (retiredRooms.has(roomId)) await recordEmptyQuizLobbyRetirement(tx, roomId);
+					const pendingRoomIds = current.pendingRoomIds.filter((id) => id !== roomId);
+					await tx
+						.update(studentErasures)
+						.set({ pendingRoomIds, pendingParticipantId: pendingRoomIds.length ? participantId : null })
+						.where(eq(studentErasures.target, erasure.target));
+					if (!pendingRoomIds.length)
+						await finishTeacherActivityCleanup(tx, undefined, 'delete_student', current.commandFingerprint);
+					return pendingRoomIds;
+				})
+		);
+	} catch {
+		return (await findStudentErasure(db, erasure.target))?.pendingRoomIds.length ?? 0;
+	}
+};
+
+export const resumeClassStudentErasure = async (db: Database, classId: string, cleanup: QuizParticipantCleanup) => {
+	const erasure = await findPendingClassStudentErasure(db, classId);
+	if (erasure) await advanceStudentErasure(db, erasure, cleanup);
+	return { remaining: await countPendingStudentErasures(db, classId) };
+};
+
+export const changeStudent = async (
 	db: Database,
 	classId: string,
 	studentId: string,
-	input: { expectedRevision: number; classRevision: number; name?: string; confirm?: true }
-) {
+	input: { expectedRevision: number; classRevision: number; name?: string; confirm?: true },
+	cleanup?: QuizParticipantCleanup,
+	approval?: ApprovalGuard
+) => {
+	const filter = and(
+		eq(students.id, studentId),
+		eq(students.classId, classId),
+		eq(students.revision, input.expectedRevision)
+	);
+	if (input.confirm === true) {
+		const [target, commandFingerprint] = await Promise.all([
+			studentErasureTarget(studentId),
+			importFingerprint({
+				classId,
+				studentId,
+				classRevision: input.classRevision,
+				studentRevision: input.expectedRevision
+			})
+		]);
+		const erasure = await db.transaction(async (tx) => {
+			const previous = await findStudentErasure(tx, target);
+			if (previous) {
+				if (previous.classId !== classId || previous.commandFingerprint !== commandFingerprint) conflict();
+				await approval?.replay(tx);
+				return previous;
+			}
+			await approval?.check(tx, () =>
+				reviewStudentErasure(tx, { classId, studentId, input: { ...input, confirm: true } })
+			);
+			await claimClass(tx, classId, input.classRevision);
+			const [student] = await tx.select({ id: students.id }).from(students).where(filter);
+			if (!student) conflict();
+			const staged = await stageStudentErasure(tx, classId, studentId, target, commandFingerprint);
+			await tx.delete(students).where(filter);
+			await recordTeacherActivity(tx, 'delete_student', {
+				receiptKey: commandFingerprint,
+				outcome: staged.pendingRoomIds.length ? 'cleanup_pending' : 'succeeded'
+			});
+			return staged;
+		});
+		return { remaining: await advanceStudentErasure(db, erasure, cleanup) };
+	}
 	return db.transaction(async (tx) => {
 		await claimClass(tx, classId, input.classRevision);
-		const filter = and(
-			eq(students.id, studentId),
-			eq(students.classId, classId),
-			eq(students.revision, input.expectedRevision)
-		);
-		const changed =
-			input.confirm === true
-				? await tx.delete(students).where(filter).returning({ id: students.id })
-				: await tx
-						.update(students)
-						.set({ name: input.name!, revision: sql`${students.revision} + 1` })
-						.where(filter)
-						.returning({ id: students.id });
+		const changed = await tx
+			.update(students)
+			.set({ name: input.name!, revision: sql`${students.revision} + 1` })
+			.where(filter)
+			.returning({ id: students.id });
 		if (!changed.length) conflict();
+		await recordTeacherActivity(tx, 'update_student');
 		return { id: studentId };
 	});
-}
+};
 export async function attachModule(
 	db: Database,
 	classId: string,
@@ -324,6 +498,7 @@ export async function attachModule(
 					]
 				})
 				.where(eq(modules.id, module.id));
+			await recordTeacherActivity(tx, 'attach_module');
 			return { id: contextId, moduleId: module.id };
 		}
 		const [bound] = await tx
@@ -333,6 +508,7 @@ export async function attachModule(
 			.limit(1);
 		if (bound) {
 			const copied = await copyModuleToClass(tx, input.moduleId, selected.id);
+			await recordTeacherActivity(tx, 'attach_module');
 			return { id: copied.contexts[0].id, moduleId: copied.id };
 		}
 		const [record] = await tx
@@ -344,27 +520,42 @@ export async function attachModule(
 				academicYear: selected.academicYear
 			})
 			.returning({ id: teachingContexts.id });
+		await recordTeacherActivity(tx, 'attach_module');
 		return { ...record, moduleId: input.moduleId };
 	});
 }
-export async function getModule(db: Store, id: string): Promise<ModuleDetail> {
-	const [record] = await db.select().from(modules).where(eq(modules.id, id));
-	if (!record) missing();
-	const [links, contexts] = await Promise.all([
+export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id: string): Promise<ModuleDetail> {
+	const queries = [
+		db.select().from(modules).where(eq(modules.id, id)),
 		db.select().from(resources).where(eq(resources.moduleId, id)).orderBy(asc(resources.position)),
 		db
 			.select()
 			.from(teachingContexts)
 			.innerJoin(classes, eq(teachingContexts.classId, classes.id))
-			.where(and(eq(teachingContexts.moduleId, id), isNull(teachingContexts.archivedAt)))
-	]);
-	const ids = contexts.map((v) => v.teaching_context.id);
-	const schedule = ids.length
-		? await db.select().from(lessons).where(inArray(lessons.contextId, ids)).orderBy(asc(lessons.startsAt))
-		: [];
+			.where(and(eq(teachingContexts.moduleId, id), isNull(teachingContexts.archivedAt))),
+		db
+			.select()
+			.from(lessons)
+			.where(
+				inArray(
+					lessons.contextId,
+					db
+						.select({ id: teachingContexts.id })
+						.from(teachingContexts)
+						.innerJoin(classes, eq(teachingContexts.classId, classes.id))
+						.where(and(eq(teachingContexts.moduleId, id), isNull(teachingContexts.archivedAt)))
+				)
+			)
+			.orderBy(asc(lessons.startsAt))
+	] as const;
+	const [[record], links, contexts, schedule] = await (db.batch?.(queries) ?? Promise.all(queries));
+	if (!record) missing();
+	const reader = moduleCourseReaderSchema.parse(record.reader);
+	const scopedReader = remapCourseReader(reader, readerIdentityMaps(record.studentContent, links, schedule));
 	return {
 		id: record.id,
 		revision: record.revision,
+		...(Object.values(scopedReader).some((value) => value !== undefined) && { reader: scopedReader }),
 		needsReview: record.needsReview,
 		agentChanges: record.agentChanges,
 		paused: !!record.pausedAt,
@@ -417,6 +608,24 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 			{
 				...editableModule(source),
 				contexts: [{ id: crypto.randomUUID(), classId, lessons: [] }],
+				...(source.reader && {
+					reader: remapCourseReader(source.reader, {
+						dossier: new Map(
+							content.dossiers
+								?.filter(({ assessmentId }) => ids.has(assessmentId))
+								.map(({ assessmentId }) => [assessmentId, identify(assessmentId)])
+						),
+						exercise: new Map(content.exercises.map(({ id }) => [id, identify(id)])),
+						document: new Map(
+							content.referenceDocuments
+								?.filter(({ status }) => status === 'published')
+								.map(({ id }) => [id, identify(id)])
+						),
+						// Annual schedules do not carry over to an independent pedagogical copy.
+						lesson: new Map(),
+						resource: new Map(source.resources.map(({ id }) => [id, identify(id)]))
+					})
+				}),
 				resources: source.resources.map((resource) => ({ ...resource, id: identify(resource.id) })),
 				studentContent: {
 					...content,
@@ -453,7 +662,8 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 				}
 			},
 			crypto.randomUUID(),
-			copiedAssessments
+			copiedAssessments,
+			false
 		);
 		for (const rows of batches(
 			rubric.assessments.map((assessment, position) => ({
@@ -596,24 +806,27 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 					? and(eq(lessons.contextId, context.id), notInArray(lessons.id, lessonIds))
 					: eq(lessons.contextId, context.id)
 			);
-		for (const lesson of context.lessons)
+		for (const rows of batches(
+			context.lessons.map((lesson) => ({
+				...lesson,
+				contextId: context.id,
+				startsAt: new Date(lesson.startsAt),
+				endsAt: new Date(lesson.endsAt),
+				exerciseIds: lesson.exerciseIds ?? []
+			}))
+		))
 			await tx
 				.insert(lessons)
-				.values({
-					...lesson,
-					contextId: context.id,
-					startsAt: new Date(lesson.startsAt),
-					endsAt: new Date(lesson.endsAt)
-				})
+				.values(rows)
 				.onConflictDoUpdate({
 					target: lessons.id,
 					set: {
-						title: lesson.title,
-						startsAt: new Date(lesson.startsAt),
-						endsAt: new Date(lesson.endsAt),
-						recap: lesson.recap,
-						toDo: lesson.toDo,
-						exerciseIds: lesson.exerciseIds ?? []
+						title: sql`excluded.title`,
+						startsAt: sql`excluded.starts_at`,
+						endsAt: sql`excluded.ends_at`,
+						recap: sql`excluded.recap`,
+						toDo: sql`excluded.to_do`,
+						exerciseIds: sql`excluded.exercise_ids`
 					}
 				});
 	}
@@ -648,6 +861,7 @@ function creationFingerprint(draft: ModuleDraft) {
 		sourcePath: draft.sourcePath,
 		preparation: draft.preparation,
 		studentContent: draft.studentContent ?? emptyStudentContent(),
+		reader: draft.reader ?? {},
 		resources: draft.resources,
 		contexts: [...draft.contexts]
 			.sort((a, b) => a.id.localeCompare(b.id))
@@ -726,21 +940,37 @@ const checkDossierAssessments = async (
 	)
 		error(422, 'Choisissez des groupes actifs du barème de ce dossier.');
 };
+const validatedDraftReader = (draft: ModuleDraft) => {
+	if (!draft.reader) return;
+	const ids = readerIdentityMaps(
+		draft.studentContent ?? emptyStudentContent(),
+		draft.resources,
+		draft.contexts.flatMap(({ lessons }) => lessons)
+	);
+	return remapCourseReader(draft.reader, ids, () =>
+		error(422, 'Les références du lecteur doivent appartenir à ce module.')
+	);
+};
 export async function createModule(
 	db: Pick<Database, 'transaction'>,
 	rawDraft: ModuleDraft,
 	id: string = crypto.randomUUID(),
-	pendingAssessments: PendingAssessment[] = []
+	pendingAssessments: PendingAssessment[] = [],
+	recordActivity = true
 ) {
 	return db.transaction(async (tx) => {
 		const parsed = moduleDraftSchema.safeParse(rawDraft);
 		if (!parsed.success) error(422, 'Vérifiez les informations et identités du module.');
 		const draft = parsed.data;
 		draft.studentContent = retainMaterialLinks(draft.studentContent);
+		const reader = validatedDraftReader(draft);
 		const [existing] = await tx.select({ id: modules.id }).from(modules).where(eq(modules.id, id));
 		if (existing) {
 			const saved = await getModule(tx, id);
-			if (saved.revision !== 1 || creationFingerprint(editableModule(saved)) !== creationFingerprint(draft))
+			if (
+				saved.revision !== 1 ||
+				creationFingerprint(editableModule(saved)) !== creationFingerprint({ ...draft, reader })
+			)
 				error(409, 'Ce brouillon a déjà été créé avec un contenu différent. Retrouvez-le dans Mes modules.');
 			return saved;
 		}
@@ -753,9 +983,11 @@ export async function createModule(
 			objectives,
 			sourcePath,
 			preparation,
-			studentContent: draft.studentContent
+			studentContent: draft.studentContent,
+			reader: draft.reader
 		});
 		await writeModuleParts(tx, id, draft);
+		if (recordActivity) await recordBrowserTeacherActivity(tx, 'create_module_draft');
 		return getModule(tx, id);
 	});
 }
@@ -788,6 +1020,7 @@ export async function updateModule(
 			}
 		}
 		draft.studentContent ??= saved.studentContent;
+		validatedDraftReader(draft);
 		await checkDossierAssessments(tx, id, draft.studentContent, pendingAssessments);
 		const { title, description, objectives, sourcePath, preparation } = draft;
 		await tx
@@ -798,10 +1031,12 @@ export async function updateModule(
 				objectives,
 				sourcePath,
 				preparation,
-				studentContent: draft.studentContent
+				studentContent: draft.studentContent,
+				...(draft.reader && { reader: draft.reader })
 			})
 			.where(eq(modules.id, id));
 		await writeModuleParts(tx, id, draft);
+		await recordBrowserTeacherActivity(tx, 'update_module_draft');
 		return getModule(tx, id);
 	});
 }

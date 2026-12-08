@@ -1,3 +1,5 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
+import { reviewQuizArchive } from '../mcp/draft-impact.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -39,9 +41,15 @@ import { idSchema } from '../../domain/contracts.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import { requireActiveYear } from './annual-access.js';
 import { requireRosterEntry } from './roster.js';
+import type { ApprovalImpact } from '../mcp/approval-impact.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
 
 type Store = Pick<Database, 'select' | 'insert' | 'update'>;
-type DraftOptions = { markForReview?: boolean };
+type DraftOptions = {
+	markForReview?: boolean;
+	expectedModuleId?: string;
+	approval?: { guard: ApprovalGuard; project: (tx: Store) => Promise<ApprovalImpact | null> };
+};
 const conflict: () => never = () => error(409, 'Les références du quiz ont changé. Actualisez avant de réessayer.');
 const unavailable: () => never = () => error(404, 'Ce quiz est indisponible.');
 const validated = <S extends z.ZodType>(schema: S, value: unknown): z.output<S> => {
@@ -143,6 +151,8 @@ const writeDraft = async (
 		const [run] = await db.select({ id: quizRuns.id }).from(quizRuns).where(eq(quizRuns.quizId, input.id)).limit(1);
 		if (run) conflict();
 	}
+	const approval = options.approval;
+	if (approval) await approval.guard.check(db, () => approval.project(db));
 	const values = {
 		moduleId: input.moduleId,
 		contextId: input.contextId,
@@ -202,11 +212,16 @@ export const saveQuizDraft = async (
 		input,
 		markForReview: options.markForReview ?? false
 	});
-	return db.transaction(
-		async (tx) =>
-			(await replayDraft(tx, teacherId, input.requestId, fingerprint, quizDraftReceiptSchema)) ??
-			writeDraft(tx, teacherId, input, fingerprint, options)
-	);
+	return db.transaction(async (tx) => {
+		const replay = await replayDraft(tx, teacherId, input.requestId, fingerprint, quizDraftReceiptSchema);
+		if (!replay) {
+			const receipt = await writeDraft(tx, teacherId, input, fingerprint, options);
+			await recordTeacherActivity(tx, options.markForReview ? 'create_quiz_draft' : 'save_quiz_draft', { teacherId });
+			return receipt;
+		}
+		await options.approval?.guard.replay(tx);
+		return replay;
+	});
 };
 
 export const patchQuizDraft = async (
@@ -223,8 +238,18 @@ export const patchQuizDraft = async (
 	});
 	return db.transaction(async (tx) => {
 		const replay = await replayDraft(tx, teacherId, input.requestId, fingerprint, quizDraftReceiptSchema);
-		if (replay) return replay;
+		if (replay) {
+			const approved = await options.approval?.guard.replay(tx);
+			if (
+				!approved &&
+				options.expectedModuleId &&
+				(await getQuizDraft(tx, input.id)).moduleId !== options.expectedModuleId
+			)
+				unavailable();
+			return replay;
+		}
 		const current = await getQuizDraft(tx, input.id);
+		if (options.expectedModuleId && current.moduleId !== options.expectedModuleId) unavailable();
 		if (!current.lessonId) conflict();
 		let content;
 		try {
@@ -232,7 +257,7 @@ export const patchQuizDraft = async (
 		} catch {
 			error(422, 'La modification doit conserver un quiz valide et nommer précisément les suppressions.');
 		}
-		return writeDraft(
+		const receipt = await writeDraft(
 			tx,
 			teacherId,
 			{
@@ -249,19 +274,26 @@ export const patchQuizDraft = async (
 			fingerprint,
 			options
 		);
+		await recordTeacherActivity(tx, 'patch_quiz_draft', { teacherId });
+		return receipt;
 	});
 };
 
 export const setQuizArchive = async (
 	db: Pick<Database, 'transaction'>,
 	teacherId: string,
-	value: QuizArchive
+	value: QuizArchive,
+	approval?: ApprovalGuard
 ): Promise<QuizArchiveReceipt> => {
 	const input = validated(quizArchiveSchema, value);
 	const fingerprint = await importFingerprint({ action: 'set-quiz-archive', input });
 	return db.transaction(async (tx) => {
 		const replay = await replayDraft(tx, teacherId, input.requestId, fingerprint, quizArchiveReceiptSchema);
-		if (replay) return replay;
+		if (replay) {
+			await approval?.replay(tx);
+			return replay;
+		}
+		await approval?.check(tx, () => reviewQuizArchive(tx, input));
 		const [quiz] = await tx
 			.select({ revision: quizDrafts.revision, archived: quizDrafts.archived })
 			.from(quizDrafts)
@@ -305,6 +337,7 @@ export const setQuizArchive = async (
 		await tx
 			.insert(quizDraftReceipts)
 			.values({ teacherId, requestId: input.requestId, quizId: input.id, fingerprint, receipt });
+		await recordTeacherActivity(tx, 'set_quiz_archive', { teacherId });
 		return receipt;
 	});
 };
@@ -529,11 +562,13 @@ const reportQuizGrade = async (
 export const applyQuizGrade = async (
 	db: Pick<Database, 'transaction'>,
 	teacherId: string,
-	value: QuizGradeWrite
+	value: QuizGradeWrite,
+	authorize?: (tx: Pick<Database, 'select'>) => Promise<void>
 ): Promise<QuizGradeReceipt> => {
 	const input = validated(quizGradeWriteSchema, value);
 	const fingerprint = await importFingerprint(input);
 	return db.transaction(async (tx) => {
+		await authorize?.(tx);
 		const [previous] = await tx
 			.select()
 			.from(quizGradeReceipts)

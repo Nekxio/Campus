@@ -25,7 +25,8 @@
 			title: 'Évaluations et commentaires privés',
 			data: [
 				'Critères et points, notes, statut d’évaluation ou d’absence.',
-				'Dates et liens de remise, décisions de retard, commentaires de semestre et propositions de correction.'
+				'Dates et liens de remise, décisions de retard, commentaires de semestre et propositions de correction.',
+				'Groupes, horaires, points et observations des soutenances.'
 			],
 			purpose:
 				'Organiser les classes, suivre les remises, évaluer les travaux et transmettre les résultats finaux au service pédagogique de MyDigitalSchool Lille par PDF.',
@@ -68,13 +69,17 @@
 	const retention = [
 		{
 			category: 'Listes de classe, évaluations, commentaires et propositions de correction',
-			criterion:
-				'Un an au maximum, du 1er septembre au 1er septembre suivant, date limite d’effacement sans prolongation.'
+			criterion: 'Jusqu’à l’effacement individuel ou à la purge de l’année décidée par l’enseignant.'
 		},
 		{
 			category: 'Participations, réponses, résultats et événements de navigation des quiz',
 			criterion:
-				'Même échéance annuelle : effacement au plus tard le 1er septembre suivant, y compris dans les salles de quiz.'
+				'L’effacement individuel et la purge de l’année s’appliquent aussi aux données des quiz, dans la base principale et dans les salles de quiz.'
+		},
+		{
+			category: 'Activité récente des opérations sensibles',
+			criterion:
+				'L’enseignant peut consulter les actions des 30 derniers jours. Les entrées plus anciennes sont supprimées à la prochaine lecture ou écriture de l’activité.'
 		},
 		{
 			category: 'Compte enseignant',
@@ -182,8 +187,13 @@
 			sont traitées pour permettre l’accès au service et protéger l’espace privé de l’enseignant.
 		</p>
 		<p>
-			La durée de validité d’une session de connexion est de huit heures. Cette durée ne correspond pas à la durée de
-			conservation des données du compte enseignant.
+			Une session web de l’enseignant dure huit heures. L’accès ordinaire d’une application connectée dépend de la
+			session qui a servi à l’autoriser. Si l’enseignant choisit « Maintenir l’accès jusqu’à révocation » lors de
+			l’autorisation, l’application peut renouveler son accès après l’expiration de cette session ou la déconnexion.
+		</p>
+		<p>
+			L’ajout d’une clé d’accès passe par une invitation manuelle à l’adresse du compte existant. L’enseignant termine
+			l’ajout sur son authentificateur.
 		</p>
 	</section>
 	<section id="obligatoire">
@@ -193,6 +203,11 @@
 			La consultation des cours publiés ne nécessite pas de compte étudiant. Une participation à un quiz nécessite
 			l’identifiant associé au nom figurant dans la liste de classe ; sans cet identifiant, la participation ne peut pas
 			être enregistrée. Les questions peuvent être laissées sans réponse.
+		</p>
+		<p>
+			L’enseignant rattache les cours et évaluations à une classe et à une année scolaire. Pour les quiz en direct, il
+			règle notamment la durée et les éventuelles prolongations. Les décomptes de navigation sont consultables par
+			l’enseignant, sans effet automatique sur les notes.
 		</p>
 	</section>
 	<section id="destinataires">
@@ -225,18 +240,60 @@
 		</ul>
 		<h3 id="assistants-ia">Applications connectées</h3>
 		<p>
-			La compatibilité du service avec des applications externes ne signifie pas que des données personnelles leur sont
-			automatiquement transmises.
+			L’enseignant choisit l’application qu’il utilise pour l’assister. Les données reçues et les actions possibles
+			dépendent des droits qu’il lui accorde. Campus vérifie les droits à chaque demande.
 		</p>
-		<p>
-			Les applications connectées par l’enseignant accèdent aux données correspondant aux autorisations accordées.
-			L’accès aux listes de classe et aux données de correction nécessite des autorisations spécifiques, distinctes de
-			l’accès aux contenus pédagogiques.
+		<p id="preparation-ia">
+			Le droit de base donne accès aux contenus pédagogiques et aux informations sur les classes, sans aucun dossier
+			étudiant. Une clé locale permet de préparer des modules dans des dossiers choisis par l’enseignant. Des droits
+			séparés peuvent ouvrir la préparation des quiz ou la gestion des listes de classe.
 		</p>
 		<p id="corrections-ia">
-			Lorsqu’un accès à la correction est accordé, l’application connectée peut recevoir la liste de la classe et les
-			résultats, points et commentaires privés de l’étudiant sélectionné afin de proposer des points ou un commentaire.
-			Ces propositions sont enregistrées dans Campus ; leur application nécessite une décision de l’enseignant.
+			Un droit de correction ciblée donne accès à la liste de la classe et au dossier de l’étudiant choisi, notamment à
+			ses résultats, points et commentaires privés. La clé locale permet de proposer des points ou un commentaire si ce
+			droit lui a été donné. La proposition reste en attente d’une décision.
+		</p>
+		<div id="delegation-ia">
+			<p>L’enseignant peut accorder d’autres droits lors de l’autorisation d’une application dans Campus.</p>
+			<ul>
+				<li>
+					Lire les noms, les notes et les commentaires de toute une classe, ainsi que les absences, points, informations
+					de remise et propositions de correction. L’application peut aussi recevoir les données nécessaires aux PDF de
+					résultats d’une classe ou d’un étudiant.
+				</li>
+				<li>
+					Enregistrer des notes ou des commentaires, modifier une correction ou accepter ou refuser une proposition avec
+					le droit d’écriture correspondant.
+				</li>
+				<li>
+					Consulter ou piloter des salles de quiz, dont la liste des participants et leur progression. Consulter ou
+					mettre à jour les plannings, points et observations des soutenances dans l’espace privé.
+				</li>
+				<li>
+					Gérer les classes, archiver, rouvrir ou purger les années scolaires, synchroniser le calendrier pédagogique,
+					publier ou dépublier des cours.
+				</li>
+				<li>
+					Consulter le profil enseignant ou modifier le nom affiché, consulter ou retirer une clé d’accès existante et
+					révoquer une application, selon les droits accordés.
+				</li>
+			</ul>
+		</div>
+		<p>
+			Avant qu’un assistant exécute une opération qui efface ou fait perdre des données, Campus présente ce qui est
+			concerné et demande à l’enseignant un « oui » écrit à cette question précise. Si l’application ne peut pas
+			afficher le formulaire de confirmation, l’assistant lui présente la question dans le terminal et transmet sa
+			réponse à Campus. Cette réponse vaut uniquement pour la demande présentée.
+		</p>
+		<p>
+			L’enseignant peut retirer l’autorisation dans « Applications connectées ». Ce retrait bloque les demandes
+			ultérieures. L’application peut avoir conservé les données déjà transmises, selon ses propres conditions.
+		</p>
+		<p>
+			Campus garde le nom déclaré de l’application, les droits accordés, les dates et les références techniques de
+			l’accès. L’activité récente de certaines opérations sensibles indique leur origine (enseignant, application ou clé
+			locale), l’action, la date, le résultat et une référence technique. Elle exclut les noms d’étudiants, les notes et
+			le contenu des demandes.
 		</p>
 		<h3>Ressources externes</h3>
 		<p>
@@ -264,9 +321,13 @@
 	<section id="conservation">
 		<h2>Durées de conservation</h2>
 		<p>
-			Les données étudiantes sont conservées pendant un an au maximum, du 1er septembre au 1er septembre suivant.
-			{legalIdentity.publisher} les supprime au plus tard à cette échéance, sans prolongation, au moyen de l’opération d’effacement
-			de l’année concernée. Cette suppression est déclenchée manuellement ; l’archivage seul ne supprime pas les données.
+			Lorsqu’un étudiant quitte l’établissement, l’enseignant peut effacer son dossier individuel. L’effacement retire
+			son inscription, ses évaluations et commentaires privés ainsi que ses données dans les salles de quiz. Les salles
+			concernées peuvent nécessiter une reprise du nettoyage si l’opération est interrompue.
+		</p>
+		<p>
+			L’archivage permet à l’enseignant de consulter un dossier annuel. La purge, déclenchée séparément, efface les
+			données étudiantes de l’année choisie. Les cours et supports pédagogiques sont conservés.
 		</p>
 		<table class="retention-table">
 			<caption class="sr-only">Conservation des données personnelles traitées par Campus</caption>

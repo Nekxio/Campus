@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
 import * as tables from '../db/schema.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
-import { getModule, updateModule, updateClass } from './service.js';
+import { copyModuleToClass, getModule, updateModule, updateClass } from './service.js';
 import { editableModule } from '../../teaching/types.js';
 import {
 	publicationDecisionSchema,
@@ -76,6 +76,150 @@ async function command(action: 'publish' | 'unpublish' = 'publish', contextId = 
 const publish = async () => decidePublication(db, ids.teacher, ids.module, await command());
 
 describe('Public snapshots and teacher decisions', () => {
+	it('freezes available reader links and excludes hidden resources from the reviewed and published content', async () => {
+		const module = await getModule(db, ids.module);
+		const hidden = {
+			id: crypto.randomUUID(),
+			label: 'Hidden handout',
+			url: 'https://example.test/hidden',
+			kind: 'resource' as const
+		};
+		const exercise = {
+			id: crypto.randomUUID(),
+			title: 'Workshop',
+			instructions: '',
+			solution: '',
+			code: '',
+			resourceIds: [hidden.id]
+		};
+		const reference = { label: 'Read the brief', target: { tab: 'dossiers' as const, anchor: 'brief' } };
+		const unavailableGeneralRecap = {
+			label: 'Read the general recap',
+			target: { tab: 'suivi' as const, lesson: 'general' }
+		};
+		const saved = await updateModule(db, ids.module, {
+			...editableModule(module),
+			expectedRevision: module.revision,
+			resources: [...module.resources, hidden],
+			studentContent: {
+				instructions: '## Brief {#brief}\n\nRead the instructions.',
+				projectInstructions: '',
+				exercises: [exercise],
+				resourceGroups: [{ id: 'hidden', label: 'Hidden handouts', resourceIds: [hidden.id] }]
+			},
+			reader: { hiddenResourceIds: [hidden.id], exerciseLinks: { [exercise.id]: [reference, unavailableGeneralRecap] } }
+		});
+		const draft = (await getPublicationReview(db, ids.module, ids.currentContext)).selected?.draft;
+		expect(draft?.reader).toEqual({ exerciseLinks: { [exercise.id]: [reference] } });
+		expect(draft?.studentContent.exercises[0].resourceIds).toEqual([]);
+		expect(draft?.studentContent.resourceGroups).toEqual([]);
+		expect(JSON.stringify(draft)).not.toContain(hidden.id);
+		await publish();
+		await updateModule(db, ids.module, { ...editableModule(saved), expectedRevision: saved.revision, reader: {} });
+		const review = (await getPublicationReview(db, ids.module, ids.currentContext)).selected;
+		expect(review?.draft?.resources).toContainEqual(hidden);
+		expect(review?.published).toEqual(draft);
+		expect((await getPublicModule(db, ids.currentContext)).snapshot).toEqual(draft);
+	});
+	it('remaps a copied reader to fresh pedagogical identities and drops unselected targets', async () => {
+		const module = await getModule(db, ids.module);
+		const lesson = module.contexts[0].lessons[0];
+		const [exerciseId, documentId, draftId, resourceId, classId] = Array.from({ length: 5 }, () => crypto.randomUUID());
+		const resource = {
+			id: resourceId,
+			label: 'Hidden handout',
+			url: 'https://example.test/hidden',
+			kind: 'resource' as const
+		};
+		await db
+			.insert(tables.classes)
+			.values({ id: classId, name: 'Parallel fictional class', academicYear: '2026-2027' });
+		await updateModule(db, ids.module, {
+			...editableModule(module),
+			expectedRevision: module.revision,
+			resources: [...module.resources, resource],
+			studentContent: {
+				instructions: '',
+				projectInstructions: '',
+				exercises: [{ id: exerciseId, title: 'Workshop', instructions: '', solution: '', code: '' }],
+				dossiers: [{ assessmentId: ids.project, instructions: 'Project', resourceIds: [resourceId] }],
+				referenceDocuments: [
+					{
+						id: documentId,
+						title: 'Case',
+						status: 'published',
+						semester: 'S1',
+						sections: [{ id: 'case', markdown: '## Case' }]
+					},
+					{
+						id: draftId,
+						title: 'Draft case',
+						status: 'draft',
+						semester: 'S1',
+						sections: [{ id: 'case', markdown: '## Draft case' }]
+					}
+				]
+			},
+			reader: {
+				hiddenResourceIds: [resourceId],
+				exerciseLinks: {
+					[exerciseId]: [
+						{ label: 'Open case', target: { tab: 'supports', document: documentId, anchor: 'case' } },
+						{ label: 'Open draft', target: { tab: 'supports', document: draftId } },
+						{ label: 'Open project', target: { tab: 'dossiers', dossier: ids.project, section: 'consignes' } },
+						{ label: 'Open session', target: { tab: 'suivi', lesson: lesson.id } }
+					]
+				},
+				lessonLinks: { [lesson.id]: [{ label: 'Open case', target: { tab: 'supports', document: documentId } }] },
+				dossiers: {
+					[ids.project]: {
+						semester: 'S1',
+						introLinks: [{ label: 'Open workshop', target: { tab: 'supports', exercise: exerciseId } }]
+					}
+				}
+			}
+		});
+		const copy = await copyModuleToClass(db, ids.module, classId);
+		const context = copy.contexts[0];
+		const copiedExercise = copy.studentContent!.exercises[0].id;
+		const copiedDocument = copy.studentContent!.referenceDocuments![0].id;
+		const copiedDossier = copy.studentContent!.dossiers![0].assessmentId;
+		const copiedResource = copy.resources.find(({ label }) => label === resource.label)!.id;
+		expect(context.lessons).toEqual([]);
+		expect(copy.reader?.hiddenResourceIds).toEqual([copiedResource]);
+		expect(copy.reader?.lessonLinks).toBeUndefined();
+		expect(JSON.stringify(copy.reader)).not.toMatch(
+			new RegExp([exerciseId, documentId, draftId, ids.project, resourceId, lesson.id].join('|'))
+		);
+		const review = (await getPublicationReview(db, copy.id, context.id)).selected!;
+		expect(review.draft?.reader).toMatchObject({
+			dossiers: {
+				[copiedDossier]: {
+					semester: 'S1',
+					introLinks: [{ label: 'Open workshop', target: { tab: 'supports', exercise: copiedExercise } }]
+				}
+			},
+			exerciseLinks: {
+				[copiedExercise]: [
+					{ label: 'Open case', target: { tab: 'supports', document: copiedDocument, anchor: 'case' } },
+					{ label: 'Open project', target: { tab: 'dossiers', dossier: copiedDossier, section: 'consignes' } }
+				]
+			}
+		});
+		expect(JSON.stringify(review.draft)).not.toContain(copiedResource);
+		await decidePublication(db, ids.teacher, copy.id, {
+			requestId: crypto.randomUUID(),
+			contextId: context.id,
+			action: 'publish',
+			expectedRevision: review.publicationRevision,
+			moduleRevision: review.moduleRevision,
+			contextRevision: review.contextRevision,
+			classRevision: review.classRevision,
+			confirm: true
+		});
+		expect((await getPublicModule(db, context.id)).snapshot).toEqual(review.draft);
+	});
+
 	it('defaults daily publication to the current cohort and keeps explicit historical withdrawal accessible', async () => {
 		const futureClass = crypto.randomUUID();
 		const futureContext = crypto.randomUUID();

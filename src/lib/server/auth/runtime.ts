@@ -5,6 +5,8 @@ import { createAuth, type Auth } from '../auth.js';
 import { authOrigin, type AuthSettings } from './config.js';
 import { createTursoClient, validateTursoSettings } from '../db/index.js';
 import type { Client, InArgs, InStatement, TransactionMode } from '@libsql/client/web';
+import { instrumentDatabaseClient } from '../db/timing.js';
+import type { ServerTiming } from '../server-timing.js';
 import { privateFailureReason } from './failure-reason.js';
 
 type RuntimeSettings = AuthSettings & { TURSO_DATABASE_URL: string; TURSO_AUTH_TOKEN: string };
@@ -88,17 +90,20 @@ const getInitializedAuth = async (settings: RuntimeSettings, request: AuthReques
 };
 
 const reportPrivateFailure = (phase: 'configuration' | 'auth-initialization' | 'operation', cause: unknown) => {
+	const reason = privateFailureReason(cause);
 	console.error(
 		JSON.stringify({
 			event: 'campus.private.unavailable',
 			phase,
-			reason: privateFailureReason(cause)
+			reason
 		})
 	);
+	return reason;
 };
 
 const withConfiguredClient = async <T>(
-	operation: (client: Client, origin: string, settings: RuntimeSettings) => Promise<T>
+	operation: (client: Client, origin: string, settings: RuntimeSettings) => Promise<T>,
+	preserveOperationFailure = false
 ): Promise<T> => {
 	let client: Client | undefined;
 	let origin: string;
@@ -116,9 +121,9 @@ const withConfiguredClient = async <T>(
 		return await operation(client, origin, settings);
 	} catch (cause) {
 		if (isHttpError(cause)) throw cause;
-		reportPrivateFailure('operation', cause);
-		if (privateFailureReason(cause) === 'QUIZ_SCHEMA_MISSING')
-			error(503, 'L’espace quiz nécessite une mise à jour de la base de données.');
+		const reason = reportPrivateFailure('operation', cause);
+		if (reason === 'QUIZ_SCHEMA_MISSING') error(503, 'L’espace quiz nécessite une mise à jour de la base de données.');
+		if (preserveOperationFailure) throw cause;
 		error(503, 'La connexion privée est temporairement indisponible.');
 	} finally {
 		client.close();
@@ -128,9 +133,13 @@ const withConfiguredClient = async <T>(
 export const withPrivateClient = <T>(operation: (client: Client, origin: string) => Promise<T>): Promise<T> =>
 	withConfiguredClient((client, origin) => operation(client, origin));
 
-export const withAuth = <T>(operation: (auth: Auth, client: Client, origin: string) => Promise<T>): Promise<T> =>
+const withRequestAuth = <T>(
+	operation: (auth: Auth, client: Client, origin: string) => Promise<T>,
+	timing?: ServerTiming,
+	preserveOperationFailure = false
+): Promise<T> =>
 	withConfiguredClient((client, origin, settings) => {
-		const request: AuthRequest = { client };
+		const request: AuthRequest = { client: instrumentDatabaseClient(client, timing) };
 		return authRequest.run(request, async () => {
 			try {
 				let auth: Auth;
@@ -145,7 +154,15 @@ export const withAuth = <T>(operation: (auth: Auth, client: Client, origin: stri
 				request.client = undefined;
 			}
 		});
-	});
+	}, preserveOperationFailure);
+
+export const withAuth = <T>(
+	operation: (auth: Auth, client: Client, origin: string) => Promise<T>,
+	timing?: ServerTiming
+): Promise<T> => withRequestAuth(operation, timing);
+
+export const withAgentAuth = <T>(operation: (auth: Auth, client: Client, origin: string) => Promise<T>): Promise<T> =>
+	withRequestAuth(operation, undefined, true);
 
 export function authConfigurationReady() {
 	try {

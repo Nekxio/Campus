@@ -1,6 +1,7 @@
 import { chmod } from 'node:fs/promises';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
+import { readFormActionReceipt } from './support/form-actions.js';
 import { readPdfText } from './support/pdf.js';
 import { gradingRows, returnToGradingClass, setGradingFilters, showGradingContext } from './support/grading.js';
 import type { RubricData } from '../../src/lib/domain/grading.js';
@@ -48,13 +49,15 @@ test('a saved section rubric opens its class grid, computes the total and export
 	await expect(page.getByRole('status', { name: 'Total des maxima', exact: true })).toHaveText('95 pts');
 	const savedResponse = page.waitForResponse(
 		(response) =>
-			response.url().endsWith('/modules/' + module.id + '/rubric') && response.request().method() === 'PATCH'
+			response.url().endsWith(`/modules/${module.id}/bareme?/saveRubric`) && response.request().method() === 'POST'
 	);
 	await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
 	const response = await savedResponse;
 	expect(response.status()).toBe(200);
-	const rubric = (await response.json()) as RubricData;
+	expect(await response.json()).toMatchObject({ type: 'success', status: 200 });
+	const rubric = await readFormActionReceipt<RubricData>(response);
 	expect(rubric.assessments.map((item) => item.kind)).toEqual(['other', 'oral']);
+	expect(rubric.assessments.map(({ lines }) => lines.map(({ maxPoints }) => maxPoints))).toEqual([[35], [60]]);
 	expect(rubric.results[0].rule).toMatchObject({
 		kind: 'weighted',
 		sectionPoints: { quizMaxima: [] }
@@ -64,8 +67,11 @@ test('a saved section rubric opens its class grid, computes the total and export
 	await expect(page.getByLabel('Classe', { exact: true })).toHaveValue(app.ids.currentClass);
 	await expect(page.getByLabel('Module', { exact: true })).toHaveValue(module.id);
 	const exportPanel = page.getByRole('region', { name: 'Export PDF du module', exact: true });
+	const exportSummary = exportPanel.locator('summary');
+	const downloadPdf = exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true });
 	await expect(exportPanel).toContainText('0/12 étudiants');
-	await expect(exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	await exportSummary.click();
+	await expect(downloadPdf).toBeDisabled();
 	for (const [index, studentId] of app.ids.students.entries()) {
 		for (const [assessmentIndex, assessment] of rubric.assessments.entries()) {
 			const saved = await context.request.patch(
@@ -91,6 +97,8 @@ test('a saved section rubric opens its class grid, computes the total and export
 		if (index === 0) {
 			await page.reload();
 			await expect(exportPanel).toContainText('1/12 étudiants');
+			await exportSummary.click();
+			await expect(downloadPdf).toBeDisabled();
 			if (info.project.name === 'mobile') {
 				await expect(async () => {
 					await gradingRows(page).first().getByRole('button').click();
@@ -98,12 +106,11 @@ test('a saved section rubric opens its class grid, computes the total and export
 				}).toPass({ timeout: 60000 });
 			}
 			await expect(page.locator('#selected-student-summary')).toContainText('12,2 /20');
-			await expect(exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
 		}
 	}
 	await page.reload();
 	await expect(exportPanel).toContainText('12/12 étudiants');
-	await expect(exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeEnabled();
+	await expect(downloadPdf).toBeEnabled();
 	await returnToGradingClass(page);
 	await expect(async () => {
 		await setGradingFilters(page, { search: 'Aline' });
@@ -114,14 +121,30 @@ test('a saved section rubric opens its class grid, computes the total and export
 	if (info.project.name === 'mobile')
 		await gradingRows(page).getByRole('button', { name: 'Aline Moreau', exact: true }).click();
 	await expect(page.locator('#selected-student-summary')).toContainText('12,2 /20');
+	await returnToGradingClass(page);
+	await expect(page.getByRole('status').filter({ hasText: /1 \/ 12 étudiants/ })).toBeVisible();
 	const downloadEvent = page.waitForEvent('download');
-	await exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true }).click();
+	await downloadPdf.click();
 	const download = await downloadEvent;
 	const path = info.outputPath('section-rubric-whole-class.pdf');
 	await download.saveAs(path);
 	await chmod(path, 0o600);
 	const text = await readPdfText(path);
-	for (const name of ['Aline Moreau', 'Camille Demo', 'Noé Petit', 'Zoé Dupont']) expect(text).toContain(name);
+	for (const name of [
+		'Aline Moreau',
+		'Camille Demo',
+		'Noé Petit',
+		'Inès Durand',
+		'Hugo Martin',
+		'Léa Bernard',
+		'Adam Caron',
+		'Jade Laurent',
+		'Maël Rivière',
+		'Sarah Lopez',
+		'Émile Roux',
+		'Zoé Dupont'
+	])
+		expect(text).toContain(name);
 	expect(text).toContain('12,2');
 	expect(text).toContain('Dossier');
 	expect(text).toContain('Soutenance');

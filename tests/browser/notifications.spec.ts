@@ -31,12 +31,11 @@ test('class and roster actions toast once after save and keep destructive confir
 	await page.getByRole('button', { name: 'Supprimer Étudiant fictif notifications' }).click();
 	const confirmation = page.getByRole('alertdialog');
 	await expect(confirmation).toBeVisible();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'ont été supprimés' })).toHaveCount(0);
+	await expect(confirmation).toContainText('Ses accès, réponses et résultats seront aussi effacés');
+	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'ont été effacés' })).toHaveCount(0);
 	await confirmation.getByRole('button', { name: 'Supprimer définitivement', exact: true }).click();
 	await expect(
-		page
-			.locator('[data-sonner-toast]')
-			.filter({ hasText: 'L’étudiant et ses données associées ont été supprimés de la classe.' })
+		page.locator('[data-sonner-toast]').filter({ hasText: 'L’étudiant et ses données ont été effacés.' })
 	).toHaveCount(1);
 	await expect(page.getByRole('button', { name: 'Supprimer Étudiant fictif notifications' })).toHaveCount(0);
 });

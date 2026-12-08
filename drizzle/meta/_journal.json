@@ -120,6 +120,55 @@
       "when": 1795386727473,
       "tag": "0016_student_deliverables",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1795977771196,
+      "tag": "0017_oral_defenses",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796592336151,
+      "tag": "0018_active_rubric_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796593893819,
+      "tag": "0019_persistent_oauth_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796594962559,
+      "tag": "0020_course_reader_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796596115030,
+      "tag": "0021_student_erasure",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1796597774032,
+      "tag": "0022_mcp_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796599075106,
+      "tag": "0023_teacher_activity",
+      "breakpoints": true
     }
   ]
 }

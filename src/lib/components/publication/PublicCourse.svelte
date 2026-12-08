@@ -13,7 +13,7 @@
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { formatCourseDeadline, selectRailDeadline, type CourseSupportSelection } from './course-presentation.js';
@@ -27,7 +27,7 @@
 		type CourseLinkClick
 	} from './course-navigation.js';
 	import { buildCourseReader, otherDeadlinesAnchor, resolveCourseReference } from './course-reader.js';
-	import { courseReaderReferences, type CourseTab } from '#lib/domain/course-reader-config.js';
+	import type { CourseTab } from '#lib/domain/course-reader-config.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
@@ -37,13 +37,11 @@
 	import { publicationSections, type PublicModuleData } from '#lib/domain/publication.js';
 	let {
 		data,
-		publicId,
 		preview = false,
 		navigation = 'tabs',
 		activeSection = $bindable()
 	}: {
 		data: PublicModuleData;
-		publicId?: string;
 		preview?: boolean;
 		navigation?: 'tabs' | 'external';
 		activeSection?: string;
@@ -72,16 +70,18 @@
 		ressources: LinkIcon,
 		suivi: NotebookPenIcon
 	};
-	const compactReader = $derived(!preview && !wideReader.current);
+	let hydrated = $state(false);
+	const compactReader = $derived(!hydrated || (!preview && !wideReader.current));
 	let hasNavigated = $state(false);
 	let sectionsOpen = $state(false);
 	let sectionFocus: string | null = null;
 	const renderedAt = Date.now();
+	let deadlineNow = $state(renderedAt);
 	const idPrefix = $derived(`${preview ? 'review' : 'cours'}-${data.contextId}`);
 	const externalNavigation = $derived(preview && navigation === 'external');
 	const currentUrl = $derived(page.shallow?.url ?? page.url);
 	const previewPrefix = $derived(externalNavigation ? idPrefix : undefined);
-	const references = $derived(courseReaderReferences(publicId ?? data.contextId));
+	const references = $derived(data.snapshot.reader ?? {});
 	const course = $derived(buildCourseReader(data.snapshot, references));
 	const requestedLocation = $derived(courseLocation(currentUrl, previewPrefix));
 	const supportsFallbackUrl = $derived(
@@ -119,12 +119,32 @@
 			.split(/\n[\t ]*\n/)
 			.filter(Boolean)
 	);
-	const railDeadline = $derived(selectRailDeadline(course.deadlines, renderedAt));
+	const railDeadline = $derived(selectRailDeadline(course.deadlines, deadlineNow));
 	const railDossier = $derived(course.dossiers.find((dossier) => dossier.id === railDeadline?.assessmentId));
-	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= renderedAt);
+	const upcomingDeadline = $derived(railDeadline !== null && Date.parse(railDeadline.dueAt) >= deadlineNow);
+	const refreshDeadlineTime = () => {
+		deadlineNow = Date.now();
+	};
+	const refreshDeadlineInForeground = () => {
+		if (document.visibilityState === 'visible') refreshDeadlineTime();
+	};
+	onMount(() => {
+		hydrated = true;
+		refreshDeadlineInForeground();
+	});
+	$effect(() => {
+		if (!railDeadline || !upcomingDeadline) return;
+		// A deadline is still upcoming at the cutoff itself. Limit long waits to the browser's timer range.
+		const delay = Date.parse(railDeadline.dueAt) + 1 - Math.max(Date.now(), deadlineNow);
+		const timer = setTimeout(refreshDeadlineTime, Math.min(2 ** 31 - 1, Math.max(delay, 1)));
+		return () => clearTimeout(timer);
+	});
 	const anchorId = (anchor: string) => (preview ? `${idPrefix}-${anchor}` : anchor);
 	const href: CourseHref = (destination, options) =>
-		courseUrl(supportsFallbackUrl ?? currentUrl, destination, previewPrefix, options);
+		courseUrl(supportsFallbackUrl ?? currentUrl, destination, previewPrefix, {
+			...options,
+			serverPreview: !hydrated
+		});
 	const navigate = async (path: string, replace = false) => {
 		if (path === coursePath(currentUrl)) return;
 		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });
@@ -265,7 +285,8 @@
 	};
 </script>
 
-<svelte:window onresize={closeWideSections} />
+<svelte:window onresize={closeWideSections} onpageshow={refreshDeadlineInForeground} />
+<svelte:document onvisibilitychange={refreshDeadlineInForeground} />
 
 {#snippet sectionContent(sectionId: (typeof publicSections)[number]['id'] | 'objectives')}
 	{#if sectionId === 'objectives'}
@@ -283,7 +304,7 @@
 			contextId={data.contextId}
 			lessons={data.snapshot.lessonNotes}
 			{idPrefix}
-			active={selectedSection.id === 'quiz'}
+			active={hydrated && selectedSection.id === 'quiz'}
 		/>
 	{:else}
 		<ModuleCourseContent
@@ -407,7 +428,25 @@
 		{#if externalNavigation}
 			{@render courseLayout()}
 		{:else}
-			{#if !preview}
+			{#if !hydrated}
+				<details class="mb-4 rounded-control border border-input">
+					<summary class="min-h-11 cursor-pointer rounded-control px-3 py-2 text-sm leading-7 font-medium">
+						Changer de rubrique<span class="text-muted-foreground"> · {selectedSection.label}</span>
+					</summary>
+					<nav aria-label="Rubriques du cours" class="flex flex-col gap-1 px-2 pb-2">
+						{#each courseSections as section (section.id)}
+							{@const Icon = sectionIcons[section.id]}
+							<Button
+								href={href({ tab: section.id })}
+								variant={section.id === selectedSection.id ? 'secondary' : 'ghost'}
+								class="min-h-11 justify-start text-left whitespace-normal"
+								aria-current={section.id === selectedSection.id ? 'location' : undefined}
+								><Icon data-icon="inline-start" aria-hidden="true" />{section.label}</Button
+							>
+						{/each}
+					</nav>
+				</details>
+			{:else if !preview}
 				<div class="compact-course-navigation">
 					<Sheet.Root bind:open={sectionsOpen}>
 						<Sheet.Trigger>

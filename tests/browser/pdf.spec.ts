@@ -1,4 +1,8 @@
 import { chmod } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { createClient } from '@libsql/client';
+import { createDatabase } from '../../src/lib/server/db/index.js';
+import { getDetailedCorrection, saveCorrection } from '../../src/lib/server/teaching/grading.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readPdfText } from './support/pdf.js';
@@ -6,15 +10,73 @@ import { setGradingFilters, showGradingContext } from './support/grading.js';
 
 test('full-class PDF includes all twelve names and results despite filtering, and blocks incomplete data', async ({
 	app,
-	page
+	page,
+	browser
 }, testInfo) => {
 	await activate(page, app);
+	const {
+		currentContext: contextId,
+		students: [studentId],
+		project: assessmentId
+	} = app.ids;
+	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	try {
+		const db = createDatabase(client);
+		const { rubric, students } = await getDetailedCorrection(db, contextId, studentId);
+		const record = students
+			.find(({ id }) => id === studentId)!
+			.corrections.find((item) => item.assessmentId === assessmentId)!;
+		await saveCorrection(db, contextId, studentId, assessmentId, {
+			expectedRevision: record.revision,
+			rubricRevision: rubric.module.revision,
+			status: 'to_evaluate',
+			submissionUrl: record.submissionUrl,
+			submittedAt: record.submittedAt,
+			latenessDecision: record.latenessDecision,
+			scores: record.scores.map(({ lineId, points }) => ({ lineId, points }))
+		});
+	} finally {
+		client.close();
+	}
 	const grid = app.origin + '/enseignant/notation?module=' + app.ids.module + '&contexte=' + app.ids.currentContext;
 	await page.goto(grid);
 	const exportPanel = page.getByRole('region', { name: 'Export PDF du module', exact: true });
 	await exportPanel.locator('summary').click();
 	const button = page.getByRole('button', { name: 'Télécharger le PDF', exact: true });
 	await expect(button).toBeDisabled();
+	const correction = exportPanel.getByRole('link', { name: /Ouvrir la correction de/ });
+	await expect(correction).toHaveCount(1);
+	const target = new URL((await correction.getAttribute('href'))!, page.url()).href;
+	const ordinary = `${app.origin}/enseignant/notation/${contextId}/${studentId}`;
+	expect(target).toBe(`${ordinary}?evaluation=${assessmentId}`);
+	await showGradingContext(page);
+	await setGradingFilters(page, { search: 'zzzzzzz', filter: 'complete' });
+	await expect(page.getByRole('status').filter({ hasText: /0 \/ 12 étudiants/ })).toBeVisible();
+	if (!(await correction.isVisible())) await exportPanel.locator('summary').click();
+	expect(new URL((await correction.getAttribute('href'))!, page.url()).href).toBe(target);
+	const native = await browser.newContext({
+		javaScriptEnabled: false,
+		storageState: await page.context().storageState()
+	});
+	try {
+		const nativePage = await native.newPage();
+		await nativePage.goto(grid);
+		const nativePanel = nativePage.getByRole('region', { name: 'Export PDF du module', exact: true });
+		await nativePanel.locator('summary').click();
+		const nativeLink = nativePanel.getByRole('link', { name: /Ouvrir la correction de/ });
+		expect(new URL((await nativeLink.getAttribute('href'))!, nativePage.url()).href).toBe(target);
+		await nativeLink.click();
+		await expect(nativePage).toHaveURL(target);
+		const assessment = nativePage.getByLabel('Évaluation', { exact: true });
+		await expect(assessment).toHaveValue('1');
+		await expect(nativePage.getByRole('heading', { name: /^Projet ·/ })).toBeVisible();
+		await nativePage.goto(`${ordinary}?evaluation=${app.ids.secondModule}`);
+		await expect(assessment).toHaveValue('0');
+		await nativePage.goto(ordinary);
+		await expect(assessment).toHaveValue('0');
+	} finally {
+		await native.close();
+	}
 	const incomplete = await page.request.get(
 		app.origin + '/api/teaching/contexts/' + app.ids.currentContext + '/export'
 	);
@@ -23,6 +85,8 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	expect(roster.names).toHaveLength(12);
 	await page.reload();
 	await expect(button).toBeEnabled();
+	if (!(await exportPanel.locator('details[open]').count())) await exportPanel.locator('summary').click();
+	await expect(correction).toHaveCount(0);
 	await showGradingContext(page);
 	const module = page.getByRole('combobox', { name: 'Module', exact: true });
 	const contextBounds = await module.boundingBox();

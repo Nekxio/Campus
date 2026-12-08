@@ -23,6 +23,7 @@ export const testEnvironment = (
 	}
 	return {
 		...environment,
+		...(source.PLAYWRIGHT_BROWSERS_PATH === '0' && { PLAYWRIGHT_BROWSERS_PATH: '0' }),
 		NODE_ENV: 'test',
 		HOME: join(directory, 'home'),
 		USERPROFILE: join(directory, 'home'),

@@ -11,7 +11,7 @@ export const addAgentStudentsSchema = z
 		classId: idSchema,
 		expectedRevision: revisionSchema,
 		students: z
-			.array(z.strictObject({ id: idSchema, name: studentNameSchema }))
+			.array(z.strictObject({ id: idSchema, name: studentNameSchema, allowHomonym: z.literal(true).optional() }))
 			.min(1)
 			.max(500)
 	})

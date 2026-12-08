@@ -1,21 +1,21 @@
-import { createClient } from '@libsql/client';
+import { createClient, type TransactionMode } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { createCipheriv, createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
 	assertMigrationPrefix,
 	productionMigrationSettings,
 	inspectProductionJournal,
-	encryptBackup,
-	decryptBackup,
-	createBackupSql,
-	applyPreparedMigrations,
-	verifyBackupSql
+	createProductionBackup,
+	applyPreparedMigrations
 } from '../../../../scripts/production-migrations.js';
+import { decryptBackupToFile, hashBackup } from '../../../../scripts/production-backup.js';
 
 const settings = {
 	TURSO_DATABASE_URL: 'libsql://production-fixture.turso.io',
@@ -27,6 +27,11 @@ const migrations = [
 	{ hash: 'a'.repeat(64), folderMillis: 1, sql: [], bps: true },
 	{ hash: 'b'.repeat(64), folderMillis: 2, sql: [], bps: true }
 ];
+
+const addFixtureJournal = async (client: ReturnType<typeof createClient>) => {
+	await client.execute('CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT, created_at INTEGER)');
+	await client.execute({ sql: 'INSERT INTO __drizzle_migrations VALUES (1, ?, 1)', args: [migrations[0].hash] });
+};
 
 describe('production migration safety', () => {
 	it('accepts only an exact applied prefix, including an already current database', () => {
@@ -92,8 +97,8 @@ describe('production migration safety', () => {
 			.mockResolvedValueOnce({ rows: [{ table: 'child' }] });
 		await expect(inspectProductionJournal({ execute }, migrations)).resolves.toBe(migrations.length);
 		await expect(inspectProductionJournal({ execute }, migrations)).rejects.toThrow('foreign key');
-		expect(execute).toHaveBeenNthCalledWith(2, 'PRAGMA foreign_key_check');
-		expect(execute).toHaveBeenNthCalledWith(4, 'PRAGMA foreign_key_check');
+		expect(execute).toHaveBeenNthCalledWith(2, 'SELECT 1 FROM pragma_foreign_key_check LIMIT 1');
+		expect(execute).toHaveBeenNthCalledWith(4, 'SELECT 1 FROM pragma_foreign_key_check LIMIT 1');
 	});
 	it('defers the foreign key check when migrations are pending', async () => {
 		const execute = vi.fn().mockResolvedValue({
@@ -102,20 +107,43 @@ describe('production migration safety', () => {
 		await expect(inspectProductionJournal({ execute }, migrations)).resolves.toBe(1);
 		expect(execute).toHaveBeenCalledTimes(1);
 	});
-	it('encrypts backups and rejects tampering or a different recovery key', () => {
-		const backup = encryptBackup('private fictional backup', settings.CAMPUS_PRODUCTION_BACKUP_KEY);
-		expect(backup.includes(Buffer.from('private fictional backup'))).toBe(false);
-		expect(decryptBackup(backup, settings.CAMPUS_PRODUCTION_BACKUP_KEY)).toBe('private fictional backup');
-		expect(() => decryptBackup(backup, 'cd'.repeat(32))).toThrow();
-		expect(() => encryptBackup('private fictional backup', '')).toThrow('32 hex-encoded bytes');
-		const damaged = Buffer.from(backup);
-		damaged[damaged.length - 1] ^= 1;
-		expect(() => decryptBackup(damaged, settings.CAMPUS_PRODUCTION_BACKUP_KEY)).toThrow();
+	it('decrypts legacy backups and preserves the output on authentication or destination failure', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-legacy-backup-'));
+		try {
+			const sql = 'BEGIN; CREATE TABLE example (name TEXT); COMMIT;\n';
+			const header = Buffer.from('CAMPUS-BACKUP-1\n');
+			const nonce = Buffer.alloc(12, 1);
+			const key = settings.CAMPUS_PRODUCTION_BACKUP_KEY;
+			const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), nonce);
+			cipher.setAAD(header);
+			const encrypted = Buffer.concat([cipher.update(sql), cipher.final()]);
+			const backup = Buffer.concat([header, nonce, cipher.getAuthTag(), encrypted]);
+			expect(backup.includes(Buffer.from(sql))).toBe(false);
+			const input = join(folder, 'legacy.enc');
+			const output = join(folder, 'restored.sql');
+			await writeFile(input, backup);
+			await expect(decryptBackupToFile(input, output, '')).rejects.toThrow('32 hex-encoded bytes');
+			await expect(decryptBackupToFile(input, output, 'cd'.repeat(32))).rejects.toThrow();
+			await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' });
+			await decryptBackupToFile(input, output, key);
+			expect(await readFile(output, 'utf8')).toBe(sql);
+			await expect(decryptBackupToFile(input, output, key)).rejects.toMatchObject({ code: 'EEXIST' });
+			const damaged = Buffer.from(backup);
+			damaged[damaged.length - 1] ^= 1;
+			await writeFile(input, damaged);
+			await expect(decryptBackupToFile(input, join(folder, 'damaged.sql'), key)).rejects.toThrow();
+			await expect(readFile(join(folder, 'damaged.sql'))).rejects.toMatchObject({ code: 'ENOENT' });
+			expect(await readFile(output, 'utf8')).toBe(sql);
+		} finally {
+			await rm(folder, { recursive: true, force: true });
+		}
 	});
 	it('produces a restorable snapshot with blobs, large integers, generated columns, triggers and sequence state', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-backup-types-'));
 		const source = createClient({ url: ':memory:', intMode: 'bigint' });
 		const restored = createClient({ url: ':memory:', intMode: 'bigint' });
 		try {
+			await addFixtureJournal(source);
 			await source.executeMultiple(
 				`CREATE TABLE sample (id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT, data BLOB, large INTEGER, derived TEXT GENERATED ALWAYS AS (value || '!') STORED); CREATE TABLE audit (value TEXT); CREATE TRIGGER sample_audit AFTER INSERT ON sample BEGIN INSERT INTO audit VALUES (new.value); END;`
 			);
@@ -128,10 +156,28 @@ describe('production migration safety', () => {
 				sql: 'INSERT INTO sample (id,value,data,large) VALUES (?,?,?,?)',
 				args: [1, "élève\u0000's", new Uint8Array([0, 255]), 9007199254740993n]
 			});
-			const sql = await createBackupSql(source);
-			await restored.executeMultiple(
-				decryptBackup(encryptBackup(sql, settings.CAMPUS_PRODUCTION_BACKUP_KEY), settings.CAMPUS_PRODUCTION_BACKUP_KEY)
-			);
+			await source.executeMultiple(`
+				CREATE TABLE mixed (id INTEGER PRIMARY KEY, value);
+				WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<73)
+				INSERT INTO mixed SELECT i, CASE i % 4 WHEN 0 THEN NULL WHEN 1 THEN 1.25 WHEN 2 THEN i WHEN 3 THEN 'é' || char(0) END FROM n;
+				INSERT INTO mixed VALUES (-9223372036854775808, -9223372036854775808), (9223372036854775807, zeroblob(65536));
+				CREATE TABLE indexed_only (rowid TEXT COLLATE NOCASE, part INTEGER, data BLOB, PRIMARY KEY (rowid DESC, part)) WITHOUT ROWID;
+				INSERT INTO indexed_only SELECT 'clé' || id, id, CAST(value AS BLOB) FROM mixed;
+			`);
+			const backup = join(folder, 'backup.enc');
+			const output = join(folder, 'backup.sql');
+			const key = settings.CAMPUS_PRODUCTION_BACKUP_KEY;
+			const digest = await createProductionBackup(source, backup, key, migrations, 1);
+			expect(await hashBackup(backup)).toBe(digest);
+			await decryptBackupToFile(backup, output, key);
+			await restored.executeMultiple(await readFile(output, 'utf8'));
+			for (const query of [
+				'SELECT id, typeof(value), value FROM mixed ORDER BY id',
+				'SELECT rowid, part, hex(data) FROM indexed_only ORDER BY rowid, part',
+				'SELECT id, hex(value), hex(data), large, hex(derived) FROM sample ORDER BY id'
+			]) {
+				expect((await restored.execute(query)).rows).toEqual((await source.execute(query)).rows);
+			}
 			expect((await restored.execute('SELECT * FROM sample')).rows).toEqual(
 				(await source.execute('SELECT * FROM sample')).rows
 			);
@@ -144,6 +190,159 @@ describe('production migration safety', () => {
 		} finally {
 			source.close();
 			restored.close();
+			await rm(folder, { recursive: true, force: true });
+		}
+	});
+	it('keeps pages and column chunks in the same snapshot when another connection changes a later row', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-backup-snapshot-'));
+		const url = pathToFileURL(join(folder, 'source.sqlite')).href;
+		const source = createClient({ url, intMode: 'bigint' });
+		const writer = createClient({ url });
+		const restored = createClient({ url: ':memory:' });
+		try {
+			await source.execute('PRAGMA journal_mode=WAL');
+			await addFixtureJournal(source);
+			await source.executeMultiple(`
+				CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+				WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<73)
+				INSERT INTO sample SELECT i, 'original' FROM n;
+				UPDATE sample SET value=CAST(zeroblob(1100000) || value AS TEXT) WHERE id=73;
+			`);
+			const openSnapshot = source.transaction.bind(source);
+			const duringBackup = vi.fn(() => writer.execute("UPDATE sample SET value='updated' WHERE id=73"));
+			vi.spyOn(source, 'transaction').mockImplementation(async (mode?: TransactionMode) => {
+				const transaction = await openSnapshot(mode);
+				const execute = transaction.execute.bind(transaction);
+				vi.spyOn(transaction, 'execute').mockImplementation(async (statement) => {
+					const result = await execute(statement);
+					if (
+						typeof statement !== 'string' &&
+						statement.sql.includes('AS encoded_values FROM main."sample"') &&
+						!duringBackup.mock.calls.length
+					)
+						await duringBackup();
+					return result;
+				});
+				return transaction;
+			});
+			const backup = join(folder, 'snapshot.enc');
+			const output = join(folder, 'snapshot.sql');
+			const key = settings.CAMPUS_PRODUCTION_BACKUP_KEY;
+			await createProductionBackup(source, backup, key, migrations, 1);
+			await decryptBackupToFile(backup, output, key);
+			await restored.executeMultiple(await readFile(output, 'utf8'));
+			expect(duringBackup).toHaveBeenCalledOnce();
+			expect((await source.execute('SELECT value FROM sample WHERE id=73')).rows[0][0]).toBe('updated');
+			expect(
+				(
+					await restored.execute(
+						'SELECT length(CAST(value AS BLOB)), substr(CAST(value AS BLOB), -8) FROM sample WHERE id=73'
+					)
+				).rows[0]
+			).toMatchObject({ 0: 1100008, 1: Uint8Array.from(Buffer.from('original')).buffer });
+		} finally {
+			source.close();
+			writer.close();
+			restored.close();
+			await rm(folder, { recursive: true, force: true });
+		}
+	});
+	it('round trips large SQLite text and blobs in rowid, composite-key and shadowed-rowid tables', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-backup-large-values-'));
+		const source = createClient({ url: ':memory:', intMode: 'bigint' });
+		const restored = createClient({ url: ':memory:', intMode: 'bigint' });
+		const text = Buffer.concat([
+			Buffer.alloc(256 * 1024 - 1, 0x61),
+			Buffer.from('🦉\u0000élève'.repeat(90_000)),
+			Buffer.from([0xff, 0x80])
+		]);
+		const blob = Buffer.from([0, 0x80, 0xff, 0x27, 0x10]);
+		const digestHex = (value: string) => createHash('sha256').update(value).digest('hex');
+		try {
+			await addFixtureJournal(source);
+			await source.executeMultiple(`
+				CREATE TABLE campus_backup_chunks (id INTEGER PRIMARY KEY, label TEXT, payload BLOB, score INTEGER);
+				CREATE TABLE indexed_only (
+					rowid TEXT COLLATE NOCASE, part INTEGER, label TEXT, payload BLOB, score INTEGER, PRIMARY KEY (rowid DESC, part)
+				) WITHOUT ROWID;
+				CREATE TABLE shadowed (rowid TEXT, _rowid_ TEXT, oid TEXT, label TEXT, payload BLOB, score INTEGER);
+				INSERT INTO campus_backup_chunks VALUES
+					(-9223372036854775808, 'before', X'01', 1), (9223372036854775807, 'after', X'02', 2);
+				INSERT INTO campus_backup_chunks VALUES (1, '', X'', -9223372036854775808);
+			`);
+			await source.execute({
+				sql: 'UPDATE campus_backup_chunks SET label=CAST(? AS TEXT), payload=CAST(zeroblob(1100000) || ? AS BLOB) WHERE id=1',
+				args: [text, blob]
+			});
+			await source.executeMultiple(`
+				INSERT INTO indexed_only SELECT 'key', id, label, payload, score FROM campus_backup_chunks;
+				INSERT INTO shadowed SELECT 'same', 'key', 'values', label, payload, score FROM campus_backup_chunks;
+			`);
+			const backup = join(folder, 'backup.enc');
+			const output = join(folder, 'backup.sql');
+			const key = settings.CAMPUS_PRODUCTION_BACKUP_KEY;
+			await createProductionBackup(source, backup, key, migrations, 1);
+			await decryptBackupToFile(backup, output, key);
+			await restored.executeMultiple(await readFile(output, 'utf8'));
+
+			const values =
+				'typeof(label) AS label_type, hex(label) AS label, typeof(payload) AS payload_type, hex(payload) AS payload, score';
+			for (const query of [
+				`SELECT id, ${values} FROM campus_backup_chunks ORDER BY id`,
+				`SELECT rowid, part, ${values} FROM indexed_only ORDER BY rowid DESC, part`,
+				`SELECT rowid, _rowid_, oid, ${values} FROM shadowed ORDER BY score`
+			]) {
+				const readRows = async (client: typeof source) =>
+					(await client.execute(query)).rows.map(({ label, payload, ...row }) => ({
+						...row,
+						label: digestHex(String(label)),
+						payload: digestHex(String(payload))
+					}));
+				expect(await readRows(restored)).toEqual(await readRows(source));
+			}
+			expect((await restored.execute('PRAGMA integrity_check')).rows[0][0]).toBe('ok');
+			expect((await restored.execute("SELECT name FROM sqlite_temp_schema WHERE type='table'")).rows).toEqual([]);
+		} finally {
+			source.close();
+			restored.close();
+			await rm(folder, { recursive: true, force: true });
+		}
+	});
+	it('leaves no artifact when export rejects an incompatible virtual table', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-backup-failure-'));
+		const source = createClient({ url: ':memory:' });
+		try {
+			await addFixtureJournal(source);
+			await source.execute('CREATE VIRTUAL TABLE sample USING fts5(content)');
+			const backup = join(folder, 'backup.enc');
+			await expect(
+				createProductionBackup(source, backup, settings.CAMPUS_PRODUCTION_BACKUP_KEY, migrations, 1)
+			).rejects.toThrow('Virtual and shadow tables require a dedicated backup procedure');
+			await expect(readFile(backup)).rejects.toMatchObject({ code: 'ENOENT' });
+		} finally {
+			source.close();
+			await rm(folder, { recursive: true, force: true });
+		}
+	});
+	it('leaves no artifact when foreign key verification fails', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-backup-failure-'));
+		const source = createClient({ url: ':memory:' });
+		try {
+			await addFixtureJournal(source);
+			await source.executeMultiple(`
+				PRAGMA foreign_keys=OFF;
+				CREATE TABLE parent (id INTEGER PRIMARY KEY);
+				CREATE TABLE child (parent_id INTEGER REFERENCES parent(id));
+				INSERT INTO child VALUES (1);
+			`);
+			const backup = join(folder, 'backup.enc');
+			await expect(
+				createProductionBackup(source, backup, settings.CAMPUS_PRODUCTION_BACKUP_KEY, migrations, 1)
+			).rejects.toThrow('foreign key validation failed');
+			await expect(readFile(backup)).rejects.toMatchObject({ code: 'ENOENT' });
+		} finally {
+			source.close();
+			await rm(folder, { recursive: true, force: true });
 		}
 	});
 	it('applies only pending migrations after a durable backup, preserves rows and supports retries', async () => {
@@ -186,14 +385,23 @@ describe('production migration safety', () => {
 		}
 	});
 	it('restores the complete repository schema and its exact migration journal', async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'campus-backup-journal-'));
 		const client = createClient({ url: ':memory:', intMode: 'bigint' });
 		try {
 			await migrate(drizzle(client), { migrationsFolder: 'drizzle' });
 			const expected = readMigrationFiles({ migrationsFolder: 'drizzle' });
-			const sql = await createBackupSql(client, expected, expected.length);
-			await expect(verifyBackupSql(sql, expected, expected.length)).resolves.toBeUndefined();
+			const backup = join(folder, 'schema.enc');
+			const key = settings.CAMPUS_PRODUCTION_BACKUP_KEY;
+			await expect(createProductionBackup(client, backup, key, expected, expected.length - 1)).rejects.toThrow(
+				'changed before backup'
+			);
+			await expect(readFile(backup)).rejects.toMatchObject({ code: 'ENOENT' });
+			await expect(createProductionBackup(client, backup, key, expected, expected.length)).resolves.toMatch(
+				/^[a-f0-9]{64}$/
+			);
 		} finally {
 			client.close();
+			await rm(folder, { recursive: true, force: true });
 		}
 	});
 	it('places backup persistence and migration before deployment, only for the current production commit', async () => {

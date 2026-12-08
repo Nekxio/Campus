@@ -41,7 +41,10 @@ export const studentGradeExportSchema = z.strictObject({
 	results: z.array(z.strictObject({ title: z.string(), mark: z.number().finite().min(0).max(20) })).min(1)
 });
 export type StudentGradeExport = z.infer<typeof studentGradeExportSchema>;
-export function projectStudentGradeExport(grid: GradeGridData, studentId: string): StudentGradeExport | null {
+export function projectStudentGradeExport(
+	grid: Pick<GradeGridData, 'rubric' | 'contextId' | 'students'>,
+	studentId: string
+): StudentGradeExport | null {
 	const rubric = grid.rubric;
 	const context = rubric?.contexts.find((item) => item.id === grid.contextId);
 	const student = grid.students.find((item) => item.id === studentId);

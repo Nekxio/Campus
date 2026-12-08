@@ -7,6 +7,7 @@ import { importFingerprint } from '../../domain/module-import.js';
 import { quizRoomOpenSchema } from '../../domain/quiz-session.js';
 import type {
 	QuizRetakeCreate,
+	QuizDelegatedRoomGuard,
 	QuizSessionActor,
 	QuizSessionCommand,
 	QuizSessionCreate,
@@ -18,6 +19,12 @@ import { publicModuleLinks, quizGradeReports, quizRuns, teachingContexts } from 
 import { requireActiveYear } from './annual-access.js';
 import { getPublicModule } from './publications.js';
 import { applyQuizGrade, getQuizDraft, getQuizGradeBaselines } from './quizzes.js';
+import { reconcileRoomErasures, wasStudentErased } from './student-erasure.js';
+import {
+	finishTeacherActivityCleanup,
+	finishTeacherActivityCleanupScope,
+	recordTeacherActivity
+} from '../mcp/activity.js';
 
 export { quizRoomOpenSchema } from '../../domain/quiz-session.js';
 
@@ -26,13 +33,15 @@ type QuizRoomPort = {
 	teacherState: () => Promise<QuizTeacherProjection>;
 	command: (
 		actor: QuizSessionActor,
-		command: QuizSessionCommand
+		command: QuizSessionCommand,
+		delegated?: QuizDelegatedRoomGuard
 	) => Promise<{
 		receipt: QuizSessionReceipt;
 		view: unknown;
 	}>;
 	createRetake: (input: QuizRetakeCreate) => Promise<QuizTeacherProjection>;
 	reportGrade: (input: QuizGradeWrite) => Promise<QuizGradeReceipt>;
+	eraseParticipant?: (participantId: string) => Promise<unknown>;
 };
 export type QuizRoomResolver = (id: string) => QuizRoomPort;
 type QuizRun = typeof quizRuns.$inferSelect;
@@ -121,6 +130,26 @@ export const getQuizRoomCandidates = async (db: Database, runId: string, teacher
 	return candidates.map(({ baseline, kind }) => ({ id: baseline.studentId, name: baseline.name, kind }));
 };
 
+export const getQuizRoomMetadata = async (db: Pick<Database, 'select'>, run: QuizRun) => {
+	const quiz = await getQuizDraft(db, run.quizId);
+	const [context] = await db.select().from(teachingContexts).where(eq(teachingContexts.id, run.contextId));
+	if (!context) conflict();
+	const [link] = await db
+		.select({ id: publicModuleLinks.id })
+		.from(publicModuleLinks)
+		.where(eq(publicModuleLinks.contextId, context.id));
+	return {
+		run: { id: run.id, quizId: run.quizId, contextId: run.contextId, sourceRunId: run.sourceRunId },
+		quiz: { id: quiz.id, title: quiz.content.title, moduleId: quiz.moduleId, lessonId: quiz.lessonId },
+		context: {
+			id: context.id,
+			publicContextId: link?.id ?? context.id,
+			className: context.className,
+			academicYear: context.academicYear
+		}
+	};
+};
+
 export const openQuizRoom = async (
 	db: Database,
 	roomFor: QuizRoomResolver,
@@ -189,8 +218,19 @@ export const openQuizRoom = async (
 				createdAt: new Date(now)
 			})
 			.returning();
+		await recordTeacherActivity(tx, 'open_quiz_room', {
+			teacherId,
+			receiptKey: created.id,
+			outcome: 'cleanup_pending'
+		});
 		return created;
 	});
+	const view = await initializeQuizRoom(db, roomFor, run);
+	await finishTeacherActivityCleanup(db, teacherId, 'open_quiz_room', run.id);
+	return view;
+};
+
+const initializeQuizRoom = async (db: Database, roomFor: QuizRoomResolver, run: QuizRun) => {
 	const quiz = await getQuizDraft(db, run.quizId);
 	if (
 		quiz.revision !== run.quizRevision ||
@@ -200,6 +240,7 @@ export const openQuizRoom = async (
 		!quiz.lessonId
 	)
 		conflict();
+	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);
 	try {
 		return await roomFor(run.id).teacherState();
 	} catch (cause) {
@@ -207,7 +248,8 @@ export const openQuizRoom = async (
 			throw cause;
 	}
 	if (run.sourceRunId) {
-		const source = await requireQuizRun(db, run.sourceRunId, teacherId);
+		const source = await requireQuizRun(db, run.sourceRunId, run.teacherId);
+		await reconcileRoomErasures(db, source, roomFor(source.id).eraseParticipant);
 		const previousStudents = new Set(source.gradeBaselines.map((entry) => entry.studentId));
 		const newParticipants = run.gradeBaselines
 			.filter((entry) => !previousStudents.has(entry.studentId))
@@ -247,16 +289,10 @@ const participantGrade = (
 	};
 };
 
-export const reportQuizRoomGrade = async (
-	db: Database,
-	teacherId: string,
-	view: QuizTeacherProjection,
-	input: QuizGradeWrite
-) => {
+const requireFrozenGrade = (run: QuizRun, view: QuizTeacherProjection, input: QuizGradeWrite) => {
 	if (view.id !== input.runId || view.status !== 'closed') conflict();
 	const participant = view.participants.find((entry) => entry.id === input.studentId);
 	if (!participant) conflict();
-	const run = await requireQuizRun(db, input.runId, teacherId);
 	const expected = participantGrade(run, participant);
 	if (
 		!expected ||
@@ -267,14 +303,38 @@ export const reportQuizRoomGrade = async (
 		expected.source !== input.source
 	)
 		conflict();
+};
+
+export const reportQuizRoomGrade = async (
+	db: Database,
+	teacherId: string,
+	view: QuizTeacherProjection,
+	input: QuizGradeWrite
+) => {
+	const run = await requireQuizRun(db, input.runId, teacherId);
+	requireFrozenGrade(run, view, input);
 	return applyQuizGrade(db, teacherId, input);
 };
+
+export const reportDelegatedQuizRoomGrade = (
+	db: Database,
+	teacherId: string,
+	readView: () => QuizTeacherProjection,
+	input: QuizGradeWrite,
+	authorize: (tx: Pick<Database, 'select'>) => Promise<void>
+) =>
+	applyQuizGrade(db, teacherId, input, async (tx) => {
+		await authorize(tx);
+		const run = await requireQuizRun(tx, input.runId, teacherId);
+		requireFrozenGrade(run, readView(), input);
+	});
 
 export const synchronizeQuizGrades = async (
 	db: Database,
 	roomFor: QuizRoomResolver,
 	teacherId: string,
-	runId: string
+	runId: string,
+	legacyCloseReceiptKey?: string
 ) => {
 	const run = await requireQuizRun(db, runId, teacherId);
 	const view = await roomFor(run.id).teacherState();
@@ -284,7 +344,7 @@ export const synchronizeQuizGrades = async (
 	for (const participant of view.participants) {
 		const input = participantGrade(run, participant);
 		if (!input) {
-			conflicts.push(participant.id);
+			if (!(await wasStudentErased(db, run.contextId, participant.id))) conflicts.push(participant.id);
 			continue;
 		}
 		try {
@@ -292,19 +352,47 @@ export const synchronizeQuizGrades = async (
 			await roomFor(run.id).reportGrade(input);
 			reported++;
 		} catch (cause) {
-			if (!isHttpError(cause) || cause.status !== 409) throw cause;
+			if (!isHttpError(cause) || (cause.status !== 409 && cause.status !== 404)) throw cause;
+			if (await wasStudentErased(db, run.contextId, participant.id)) continue;
+			if (cause.status === 404) throw cause;
 			conflicts.push(participant.id);
 		}
 	}
-	await db.update(quizRuns).set({ status: 'closed' }).where(eq(quizRuns.id, run.id));
+	await db.transaction(async (tx) => {
+		await tx.update(quizRuns).set({ status: 'closed' }).where(eq(quizRuns.id, run.id));
+		await finishTeacherActivityCleanupScope(tx, teacherId, 'command_quiz_room', run.id, legacyCloseReceiptKey);
+	});
 	return { reported, conflicts };
 };
 
-const freezeStartingCohort = async (db: Database, teacherId: string, runId: string) =>
+const getChangedReviewedRoster = (
+	baselines: Pick<GradeBaseline, 'studentId' | 'name'>[],
+	reviewedRoster?: QuizTeacherProjection['participants']
+) => {
+	if (!reviewedRoster) return undefined;
+	const roster = baselines.map(({ studentId: id, name }) => ({ id, name }));
+	if (
+		roster.length !== reviewedRoster.length ||
+		roster.some(({ id, name }, index) => {
+			const reviewed = reviewedRoster[index];
+			return reviewed.id !== id || reviewed.name !== name;
+		})
+	)
+		return roster;
+	return undefined;
+};
+
+const freezeStartingCohort = async (
+	db: Database,
+	teacherId: string,
+	runId: string,
+	reviewedRoster?: QuizTeacherProjection['participants']
+) =>
 	db.transaction(async (tx) => {
 		const run = await requireQuizRun(tx, runId, teacherId);
 		await requirePublishedQuizContext(tx, run.contextId);
-		if (run.status !== 'lobby') return run;
+		if (run.status === 'closed') conflict();
+		if (run.status === 'running') return { run, roster: getChangedReviewedRoster(run.gradeBaselines, reviewedRoster) };
 		const quiz = await getQuizDraft(tx, run.quizId);
 		if (quiz.revision !== run.quizRevision || quiz.archived || quiz.needsReview || !quiz.lessonId) conflict();
 		const baselines = await getQuizGradeBaselines(tx, run.quizId);
@@ -318,6 +406,8 @@ const freezeStartingCohort = async (db: Database, teacherId: string, runId: stri
 				)
 			: baselines;
 		if (!expected.length) error(422, 'Ajoutez les étudiants de cette classe avant de lancer le quiz.');
+		const roster = getChangedReviewedRoster(expected, reviewedRoster);
+		if (roster) return { run, roster };
 		const [reserved] = await tx
 			.update(quizRuns)
 			.set({
@@ -332,10 +422,10 @@ const freezeStartingCohort = async (db: Database, teacherId: string, runId: stri
 						crypto.randomUUID()
 				}))
 			})
-			.where(and(eq(quizRuns.id, run.id), eq(quizRuns.status, 'lobby')))
+			.where(and(eq(quizRuns.id, run.id), eq(quizRuns.status, run.status)))
 			.returning();
 		if (!reserved) conflict();
-		return reserved;
+		return { run: reserved };
 	});
 
 const rosterRequestId = async (requestId: string) => {
@@ -348,38 +438,87 @@ export const commandQuizRoom = async (
 	roomFor: QuizRoomResolver,
 	teacherId: string,
 	runId: string,
-	command: QuizSessionCommand
+	command: QuizSessionCommand,
+	delegated?: QuizDelegatedRoomGuard
 ) => {
 	let run = await requireQuizRun(db, runId, teacherId);
 	if (
 		!['start', 'admit_late', 'add_time', 'interrupt', 'close', 'remove_lobby', 'remove_expected'].includes(command.type)
 	)
 		error(403, 'Cette commande ne relève pas du pilotage enseignant.');
+	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);
 	if (command.type === 'start') {
-		const current = await roomFor(run.id).teacherState();
+		const room = roomFor(run.id);
+		const current = await room.teacherState();
 		if (current.status === 'lobby') {
-			run = await freezeStartingCohort(db, teacherId, run.id);
-			await roomFor(run.id).command(
-				{ kind: 'teacher' },
-				{
-					type: 'set_roster',
-					requestId: await rosterRequestId(command.requestId),
-					roster: run.gradeBaselines.map((entry) => ({ id: entry.studentId, name: entry.name })),
-					shuffleSeed: run.shuffleSeed
-				}
-			);
+			const review = command.review;
+			if (review) {
+				const claims = new Set(current.participants.filter(({ status }) => status === 'lobby').map(({ id }) => id));
+				if (current.rosterRevision !== review.revision || review.participantIds.some((id) => !claims.has(id)))
+					conflict();
+			}
+			const frozen = await freezeStartingCohort(db, teacherId, run.id, review ? current.participants : undefined);
+			run = frozen.run;
+			if (frozen.roster || !review) {
+				await room.command(
+					{ kind: 'teacher' },
+					{
+						type: 'set_roster',
+						requestId: await rosterRequestId(command.requestId),
+						roster: frozen.roster ?? run.gradeBaselines.map(({ studentId: id, name }) => ({ id, name })),
+						shuffleSeed: run.shuffleSeed,
+						expectedRevision: review?.revision
+					}
+				);
+				if (review) error(409, 'La liste de la classe a changé. Vérifiez de nouveau les étudiants avant de démarrer.');
+			}
 		}
 	}
-	const result = await roomFor(run.id).command({ kind: 'teacher' }, command);
+	const result = await roomFor(run.id).command({ kind: 'teacher' }, command, delegated);
+	return completeQuizRoomCommand(db, roomFor, run, result.receipt, !delegated || command.type === 'close');
+};
+
+export const completeQuizRoomCommand = async (
+	db: Database,
+	roomFor: QuizRoomResolver,
+	run: QuizRun,
+	receipt: QuizSessionReceipt,
+	syncClosedGrades: boolean
+) => {
+	const receiptKey = run.id + ':' + receipt.requestId;
+	const cleanupScope = receipt.type === 'close' ? run.id : undefined;
+	const requestsGradeTransfer = cleanupScope !== undefined && syncClosedGrades;
+	await db.transaction(async (tx) => {
+		if (receipt.type === 'start')
+			await tx
+				.update(quizRuns)
+				.set({ status: 'running' })
+				.where(and(eq(quizRuns.id, run.id), ne(quizRuns.status, 'closed')));
+		const [current] = requestsGradeTransfer
+			? await tx
+					.select({ status: quizRuns.status })
+					.from(quizRuns)
+					.where(and(eq(quizRuns.id, run.id), eq(quizRuns.teacherId, run.teacherId)))
+			: [];
+		if (requestsGradeTransfer && !current) error(404, 'Salle indisponible.');
+		await recordTeacherActivity(tx, 'command_quiz_room', {
+			teacherId: run.teacherId,
+			receiptKey,
+			cleanupScope,
+			occurredAt: new Date(receipt.receivedAt),
+			outcome: current && current.status !== 'closed' ? 'cleanup_pending' : 'succeeded'
+		});
+	});
 	const view = await roomFor(run.id).teacherState();
-	if (view.status === 'closed') {
-		const grades = await synchronizeQuizGrades(db, roomFor, teacherId, runId);
-		return { receipt: result.receipt, view, grades };
+	if (view.status === 'closed' && syncClosedGrades) {
+		const grades = await synchronizeQuizGrades(
+			db,
+			roomFor,
+			run.teacherId,
+			run.id,
+			cleanupScope ? receiptKey : undefined
+		);
+		return { receipt, view, grades };
 	}
-	if (view.status === 'running')
-		await db
-			.update(quizRuns)
-			.set({ status: 'running' })
-			.where(and(eq(quizRuns.id, run.id), ne(quizRuns.status, 'closed')));
-	return { receipt: result.receipt, view };
+	return { receipt, view };
 };

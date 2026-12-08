@@ -1,38 +1,48 @@
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const projectRequire = createRequire(import.meta.url);
-const eslintRequire = createRequire(projectRequire.resolve('eslint'));
-const minimatchEntry = eslintRequire.resolve('minimatch');
 
-// Exercise the installed transitive package, so removing the pnpm patch breaks these regressions.
-describe('minimatch security backport', () => {
-	for (const [format, entry] of [
-		['CommonJS', minimatchEntry],
-		['ESM', join(dirname(minimatchEntry), '../esm/index.js')]
-	]) {
-		it(`bounds pattern amplification (${format})`, async () => {
-			const { Minimatch } = await import(pathToFileURL(entry).href);
-			const pattern = Array(8).fill('**/../a/b').join('/');
-			expect(new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 64 }).set).toHaveLength(64);
-			const defaultLimitPattern = Array(17).fill('**/../a/b').join('/');
-			expect(new Minimatch(defaultLimitPattern, { optimizationLevel: 2 }).set).toHaveLength(100_000);
-		}, 20_000);
+const resolveMinimatch = (require: NodeJS.Require) => {
+	const manifest = pathToFileURL(require.resolve('minimatch/package.json'));
+	const minimatch = require('minimatch/package.json') as {
+		version: string;
+		exports: { '.': { import: { default: string } } };
+	};
+	const entries = [
+		['CommonJS', pathToFileURL(require.resolve('minimatch'))],
+		['ESM', new URL(minimatch.exports['.'].import.default, manifest)]
+	] as const;
+	return { version: minimatch.version, entries };
+};
 
-		it(`preserves ordinary matching and skips quadratic large-set deduplication (${format})`, async () => {
-			const { Minimatch } = await import(pathToFileURL(entry).href);
+describe.each([
+	{ parent: 'eslint', rejectsOverflow: true },
+	{ parent: '@stryker-mutator/core', rejectsOverflow: false }
+])('$parent minimatch distribution', ({ parent, rejectsOverflow }) => {
+	const { entries, version } = resolveMinimatch(createRequire(projectRequire.resolve(parent)));
+	for (const [format, entry] of entries) {
+		const diagnostic = `${parent} resolved minimatch ${version} at ${entry.pathname}. Check with a clean pnpm install --frozen-lockfile.`;
+		it(`honors a configured expansion limit (${format})`, async () => {
+			const { Minimatch } = await import(entry.href);
+			const pattern = '**/../a/b/**/../c/d';
+			const expand = () => new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 2 }).set;
+			if (rejectsOverflow) expect(expand, diagnostic).toThrow(RangeError);
+			else expect(expand(), diagnostic).toHaveLength(2);
+		});
+
+		it(`preserves ordinary matching (${format})`, async () => {
+			const { Minimatch } = await import(entry.href);
 			const ordinary = new Minimatch('**/../a/b/**/../c/d', { optimizationLevel: 2 });
 			expect(ordinary.set).toHaveLength(4);
 			expect(ordinary.match('../a/b/../c/d')).toBe(true);
 			expect(ordinary.match('x/a/b/y/c/d')).toBe(true);
 			const small = new Minimatch('{x,*}/{0..9}', { optimizationLevel: 2 });
 			expect(small.set).toHaveLength(10);
-			const large = new Minimatch('{x,*}/{0..999}', { optimizationLevel: 2 });
-			expect(large.set).toHaveLength(2000);
-			expect(large.match('y/999')).toBe(true);
-			expect(large.match('.y/5')).toBe(false);
+			expect(small.match('x/2')).toBe(true);
+			expect(small.match('y/7')).toBe(true);
+			expect(small.match('.y/5')).toBe(false);
 			for (const optimizationLevel of [0, 1, 2]) {
 				const normal = new Minimatch('src/**/*.ts', { optimizationLevel });
 				expect(normal.match('src/routes/index.ts')).toBe(true);

@@ -8,6 +8,7 @@ import type { Auth } from '../auth.js';
 import { createDatabase } from '../db/index.js';
 import { apikey, user } from '../db/schema.js';
 import { agentConfigId, agentPermissions, type AgentAction } from '../../domain/module-import.js';
+import { httpFailure, McpOperationError } from '../../mcp/failure.js';
 
 export async function issueAgentKey(
 	auth: Auth,
@@ -76,12 +77,21 @@ export async function authenticateAgent(
 	});
 	if (!verified.valid || !verified.key) {
 		const limited = ['RATE_LIMITED', 'RATE_LIMIT_EXCEEDED', 'USAGE_EXCEEDED'].includes(verified.error?.code ?? '');
-		error(
-			limited ? 429 : 401,
-			limited
-				? 'Trop de requêtes agent. Réessayez dans une minute.'
-				: 'Clé agent invalide, expirée, révoquée ou sans ce droit.'
-		);
+		if (limited) {
+			const details = verified.error && 'details' in verified.error ? verified.error.details : null;
+			const delay = details && typeof details === 'object' && 'tryAgainIn' in details ? details.tryAgainIn : null;
+			throw Object.assign(
+				new McpOperationError(
+					httpFailure(
+						429,
+						true,
+						typeof delay === 'number' && Number.isFinite(delay) ? Math.max(1, Math.ceil(delay / 1000)) : undefined
+					)
+				),
+				{ status: 429 }
+			);
+		}
+		error(401, 'Clé agent invalide, expirée, révoquée ou sans ce droit.');
 	}
 	if (!verified.key.expiresAt) error(401, 'Une clé agent à durée limitée est nécessaire.');
 	const [teacher] = await createDatabase(client)
@@ -89,7 +99,7 @@ export async function authenticateAgent(
 		.from(user)
 		.where(eq(user.id, verified.key.referenceId));
 	if (!teacher || teacher.role !== 'teacher') error(403, 'Accès enseignant requis.');
-	return { teacherId: teacher.id, permissions: verified.key.permissions };
+	return { teacherId: teacher.id, keyId: verified.key.id, permissions: verified.key.permissions };
 }
 export function requireRubricPermission(permissions: unknown) {
 	const parsed: unknown = typeof permissions === 'string' ? JSON.parse(permissions) : permissions;

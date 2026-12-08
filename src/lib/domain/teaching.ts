@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { moduleCourseReaderSchema } from './course-reader-config.js';
 import {
 	studentContentSchema,
 	emptyStudentContent,
@@ -20,6 +21,15 @@ export const classInputSchema = z.strictObject({
 	academicYear: academicYearSchema
 });
 export const classUpdateSchema = classInputSchema.extend({ expectedRevision: revisionSchema });
+const rosterLineNumbersSchema = z
+	.array(z.int().positive())
+	.max(1000)
+	.refine((lines) => new Set(lines).size === lines.length);
+export const rosterImportReviewSchema = z.strictObject({
+	requestId: idSchema,
+	approvedHomonymLines: rosterLineNumbersSchema,
+	selectedLines: rosterLineNumbersSchema.refine((lines) => lines.length > 0)
+});
 export const rosterInputSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('add'),
@@ -29,7 +39,8 @@ export const rosterInputSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('import'),
 		source: z.string().min(1).max(200000),
-		expectedRevision: revisionSchema
+		expectedRevision: revisionSchema,
+		review: rosterImportReviewSchema.optional()
 	})
 ]);
 export const studentUpdateSchema = z.strictObject({
@@ -74,6 +85,7 @@ const moduleFields = z.strictObject({
 	sourcePath: z.string().trim().max(2000),
 	preparation: preparationSchema,
 	studentContent: studentContentSchema.default(emptyStudentContent),
+	reader: moduleCourseReaderSchema.optional(),
 	resources: z.array(resourceSchema).max(200),
 	contexts: z.array(contextSchema).max(100)
 });

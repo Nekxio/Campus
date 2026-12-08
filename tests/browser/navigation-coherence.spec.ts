@@ -56,7 +56,10 @@ test('module mobile navigation keeps scope, closes on selection and protects an 
 	await expect(trigger).toContainText('Quiz');
 });
 
-test('proposal navigation distinguishes the global queue from the current module', async ({ page, app }) => {
+test('proposal navigation keeps its full label and distinguishes the global queue from the current module', async ({
+	page,
+	app
+}) => {
 	await activate(page, app);
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(`${app.origin}/enseignant/notation?module=${app.ids.module}&contexte=${app.ids.currentContext}`);
@@ -68,9 +71,47 @@ test('proposal navigation distinguishes the global queue from the current module
 		'href',
 		`/enseignant/propositions?contexte=${app.ids.currentContext}`
 	);
-	await proposals.click();
+	const label = proposals.locator('span').last();
+	const labelOverflow = () =>
+		label.evaluate((element) =>
+			Math.max(element.scrollWidth - element.clientWidth, element.scrollHeight - element.clientHeight)
+		);
+	await page.evaluate(() => document.fonts.ready);
+	console.info(
+		'Proposal label geometry:',
+		await label.evaluate((element) => ({ available: element.clientWidth, text: element.scrollWidth }))
+	);
+	await expect.poll(labelOverflow, { timeout: 5000 }).toBeLessThanOrEqual(1);
+
+	await label.evaluate((element) => (element.style.fontSize = '1.5em'));
+	await expect.poll(labelOverflow).toBeLessThanOrEqual(1);
+	expect((await proposals.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+	const toggle = page.locator('#sidebar-toggle');
+	await toggle.focus();
+	await toggle.press('Enter');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(proposals).toHaveCount(0);
+	await toggle.press('Enter');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await expect(proposals).toBeVisible();
+
+	// A 1,440px window at 200% zoom exposes a 720px layout viewport.
+	await page.setViewportSize({ width: 720, height: 450 });
+	await expect(toggle).toHaveAccessibleName('Ouvrir la navigation');
+	await toggle.focus();
+	await toggle.press('Enter');
+	await expect(proposals).toBeVisible();
+	await expect.poll(labelOverflow).toBeLessThanOrEqual(1);
+	await proposals.focus();
+	await expect(proposals).toBeFocused();
+	await proposals.press('Enter');
 	await expect(page).toHaveURL(`${app.origin}/enseignant/propositions`);
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await toggle.click();
 	await expect(proposals).toHaveAttribute('aria-current', 'page');
+	await expect.poll(labelOverflow).toBeLessThanOrEqual(1);
 });
 
 test('published pages keep the class directory and lead to the shared module library', async ({ page, app }) => {

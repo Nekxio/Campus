@@ -8,6 +8,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const month = validTeachingMonth(url.searchParams.get('mois'));
 	return {
 		user: { name: user.name },
+		calendarSession: JSON.stringify([user.id, locals.session!.createdAt.getTime()]),
 		...(await withTeacherDatabase(locals, (db) => getHomeData(db, new Date(), month)))
 	};
 };

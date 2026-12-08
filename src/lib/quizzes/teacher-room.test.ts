@@ -7,6 +7,7 @@ const view: QuizTeacherProjection = {
 	title: 'Fictional quiz',
 	status: 'running',
 	revision: 2,
+	rosterRevision: 1,
 	serverNow: 10000,
 	startedAt: 1000,
 	closedAt: null,

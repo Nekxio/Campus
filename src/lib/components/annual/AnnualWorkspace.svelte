@@ -29,6 +29,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import {
 		annualActionSchema,
+		annualQuizCleanupSchema,
 		type AnnualAction,
 		type AnnualHistory as AnnualHistoryData,
 		type AnnualPageData,
@@ -94,6 +95,20 @@
 			taintedMessage: false
 		}
 	);
+	const cleanupForm = superForm(
+		defaults({ academicYear: initial?.academicYear ?? '0000-0001' }, zod4Client(annualQuizCleanupSchema)),
+		{
+			id: 'annual-quiz-cleanup',
+			dataType: 'json',
+			invalidateAll: false,
+			validators: zod4Client(annualQuizCleanupSchema),
+			applyAction: 'never',
+			resetForm: false,
+			taintedMessage: false
+		}
+	);
+	const cleanupTransport = createFormActionTransport(cleanupForm);
+	const cleanupReceipt = z.strictObject({ remaining: z.int().nonnegative() });
 	const purgeTransport = createFormActionTransport(purgeCommandForm);
 	type DecisionSender = (command: AnnualAction, decode: (value: unknown) => AnnualReceipt) => Promise<AnnualReceipt>;
 	const sendDecision: DecisionSender = (command, decode) =>
@@ -123,6 +138,7 @@
 		calendar: z.strictObject({ connection: z.boolean(), lessons: z.int().nonnegative() }).optional()
 	});
 	let pending = $state(false);
+	let cleanupPending = $state(false);
 	let refreshing = $state(false);
 	let changingYear = $state(false);
 	let pdfPending = $state<string | null>(null);
@@ -131,7 +147,9 @@
 	onMount(() => {
 		hydrated = true;
 	});
-	const busy = $derived(pending || refreshing || changingYear || pdfPending !== null || historyPending !== null);
+	const busy = $derived(
+		pending || cleanupPending || refreshing || changingYear || pdfPending !== null || historyPending !== null
+	);
 	let needsRefresh = $state(false);
 	let confirmOpen = $state(false);
 	let reviewChoice = $state<'archive' | 'close' | 'history' | null>(null);
@@ -156,7 +174,12 @@
 			!navigation.willUnload &&
 			navigation.to?.route.id === '/enseignant/classes/annees' &&
 			(navigation.to.url.searchParams.get('annee') ?? '') !== (selected?.academicYear ?? '') &&
-			(pending || confirmOpen || retryCommand !== null || pdfPending !== null || historyPending !== null)
+			(pending ||
+				cleanupPending ||
+				confirmOpen ||
+				retryCommand !== null ||
+				pdfPending !== null ||
+				historyPending !== null)
 		)
 			navigation.cancel();
 	});
@@ -302,6 +325,36 @@
 		if (!retryCommand || busy || needsRefresh) return null;
 		return mutate(retryCommand);
 	}
+	const resumeQuizCleanup = async (event: SubmitEvent) => {
+		event.preventDefault();
+		if (busy || !selected?.quizCleanupPending) return;
+		const year = selected.academicYear;
+		cleanupPending = true;
+		errorMessage = '';
+		status = '';
+		try {
+			const { remaining } = await cleanupTransport.submit(
+				resolve('/enseignant/classes/annees') + '?/resumeQuizCleanup',
+				{ academicYear: year },
+				(value) => cleanupReceipt.parse(value)
+			);
+			review = { ...review, selected: { ...selected, quizCleanupPending: remaining } };
+			status = remaining
+				? 'Le nettoyage a progressé. Vous pouvez reprendre les salles restantes.'
+				: 'Le nettoyage des salles de quiz est terminé.';
+			if (!remaining) {
+				await tick();
+				document.getElementById('annual-pdf-title')?.focus();
+			}
+		} catch {
+			errorMessage = 'Le nettoyage des salles a été interrompu. Réessayez pour reprendre là où il s’est arrêté.';
+			await refreshAll().catch(() => undefined);
+			if (data.selected?.academicYear === year) review = data;
+			await focusFeedback();
+		} finally {
+			cleanupPending = false;
+		}
+	};
 	async function submitOrdinary(event: SubmitEvent, action: 'archive' | 'reopen') {
 		event.preventDefault();
 		if (!selected || (action === 'archive' ? !canArchive : !canReopen)) return;
@@ -463,7 +516,9 @@
 				<div class="flex flex-wrap items-center gap-3">
 					<Badge variant="secondary"
 						>{selected.status === 'purged'
-							? 'Données étudiantes purgées'
+							? selected.quizCleanupPending
+								? 'Clôture enregistrée'
+								: 'Données étudiantes purgées'
 							: selected.status === 'archived'
 								? 'Année archivée'
 								: 'Année active'}</Badge
@@ -571,6 +626,29 @@
 		<div id="annual-choice-details" class="flex min-w-0 flex-col gap-5">
 			{#if reviewChoice || selected.status !== 'active'}
 				{#if reviewChoice !== 'history'}<AnnualSummary preview={selected} closing={reviewChoice === 'close'} />{/if}
+				{#if selected.quizCleanupPending}
+					<Alert.Root>
+						<CircleAlertIcon aria-hidden="true" />
+						<Alert.Title>Nettoyage des salles de quiz en attente</Alert.Title>
+						<Alert.Description class="flex flex-col gap-3">
+							<p role="status">
+								{selected.quizCleanupPending}
+								{selected.quizCleanupPending === 1 ? 'salle reste à nettoyer.' : 'salles restent à nettoyer.'}
+							</p>
+							<form
+								method="POST"
+								use:cleanupTransport.enhance
+								onsubmit={cleanupTransport.handleSubmit(resumeQuizCleanup)}
+								aria-busy={cleanupPending}
+							>
+								<Form.Button variant="outline" class="min-h-11" disabled={!hydrated || busy}>
+									{#if cleanupPending}<Spinner data-icon="inline-start" />{/if}
+									{cleanupPending ? 'Nettoyage…' : 'Reprendre le nettoyage des salles'}
+								</Form.Button>
+							</form>
+						</Alert.Description>
+					</Alert.Root>
+				{/if}
 				{#if reviewChoice === 'archive' && selected.status === 'active'}
 					<form
 						method="POST"
@@ -589,7 +667,7 @@
 				<div class="annual-dossier flex min-w-0 flex-col gap-8">
 					<section aria-labelledby="annual-pdf-title" class="flex min-w-0 flex-col gap-3">
 						<div>
-							<h2 id="annual-pdf-title" class="panel-title">
+							<h2 id="annual-pdf-title" class="panel-title" tabindex="-1">
 								{selected.status === 'purged' ? 'Suivis de module et séances manuelles conservés' : 'Historique et PDF'}
 							</h2>
 						</div>

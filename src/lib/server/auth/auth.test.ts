@@ -13,12 +13,22 @@ import {
 } from './invitations.js';
 import { consumeRateLimit, rateLimitRetentionMs } from './rate-limit.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
-import { revokeAccount } from './revoke.js';
+import { revokeTeacherAccess } from './revoke.js';
 import { requireTeacher } from './access.js';
 import { authOrigin } from './config.js';
 import { virtualPasskey } from './testing/webauthn.js';
 import { createAuthClient } from 'better-auth/client';
 import { passkeyClient } from '@better-auth/passkey/client';
+import { seedNativeQuizFixtures } from '../db/testing/quiz-fixtures.js';
+import {
+	calendarSubscriptions,
+	corrections,
+	correctionProposals,
+	lessons,
+	quizDraftReceipts,
+	quizRuns
+} from '../db/schema.js';
+import { authenticateAgent, issueAgentKey } from '../agent/keys.js';
 
 const origin = 'https://campus.example.test';
 const cookies = (response: Response) =>
@@ -223,6 +233,73 @@ describe('Passkeys sur invitation', () => {
 		expect(response.status).toBe(403);
 		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(1);
 	});
+	it('uses the Campus name policy for both native and server profile updates', async () => {
+		const account = await register();
+		const headers = new Headers({ cookie: account.sessionCookie, origin });
+		for (const body of [
+			{ name: ' ' },
+			{ name: 'A'.repeat(101) },
+			{ name: 'Fictional\nTeacher' },
+			{ name: 'Fictional\u2028Teacher' },
+			{ name: 'Fictional Teacher', role: 'student' },
+			{ image: 'https://image.example.test/teacher' },
+			{ email: 'different@example.test' }
+		]) {
+			expect((await request('/update-user', account.sessionCookie, body)).status).toBe(400);
+			await expect(auth.api.updateUser({ body, headers })).rejects.toMatchObject({ statusCode: 400 });
+		}
+		await expect(issueInvitation(client, { ...account.invitation, name: 'Fictional\nTeacher' })).rejects.toThrow(
+			'nom valides'
+		);
+		expect((await auth.api.getSession({ headers }))?.user).toMatchObject({
+			name: account.invitation.name,
+			role: 'teacher',
+			email: account.invitation.email
+		});
+		const name = 'A'.repeat(100);
+		expect((await request('/update-user', account.sessionCookie, { name: ` ${name} ` })).status).toBe(200);
+		expect((await auth.api.getSession({ headers }))?.user.name).toBe(name);
+		await auth.api.updateUser({ body: { name: ' B ' }, headers });
+		expect((await auth.api.getSession({ headers }))?.user.name).toBe('B');
+	});
+	it('keeps one usable passkey through concurrent removals and supports rotation', async () => {
+		const first = await register();
+		const second = await register();
+		const firstKey = (await first.response.json()) as { id: string };
+		const secondKey = (await second.response.json()) as { id: string };
+		expect(
+			(
+				await request('/passkey/update-passkey', first.sessionCookie, {
+					id: secondKey.id,
+					name: 'Fictional replacement'
+				})
+			).status
+		).toBe(200);
+		const removals = await Promise.all([
+			request('/passkey/delete-passkey', first.sessionCookie, { id: firstKey.id }),
+			request('/passkey/delete-passkey', second.sessionCookie, { id: secondKey.id })
+		]);
+		expect(removals.map(({ status }) => status).sort()).toEqual([200, 409]);
+		const remaining = removals[0].status === 200 ? second : first;
+		const remainingKey = remaining === second ? secondKey : firstKey;
+		const options = await request('/passkey/generate-authenticate-options');
+		const signedIn = await request('/passkey/verify-authentication', cookies(options), {
+			response: remaining.authenticator.authenticate(await options.json())
+		});
+		expect(signedIn.status).toBe(200);
+		await expect(
+			auth.api.deletePasskey({
+				headers: new Headers({ cookie: cookies(signedIn), origin }),
+				body: { id: remainingKey.id }
+			})
+		).rejects.toMatchObject({ statusCode: 409 });
+		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(1);
+		const replacement = await register();
+		expect(replacement.invitation.id).toBe(first.invitation.id);
+		expect((await request('/passkey/delete-passkey', replacement.sessionCookie, { id: remainingKey.id })).status).toBe(
+			200
+		);
+	});
 	it('refuse une origine étrangère et conserve l’invitation', async () => {
 		const invitation = await invite();
 		const cookie = invitationCookieName + '=' + invitation.token;
@@ -354,12 +431,90 @@ describe('Passkeys sur invitation', () => {
 		);
 		await expect(readInvitation(client, invitation.token)).rejects.toThrow('Invitation');
 	});
-	it('la révocation invalide immédiatement les sessions et supprime les clés', async () => {
+	it('revokes credentials and restores access to the same teacher and teaching records', async () => {
+		const db = createDatabase(client);
+		const ids = await seedFoundationFixtures(db);
+		await db.insert(lessons).values({
+			contextId: ids.currentContext,
+			title: 'Fictional quiz lesson',
+			startsAt: new Date('2026-10-12T08:00:00Z'),
+			endsAt: new Date('2026-10-12T09:00:00Z')
+		});
+		await seedNativeQuizFixtures(
+			db,
+			{
+				teacher: ids.teacher,
+				publicationModule: ids.module,
+				publicationContext: ids.currentContext
+			},
+			true
+		);
+		await db.insert(calendarSubscriptions).values({
+			teacherId: ids.teacher,
+			generation: crypto.randomUUID(),
+			url: 'https://calendar.example.test/time.ics'
+		});
+		const snapshot = () =>
+			Promise.all([
+				db.select().from(quizRuns),
+				db.select().from(quizDraftReceipts),
+				db.select().from(calendarSubscriptions),
+				db.select().from(corrections),
+				db.select().from(correctionProposals)
+			]);
+		const before = await snapshot();
 		const account = await register();
-		await revokeAccount(client, account.invitation.email);
+		const pending = await invite();
+		const pendingCookie = invitationCookieName + '=' + pending.token;
+		const pendingOptions = await request('/passkey/generate-register-options', pendingCookie);
+		const pendingRegistration = virtualPasskey(origin).register(await pendingOptions.json());
+		const key = await issueAgentKey(auth, client, account.invitation.email);
+		const options = await request('/passkey/generate-authenticate-options');
+		const oldAssertion = account.authenticator.authenticate(await options.json());
+		await revokeTeacherAccess(client, ' TEACHER@example.test ');
 		expect(await auth.api.getSession({ headers: new Headers({ cookie: account.sessionCookie }) })).toBeNull();
+		await expect(authenticateAgent(auth, client, key.key, 'read')).rejects.toMatchObject({ status: 401 });
+		await expect(readInvitation(client, pending.token)).rejects.toThrow('Invitation');
+		expect(
+			(
+				await request('/passkey/verify-registration', pendingCookie + ';' + cookies(pendingOptions), {
+					response: pendingRegistration,
+					createSession: false
+				})
+			).status
+		).toBe(403);
+		expect((await request('/passkey/verify-authentication', cookies(options), { response: oldAssertion })).status).toBe(
+			401
+		);
 		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(0);
 		expect((await client.execute('SELECT count(*) AS count FROM session')).rows[0].count).toBe(0);
+		await expect(
+			issueInvitation(client, {
+				role: 'teacher',
+				email: 'different@example.test',
+				name: 'Fictional teacher'
+			})
+		).rejects.toThrow('compte enseignant distinct');
+		const restored = await register();
+		expect(restored.invitation.id).toBe(ids.teacher);
+		expect((await auth.api.getSession({ headers: new Headers({ cookie: restored.sessionCookie }) }))?.user.id).toBe(
+			ids.teacher
+		);
+		expect(await snapshot()).toEqual(before);
+	});
+	it('rolls back all credential changes when revocation fails', async () => {
+		const account = await register();
+		const pending = await invite();
+		const key = await issueAgentKey(auth, client, account.invitation.email);
+		await client.execute(`CREATE TRIGGER fictional_revocation_failure BEFORE DELETE ON passkey
+BEGIN SELECT RAISE(FAIL, 'Fictional revocation failure'); END`);
+		await expect(revokeTeacherAccess(client, account.invitation.email)).rejects.toThrow('Fictional revocation failure');
+		expect((await auth.api.getSession({ headers: new Headers({ cookie: account.sessionCookie }) }))?.user.id).toBe(
+			account.invitation.id
+		);
+		expect((await readInvitation(client, pending.token)).id).toBe(account.invitation.id);
+		expect((await authenticateAgent(auth, client, key.key, 'read')).teacherId).toBe(account.invitation.id);
+		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(1);
 	});
 });
 
@@ -581,7 +736,7 @@ describe('Session renewal headers from real authentication', () => {
 	});
 	it('revoked sessions cannot be renewed and clear their cookie', async () => {
 		const account = await register();
-		await revokeAccount(client, account.invitation.email);
+		await revokeTeacherAccess(client, account.invitation.email);
 		const result = await auth.api.getSession({
 			headers: new Headers({ cookie: account.sessionCookie }),
 			returnHeaders: true

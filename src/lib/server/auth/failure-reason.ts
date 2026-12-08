@@ -25,12 +25,26 @@ const privateFailureCodes = new Set([
 	'HRANA_CLOSED_ERROR',
 	'HRANA_WEBSOCKET_ERROR',
 	'PROTOCOL_VERSION_ERROR',
+	'TRANSACTION_ACTIVE',
 	'TRANSACTION_CLOSED',
 	'INTERNAL_ERROR',
 	'UNKNOWN'
 ]);
 
 const knownErrorNames = new Set(['Error', 'TypeError', 'RangeError', 'LibsqlError', 'DrizzleQueryError', 'ZodError']);
+
+const transientFailureReasons = new Set([
+	'TIMEOUT',
+	'SQLITE_BUSY',
+	'SQLITE_LOCKED',
+	'SERVER_ERROR',
+	'FETCH_ERROR',
+	'HTTP_SERVER_ERROR',
+	'HRANA_WEBSOCKET_ERROR',
+	'TRANSACTION_ACTIVE'
+]);
+
+export const isTransientFailureReason = (reason: string): boolean => transientFailureReasons.has(reason);
 
 export const privateFailureShape = (cause: unknown) => {
 	const frames: { kind: string; code: string; message: string }[] = [];

@@ -4,6 +4,9 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createClient } from '@libsql/client';
+import { migrate } from 'drizzle-orm/libsql/migrator';
+import { tsImport } from 'tsx/esm/api';
 
 const require = createRequire(import.meta.url);
 const wrangler = createRequire(require.resolve('wrangler/package.json'));
@@ -53,7 +56,26 @@ const createRoomRuntime = async (persistDirectory) => {
 			contents: `
 import { QuizRoom as BaseRoom } from './src/lib/server/quizzes/room.ts';
 import { WorkerEntrypoint } from 'cloudflare:workers';
-export class QuizRoom extends BaseRoom { async socketsForTest() { return this.ctx.getWebSockets().map(s => ({ready:s.readyState, connectionId:s.deserializeAttachment()?.actor.connectionId})); } }
+export class QuizRoom extends BaseRoom {
+	cost = { keysRead: 0, participantsSerialized: 0, bytesSerialized: 0 };
+	observeRoomStorage = (operation, key, bytes) => {
+		if (operation === 'read') this.cost.keysRead++;
+		else {
+			this.cost.bytesSerialized += bytes;
+			if (key.startsWith('quiz-participant:')) this.cost.participantsSerialized++;
+		}
+	};
+	async costForTest(reset) {
+		if (reset) this.cost = { keysRead: 0, participantsSerialized: 0, bytesSerialized: 0 };
+		return this.cost;
+	}
+	async restoreV1ForTest(values) {
+		for (const [key, value] of Object.entries(values)) this.ctx.storage.kv.put(key, JSON.stringify(value));
+		await this.ctx.storage.sync();
+	}
+	async socketsForTest() { return this.ctx.getWebSockets().map(s => ({ready:s.readyState, connectionId:s.deserializeAttachment()?.actor.connectionId})); }
+	async storageForTest() { return Object.fromEntries(this.ctx.storage.kv.list()); }
+}
 export class QuizAuthorization extends WorkerEntrypoint {
 	async canReadTeacher(identity) {
 		return identity.teacherId === 'fictional-teacher' && identity.sessionId === 'fictional-session' && identity.runId === '${sessionId}';
@@ -66,8 +88,11 @@ export default {
 		const action = url.pathname.slice(1);
 		if (action === 'socket') return room.fetch(request);
 		if (action === 'sockets-for-test') return Response.json(await room.socketsForTest());
+		if (action === 'storage-for-test') return Response.json(await room.storageForTest());
 		try {
 			const body = await request.json();
+			if (action === 'cost-for-test') return Response.json(await room.costForTest(body.reset));
+			if (action === 'restore-v1-for-test') { await room.restoreV1ForTest(body); return Response.json(null); }
 			if (action === 'rpc') return Response.json(await room.rpc(body));
 			if (action === 'initialize') return Response.json(await room.initialize(body));
 			if (action === 'command') return Response.json(await room.command(body.actor, body.command));
@@ -87,7 +112,7 @@ export default {
 		write: false,
 		format: 'esm',
 		platform: 'browser',
-		external: ['cloudflare:workers']
+		external: ['cloudflare:workers', 'node:async_hooks']
 	});
 	return new Miniflare({
 		...convertV4MiniflareOptions({
@@ -164,6 +189,173 @@ const openSocket = async (runtime, issuingActor) => {
 	assert.doesNotMatch(JSON.stringify(initial), /correctOptionIds|credentialHash/);
 	return socket;
 };
+
+test('warm answer ACK and teacher broadcast persist one participant at every supported cohort size', async (t) => {
+	const samples = [];
+	for (const size of [1, 25, 40, 200]) {
+		const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-cost-'));
+		const runtime = await createRoomRuntime(directory);
+		try {
+			const roster = [
+				...input.roster,
+				...Array.from({ length: size - 1 }, (_, index) => ({
+					id: crypto.randomUUID(),
+					name: `Fictional peer ${index}`
+				}))
+			];
+			await callRoom(runtime, 'initialize', { ...input, roster });
+			await issue(runtime, actor, { type: 'join' });
+			await issue(runtime, teacher, { type: 'start' });
+			const studentSocket = await openSocket(runtime, actor);
+			const teacherSocket = await openSocket(runtime, teacher);
+			await callRoom(runtime, 'cost-for-test', { reset: true });
+			const observed = nextMessage(teacherSocket, (message) => message.view.participants[0].answeredCount === 1);
+			const ack = nextMessage(studentSocket, (message) => message.type === 'ack');
+			const startedAt = performance.now();
+			studentSocket.send(
+				JSON.stringify({
+					type: 'save_answers',
+					requestId: crypto.randomUUID(),
+					version: 1,
+					answers: [{ questionId, optionIds: [correctOptionId] }]
+				})
+			);
+			assert.equal((await ack).receipt.answerVersion, 1);
+			const ackMs = performance.now() - startedAt;
+			const notification = await observed;
+			assert.equal(notification.view.participants.length, size);
+			assert.doesNotMatch(JSON.stringify(notification), /correctOptionIds|credentialHash|"answers"/);
+			const cost = await callRoom(runtime, 'cost-for-test', {});
+			t.diagnostic(JSON.stringify({ size, ...cost, ackMs: Number(ackMs.toFixed(2)) }));
+			samples.push(cost);
+			studentSocket.close();
+			teacherSocket.close();
+		} finally {
+			await runtime.dispose();
+		}
+	}
+	for (const cost of samples) {
+		assert.equal(cost.keysRead, 0);
+		assert.equal(cost.participantsSerialized, 1);
+		assert.ok(cost.bytesSerialized > 0 && cost.bytesSerialized < 20_000);
+	}
+});
+
+test('a cold room reads original v1 JSON and keeps its absolute deadline on the next answer', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-v1-'));
+	let runtime = await createRoomRuntime(directory);
+	const startedAt = Date.now();
+	const deadlineAt = startedAt + 60_000;
+	const answers = [{ questionId, optionIds: [correctOptionId] }];
+	try {
+		await callRoom(runtime, 'restore-v1-for-test', {
+			'quiz-session': {
+				storageVersion: 1,
+				participantIds: [participantId],
+				excludedParticipantIds: [],
+				state: {
+					version: 1,
+					id: sessionId,
+					sourceSessionId: null,
+					status: 'running',
+					revision: 3,
+					createdAt: startedAt,
+					startedAt,
+					updatedAt: startedAt,
+					closedAt: null,
+					revokedCredentialHashes: [],
+					receipts: []
+				}
+			},
+			'quiz-content': input.content,
+			[`quiz-participant:${participantId}`]: {
+				id: participantId,
+				name: input.roster[0].name,
+				status: 'active',
+				credentialHash: actor.credentialHash,
+				connectionId: actor.connectionId,
+				connected: false,
+				startedAt,
+				deadlineAt,
+				extraSeconds: 0,
+				submittedAt: null,
+				answerVersion: 1,
+				answers,
+				lastAnswerReceipt: null,
+				lastSubmissionReceipt: null,
+				points: null,
+				questionOrder: [questionId],
+				optionOrder: { [questionId]: [incorrectOptionId, correctOptionId] },
+				incidents: { focus: 0, fullscreen: 0 },
+				review: null
+			}
+		});
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		const legacy = await callRoom(runtime, 'participant', actor);
+		assert.equal(legacy.revision, 3);
+		assert.equal(legacy.participant.deadlineAt, deadlineAt);
+		assert.deepEqual(legacy.participant.answers, answers);
+		assert.deepEqual(
+			legacy.questions[0].options.map(({ id }) => id),
+			[incorrectOptionId, correctOptionId]
+		);
+		const updated = await issue(runtime, actor, {
+			type: 'save_answers',
+			version: 2,
+			answers: [{ questionId, optionIds: [incorrectOptionId] }]
+		});
+		assert.equal(updated.receipt.answerVersion, 2);
+		assert.equal(updated.view.participant.deadlineAt, deadlineAt);
+	} finally {
+		await runtime.dispose();
+	}
+});
+
+test('a delegated command checks the current answers and replays its durable receipt after restarting', async () => {
+	const persist = await mkdtemp(join(tmpdir(), 'campus-delegated-quiz-room-'));
+	let runtime = await createRoomRuntime(persist);
+	const owner = 'b'.repeat(64);
+	const command = { type: 'close', requestId: crypto.randomUUID() };
+	const call = (value) => callRoom(runtime, 'rpc', value);
+	const close = (expectedRevision, executeBefore) =>
+		call({ method: 'command', actor: teacher, command, delegated: { owner, expectedRevision, executeBefore } });
+	try {
+		await callRoom(runtime, 'initialize', { ...input, createdAt: Date.now() });
+		await issue(runtime, actor, { type: 'join' });
+		const reviewed = await call({ method: 'teacherState' });
+		await issue(runtime, teacher, {
+			type: 'start',
+			review: { revision: reviewed.value.rosterRevision, participantIds: [participantId] }
+		});
+		const before = await call({ method: 'teacherState' });
+		assert.equal(before.value.status, 'running');
+		await issue(runtime, actor, {
+			type: 'save_answers',
+			version: 1,
+			answers: [{ questionId, optionIds: [correctOptionId] }]
+		});
+		const lease = Date.now() + 60_000;
+		assert.equal((await close(before.value.revision, lease)).error.code, 'version_conflict');
+		const updated = await call({ method: 'teacherState' });
+		assert.equal(updated.value.participants[0].answerVersion, 1);
+		assert.equal((await close(updated.value.revision, Date.now() - 1)).error.code, 'version_conflict');
+		const committed = await close(updated.value.revision, lease);
+		assert.equal(committed.value.view.participants[0].points, 1);
+		assert.equal(committed.value.view.status, 'closed');
+		await runtime.dispose();
+		runtime = await createRoomRuntime(persist);
+
+		assert.deepEqual((await close(before.value.revision, Date.now() - 1)).value.receipt, committed.value.receipt);
+		assert.deepEqual((await call({ method: 'replayTeacherCommand', command, owner })).value, committed.value.receipt);
+		assert.equal(
+			(await call({ method: 'replayTeacherCommand', command, owner: 'c'.repeat(64) })).error.code,
+			'request_conflict'
+		);
+	} finally {
+		await runtime.dispose();
+	}
+});
 
 test('quiz RPC preserves safe business error codes across the Worker boundary', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-rpc-'));
@@ -588,6 +780,159 @@ test('quiz initialization is immutable and an absent-only retake gets a separate
 	}
 });
 
+test('erasure retires an uninitialized empty lobby without repopulating it on a stale opening', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-lobby-retirement-'));
+	const runtime = await createRoomRuntime(directory);
+	const id = crypto.randomUUID();
+	const { roster, ...opening } = input;
+	const rpc = (value) => callRoom(runtime, `rpc?id=${id}`, value);
+	const retirement = { ...opening, id, sourceSessionId: crypto.randomUUID() };
+	const erase = { method: 'eraseParticipant', participantId, retirement };
+	try {
+		assert.equal((await rpc({ method: 'teacherState' })).error.code, 'quiz_room_not_initialized');
+		assert.deepEqual(await rpc(erase), { ok: true, method: 'eraseParticipant', value: { retired: true } });
+		const closed = (await rpc({ method: 'teacherState' })).value;
+		assert.equal(closed.status, 'closed');
+		assert.equal(closed.startedAt, null);
+		assert.deepEqual(closed.participants, []);
+		assert.deepEqual(await rpc(erase), { ok: true, method: 'eraseParticipant', value: { retired: true } });
+		assert.deepEqual((await rpc({ method: 'teacherState' })).value.participants, []);
+		assert.equal(
+			(await rpc({ method: 'initialize', input: { ...input, id } })).error.code,
+			'quiz_room_identity_conflict'
+		);
+		assert.ok(!JSON.stringify(await callRoom(runtime, `storage-for-test?id=${id}`, {})).includes(roster[0].id));
+		assert.deepEqual(await rpc({ method: 'purge' }), { ok: true, method: 'purge', value: null });
+		assert.equal((await rpc({ method: 'initialize', input: { ...input, id } })).error.code, 'quiz_room_purged');
+
+		const initialized = crypto.randomUUID();
+		await callRoom(runtime, `rpc?id=${initialized}`, { method: 'eraseParticipant', participantId });
+		const stale = await callRoom(runtime, `initialize?id=${initialized}`, { ...input, id: initialized });
+		assert.equal(stale.status, 'lobby');
+		assert.deepEqual(stale.participants, []);
+		const existingLobby = await callRoom(runtime, `rpc?id=${initialized}`, {
+			...erase,
+			retirement: { ...retirement, id: initialized }
+		});
+		assert.deepEqual(existingLobby, { ok: true, method: 'eraseParticipant', value: { retired: true } });
+		const lobby = await callRoom(runtime, `teacher?id=${initialized}`, {});
+		assert.equal(lobby.status, 'closed');
+		assert.deepEqual(lobby.participants, []);
+		assert.deepEqual(
+			await callRoom(runtime, `rpc?id=${initialized}`, { method: 'eraseParticipant', participantId }),
+			existingLobby
+		);
+
+		const populated = crypto.randomUUID();
+		const peer = { id: crypto.randomUUID(), name: 'Fictional peer' };
+		await callRoom(runtime, `initialize?id=${populated}`, { ...input, id: populated, roster: [...roster, peer] });
+		const peerLobbyErase = await callRoom(runtime, `rpc?id=${populated}`, {
+			...erase,
+			retirement: { ...retirement, id: populated }
+		});
+		assert.deepEqual(peerLobbyErase, { ok: true, method: 'eraseParticipant', value: { retired: false } });
+		const peerLobby = await callRoom(runtime, `teacher?id=${populated}`, {});
+		assert.equal(peerLobby.status, 'lobby');
+		assert.deepEqual(
+			peerLobby.participants.map(({ id }) => id),
+			[peer.id]
+		);
+
+		await callRoom(runtime, 'initialize', input);
+		await issue(runtime, teacher, { type: 'start' });
+		const liveErase = await callRoom(runtime, 'rpc', {
+			...erase,
+			retirement: { ...retirement, id: sessionId, sourceSessionId: null }
+		});
+		assert.deepEqual(liveErase, { ok: true, method: 'eraseParticipant', value: { retired: false } });
+		const live = await callRoom(runtime, 'teacher', {});
+		assert.equal(live.status, 'running');
+		assert.deepEqual(live.participants, []);
+		await issue(runtime, teacher, { type: 'close' });
+	} finally {
+		await runtime.dispose();
+	}
+});
+
+test('individual erasure removes active and excluded room identities without disturbing homonyms', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-individual-erasure-'));
+	let runtime = await createRoomRuntime(directory);
+	const peer = {
+		...actor,
+		participantId: crypto.randomUUID(),
+		credentialHash: 'b'.repeat(64),
+		connectionId: crypto.randomUUID()
+	};
+	const peerAnswers = [{ questionId, optionIds: [incorrectOptionId] }];
+	const erase = (path = 'rpc') =>
+		callRoom(runtime, path, { method: 'eraseParticipant', participantId: actor.participantId });
+	const creation = { ...input, roster: [...input.roster, { id: peer.participantId, name: input.roster[0].name }] };
+	try {
+		await callRoom(runtime, 'initialize', creation);
+		await issue(runtime, actor, { type: 'join' });
+		await issue(runtime, peer, { type: 'join' });
+		const studentSocket = await openSocket(runtime, actor);
+		const peerSocket = await openSocket(runtime, peer);
+		const teacherSocket = await openSocket(runtime, teacher);
+		await issue(runtime, teacher, { type: 'start' });
+		const saved = await issue(runtime, actor, {
+			type: 'save_answers',
+			version: 1,
+			answers: [{ questionId, optionIds: [correctOptionId] }]
+		});
+		await issue(runtime, peer, { type: 'save_answers', version: 1, answers: peerAnswers });
+		const before = await callRoom(runtime, 'participant', peer);
+		const removed = new Promise((resolve) => studentSocket.addEventListener('close', resolve, { once: true }));
+		const refreshed = nextMessage(teacherSocket, (message) => message.view.participants.length === 1);
+		assert.deepEqual(await erase(), { ok: true, method: 'eraseParticipant', value: null });
+		await removed;
+		assert.equal((await refreshed).view.participants[0].id, peer.participantId);
+		assert.deepEqual((await callRoom(runtime, 'participant', peer)).participant, before.participant);
+		assert.equal(
+			(await callRoom(runtime, 'rpc', { method: 'participantState', actor })).error.code,
+			'participant_not_found'
+		);
+		const kept = (await callRoom(runtime, 'sockets-for-test', {})).filter(({ ready }) => ready === 1);
+		assert.ok(kept.some(({ connectionId }) => connectionId === peer.connectionId));
+		const durable = JSON.stringify(await callRoom(runtime, 'storage-for-test', {}));
+		for (const value of [actor.participantId, actor.connectionId, actor.credentialHash, saved.receipt.requestId])
+			assert.ok(!durable.includes(value));
+		await issue(runtime, teacher, { type: 'close' });
+		peerSocket.close();
+		teacherSocket.close();
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		assert.deepEqual(await erase(), { ok: true, method: 'eraseParticipant', value: null });
+		assert.equal((await callRoom(runtime, 'teacher', {})).participants[0].points, 0);
+		const otherRoom = crypto.randomUUID();
+		const path = (action) => `${action}?id=${otherRoom}`;
+		const run = (issuingActor, command) =>
+			callRoom(runtime, path('command'), {
+				actor: issuingActor,
+				command: { requestId: crypto.randomUUID(), ...command }
+			});
+		await callRoom(runtime, path('initialize'), { ...creation, id: otherRoom });
+		await run(actor, { type: 'join' });
+		await run(teacher, { type: 'start' });
+		await run(teacher, { type: 'remove_expected', participantId });
+		await run(teacher, { type: 'close' });
+		assert.equal((await erase(path('rpc'))).ok, true);
+		const historical = JSON.stringify(await callRoom(runtime, path('storage-for-test'), {}));
+		assert.ok(!historical.includes(participantId));
+		assert.ok(!historical.includes(actor.credentialHash));
+
+		const unopened = crypto.randomUUID();
+		assert.equal((await erase(`rpc?id=${unopened}`)).ok, true);
+		const initialized = await callRoom(runtime, `initialize?id=${unopened}`, { ...creation, id: unopened });
+		assert.deepEqual(
+			initialized.participants.map(({ id }) => id),
+			[peer.participantId]
+		);
+	} finally {
+		await runtime.dispose();
+	}
+});
+
 test('purging refuses lobby and running rooms without losing saved answers or closing sockets', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-purge-guard-'));
 	const runtime = await createRoomRuntime(directory);
@@ -657,6 +1002,106 @@ test('purging a closed quiz removes durable answers, closes sockets and permanen
 		assert.equal((await reopened.json()).message, 'quiz_room_purged');
 		await callRoom(runtime, 'purge', {});
 	} finally {
+		await runtime.dispose();
+	}
+});
+
+test('annual SQL persists room acknowledgements and resumes against the real durable binding', async () => {
+	const load = (path) => tsImport('../../src/lib/server/' + path, import.meta.url);
+	const [
+		{ createDatabase },
+		{ quizRuns, annualReceipts },
+		{ seedPublicationFixtures },
+		{ seedNativeQuizFixtures },
+		annual
+	] = await Promise.all([
+		load('db/index.ts'),
+		load('db/schema.ts'),
+		load('db/testing/publication-fixtures.ts'),
+		load('db/testing/quiz-fixtures.ts'),
+		load('teaching/annual.ts')
+	]);
+	const directory = await mkdtemp(join(tmpdir(), 'campus-annual-rooms-'));
+	let runtime = await createRoomRuntime(directory);
+	const client = createClient({ url: ':memory:' });
+	const db = createDatabase(client);
+	try {
+		await migrate(db, { migrationsFolder: './drizzle' });
+		const fixtures = await seedPublicationFixtures(db);
+		const quiz = await seedNativeQuizFixtures(db, fixtures);
+		const rooms = [crypto.randomUUID(), crypto.randomUUID()].sort();
+		const path = (action, id) => `${action}?id=${id}`;
+		const command = (id, actor, type) =>
+			callRoom(runtime, path('command', id), { actor, command: { type, requestId: crypto.randomUUID() } });
+		for (const id of rooms) {
+			await callRoom(runtime, path('initialize', id), { ...input, id });
+			await command(id, actor, 'join');
+			await command(id, teacher, 'start');
+			await command(id, teacher, 'close');
+		}
+		await db.insert(quizRuns).values(
+			rooms.map((id) => ({
+				id,
+				teacherId: fixtures.teacher,
+				quizId: quiz.quizId,
+				contextId: quiz.contextId,
+				status: 'closed'
+			}))
+		);
+		const year = '2026-2027';
+		const { selected } = await annual.getAnnualData(db, fixtures.teacher, year);
+		const purge = {
+			academicYear: year,
+			action: 'purge',
+			reviewToken: selected.reviewToken,
+			requestId: crypto.randomUUID(),
+			typedYear: year,
+			pdfsKept: true,
+			moduleChoices: [...new Set(selected.contexts.map(({ moduleId }) => moduleId))].map((moduleId) => ({
+				moduleId,
+				decision: 'pause'
+			}))
+		};
+		const purgeOne = async (id) => {
+			const result = await callRoom(runtime, path('rpc', id), { method: 'purge' });
+			assert.equal(result.ok, true);
+			assert.equal(result.method, 'purge');
+		};
+		await assert.rejects(
+			annual.decideAnnualYear(db, fixtures.teacher, purge, {
+				purgeQuizRun: async (id) => {
+					if (id === rooms[1]) throw new Error('Fictional interrupted request');
+					await purgeOne(id);
+				}
+			}),
+			/Fictional interrupted request/
+		);
+		assert.deepEqual((await db.select().from(annualReceipts))[0].pendingQuizRunIds, rooms.slice(1));
+		assert.equal((await annual.getAnnualData(db, fixtures.teacher, year)).selected.quizCleanupPending, 1);
+		assert.equal((await callRoom(runtime, path('teacher', rooms[1]), {})).status, 'closed');
+		assert.equal((await callRoom(runtime, path('rpc', rooms[0]), { method: 'teacherState' })).ok, false);
+		const retried = [];
+		assert.deepEqual(
+			await annual.resumeAnnualQuizCleanup(db, fixtures.teacher, year, {
+				purgeQuizRun: async (id) => {
+					retried.push(id);
+					await purgeOne(id);
+				}
+			}),
+			{ remaining: 0 }
+		);
+		assert.deepEqual(retried, rooms.slice(1));
+		const [completed] = await db.select().from(annualReceipts);
+		assert.deepEqual(await annual.decideAnnualYear(db, fixtures.teacher, purge), completed.receipt);
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		for (const id of rooms) {
+			const retry = await callRoom(runtime, path('rpc', id), { method: 'initialize', input: { ...input, id } });
+			assert.equal(retry.ok, false);
+			assert.equal(retry.error.code, 'quiz_room_purged');
+		}
+	} finally {
+		client.close();
 		await runtime.dispose();
 	}
 });

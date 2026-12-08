@@ -66,6 +66,7 @@
 	const moduleOptions = $derived(matchingClass ? data.modules : []);
 	const rubric = $derived(!pending && matchingGrid ? data.rubric : null);
 	const context = $derived(rubric?.contexts.find((item) => item.id === data.contextId));
+	const oralAssessments = $derived(rubric?.assessments.filter((item) => item.kind === 'oral') ?? []);
 	const completeContext = $derived(
 		Boolean(matchingGrid && chosen.academicYear && chosen.classId && chosen.moduleId && chosen.contextId && data.rubric)
 	);
@@ -421,6 +422,27 @@
 					</Field.FieldGroup>
 				</section>
 				{#if rubric && data.contextId}{#key data.contextId}<GradeExport {data} compact />{/key}{/if}
+				{#if rubric && context}
+					<section aria-labelledby="grading-orals-title" class="grid min-w-0 gap-2">
+						<h2 id="grading-orals-title" class="text-sm font-semibold">Soutenance</h2>
+						{#each oralAssessments as oral (oral.id)}
+							<Button
+								href={resolve('/enseignant/notation/[contextId]/soutenance/[assessmentId]', {
+									contextId: context.id,
+									assessmentId: oral.id
+								})}
+								variant="outline"
+								class="h-auto min-h-11 justify-start text-start wrap-anywhere whitespace-normal"
+							>
+								{oral.title}
+							</Button>
+						{:else}
+							<Button href={rubricLink} variant="link" class="justify-self-start px-0 text-start underline"
+								>Ajouter une soutenance au barème</Button
+							>
+						{/each}
+					</section>
+				{/if}
 			</aside>
 		{/if}
 		<div class="grading-register">

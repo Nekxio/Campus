@@ -15,7 +15,8 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import type { GradeGridData } from '#lib/domain/grading.js';
-	import { gradeExportStatus, finalGradeExportSchema } from '#lib/domain/grade-export.js';
+	import { firstBlockingCorrection, gradeExportStatus, finalGradeExportSchema } from '#lib/domain/grade-export.js';
+	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 
 	let {
 		data,
@@ -49,6 +50,7 @@
 	let staleContext = $state<string | null>(null);
 	const needsRefresh = $derived(data.contextId !== null && staleContext === data.contextId);
 	const ready = $derived(status.ready && !needsRefresh);
+	const blockingCorrection = $derived(needsRefresh ? null : firstBlockingCorrection(data, status));
 	const currentFeedback = $derived(feedbackContext === data.contextId ? feedback : '');
 	const download = async () => {
 		if (!browser) return;
@@ -124,6 +126,20 @@
 	</Button>
 {/snippet}
 
+{#snippet correctionLink()}
+	{#if blockingCorrection && data.contextId}
+		<Button
+			variant="outline"
+			class="min-h-11 max-w-full text-wrap wrap-anywhere"
+			href={resolve('/enseignant/notation/[contextId]/[studentId]', {
+				contextId: data.contextId,
+				studentId: blockingCorrection.studentId
+			}) + `?${gradingSelectionQuery({ assessmentId: blockingCorrection.assessmentId })}`}
+			>Ouvrir la correction de {blockingCorrection.name}</Button
+		>
+	{/if}
+{/snippet}
+
 <div class="grade-export flex min-w-0 flex-col gap-3" data-compact={compact}>
 	{#if compact}
 		<section aria-label="Export PDF du module" class="flex min-w-0 flex-wrap items-center gap-3">
@@ -145,6 +161,7 @@
 								? 'Toute la classe, même avec une recherche ou un filtre.'
 								: status.reason}
 					</p>
+					{@render correctionLink()}
 					{#if !ready}{@render downloadButton()}{/if}
 				</div>
 			</details>
@@ -172,6 +189,7 @@
 							: status.reason}</Alert.Description
 				>
 			</div>
+			{@render correctionLink()}
 			{@render downloadButton()}
 			<p id="pdf-scope" class="sr-only">
 				Grille complète de la classe, sans détail des critères ni commentaires privés.

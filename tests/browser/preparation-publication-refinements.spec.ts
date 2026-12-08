@@ -5,9 +5,9 @@ import { createDatabase } from '../../src/lib/server/db/index.js';
 import * as tables from '../../src/lib/server/db/schema.js';
 import type { ModuleDetail, ModuleDraft } from '../../src/lib/teaching/types.js';
 import { publicationDecisionSchema } from '../../src/lib/domain/publication.js';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
-import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
+import { fulfillFormAction, readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 
 const openPreparation = async (page: Page) => {
 	const select = page.getByLabel('Section du module', { exact: true });
@@ -46,7 +46,7 @@ test('module save follows real changes and returns to a clean disabled state', a
 	expect(writes).toHaveLength(1);
 });
 
-for (const failure of ['network', 'undecodable-applied'] as const) {
+for (const failure of ['network', 'invalid-receipt-applied'] as const) {
 	test(`existing module retains save and drafts after an uncertain ${failure} update returns to baseline`, async ({
 		app,
 		page
@@ -66,7 +66,7 @@ for (const failure of ['network', 'undecodable-applied'] as const) {
 			if (failure === 'network') return route.abort('failed');
 			const response = await route.fetch();
 			expect(response.status()).toBe(200);
-			await route.fulfill({ status: 200, contentType: 'application/json', body: '{invalid' });
+			await fulfillFormAction(route, { receipt: {} });
 		});
 		await title.fill(`${original} · réponse incertaine`);
 		await save.click();
@@ -226,7 +226,7 @@ test('creation can retry its exact captured command after the current form retur
 	await page.goto(`${app.origin}/enseignant/modules/nouveau`);
 	await readyModuleEditor(page);
 	const title = page.getByLabel('Nom du module', { exact: true });
-	const create = page.getByRole('button', { name: 'Créer le brouillon', exact: true });
+	const create = draftCreationSubmit(page);
 	await expect(create).toBeEnabled();
 	const commands: { id: string; payload: ModuleDraft }[] = [];
 	let stored: ModuleDetail | undefined;
@@ -241,7 +241,7 @@ test('creation can retry its exact captured command after the current form retur
 		await route.abort('failed');
 	});
 	await title.fill('Création fictive · tentative conservée');
-	await create.click();
+	await create.press('Enter');
 	await expect(
 		page
 			.locator('[aria-labelledby="module-feedback-title"]')
@@ -251,7 +251,7 @@ test('creation can retry its exact captured command after the current form retur
 	).toBeVisible();
 	await title.fill('');
 	await expect(create).toBeEnabled();
-	await create.click();
+	await create.press('Enter');
 	await expect(
 		page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
 			exact: true
@@ -307,4 +307,49 @@ test('publication names first publication and update from the selected saved sta
 	await expect(state.getByRole('heading', { name: 'Mise à jour de la publication', exact: true })).toBeVisible();
 	await expect(state).toContainText('Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.');
 	await expect(page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first()).toBeEnabled();
+});
+
+test('preparation saves reader links and hidden resources for the next publication', async ({ app, page }) => {
+	await activate(page, app);
+	const editor = `${app.origin}/enseignant/modules/${app.ids.publicationModule}?section=resources`;
+	const published = `${app.origin}/modules/${app.ids.publicationContext}?tab=ressources`;
+	await page.goto(editor);
+	await readyModuleEditor(page);
+	const section = page.getByLabel('Section du module', { exact: true });
+	if (await section.isVisible()) await section.selectOption('resources');
+	else await page.getByRole('tab', { name: /^Contenu étudiant/ }).click({ timeout: 15000 });
+	const reader = page.getByRole('group', { name: 'Présentation du cours' });
+	const resource = reader.getByRole('checkbox', { name: 'Documentation Svelte' });
+	await resource.press('Space', { timeout: 15000 });
+	await expect(resource).toBeChecked();
+	await reader.getByRole('button', { name: 'Ajouter un renvoi' }).click();
+	const source = reader.getByLabel('Afficher dans', { exact: true });
+	await expect(source).toBeFocused();
+	const [lessonChoice] = await source.selectOption({ label: 'Séance · Du brief à la navigation' });
+	const label = 'Reprendre les supports de la séance';
+	await reader.getByLabel('Texte du renvoi', { exact: true }).fill(label);
+	const destination = reader.getByLabel('Destination', { exact: true });
+	await expect(destination.locator('option[value="lesson:general"]')).toHaveCount(0);
+	await destination.selectOption({ label: 'Supports du cours' });
+	const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
+	await save.click();
+	await expect(save).toBeDisabled();
+	await page.reload();
+	await expect(resource).toBeChecked();
+	await expect(reader.getByLabel('Texte du renvoi', { exact: true })).toHaveValue(label);
+	const lesson = `${app.origin}/modules/${app.ids.publicationContext}?tab=suivi&seance=${lessonChoice.split(':')[1]}`;
+	await page.goto(lesson);
+	await expect(page.getByRole('link', { name: label })).toHaveCount(0);
+	await page.goto(published);
+	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toBeVisible();
+	await page.goto(
+		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
+	);
+	const publish = page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first();
+	await publish.click({ timeout: 15000 });
+	await expect(publish).toBeDisabled();
+	await page.goto(published);
+	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toHaveCount(0);
+	await page.goto(lesson);
+	await expect(page.getByRole('link', { name: label })).toHaveAttribute('href', /tab=supports/);
 });

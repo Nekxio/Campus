@@ -26,7 +26,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
 			const parsed = profileSchema.safeParse(value);
 			if (!parsed.success)
 				return json({ fieldError: parsed.error.issues[0]?.message ?? 'Nom invalide.' }, { status: 422 });
-			return json(await updateTeacherProfile(parsed.data, { locals, request }));
+			return json(await updateTeacherProfile(parsed.data, { locals }));
 		});
 	} catch (cause) {
 		return json(

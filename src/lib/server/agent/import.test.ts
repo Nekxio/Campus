@@ -49,6 +49,37 @@ async function updateInput(moduleId: string) {
 }
 
 describe('Atomic agent module imports', () => {
+	it('patches reader settings with module-owned identities and retains omitted categories', async () => {
+		const module = await getModule(db, ids.module);
+		const resource = {
+			id: crypto.randomUUID(),
+			label: 'Hidden',
+			url: 'https://example.test/hidden',
+			kind: 'resource' as const
+		};
+		const patch = async (value: Parameters<typeof patchModule>[2]['patch'], revision: number) =>
+			patchModule(db, ids.teacher, {
+				version: 2,
+				requestId: crypto.randomUUID(),
+				moduleId: ids.module,
+				expectedRevision: revision,
+				patch: value
+			});
+		const first = await patch(
+			{ resources: [resource], reader: { hiddenResourceIds: [resource.id], moduleHeadings: { Brief: 'brief' } } },
+			module.revision
+		);
+		const second = await patch({ reader: { hiddenResourceIds: [] } }, first.revision);
+		const third = await patch({ description: 'Unrelated edit' }, second.revision);
+		expect((await getModule(db, ids.module)).reader).toEqual({ moduleHeadings: { Brief: 'brief' } });
+		await expect(patch({ reader: { hiddenResourceIds: [crypto.randomUUID()] } }, third.revision)).rejects.toMatchObject(
+			{ status: 422 }
+		);
+		expect((await getModule(db, ids.module)).revision).toBe(third.revision);
+		await patch({ reader: null }, third.revision);
+		expect((await getModule(db, ids.module)).reader).toBeUndefined();
+	});
+
 	it('preserves editorial fields on a module save from a teacher form that does not edit them', async () => {
 		const original = await getModule(db, ids.module);
 		const documentId = crypto.randomUUID();

@@ -1,12 +1,13 @@
-import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { createClient, type Client } from '@libsql/client';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { createClient, type Client, type TransactionMode } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
 import { seedGradingFixtures } from '../db/testing/grading-fixtures.js';
 import { getGradeGrid, saveCorrection, replaceRubric } from './grading.js';
-import { getFinalGradeExport } from './grade-export.js';
-import { teachingContexts } from '../db/schema.js';
+import { getFinalGradeExport, getStudentGradeExport } from './grade-export.js';
+import { projectStudentGradeExport } from '../../domain/student-export.js';
+import { assessmentDeadlines, classes, corrections, scores, students, teachingContexts } from '../db/schema.js';
 let client: Client, db: Database, ids: Awaited<ReturnType<typeof seedGradingFixtures>>;
 beforeEach(async () => {
 	client = createClient({ url: ':memory:' });
@@ -32,6 +33,97 @@ async function completeClass() {
 		}
 }
 describe('Saved final grade export', () => {
+	it.each([1, 30])('scopes an individual snapshot in a class of %s students', async (size) => {
+		const classId = crypto.randomUUID();
+		const contextId = crypto.randomUUID();
+		const year = '2024-2025';
+		const className = 'Export audit';
+		await db.insert(classes).values({ id: classId, name: className, academicYear: year });
+		await db.insert(teachingContexts).values({
+			id: contextId,
+			classId,
+			moduleId: ids.module,
+			className,
+			academicYear: year,
+			archivedAt: new Date('2025-07-01T00:00:00Z')
+		});
+		await db.insert(assessmentDeadlines).values({
+			contextId,
+			moduleId: ids.module,
+			assessmentId: ids.project,
+			dueAt: new Date('2026-10-10T21:59:00Z')
+		});
+		const roster = Array.from({ length: size }, (_, position) => ({
+			id: crypto.randomUUID(),
+			classId,
+			name: `Student ${position + 1}`,
+			position
+		}));
+		await db.insert(students).values(roster);
+		const original = await getGradeGrid(db, ids.module, ids.currentContext);
+		for (const person of roster) {
+			for (const record of original.students[0].corrections) {
+				const correctionId = crypto.randomUUID();
+				await db.insert(corrections).values({
+					id: correctionId,
+					contextId,
+					moduleId: ids.module,
+					studentId: person.id,
+					assessmentId: record.assessmentId,
+					status: record.status,
+					submittedAt: record.submittedAt ? new Date(record.submittedAt) : null
+				});
+				await db.insert(scores).values(
+					record.scores.map((score) => ({
+						...score,
+						correctionId,
+						assessmentId: record.assessmentId
+					}))
+				);
+			}
+		}
+		const grid = await getGradeGrid(db, ids.module, contextId, true);
+		const studentId = roster[0].id;
+		const expected = projectStudentGradeExport(grid, studentId);
+		expect(expected?.sections.flatMap((section) => section.groups.flatMap((group) => group.lines))).toHaveLength(16);
+
+		const reads: { sql: string; rowCount: number }[] = [];
+		const begin = client.transaction.bind(client) as (mode?: TransactionMode) => ReturnType<Client['transaction']>;
+		const transaction = vi.spyOn(client, 'transaction').mockImplementationOnce(async (mode?: TransactionMode) => {
+			const tx = await begin(mode);
+			const execute = tx.execute.bind(tx);
+			vi.spyOn(tx, 'execute').mockImplementation(async (statement) => {
+				const result = await execute(statement);
+				reads.push({ sql: typeof statement === 'string' ? statement : statement.sql, rowCount: result.rows.length });
+				return result;
+			});
+			return tx;
+		});
+		expect(await getStudentGradeExport(db, contextId, studentId)).toEqual(expected);
+		expect(transaction).toHaveBeenCalledWith('read');
+		expect(reads).toHaveLength(10);
+		expect(reads.filter((query) => query.sql.includes('from "student"'))).toEqual([]);
+		expect(reads.filter((query) => query.sql.includes('from "semester_comment"'))).toEqual([]);
+		expect(reads.find((query) => query.sql.includes('from "correction"'))?.rowCount).toBe(3);
+		expect(reads.find((query) => query.sql.includes('from "score"'))?.rowCount).toBe(16);
+		expect(reads.find((query) => query.sql.includes('from "assessment_deadline"'))?.rowCount).toBe(1);
+		transaction.mockRestore();
+		expect((await getFinalGradeExport(db, contextId)).students.map((student) => student.name)).toEqual(
+			roster.map((student) => student.name)
+		);
+		await expect(getStudentGradeExport(db, contextId, ids.students[0])).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('ignores malformed correction data belonging to another student', async () => {
+		const before = await getStudentGradeExport(db, ids.currentContext, ids.students[0]);
+		await db
+			.update(corrections)
+			.set({ submittedAt: sql`9000000000000000` })
+			.where(and(eq(corrections.studentId, ids.students[1]), eq(corrections.assessmentId, ids.project)));
+		await expect(getGradeGrid(db, ids.module, ids.currentContext, true)).rejects.toThrow(RangeError);
+		expect(await getStudentGradeExport(db, ids.currentContext, ids.students[0])).toEqual(before);
+	});
+
 	it('exports every saved student and awkward weighted result while still blocking invalid data', async () => {
 		const initial = await getGradeGrid(db, ids.module, ids.currentContext);
 		const rubric = initial.rubric!;

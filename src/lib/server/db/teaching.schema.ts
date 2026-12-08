@@ -3,6 +3,7 @@ import type { AgentProposalPayload, ProposalReceipt, ProposalDecisionReceipt } f
 import { user } from './auth.schema.js';
 import type { ImportReceipt } from '../../domain/module-import.js';
 import type { StudentContent } from '../../domain/pedagogy.js';
+import type { CourseReaderReferences } from '../../domain/course-reader-config.js';
 import { sql } from 'drizzle-orm';
 import { sqliteTable, text, integer, index, uniqueIndex, check, foreignKey } from 'drizzle-orm/sqlite-core';
 import type {
@@ -37,6 +38,7 @@ export const modules = sqliteTable(
 			.$type<StudentContent>()
 			.notNull()
 			.default({ instructions: '', projectInstructions: '', exercises: [] }),
+		reader: text('reader', { mode: 'json' }).$type<CourseReaderReferences>().notNull().default({}),
 		needsReview: integer('needs_review', { mode: 'boolean' }).notNull().default(false),
 		agentChanges: text('agent_changes', { mode: 'json' }).$type<string[]>().notNull().default([]),
 		pausedAt: timestamp('paused_at'),
@@ -171,6 +173,9 @@ export const assessments = sqliteTable(
 	},
 	(table) => [
 		uniqueIndex('assessment_id_module_unique').on(table.id, table.moduleId),
+		index('assessment_active_module_position_idx')
+			.on(table.moduleId, table.position)
+			.where(sql`${table.retiredAt} IS NULL`),
 		check('assessment_kind_allowed', sql`${table.kind} IN ('quiz', 'project', 'oral', 'other')`),
 		check('assessment_purpose_allowed', sql`${table.purpose} IN ('graded', 'formative')`),
 		check('assessment_revision_positive', sql`${table.rubricRevision} > 0`)
@@ -188,7 +193,12 @@ export const rubricGroups = sqliteTable(
 		position: integer('position').notNull().default(0),
 		retiredAt: timestamp('retired_at')
 	},
-	(table) => [uniqueIndex('rubric_group_id_assessment_unique').on(table.id, table.assessmentId)]
+	(table) => [
+		uniqueIndex('rubric_group_id_assessment_unique').on(table.id, table.assessmentId),
+		index('rubric_group_active_assessment_position_idx')
+			.on(table.assessmentId, table.position)
+			.where(sql`${table.retiredAt} IS NULL`)
+	]
 );
 
 export const rubricLines = sqliteTable(
@@ -207,6 +217,9 @@ export const rubricLines = sqliteTable(
 	},
 	(table) => [
 		uniqueIndex('rubric_line_id_assessment_unique').on(table.id, table.assessmentId),
+		index('rubric_line_active_assessment_position_idx')
+			.on(table.assessmentId, table.position)
+			.where(sql`${table.retiredAt} IS NULL`),
 		foreignKey({
 			columns: [table.groupId, table.assessmentId],
 			foreignColumns: [rubricGroups.id, rubricGroups.assessmentId]
@@ -389,6 +402,7 @@ export const modulePublications = sqliteTable(
 			.unique()
 			.references(() => teachingContexts.id, { onDelete: 'cascade' }),
 		snapshot: text('snapshot', { mode: 'json' }).$type<ModulePublication | PublicationSnapshot>().notNull(),
+		legacyReader: text('legacy_reader'),
 		sourceRevision: integer('source_revision').notNull(),
 		sourceContextRevision: integer('source_context_revision').notNull().default(0),
 		sourceClassRevision: integer('source_class_revision').notNull().default(0),

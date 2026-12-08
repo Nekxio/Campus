@@ -22,7 +22,7 @@ vi.mock('cloudflare:workers', () => ({
 vi.mock('../teaching/database.js', () => ({ withTeacherDatabase: vi.fn() }));
 vi.mock('../teaching/public-database.js', () => ({ withPublicDatabase: vi.fn() }));
 import { createAuth } from '../auth.js';
-import { revokeAccount } from '../auth/revoke.js';
+import { revokeTeacherAccess } from '../auth/revoke.js';
 import { createDatabase } from '../db/index.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import * as t from '../db/schema.js';
@@ -156,7 +156,7 @@ afterEach(() => {
 });
 
 it.each([
-	'account',
+	'credentials',
 	'session',
 	'run',
 	'archive',
@@ -289,7 +289,11 @@ it.each([
 			expect(
 				(
 					await teacherWrite(
-						event(teacherPath, teacherParams, principal, new Map(), { type: 'start', requestId: crypto.randomUUID() })
+						event(teacherPath, teacherParams, principal, new Map(), {
+							type: 'start',
+							requestId: crypto.randomUUID(),
+							review: { revision: lastState(teacher).rosterRevision, participantIds: [ids.students[0]] }
+						})
 					)
 				).status
 			).toBe(200);
@@ -304,7 +308,7 @@ it.each([
 			);
 			expect(before?.points).toBeNull();
 			teacher.messages = [];
-			if (revocation === 'account') await revokeAccount(client, 'teacher@example.test');
+			if (revocation === 'credentials') await revokeTeacherAccess(client, 'teacher@example.test');
 			if (revocation === 'session') await db.delete(t.session).where(eq(t.session.id, session.id));
 			if (revocation === 'run') await db.delete(t.quizRuns).where(eq(t.quizRuns.id, runId));
 			if (revocation === 'archive')
@@ -346,8 +350,9 @@ it.each([
 			expect(student.closed).toBe(false);
 			expect(student.messages.filter((message) => message.type === 'ack')).toHaveLength(2);
 			expect(context.commits).toBeGreaterThan(commitsBefore);
+			const restoredRoom = new QuizRoom(context as unknown as DurableObjectState, {} as Cloudflare.Env);
 			expect(
-				(await room.teacherState()).participants.find((participant) => participant.id === ids.students[0])
+				(await restoredRoom.teacherState()).participants.find((participant) => participant.id === ids.students[0])
 			).toMatchObject({ points: 1, status: 'submitted' });
 			const rejected = await resumedRoom.fetch(
 				new Request('https://quiz-room.internal/socket', {

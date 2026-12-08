@@ -160,6 +160,7 @@ export const oauthConsent = sqliteTable(
 			.references(() => oauthClient.clientId, { onDelete: 'cascade' }),
 		userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
 		referenceId: text('reference_id'),
+		grantReference: text('grant_reference'),
 		resources: text('resources'),
 		requestedUserInfoClaims: text('requested_user_info_claims'),
 		scopes: text('scopes').notNull(),

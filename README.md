@@ -51,15 +51,23 @@ bypass in this project.
 ### Production database migrations in CI
 
 An enabled production release push verifies the exact applied migration prefix (timestamps and SQL
-hashes) before deploying. If migrations are pending, CI reads a consistent database snapshot,
-rehearses its restoration in memory, encrypts it with AES-256-GCM, and persists the encrypted SQL
-backup as a GitHub Actions artifact for 30 days. Only after a successful upload does CI apply the
+hashes) before deploying. If migrations are pending, CI pages through a consistent read transaction
+and streams SQL into an AES-256-GCM backup. It rehearses the same statements against a temporary
+SQLite file, verifies the restored journal, integrity and foreign keys, checks the ciphertext by
+streaming it back, then persists the encrypted artifact for 30 days. Only after upload does CI apply the
 pending migrations. It then requires the complete journal and valid foreign keys, and rechecks the
 current main commit before deploying. A current database is checked without reapplying migrations
 or preparing a backup. The backup key is required only when migrations are pending. Divergent
 journals, missing configuration, backup failures and migration failures block deployment. CI
 reports which phase failed without logging driver errors or database details. Preview migrations
 remain an explicit operator action.
+
+A read page contains up to 32 rows with at most 48 KiB of estimated encoded data per row. Larger
+rows are fetched individually up to 2 MiB of estimated encoded data. Above that size, text and blob
+values are fetched in 256 KiB chunks and assembled during replay. Each schema statement has a
+64 KiB limit. Exceeding that limit fails preparation before upload or migration. The runner needs
+temporary disk space for the encrypted SQL, verification database and replay staging. These files
+are private to the runner and are removed after the check. Only the encrypted SQL is uploaded.
 
 Configure these repository settings before the next production release:
 
@@ -90,11 +98,22 @@ pnpm exec tsx scripts/production-migrations.ts decrypt-backup
 ```
 
 The command authenticates the encrypted file and creates the SQL file exclusively with mode 0600,
-without printing its contents. Restore it only to a new isolated SQLite database, then check its
-integrity, foreign keys, journal and application behavior before an explicitly authorized restore
-or cutover. The backup covers the Turso application database; quiz Durable Object storage and
-external files keep their separate recovery procedures. Writes after the snapshot are outside its
-recovery point. Extend backup retention through an explicit operator policy if 30 days is insufficient.
+without printing its contents. Existing `CAMPUS-BACKUP-1` artifacts use the same command. Replay the
+SQL into a new isolated UTF-8 SQLite database (the default encoding) and verify the journal prefix
+and application behavior before an explicitly authorized restore or cutover. Run `PRAGMA integrity_check`
+and `PRAGMA foreign_key_check` on the restored database. The backup covers the Turso application database.
+Keep later Turso writes and quiz Durable Object recovery separate from this recovery point. Reconcile
+live answer state with the restored grade and quiz journals before resuming rooms. External files
+retain their own recovery procedure. Extend backup retention through an explicit operator policy if needed.
+
+The local recovery rehearsal used 12,000 fictional rows with Unicode and embedded NULs, a 2 KiB blob
+per row, and a synthetic migration journal. On macOS arm64 with Node 26.13.0, the 48.1 MiB artifact
+took 0.85 s to prepare and verify, with 269 MiB peak process RSS. The same fixture previously used
+594 MiB peak RSS and took 25.4 s. Decrypting and replaying the streamed backup into a second empty
+SQLite database took 0.36 s. Integrity, foreign keys, journal, row count and blob sizes were checked
+locally. These measurements do not establish remote Turso throughput. To rerun the snapshot and
+format checks on local fixtures, use
+`pnpm test:unit --run src/lib/server/deployment/production-migrations.test.ts`.
 
 ### Dependency maintenance
 
@@ -108,15 +127,18 @@ Run `pnpm audit --prod` and `pnpm audit` when reviewing dependency changes; reco
 an earlier installation do not establish the current advisory status. Review compatibility before
 forcing transitive major versions, and keep development-tool findings visible.
 
-`patchedDependencies` applies the [upstream minimatch resource-limit fix](https://github.com/isaacs/minimatch/commit/77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8)
-to both distributions of 10.2.6 without forcing version 11 on its consumers. Keep the patch with
-the lockfile and run the dependency-patch regression tests after installation. Replace this
-BlueOak-1.0.0 backport when compatible parent releases resolve to an upstream fixed version.
-Version-based audits still report minimatch despite the local fix. They also still report
-deepmerge's [rejected CVE-2026-93753](https://www.cve.org/CVERecord?id=CVE-2026-93753);
-the rejection was verified on 2026-11-14. Its inspected use is trusted local Svelte configuration,
-with no identified untrusted runtime path; the rejected record does not justify a local fork.
-Neither advisory is suppressed in package-manager settings.
+ESLint and typescript-eslint use minimatch 11. Stryker's declared range still requires 10.2.x.
+Keep the BlueOak-1.0.0 [resource-limit backport](https://github.com/isaacs/minimatch/commit/77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8)
+for both Stryker distributions until its declared range admits a fixed upstream release. Version-based
+audits still report that copy for the resource-limit issue and the separate
+[escape advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4). The inspected Stryker callers
+match patterns from local mutation configuration and do not call `escape`. Keep both advisories
+visible and run the dependency regression tests on a clean frozen install if the resolved version or
+path differs from the lockfile.
+
+The previously reported deepmerge [CVE-2026-93753](https://www.cve.org/CVERecord?id=CVE-2026-93753)
+was rejected. The rejection was verified on 2026-11-14. Its inspected use is trusted local Svelte
+configuration, with no identified untrusted runtime path.
 
 ## Development and Validation
 
@@ -232,12 +254,13 @@ old mutation inventories; reproduce a distinguishing behavioral case with the cu
 
 ### Browser and type checks
 
-Browser tests use the installed **Google Chrome Stable** through Playwright's `channel: 'chrome'`
-for both the desktop and mobile-emulation projects. The Playwright package stays locked in
-`pnpm-lock.yaml`; a separate bundled Chromium download is not required for this configuration.
-Chrome must already be installed: the runner never installs it or silently selects another browser.
-Each scenario logs and annotates the actual browser version, because system Chrome can auto-update.
-Playwright uses a temporary isolated profile, never the operator's personal Chrome profile.
+Local browser tests use the installed **Google Chrome Stable** through Playwright's `channel: 'chrome'`
+for both desktop and mobile emulation. Each scenario logs and annotates the browser version.
+Playwright uses a temporary isolated profile. GitHub CI installs the Chromium version pinned by
+Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows on both profiles:
+native application actions, short module creation, PDF export and live quiz runtime. Run the full
+suite locally before opening a PR into `develop`. The pre-push hook also runs it for `develop` and
+`release/*` pushes.
 Run `pnpm check:browser`, then `pnpm test:browser --project=desktop --project=mobile`. The runner
 creates an isolated environment and each scenario creates its own fictional source/database copy;
 see [Fictional browser workflows](#fictional-browser-workflows). Mobile emulation does not replace
@@ -350,9 +373,11 @@ publication rules. Closure remains manual, without a retention-date prerequisite
 
 ### Remote teaching MCP
 
-The OAuth endpoint `/mcp` exposes 38 teaching tools. Open **Applications connectées** on the
-selected Campus instance to copy its Codex or Claude connection command. The commands use the
-configured OAuth origin and the server name for that environment.
+The OAuth endpoint `/mcp` exposes teaching tools according to the application's granted rights.
+Open **Compte → Applications connectées** on the selected Campus instance. Its Codex and Claude
+Code commands are selectable before copying and use the OAuth origin and server name for that
+environment. Run a command in the terminal, then review the consent in Campus. Confirm the
+granted rights in **Applications autorisées** and ask the client to read a module to verify use.
 
 With the default local origin, connect Codex with:
 
@@ -360,18 +385,31 @@ With the default local origin, connect Codex with:
 codex mcp add campus-local --url 'http://localhost:5173/mcp'
 ```
 
+After configuring Campus in Codex, open **Demander des droits supplémentaires avec Codex** to
+copy the `codex mcp login` command with the current comma-separated scope list. This requests
+a fresh consent where you can select the permitted operations. Keeping access after logout is
+a separate choice on the consent screen.
+
 Local development and the shared preview default to the same development database. Each OAuth
 issuer uses its own origin, passkeys, signing keys and token audience. Loopback keys are stored
 encrypted under a separate identifier in the existing authentication database and survive
 local restarts. Use a separate teacher passkey for the local origin.
 
 See [the complete operation inventory and MCP comparison](MCP-COVERAGE.md) for HTTP methods, page
-reads, form actions, permissions and verification limits. Account management is excluded.
-The grading, publication, annual lifecycle, calendar, roster update/deletion and quiz review
-permissions require explicit consent; existing connections retain their original rights.
-Quiz rooms remain under manual teacher control in the interface and are excluded from MCP.
-Draft imports never publish. Explicit teacher-delegated decisions
-reuse the application's checked services, revisions, confirmations and retry receipts.
+reads, form actions, permissions and written approval. The first connection requests basic module
+read access. Clients can request additional rights through a new OAuth consent. Existing
+connections retain their granted rights. A new teacher passkey is added manually by reinviting
+the same teacher email and using the invitation with their authenticator.
+To keep remote MCP connected after logging out of Campus or after the teacher session expires,
+select **Maintenir l’accès jusqu’à révocation** on the consent screen. The application rotates
+refresh credentials and receives ten-minute access tokens. Persistent grants have no scheduled
+application expiry and can be withdrawn in **Applications connectées**. Existing connections
+need a new consent decision to use this option. Better Auth requires a refresh expiry timestamp,
+so Campus stores December 31, 9999 for persistent credentials.
+Delegated operations include live quiz rooms, oral defenses and final PDF exports. Draft imports
+never publish. Destructive operations require a written answer to a Campus question, in the MCP
+form when available or relayed from the teacher’s terminal conversation. Remote tools reuse the
+application’s services, revisions and retry receipts.
 
 ### Local Module MCP
 
@@ -479,10 +517,14 @@ keeps the cookie unchanged; reconnects resolve its actual student binding from t
 One credential cannot claim a second student. Browsers without Web Locks show an error before
 any admission request.
 
-Before starting a quiz, match each claimed roster name to the student present in the lobby;
-participant counts alone do not establish identity. Resolve a wrong claim while lobby removal is
-still available. After start, the questions may already have been displayed even when no answer
-was saved. Interrupting a participant records a stopped attempt, not an absence eligible for an
+Before starting a quiz, match each claimed roster name to the student present in the lobby.
+Use the same short marker on the class roster, teacher room and student screen to resolve homonyms.
+Claimed students are selected by default. Deselect anyone who should wait, then choose
+“Démarrer avec ces étudiants” to confirm the displayed group. A claim or roster change after that
+click requires a fresh review. For a wrong claim or a new device without the original access, release the claim
+in the room and have the student choose the correct entry again. Other expected students need
+explicit late admission or will be recorded absent at closure. After start, the questions may
+already have been displayed even when no answer was saved. Interrupting a participant records a stopped attempt, not an absence eligible for an
 automatic retake. Preserve the room and cohort, handle the incident and grading explicitly, and
 do not promise a reset or automatic retake for the affected student.
 
@@ -511,7 +553,7 @@ The [workflow](.github/workflows/ci.yml) checks every branch push (except reserv
 formatting, lint, application/operator/browser-test types, unit tests and local integrations.
 PRs into `develop` or `main`, release branches and pushes to `develop`/`main` also run Worker
 tests, the Cloudflare build, a credentials-free bundle dry run and local HTTP privacy/CSRF probes.
-Browser execution stays local; mutation testing remains an explicit diagnostic.
+The critical browser scenarios gate CI and mutation testing remains an explicit diagnostic.
 
 Node comes from `.node-version`, pnpm from `packageManager`, and Actions are pinned by SHA.
 Superseded quality runs may stop. Deployments use separate serialized queues per environment,
@@ -610,6 +652,16 @@ The workflow uses repository variables and secrets without a GitHub environment 
 Quality and deployment build separately; the guarantee concerns the checked SHA, not promotion
 of an identical binary. Pre-deployment smoke probes run locally and do not include anonymous
 export probes.
+
+After the production upload succeeds, CI uses the operator's `COURSELY_PRODUCTION_ORIGIN` and the
+checked push SHA to verify that HTTPS serves the Campus icon and the expected Worker release.
+The dynamic check verifies the public publication schema through a read-only query that returns
+zero rows. It sends no credentials and returns only a status and, on success, the matching SHA.
+Each check allows three attempts with a five-second request timeout and delays of one and two
+seconds. HTTP 404, 502, 503 and 504 and transport errors are retried. Other unexpected responses
+fail the job immediately. A post-upload failure leaves the deployed version active for operator
+review. Qualify the live check during an authorized production deployment.
+
 Disable the relevant deployment flag to pause uploads; restoring a compatible prior Worker version
 does not restore SQL or quiz-room data. Do not change stable production origin/rpID/auth secrets.
 
@@ -736,12 +788,11 @@ Invitation details and a clickable private HTML invitation are written to ignore
 file in your browser to start activation. Never paste its contents or link into chat or logs.
 The token stays in a URL fragment until the page reads and removes it; it is never passed in a
 query string or stored in browser storage. Reopen the original invitation after a page refresh
-before activation is complete. To recover access, reinvite the same account. `auth:revoke` deletes
-the account, invitations, passkeys and sessions; linked records such as agent keys, quiz runs,
-calendar subscriptions and retry receipts can also be deleted through foreign-key cascades.
-Remaining references may instead block the whole transaction. Never use revocation to change an
-email address or recover access; an identity change requires a separately reviewed data-preserving
-procedure.
+before activation is complete. To cut off old access, run `auth:revoke`. It revokes invitations,
+passkeys, sessions, agent keys and application grants in one transaction. The teacher identity,
+teaching history and room records are preserved. Reinvite the same email address to activate a
+replacement passkey. For a trusted device addition, reinvite without revocation. An email change
+requires a separately reviewed procedure that preserves the teacher identity.
 
 One transitive `runed` version still declares a SvelteKit 2 peer range, while this project uses
 SvelteKit 3. Superforms and Better Auth accept SvelteKit 3. Better Auth's integration deliberately uses

@@ -1,22 +1,25 @@
 import type { Client } from '@libsql/client/web';
 
-export async function revokeAccount(client: Client, email: string) {
-	const transaction = await client.transaction('write');
-	try {
-		await transaction.execute({
-			sql: "DELETE FROM verification WHERE identifier LIKE 'coursely-invite:%' AND json_extract(value, '$.email') = ?",
-			args: [email.trim().toLowerCase()]
-		});
-		// Deleting an account cascades to all of its sessions and passkeys.
-		await transaction.execute({
-			sql: 'DELETE FROM user WHERE email = ?',
-			args: [email.trim().toLowerCase()]
-		});
-		await transaction.commit();
-	} catch (cause) {
-		await transaction.rollback();
-		throw cause;
-	} finally {
-		transaction.close();
-	}
-}
+export const revokeTeacherAccess = async (client: Client, email: string) => {
+	const teacher = "SELECT id FROM user WHERE email = ? AND role = 'teacher'";
+	const args = [email.trim().toLowerCase()];
+	await client.batch(
+		[
+			{
+				sql: `DELETE FROM verification WHERE json_valid(value) AND (
+					(identifier LIKE 'coursely-invite:%' AND json_extract(value, '$.id') IN (${teacher})) OR
+					(json_extract(value, '$.type') = 'authorization_code' AND json_extract(value, '$.userId') IN (${teacher}))
+				)`,
+				args: [...args, ...args]
+			},
+			{ sql: `DELETE FROM oauth_access_token WHERE user_id IN (${teacher})`, args },
+			{ sql: `DELETE FROM oauth_refresh_token WHERE user_id IN (${teacher})`, args },
+			{ sql: `DELETE FROM oauth_consent WHERE user_id IN (${teacher})`, args },
+			{ sql: `DELETE FROM apikey WHERE reference_id IN (${teacher})`, args },
+			{ sql: `DELETE FROM account WHERE user_id IN (${teacher})`, args },
+			{ sql: `DELETE FROM session WHERE user_id IN (${teacher})`, args },
+			{ sql: `DELETE FROM passkey WHERE user_id IN (${teacher})`, args }
+		],
+		'write'
+	);
+};

@@ -3,9 +3,11 @@ import { emptyStudentContent, studentContentSchema } from '#lib/domain/pedagogy.
 import { moduleDraftSchema, validationFields } from '#lib/domain/teaching.js';
 import { fromDateInput, toDateInput } from '#lib/teaching/calendar.js';
 import type { ModuleDetail, ModuleDraft } from '#lib/teaching/types.js';
-export type ModuleEditorInput = Omit<ModuleDraft, 'objectives' | 'preparation' | 'studentContent'> & {
+import { readerDraft, readerEditorInput, readerEditorSchema, type ReaderEditorInput } from './reader-editor-input.js';
+export type ModuleEditorInput = Omit<ModuleDraft, 'objectives' | 'preparation' | 'studentContent' | 'reader'> & {
 	studentContent: import('#lib/domain/pedagogy.js').StudentContent;
 	objectives: string;
+	readerSettings: ReaderEditorInput;
 	addClassId: string;
 	preparation: {
 		framing: string;
@@ -33,6 +35,7 @@ export const toModuleEditorInput = (module: ModuleDetail | null, originClassId =
 	title: module?.title ?? '',
 	description: module?.description ?? '',
 	objectives: module?.objectives.join('\n') ?? '',
+	readerSettings: readerEditorInput(module?.reader),
 	sourcePath: module?.sourcePath ?? '',
 	studentContent: structuredClone(module?.studentContent ?? emptyStudentContent()),
 	addClassId: module ? '' : originClassId,
@@ -68,6 +71,11 @@ export const toModuleDraft = (
 		.filter(Boolean),
 	sourcePath: input.sourcePath,
 	studentContent: structuredClone(input.studentContent),
+	...((input.readerSettings.presentation ||
+		input.readerSettings.links.length ||
+		input.readerSettings.hiddenResourceIds.length) && {
+		reader: readerDraft(input.readerSettings, input, issue)
+	}),
 	preparation: {
 		framing: input.preparation.framing,
 		nextSteps: input.preparation.nextSteps,
@@ -105,6 +113,17 @@ export const moduleEditorFingerprint = (input: ModuleEditorInput) => {
 			...input.preparation,
 			// Private reference IDs are UI keys, absent from the saved domain payload.
 			sourceLinks: input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))
+		},
+		readerSettings: {
+			...input.readerSettings,
+			links: input.readerSettings.links.map(({ source, sourceAnchor, label, destination, anchor, section }) => ({
+				source,
+				sourceAnchor,
+				label,
+				destination,
+				anchor,
+				section
+			}))
 		}
 	};
 	return JSON.stringify(comparable, (_key, value: unknown) =>
@@ -151,6 +170,7 @@ export const createModuleEditorSchema = (getSavedDates: () => SavedModuleDates) 
 				sourceLinks: z.array(z.strictObject({ id: z.string(), label: z.string(), url: z.string() }))
 			}),
 			studentContent: studentContentSchema,
+			readerSettings: readerEditorSchema,
 			resources: z.array(
 				z.strictObject({
 					id: z.string(),

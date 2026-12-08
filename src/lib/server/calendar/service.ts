@@ -1,3 +1,6 @@
+import { recordTeacherActivity } from '../mcp/activity.js';
+import type { ApprovalGuard } from '../mcp/confirmation.js';
+import { reviewCalendarCommand } from '../mcp/teaching-impact.js';
 import { error, isHttpError } from '@sveltejs/kit';
 import { and, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
@@ -23,6 +26,7 @@ const parisDay = (date: Date) =>
 interface Dependencies {
 	now?: Date;
 	loadFeed?: (url: string, now: Date) => Promise<CalendarOccurrence[]>;
+	approval?: ApprovalGuard;
 }
 export const syncCalendarIfDue = async (
 	db: Database,
@@ -73,6 +77,7 @@ export const syncCalendarIfDue = async (
 				.update(sources)
 				.set({ lastSuccess: now, error: '', leaseUntil: null, leaseToken: null })
 				.where(and(eq(sources.teacherId, teacherId), eq(sources.leaseToken, token)));
+			if (changed && manual) await recordTeacherActivity(tx, 'calendar_command', { now });
 			return changed;
 		});
 	} catch (cause) {
@@ -98,6 +103,7 @@ export const calendarCommand = async (
 	if (!parsed.success) error(422, 'Vérifiez les réglages du calendrier.');
 	const input = parsed.data;
 	const now = dependencies.now ?? new Date();
+	const approval = dependencies.approval;
 	const loadFeed = dependencies.loadFeed ?? fetchCalendarFeed;
 	let changed = false;
 	if (input.action === 'sync') changed = await syncCalendarIfDue(db, teacherId, input.manual, now, loadFeed);
@@ -108,21 +114,24 @@ export const calendarCommand = async (
 		} catch {
 			error(422, 'Renseignez un lien iCalendar HTTPS de Pronote Campus, sans identifiant ni fragment.');
 		}
-		const before = await subscription(db, teacherId);
-		if (before?.active)
-			error(409, 'Déconnectez le calendrier avant de modifier ses associations. Les séances seront conservées.');
-		if (before?.lastAttempt && now.getTime() - before.lastAttempt.getTime() < 60000)
-			error(429, 'Patientez une minute avant de charger à nouveau le calendrier.');
-		// Claim before downloading: concurrent tabs cannot multiply preview requests.
-		const generation = before?.url === url ? before.generation : crypto.randomUUID();
-		if (before) {
-			const claimed = await db
-				.update(sources)
-				.set({ lastAttempt: now, revision: sql`${sources.revision}+1` })
-				.where(and(eq(sources.teacherId, teacherId), eq(sources.revision, before.revision)))
-				.returning();
-			if (!claimed.length) conflict();
-		} else await db.insert(sources).values({ teacherId, generation, url, lastAttempt: now });
+		const { before, generation } = await db.transaction(async (tx) => {
+			const before = await subscription(tx, teacherId);
+			if (before?.active)
+				error(409, 'Déconnectez le calendrier avant de modifier ses associations. Les séances seront conservées.');
+			if (approval) await approval.inspect(tx, () => reviewCalendarCommand(tx, teacherId, input));
+			if (before?.lastAttempt && now.getTime() - before.lastAttempt.getTime() < 60000)
+				error(429, 'Patientez une minute avant de charger à nouveau le calendrier.');
+			// A preview claims its rate limit before fetching without changing the
+			// reviewed feed revision. Only the successful preview replaces the feed.
+			const generation = before?.url === url ? before.generation : crypto.randomUUID();
+			if (before)
+				await tx
+					.update(sources)
+					.set({ lastAttempt: now, ...(approval ? {} : { revision: sql`${sources.revision}+1` }) })
+					.where(eq(sources.teacherId, teacherId));
+			else await tx.insert(sources).values({ teacherId, generation, url, lastAttempt: now });
+			return { before, generation };
+		});
 		let events: CalendarOccurrence[];
 		try {
 			events = await loadFeed(url, now);
@@ -136,7 +145,15 @@ export const calendarCommand = async (
 		}
 		await db.transaction(async (tx) => {
 			const current = await subscription(tx, teacherId);
-			if (!current || current.active || current.revision !== (before ? before.revision + 1 : 1)) conflict();
+			const expectedRevision = before ? before.revision + (approval ? 0 : 1) : 1;
+			if (
+				!current ||
+				current.active ||
+				current.revision !== expectedRevision ||
+				current.lastAttempt?.getTime() !== now.getTime()
+			)
+				conflict();
+			if (approval) await approval.check(tx, () => reviewCalendarCommand(tx, teacherId, input));
 			await tx
 				.update(sources)
 				.set({
@@ -148,6 +165,7 @@ export const calendarCommand = async (
 					revision: sql`${sources.revision}+1`
 				})
 				.where(eq(sources.teacherId, teacherId));
+			await recordTeacherActivity(tx, 'calendar_command', { now });
 		});
 	}
 	if (input.action === 'connect')
@@ -221,11 +239,14 @@ export const calendarCommand = async (
 					revision: sql`${sources.revision}+1`
 				})
 				.where(eq(sources.teacherId, teacherId));
+			await recordTeacherActivity(tx, 'calendar_command', { now });
 		});
 	if (input.action === 'disconnect')
 		await db.transaction(async (tx) => {
 			const source = await subscription(tx, teacherId);
+			if (approval && (await approval.completed(tx))) return;
 			if (!source || source.revision !== input.revision) conflict();
+			if (approval) await approval.check(tx, () => reviewCalendarCommand(tx, teacherId, input));
 			await tx
 				.update(sources)
 				.set({
@@ -241,6 +262,18 @@ export const calendarCommand = async (
 				.set({ status: 'disconnected' })
 				.where(and(sql`${calendarLessons.mappingId} IN (${ids})`, ne(calendarLessons.status, 'cancelled')));
 			await tx.update(mappings).set({ active: false }).where(eq(mappings.teacherId, teacherId));
+			await recordTeacherActivity(tx, 'calendar_command', { now });
 		});
 	return { ...(await getCalendarSettings(db, teacherId)), changed };
+};
+
+export const delegatedCalendarCommand = async (
+	db: Database,
+	teacherId: string,
+	input: CalendarCommand,
+	approval: ApprovalGuard
+) => {
+	if (await approval.completed(db)) return { changed: true, approved: true };
+	const result = await calendarCommand(db, teacherId, input, { approval });
+	return (await approval.completed(db)) ? { changed: true, approved: true } : result;
 };

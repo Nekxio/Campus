@@ -1,3 +1,4 @@
+import type { CourseReaderReferences } from '../domain/course-reader-config.js';
 import type { Preparation, Resource } from '../domain/contracts.js';
 import type { StudentContent } from '../domain/pedagogy.js';
 
@@ -21,7 +22,11 @@ export type ModuleSummary = {
 	agentChanges?: string[];
 	classes: { id: string; name: string; academicYear: string }[];
 };
-export type ClassDetail = ClassSummary & { students: StudentRecord[]; modules: ModuleSummary[] };
+export type ClassDetail = ClassSummary & {
+	students: StudentRecord[];
+	modules: ModuleSummary[];
+	studentErasurePending: number;
+};
 export type ClassesData = {
 	classes: ClassSummary[];
 	selected: ClassDetail | null;
@@ -49,6 +54,7 @@ export type ModuleDraft = {
 	sourcePath: string;
 	preparation: Preparation;
 	studentContent?: StudentContent;
+	reader?: CourseReaderReferences;
 	resources: Resource[];
 	contexts: ContextDraft[];
 };
@@ -102,7 +108,8 @@ export function emptyModule(): ModuleDraft {
 }
 export function editableModule(module: ModuleDetail | null): ModuleDraft {
 	if (!module) return emptyModule();
-	const { title, description, objectives, sourcePath, preparation, studentContent, resources, contexts } = module;
+	const { title, description, objectives, sourcePath, preparation, studentContent, reader, resources, contexts } =
+		module;
 	return structuredClone({
 		title,
 		description,
@@ -110,6 +117,7 @@ export function editableModule(module: ModuleDetail | null): ModuleDraft {
 		sourcePath,
 		preparation,
 		studentContent: studentContent ?? { instructions: '', projectInstructions: '', exercises: [] },
+		...(reader && { reader }),
 		resources,
 		contexts
 	});

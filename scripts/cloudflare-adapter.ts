@@ -178,7 +178,7 @@ export default {
 					write: false,
 					format: 'esm',
 					platform: 'browser',
-					external: ['cloudflare:workers'],
+					external: ['cloudflare:workers', 'node:async_hooks'],
 					metafile: true
 				});
 				const options = {
