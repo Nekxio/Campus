@@ -48,9 +48,7 @@
 			<TimerIcon class="size-4" aria-hidden="true" />Chronomètre
 		</h3>
 		<div class="flex flex-wrap items-baseline gap-2" role="timer" aria-live="off" aria-label="Temps du passage">
-			<span class="text-xl font-semibold tabular-nums"
-				><span class="sr-only">Temps écoulé </span>{display(elapsed)}</span
-			>
+			<span class="elapsed tabular-nums"><span class="sr-only">Temps écoulé </span>{display(elapsed)}</span>
 			{#if remaining !== null}<span class="text-sm text-muted-foreground tabular-nums"
 					>{remaining < 0 ? 'Dépassement' : 'Temps restant'} {display(Math.abs(remaining))}</span
 				>{/if}
@@ -84,3 +82,25 @@
 			</p>{/if}
 	</details>
 </section>
+
+<style>
+	.elapsed {
+		font-size: clamp(2rem, 3.8vw, 3.8rem);
+		line-height: 1.12;
+		letter-spacing: -0.035em;
+		font-weight: 570;
+	}
+	.timer {
+		gap: 0.4rem 1rem;
+	}
+	.timer details {
+		flex-basis: 100%;
+	}
+	.timer summary {
+		min-height: 2.75rem;
+		align-content: center;
+	}
+	.timer [role='timer'] {
+		align-items: baseline;
+	}
+</style>

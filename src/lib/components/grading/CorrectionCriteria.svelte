@@ -27,8 +27,29 @@
 	const absent = $derived(current.status === 'absent_justified' || current.status === 'absent_unjustified');
 </script>
 
+{#snippet groupFields(group: RubricAssessment['groups'][number])}
+	<div class="criteria-scroll" role="region" aria-label={`Critères de ${group.title}`} tabindex="-1">
+		<Form.Field
+			{form}
+			name={`assessments[${assessmentIndex}].scores`}
+			class="criterion-list flex flex-col gap-0 border-t"
+		>
+			{#each assessment.lines as line, lineIndex (line.id)}{#if line.groupId === group.id}<CriterionScore
+						{form}
+						{assessmentIndex}
+						scoreIndex={lineIndex}
+						{line}
+						{absent}
+						required={current.status === 'graded' &&
+							!(assessment.kind === 'project' && current.latenessDecision === 'refused')}
+						disabled={absent || pending}
+					/>{/if}{/each}
+		</Form.Field>
+	</div>
+{/snippet}
+
 <div class="work-area mt-4">
-	<Tabs.Root orientation="vertical" value={activeGroup} onValueChange={onGroupChange} class="min-w-0 flex-col gap-2">
+	<Tabs.Root orientation="horizontal" value={activeGroup} onValueChange={onGroupChange} class="min-w-0 flex-col gap-2">
 		<div class="criteria-heading flex flex-wrap items-center justify-between gap-3">
 			<div class="criteria-title flex flex-wrap items-center gap-3">
 				<h2 id="correction-entry" tabindex="-1" class="correction-jump-target panel-title">
@@ -38,101 +59,83 @@
 					>{scoreDraftSummary(assessment, current, activeGroup)}</output
 				>
 			</div>
-			<Tabs.List
-				aria-label="Groupes de critères"
-				class="criteria-index h-auto max-w-full flex-wrap justify-start gap-1 p-0"
-				>{#each assessment.groups as group (group.id)}<Tabs.Trigger value={group.id} class="min-h-11 whitespace-normal"
-						>{group.title}</Tabs.Trigger
-					>{/each}</Tabs.List
-			>
+			{#if assessment.groups.length > 1}
+				<Tabs.List
+					aria-label="Groupes de critères"
+					class="criteria-index h-auto max-w-full flex-wrap justify-start gap-1 p-0"
+					>{#each assessment.groups as group (group.id)}<Tabs.Trigger
+							value={group.id}
+							class="min-h-11 whitespace-normal">{group.title}</Tabs.Trigger
+						>{/each}</Tabs.List
+				>
+			{/if}
 		</div>
 		<p class="text-sm text-muted-foreground">
 			Points entiers. Un champ vide reste non noté.{absent
 				? ' Les points saisis sont conservés pendant l’absence et exclus du calcul.'
 				: ''}
 		</p>
-		{#each assessment.groups as group (group.id)}<Tabs.Content value={group.id} class="min-w-0">
-				<div class="criteria-scroll" role="region" aria-label={`Critères de ${group.title}`} tabindex="-1">
-					<Form.Field
-						{form}
-						name={`assessments[${assessmentIndex}].scores`}
-						class="criterion-list flex flex-col gap-0 border-t"
-					>
-						{#each assessment.lines as line, lineIndex (line.id)}{#if line.groupId === group.id}<CriterionScore
-									{form}
-									{assessmentIndex}
-									scoreIndex={lineIndex}
-									{line}
-									{absent}
-									required={current.status === 'graded' &&
-										!(assessment.kind === 'project' && current.latenessDecision === 'refused')}
-									disabled={absent || pending}
-								/>{/if}{/each}
-					</Form.Field>
-				</div>
-			</Tabs.Content>{/each}
+
+		{#each assessment.groups as group (group.id)}
+			{#if assessment.groups.length > 1}
+				<Tabs.Content value={group.id} class="min-w-0">{@render groupFields(group)}</Tabs.Content>
+			{:else}
+				{@render groupFields(group)}
+			{/if}
+		{/each}
 	</Tabs.Root>
 </div>
 
 <style>
-	@media (min-width: 80rem) {
-		.work-area :global([data-slot='tabs']) {
-			display: grid;
-			grid-template-columns: 10rem minmax(0, 1fr);
-			grid-template-areas: 'index title' 'index guidance' 'index criteria';
-			column-gap: 1.5rem;
-		}
-		.criteria-heading {
-			display: contents;
-		}
-		.criteria-title {
-			grid-area: title;
-		}
-		.work-area :global(.criteria-index) {
-			grid-area: index;
-			display: flex;
-			flex-direction: column;
-			align-items: stretch;
-			align-self: start;
-			background: transparent;
-		}
-		.work-area :global(.criteria-index [data-slot='tabs-trigger']) {
-			justify-content: start;
-			text-align: left;
-			min-width: 0;
-		}
-		.work-area :global([data-slot='tabs'] > p) {
-			grid-area: guidance;
-		}
-		.work-area :global([data-slot='tabs-content']) {
-			grid-area: criteria;
-		}
+	.work-area {
+		min-width: 0;
+	}
+	.criteria-heading {
+		display: grid;
+	}
+	.criteria-title {
+		justify-content: space-between;
+	}
+	.criteria-title h2 {
+		font-family: var(--font-ui);
+		line-height: 1.12;
+	}
+	.work-area :global(.criteria-index) {
+		width: fit-content;
+		background: transparent;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.work-area :global(.criteria-index [role='tab']) {
+		border: 0;
+		border-bottom: 2px solid transparent;
+		border-radius: 0;
+		box-shadow: none;
+		padding: 0.25rem 0.55rem;
+	}
+	.work-area :global(.criteria-index [aria-selected='true']) {
+		border-color: var(--primary);
+		color: var(--foreground);
 	}
 	.criteria-scroll {
-		padding: 0.5rem;
+		padding: 0.25rem;
 		outline-offset: 0.25rem;
 	}
-	.criteria-scroll:focus-visible {
+	.criteria-scroll:focus-visible,
+	.correction-jump-target:focus-visible {
 		outline: 2px solid var(--ring);
-	}
-	@media (max-width: 47.99rem) {
-		.work-area {
-			margin-top: 0.5rem;
-		}
-	}
-	@media (min-width: 80rem) {
-		.work-area {
-			margin-top: 0.5rem;
-		}
-		.work-area :global([data-slot='tabs']) {
-			gap: 0.25rem;
-		}
 	}
 	.correction-jump-target {
 		scroll-margin-block: 0.75rem;
 	}
-	.correction-jump-target:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: -2px;
+	.criteria-title h2 {
+		font-size: clamp(1.25rem, 2vw, 1.7rem);
+		font-weight: 620;
+	}
+	.criteria-heading {
+		gap: 0.4rem;
+	}
+	.work-area :global(.criteria-index [aria-selected='true']) {
+		background: var(--muted);
 	}
 </style>

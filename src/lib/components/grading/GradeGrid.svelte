@@ -328,7 +328,6 @@
 		<header class="grading-heading flex flex-wrap items-start justify-between gap-4">
 			<div class="flex min-w-0 flex-col gap-2">
 				<h1 class="page-title">Notation</h1>
-				<p class="text-sm text-muted-foreground">Consultez les notes et ouvrez une correction.</p>
 			</div>
 			<Button
 				variant="outline"
@@ -355,28 +354,7 @@
 	{:else}
 		{@render gridHeading()}
 	{/if}
-	{#if completeContext}
-		<div class="grading-identity flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-			<div class="min-w-0 flex-1">
-				<p class="font-semibold wrap-anywhere">{data.rubric?.module.title}</p>
-				<p class="text-sm wrap-anywhere text-muted-foreground">
-					{context?.className}
-				</p>
-			</div>
-			<Button
-				id="grading-context-toggle"
-				type="button"
-				variant="ghost"
-				class="mobile-control min-h-11 whitespace-normal"
-				aria-label="Changer le contexte"
-				aria-expanded={contextExpanded}
-				aria-controls="grading-context-controls grading-decisions"
-				onclick={toggleContext}
-			>
-				Changer<ChevronDownIcon data-icon="inline-end" />
-			</Button>
-		</div>
-	{/if}
+
 	{#if errorMessage}<Alert.Root variant="destructive"
 			><CircleAlertIcon aria-hidden="true" /><Alert.Title>Grille indisponible</Alert.Title><Alert.Description
 				>{errorMessage}</Alert.Description
@@ -385,9 +363,31 @@
 	{#if data.selectionNotice}<p role="status" class="text-sm text-muted-foreground">
 			{data.selectionNotice}
 		</p>{/if}
-	<div class="grading-workbench" data-queue={view === 'blocages' || view === 'evaluations'}>
+	<div class="grading-workbench">
 		{#if data.academicYear}
 			<aside class="grading-scope" aria-label="Classe de travail et export">
+				{#if completeContext}
+					<div class="grading-identity flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+						<div class="min-w-0 flex-1">
+							<p class="font-semibold wrap-anywhere">{data.rubric?.module.title}</p>
+							<p class="text-sm wrap-anywhere text-muted-foreground">
+								{context?.className}
+							</p>
+						</div>
+						<Button
+							id="grading-context-toggle"
+							type="button"
+							variant="ghost"
+							class="mobile-control min-h-11 whitespace-normal"
+							aria-label="Changer le contexte"
+							aria-expanded={contextExpanded}
+							aria-controls="grading-context-controls grading-decisions"
+							onclick={toggleContext}
+						>
+							Changer<ChevronDownIcon data-icon="inline-end" />
+						</Button>
+					</div>
+				{/if}
 				<section
 					id="grading-context-controls"
 					class="context-controls"
@@ -449,7 +449,7 @@
 							/>{/key}{/if}
 				</div>
 				{#if rubric && context}
-					<section aria-labelledby="grading-orals-title" class="grid min-w-0 gap-2">
+					<section aria-labelledby="grading-orals-title" class="oral-links grid min-w-0 gap-2">
 						<h2 id="grading-orals-title" class="text-sm font-semibold">Soutenance</h2>
 						{#each oralAssessments as oral (oral.id)}
 							<Button
@@ -550,7 +550,7 @@
 					></Empty.Root
 				>
 			{:else}
-				<nav aria-label="Modes de notation" class="mb-3 flex flex-wrap gap-1">
+				<nav aria-label="Modes de notation" class="grade-modes">
 					{#each [['etudiants', 'Par étudiant'], ['evaluations', 'Par évaluation'], ['blocages', 'Blocages d’export']] as mode (mode[0])}
 						<Button
 							href={viewHref(mode[0])}
@@ -568,7 +568,6 @@
 					/>
 				{:else}
 					<div class="class-tools flex min-w-0 flex-col gap-3">
-						<div class="desktop-filters">{@render filterControls('desktop')}</div>
 						<div class="flex flex-wrap items-center justify-between gap-3">
 							<div class="flex min-w-0 flex-col gap-1">
 								<h2 id="student-list-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h2>
@@ -619,6 +618,7 @@
 								</Sheet.Content>
 							</Sheet.Root>
 						</div>
+						<div class="desktop-filters">{@render filterControls('desktop')}</div>
 						{#if activeFilterCount}
 							<div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
 								<p class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
@@ -768,36 +768,17 @@
 	}
 	.grading-scope {
 		min-width: 0;
-		background: var(--muted);
-		border-radius: var(--radius);
 	}
 	.grading-decisions {
-		padding-inline: 1.25rem;
-	}
-	.grading-scope :global(#grading-orals-title) {
 		padding-inline: 1.25rem;
 	}
 	.grading-scope :global(#grading-orals-title + a) {
 		margin-inline: 1.25rem;
 		margin-bottom: 0.75rem;
 	}
-	@media (min-width: 76rem) {
-		.grading-workbench[data-queue='true'] {
-			grid-template-columns: minmax(16rem, 0.7fr) minmax(0, 2fr);
-			align-items: start;
-		}
-		.grading-workbench[data-queue='true'] .grading-scope {
-			position: sticky;
-			top: 4.5rem;
-		}
-		.grading-workbench[data-queue='true'] :global(.grid-filters) {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
 	.grading-register {
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
 		min-width: 0;
 	}
 	.grading-scope :global(.grade-export) {
@@ -816,14 +797,7 @@
 		padding-top: 0.75rem;
 	}
 	.roster-pane {
-		border-radius: var(--radius);
-		background: var(--card);
 		overflow: hidden;
-	}
-	.student-summary {
-		padding: 1.25rem;
-		border-radius: var(--radius);
-		background: var(--card);
 	}
 
 	.student-row {
@@ -897,7 +871,6 @@
 		font-size: 1rem;
 	}
 	@media (max-width: 63.99rem) {
-		.grade-grid[data-detail-open='true'] .grading-heading p,
 		.context-controls[data-expanded='false'],
 		.grading-decisions[data-expanded='false'],
 		.grade-grid[data-detail-open='true'] .class-tools,
@@ -929,12 +902,9 @@
 			grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.5fr);
 		}
 		.results-layout {
-			grid-template-columns: minmax(0, 1fr) minmax(16rem, 0.75fr);
-			gap: 1.5rem;
 			align-items: start;
 		}
 		.student-summary {
-			padding: 1.25rem;
 			position: sticky;
 			top: 5rem;
 		}
@@ -965,6 +935,167 @@
 		.grade-grid :global([data-slot='native-select']),
 		.grade-grid :global([data-slot='input']) {
 			font-size: 1rem;
+		}
+	}
+
+	.grading-heading h1 {
+		font: 650 clamp(2rem, 3.5vw, 3.5rem)/1.08 var(--font-ui);
+		letter-spacing: -0.036em;
+	}
+	.grading-scope {
+		border-block: 1px solid var(--border);
+		padding-block: 0.75rem;
+	}
+	.grading-identity,
+	.roster-pane,
+	.student-summary {
+		background: transparent;
+		border-radius: 0;
+	}
+	.context-controls,
+	.grading-decisions,
+	.grading-scope :global(.grade-export) {
+		padding: 0.55rem 0;
+	}
+	.grading-scope :global(#grading-orals-title) {
+		padding-inline: 0;
+	}
+	.grading-scope :global(#grading-orals-title + a) {
+		margin: 0;
+	}
+	.grading-register {
+		gap: 1.15rem;
+	}
+	.grade-modes {
+		display: flex;
+		flex-wrap: wrap;
+		border-bottom: 1px solid var(--border);
+		gap: 0.15rem 0.4rem;
+	}
+	.grade-modes :global(a) {
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		box-shadow: none;
+		padding-inline: 0.65rem;
+	}
+	.grade-modes :global(a[aria-current='page']) {
+		border-bottom: 2px solid var(--primary);
+		color: var(--foreground);
+		font-weight: 650;
+	}
+	.roster-pane,
+	.student-summary {
+		border-top: 1px solid var(--border);
+	}
+	.class-tools :global(#student-list-title) {
+		font: 620 clamp(1.3rem, 2vw, 1.8rem)/1.2 var(--font-ui);
+	}
+	@media (min-width: 64rem) {
+		.grading-scope {
+			display: grid;
+			grid-template-columns: minmax(0, 1.3fr) minmax(14rem, 0.7fr);
+			grid-template-areas: 'context decisions' 'export oral';
+			column-gap: clamp(2rem, 4vw, 5rem);
+			align-items: start;
+		}
+		.context-controls {
+			grid-area: context;
+		}
+		.grading-decisions {
+			grid-area: decisions;
+			display: grid;
+			gap: 0.12rem;
+		}
+		.oral-links {
+			grid-area: oral;
+			display: flex;
+			align-items: baseline;
+			flex-wrap: wrap;
+			gap: 0.5rem;
+		}
+		.grading-scope :global(.grade-export) {
+			grid-area: export;
+		}
+		.grade-grid :global(.grid-filters) {
+			grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
+		}
+		.class-tools {
+			display: grid;
+			grid-template-columns: minmax(12rem, 0.64fr) minmax(0, 1.36fr);
+			align-items: end;
+			gap: 1.25rem;
+		}
+		.class-tools > :nth-child(3) {
+			grid-column: 1/-1;
+		}
+		.results-layout {
+			grid-template-columns: minmax(0, 1.55fr) minmax(16rem, 0.7fr);
+			gap: clamp(2rem, 4vw, 5rem);
+		}
+		.student-summary {
+			padding: 1rem 0;
+		}
+	}
+	.grading-scope {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--card);
+		padding: 0.7rem 1rem;
+	}
+	.roster-pane {
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.student-summary {
+		padding: 1rem;
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.grade-modes {
+		padding: 0;
+	}
+	.grade-modes :global(a[aria-current='page']) {
+		border-bottom-color: var(--primary);
+	}
+	@media (max-width: 63.99rem) {
+		.grade-grid {
+			gap: 0.9rem;
+		}
+		.grading-heading {
+			align-items: center;
+			gap: 0.3rem 0.6rem;
+		}
+		.grading-heading h1 {
+			font-size: clamp(1.7rem, 5vw, 2.1rem);
+		}
+		.grading-identity {
+			padding: 0 0 0.4rem;
+			border-bottom: 1px solid var(--border);
+		}
+		.grading-workbench,
+		.grading-register {
+			gap: 0.85rem;
+		}
+		.grading-scope :global(.grade-export) {
+			padding: 0.35rem 0;
+		}
+		.oral-links {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: baseline;
+			gap: 0.25rem 0.55rem;
+		}
+		.grade-modes {
+			gap: 0;
+		}
+		.grade-modes :global(a) {
+			padding-inline: 0.48rem;
+		}
+		.class-tools {
+			padding-top: 0;
 		}
 	}
 </style>

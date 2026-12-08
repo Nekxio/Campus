@@ -91,8 +91,8 @@
 	};
 </script>
 
-<div class="oral-workspace flex min-w-0 flex-col gap-4">
-	<header class="flex min-w-0 flex-wrap items-end justify-between gap-3 rounded-lg bg-card px-4 py-3 sm:p-5">
+<div class="oral-workspace flex min-w-0 flex-col" data-live={!!ids.length}>
+	<header class="session-context">
 		<div class="min-w-0">
 			<Button href={gridLink} variant="ghost" size="sm" class="-ms-2"
 				><ArrowLeftIcon aria-hidden="true" />Notation</Button
@@ -153,7 +153,7 @@
 	{:else}
 		{#if !data.assessment.lines.length}<OralRubricNotice {data} />{/if}
 		<div class="chooser-layout">
-			<section aria-labelledby="oral-chooser" class="flex min-w-0 flex-col gap-4 rounded-lg bg-card p-4 sm:p-5">
+			<section aria-labelledby="oral-chooser" class="chooser flex min-w-0 flex-col gap-4">
 				<div>
 					<h2
 						id="oral-chooser"
@@ -177,18 +177,75 @@
 </div>
 
 <style>
+	.oral-workspace {
+		gap: clamp(1rem, 2vw, 2rem);
+	}
+	.session-context {
+		display: flex;
+		min-width: 0;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: end;
+		gap: 1rem;
+	}
+	.session-context h1 {
+		font: 650 clamp(2rem, 3.5vw, 3.5rem)/1.08 var(--font-ui);
+		letter-spacing: -0.035em;
+	}
+	.oral-workspace[data-live='true'] .session-context {
+		align-items: center;
+	}
+	.oral-workspace[data-live='true'] .session-context h1 {
+		font-family: var(--font-ui);
+		font-size: 1.12rem;
+		font-weight: 650;
+		letter-spacing: -0.01em;
+	}
 	.chooser-layout {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 1rem;
+		gap: 1.25rem;
 		align-items: start;
 	}
-	@media (min-width: 64rem) {
+	.chooser {
+		border-top: 1px solid var(--border);
+	}
+	.chooser :global(.panel-title) {
+		font: 620 clamp(1.2rem, 1.8vw, 1.55rem)/1.2 var(--font-ui);
+	}
+	@container assessment-live (min-width: 48rem) {
 		.chooser-layout {
-			grid-template-columns: minmax(16rem, 0.75fr) minmax(0, 1.25fr);
+			grid-template-columns: minmax(0, 1.55fr) minmax(15rem, 0.75fr);
+			gap: clamp(1.25rem, 3vw, 3rem);
+		}
+		.chooser-layout:has(> :global(details[open])) {
+			grid-template-columns: minmax(16rem, 0.8fr) minmax(0, 1.3fr);
+		}
+	}
+	@container oral-chooser (min-width: 28rem) {
+		.chooser :global(.roster-list) {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			column-gap: 1rem;
+		}
+		.chooser :global(.roster-list > div) {
+			border-bottom: 1px solid var(--border);
 		}
 	}
 	.oral-workspace :global([data-slot='native-select']) {
 		min-height: 2.75rem;
+	}
+	.oral-workspace {
+		container: assessment-live / inline-size;
+	}
+	.chooser {
+		container: oral-chooser / inline-size;
+		padding: 1rem;
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.session-context h1 {
+		font-weight: 650;
 	}
 </style>

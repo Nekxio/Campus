@@ -21,9 +21,9 @@
 	);
 </script>
 
-<details class="rounded-lg border bg-card px-4">
+<details class="mt-4 border-t">
 	<summary class="cursor-pointer py-3 font-semibold">Simuler un résultat</summary>
-	<div class="grid min-w-0 gap-4 border-t py-4">
+	<div class="grid min-w-0 gap-4 pb-4">
 		<p class="text-sm text-muted-foreground">
 			Essayez des points fictifs avec le barème en cours de modification. Les notes des étudiants sont conservées.
 		</p>

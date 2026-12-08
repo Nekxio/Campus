@@ -285,6 +285,7 @@ test('local jumps preserve one draft through resize, invalid points, absence and
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/notation/${app.ids.currentContext}/${app.ids.students[0]}`);
+	await expect(page.locator('#correction-choice')).toBeEnabled();
 	await writeFile(testInfo.outputPath('font-readiness.json'), JSON.stringify(await requireInter(), null, 2));
 	const quiz = page.getByRole('textbox', { name: /^Total de points(?: \(optionnel\))?$/ });
 	await expect(quiz).toBeEnabled();
@@ -356,7 +357,7 @@ test('local jumps preserve one draft through resize, invalid points, absence and
 		await expect(point).toBeDisabled();
 		await jumpRoundTrip(page);
 		await expect(point).toHaveValue('3');
-		await expect(page.getByRole('region', { name: 'Contexte de la correction' })).toContainText(
+		await expect(page.getByRole('complementary', { name: 'Remise et suivi' })).toContainText(
 			absence === 'absent_unjustified' ? 'Absence injustifiée · zéro' : 'Rattrapage à traiter'
 		);
 	}
@@ -366,7 +367,7 @@ test('local jumps preserve one draft through resize, invalid points, absence and
 	await page.getByRole('button', { name: 'Modifier la remise', exact: true }).click();
 	await expect(page.getByLabel(/^Date de remise(?: \(optionnel\))?$/)).toHaveValue('2026-10-12T09:10');
 	const delay = page.getByLabel('Décision de retard ou non-remise', { exact: true });
-	const context = page.getByRole('region', { name: 'Contexte de la correction' });
+	const context = page.getByRole('complementary', { name: 'Remise et suivi' });
 	await expect(context).toContainText('2 jours · −2,0 /20');
 	for (const [value, label] of [
 		['exempt', 'Exception de retard accordée'],
@@ -399,6 +400,7 @@ test('jumps retain network retry and real 409 drafts without merging the comment
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/notation/${app.ids.currentContext}/${app.ids.students[0]}`);
+	await expect(page.locator('#correction-choice')).toBeEnabled();
 	await expect(page.getByRole('textbox', { name: /^Total de points(?: \(optionnel\))?$/ })).toBeEnabled();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await selectProject(page);
@@ -623,10 +625,13 @@ const data = ${JSON.stringify(data)} satisfies DetailedCorrectionData;
 	);
 	// Let Kit register the disposable route before a browser document exists to reload via HMR.
 	await expect
-		.poll(async () => (await page.request.get(app.origin + '/__correction-responsive-fixture')).status())
+		.poll(async () => (await page.request.get(app.origin + '/__correction-responsive-fixture')).status(), {
+			timeout: 60000
+		})
 		.toBe(200);
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/notation/${app.ids.currentContext}/${app.ids.students[0]}`);
+	await expect(page.locator('#correction-choice')).toBeEnabled();
 	await expect(page.getByRole('textbox', { name: /^Total de points(?: \(optionnel\))?$/ })).toBeEnabled();
 	for (const width of widths) {
 		await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
@@ -666,6 +671,33 @@ const data = ${JSON.stringify(data)} satisfies DetailedCorrectionData;
 			await expect(lastPoint).toBeFocused();
 			await expect(lastPoint).toBeInViewport();
 			if (width === 1440) {
+				const frame = await page.evaluate(() => ({
+					scrollY,
+					viewport: innerHeight,
+					pageHeight: document.documentElement.scrollHeight,
+					regions: Object.fromEntries(
+						[
+							'.correction',
+							'.context-strip',
+							'.correction-body',
+							'.bottom-summary',
+							'.context-facts',
+							'[aria-label="Étudiant suivant"]'
+						].map((selector) => {
+							const node = document.querySelector(selector)!;
+							return [
+								selector,
+								{
+									rect: node.getBoundingClientRect().toJSON(),
+									scrollTop: node.scrollTop,
+									client: node.clientHeight,
+									content: node.scrollHeight
+								}
+							];
+						})
+					)
+				}));
+				await writeFile(testInfo.outputPath('bounded-' + colorScheme + '.json'), JSON.stringify(frame, null, 2));
 				await expect(page.getByRole('region', { name: 'Contexte de la correction' })).toBeInViewport();
 				await expect(page.getByRole('link', { name: 'Étudiant suivant', exact: true })).toBeInViewport();
 				await expect(page.getByRole('button', { name: 'Enregistrer Projet', exact: true })).toBeInViewport();

@@ -29,6 +29,13 @@ test('rubric navigation retains draft fields and header save synchronizes both c
 	await expect(saves.last()).toBeDisabled();
 	const name = page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true });
 	await name.fill('Projet ajusté démo');
+	const locations = page.getByRole('navigation', { name: 'Dans le barème' });
+	await locations.getByRole('link', { name: 'Calcul des résultats' }).click();
+	await expect(page.locator('#rubric-calculation')).toBeFocused();
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await locations.getByRole('link', { name: 'Évaluations et critères' }).click();
+	await expect(page.locator('#rubric-definition')).toBeFocused();
+	await expect(name).toHaveValue('Projet ajusté démo');
 	await chooseSection(page, 'Quiz');
 	await chooseSection(page, 'Projet ajusté démo');
 	await expect(saves.first()).toBeEnabled();
@@ -53,12 +60,15 @@ test('rubric navigation retains draft fields and header save synchronizes both c
 			pageOverflow: document.documentElement.scrollWidth - innerWidth,
 			listOverflow: list.scrollWidth - list.clientWidth,
 			calculationBelow: calculation.top >= definition.bottom,
+			calculationBeside: calculation.left >= definition.right,
+			wideEditor:
+				bounds('.rubric-editor').width >= 68 * parseFloat(getComputedStyle(document.documentElement).fontSize),
 			legendContained: legend.top >= deadlines.top && legend.left >= deadlines.left && legend.right <= deadlines.right
 		};
 	});
 	expect(geometry.pageOverflow).toBeLessThanOrEqual(1);
 	expect(geometry.listOverflow).toBeLessThanOrEqual(1);
-	expect(geometry.calculationBelow).toBe(true);
+	expect(geometry.wideEditor ? geometry.calculationBeside : geometry.calculationBelow).toBe(true);
 	expect(geometry.legendContained).toBe(true);
 	await page.getByText('Configurer les résultats existants', { exact: true }).click();
 	for (const summary of await page.locator('.component-editor details > summary').all()) await summary.click();

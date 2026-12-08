@@ -292,6 +292,7 @@
 			</p>
 			<h2 class="panel-title wrap-anywhere">{names}</h2>
 		</div>
+		<div class="timer-panel min-w-0"><OralTimer {durationMinutes} /></div>
 		<Button
 			bind:ref={rosterTrigger}
 			type="button"
@@ -303,12 +304,7 @@
 		>
 	</header>
 	<div class="rail">
-		<div class="timer-panel min-w-0 rounded-lg bg-card px-4 py-3"><OralTimer {durationMinutes} /></div>
-		<aside
-			id="oral-roster"
-			class={['roster min-w-0 rounded-lg bg-card p-4', { open: rosterOpen }]}
-			aria-labelledby="oral-roster-heading"
-		>
+		<aside id="oral-roster" class={['roster min-w-0', { open: rosterOpen }]} aria-labelledby="oral-roster-heading">
 			<h2 bind:this={rosterHeading} id="oral-roster-heading" tabindex="-1" class="mb-3 text-base font-semibold">
 				Choisir un autre passage
 			</h2>
@@ -325,7 +321,7 @@
 		novalidate
 		onsubmit={transport.handleSubmit(save)}
 		aria-busy={pending}
-		class="scoring-panel min-w-0 rounded-lg bg-card p-4 sm:p-5"
+		class="scoring-panel min-w-0"
 	>
 		{#if message}
 			<div
@@ -405,10 +401,7 @@
 		{#if reviewNotice}<p role="status" class="mb-3 text-sm">{reviewNotice}</p>{/if}
 		<OralScoring data={source} {form} disabled={locked} />
 	</form>
-	<section
-		class="summary flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg bg-muted p-4"
-		aria-labelledby="oral-summary-heading"
-	>
+	<section class="summary min-w-0" aria-labelledby="oral-summary-heading">
 		<div class="min-w-0">
 			<h3 id="oral-summary-heading" class="text-base font-semibold">Bilan du passage</h3>
 			<div class="text-sm wrap-anywhere text-muted-foreground" role="status">
@@ -468,70 +461,105 @@
 <style>
 	.passage {
 		display: grid;
+		min-width: 0;
+		gap: 1rem;
 		grid-template-columns: minmax(0, 1fr);
 		grid-template-areas: 'heading' 'rail' 'scoring' 'summary';
-		gap: 0.75rem;
 		align-items: start;
 		padding-bottom: env(safe-area-inset-bottom);
 	}
 	.passage-heading {
 		grid-area: heading;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+		align-items: center;
+		border-block: 1px solid var(--border);
+	}
+	.passage-heading h2 {
+		font: 650 clamp(1.8rem, 3.2vw, 3rem)/1.07 var(--font-ui);
+		letter-spacing: -0.034em;
+		margin: 0.2rem 0 0.4rem;
+	}
+	.passage-heading :global(.change-passage) {
+		justify-self: start;
+	}
+	.timer-panel {
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--border);
 	}
 	.rail {
 		grid-area: rail;
-		display: flex;
 		min-width: 0;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-	.roster {
 		display: none;
 	}
-	.roster.open {
+	.rail:has(.open) {
 		display: block;
+	}
+	.roster {
+		border-block: 1px solid var(--border);
 	}
 	.scoring-panel {
 		grid-area: scoring;
 	}
 	.summary {
 		grid-area: summary;
+		border-top: 1px solid var(--border);
+		padding: 1rem;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 1rem;
 	}
-	@media (min-width: 64rem) {
-		.passage {
-			grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
-			grid-template-rows: auto minmax(0, 1fr) auto;
-			grid-template-areas: 'heading heading' 'rail scoring' 'rail summary';
-			gap: 1rem;
+	.summary h3 {
+		font: 620 clamp(1.15rem, 2vw, 1.55rem)/1.2 var(--font-ui);
+		margin-bottom: 0.4rem;
+	}
+	.summary :global(button) {
+		min-height: 44px;
+		min-width: 0;
+		height: auto;
+		white-space: normal;
+	}
+	@container assessment-live (min-width: 44rem) {
+		.passage-heading {
+			grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.86fr) auto;
+			gap: clamp(1.2rem, 3vw, 3rem);
 		}
-		.roster {
-			display: block;
+		.timer-panel {
+			padding: 0;
+			border-top: 0;
+		}
+	}
+	@container assessment-live (min-width: 53rem) {
+		.passage {
+			grid-template-columns: minmax(0, 2.4fr) minmax(15rem, 0.8fr);
+			grid-template-areas: 'heading heading' 'scoring summary';
+			gap: 1.2rem clamp(1.5rem, 4vw, 4rem);
+		}
+		.passage:has(.roster.open) {
+			grid-template-areas: 'heading heading' 'scoring rail' 'scoring summary';
+			grid-template-rows: auto minmax(0, 1fr) auto;
 		}
 		.rail {
-			position: sticky;
-			top: 4.75rem;
-			max-height: calc(100dvh - 5.5rem);
+			min-height: 0;
+			max-height: 100%;
 			overflow: auto;
-			scrollbar-width: thin;
+			overscroll-behavior: contain;
 		}
-		.passage :global(.change-passage) {
-			display: none;
-		}
-	}
-	@media (min-width: 64rem) and (min-height: 36rem) and (pointer: fine) {
 		.summary {
 			position: sticky;
-			bottom: 0.5rem;
-			z-index: 2;
+			top: 5rem;
 		}
 	}
 	@media (min-width: 80rem) and (min-height: 40rem) and (pointer: fine) {
 		.passage {
 			height: var(--oral-passage-height, calc(100dvh - 15rem));
-			min-height: 25rem;
+			min-height: 24rem;
+			grid-template-rows: auto minmax(0, 1fr);
 		}
-		.rail,
-		.scoring-panel {
-			position: static;
+		.scoring-panel,
+		.summary {
 			max-height: 100%;
 			min-height: 0;
 			overflow: auto;
@@ -544,14 +572,28 @@
 		.summary {
 			position: static;
 		}
-		.summary > div {
-			max-height: 7rem;
-			overflow: auto;
-		}
 	}
-	@media (max-width: 35rem) {
-		.summary :global(button) {
-			width: 100%;
-		}
+	.passage-heading {
+		padding: 1rem clamp(1rem, 2vw, 1.9rem);
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.scoring-panel {
+		padding: 0.85rem clamp(0.8rem, 2vw, 1.5rem);
+		border: 1px solid var(--border);
+		background: var(--card);
+		border-radius: var(--radius-lg);
+	}
+	.summary {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--muted);
+	}
+	.roster {
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		padding: 1rem;
 	}
 </style>
