@@ -104,7 +104,10 @@ test('student content groups links and exercises while keeping the single-class 
 	await expect(page.getByRole('heading', { name: 'Contenu étudiant', exact: true })).toBeVisible();
 	await expect(page.getByRole('group', { name: 'Supports et liens', exact: true })).toBeVisible();
 	await expect(page.getByRole('group', { name: 'Consignes et exercices', exact: true })).toBeVisible();
-	await expect(page.getByText(/accessibles avec leurs corrigés après votre publication/)).toBeVisible();
+	await expect(page.getByText(/La page étudiante réunit les consignes, les exercices et leurs corrigés/)).toBeVisible();
+	await expect(
+		page.getByText(/Quand la diffusion est activée, chaque enregistrement met la page étudiante à jour/)
+	).toBeVisible();
 	await page.getByRole('button', { name: 'Ajouter un support', exact: true }).click();
 	await expect(page.getByLabel('Type de lien', { exact: true }).last().locator('option:checked')).toHaveText(
 		'Ressource complémentaire'

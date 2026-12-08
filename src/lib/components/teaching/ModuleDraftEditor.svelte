@@ -12,7 +12,6 @@
 	import { cn } from '#lib/utils.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import SectionHeader from '#lib/components/shared/SectionHeader.svelte';
-	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	import ModuleTaskNavigation from './ModuleTaskNavigation.svelte';
 	import ModulePageNavigation from './ModulePageNavigation.svelte';
 	import ModuleInformation from './ModuleInformation.svelte';
@@ -20,7 +19,7 @@
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
 	import { onMount, tick, untrack } from 'svelte';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import { SvelteURL, SvelteURLSearchParams } from 'svelte/reactivity';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
@@ -179,9 +178,33 @@
 		{ value: 'resources', label: 'Contenu étudiant' },
 		{ value: 'planning', label: 'Classe et planning' }
 	];
+	const contentPanels = [
+		{ id: 'all', label: 'Tout' },
+		{ id: 'links', label: 'Liens' },
+		{ id: 'instructions', label: 'Consignes' },
+		{ id: 'documents', label: 'Documents' },
+		{ id: 'exercises', label: 'Exercices' },
+		{ id: 'reader', label: 'Présentation' }
+	] as const;
+	const contentPanel = $derived(
+		contentPanels.find((item) => item.id === sectionUrl.searchParams.get('contenu'))?.id ?? 'all'
+	);
+	const selectContent = async (id: string) => {
+		if (contentPanel === id) return;
+		const destination = new SvelteURL(sectionUrl.href);
+		destination.hash = '';
+		if (id === 'all') destination.searchParams.delete('contenu');
+		else destination.searchParams.set('contenu', id);
+		await goto((destination.pathname + destination.search) as ResolvedPathname, {
+			shallow: true,
+			reset: false,
+			state: page.state
+		});
+	};
+
 	const selectSection = async (value: string) => {
 		if (value === section || !sections.some((item) => item.value === value)) return;
-		const destination = new URL(sectionUrl.href);
+		const destination = new SvelteURL(sectionUrl.href);
 		destination.searchParams.set('section', value);
 		const path = `${destination.pathname}${destination.search}${destination.hash}` as ResolvedPathname;
 		await goto(path, { shallow: true, reset: false, state: page.state });
@@ -311,7 +334,9 @@
 	const revealErrorSection = async (path: string) => {
 		if (path === 'description' || path.startsWith('objectives')) optionalOpen = true;
 		if (path === 'sourcePath' || path.startsWith('preparation.sourceLinks')) referencesOpen = true;
-		await selectSection(sectionFor(path));
+		const targetSection = sectionFor(path);
+		await selectSection(targetSection);
+		if (targetSection === 'resources' && contentPanel !== 'all') await selectContent('all');
 	};
 	async function focusErrors() {
 		notify(errorMessage || 'Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
@@ -768,8 +793,14 @@
 				</h1>
 				<p class="min-w-0 text-sm text-muted-foreground">
 					{#if openedClass || creationClass}{@const schoolClass = openedClass ?? creationClass!}
-						{schoolClass.name}{#if schoolClass.academicYear !== currentAcademicYear()}
-							· {schoolClass.academicYear}{/if}<span aria-hidden="true"> · </span>
+						{[
+							schoolClass.name,
+							section === 'planning' || schoolClass.academicYear !== currentAcademicYear()
+								? schoolClass.academicYear
+								: null
+						]
+							.filter(Boolean)
+							.join(' · ')}<span aria-hidden="true"> · </span>
 					{/if}
 					{moduleId ? 'Préparation privée' : 'Nouveau cours privé'}
 				</p>
@@ -907,7 +938,7 @@
 		<fieldset disabled={(pending && !automatic) || conflict} class="min-w-0">
 			{#if !completeEditor}
 				<div class="short-creation">
-					<WorkSurface element="div" class="flex min-w-0 flex-col gap-6">
+					<div class="creation-fields flex min-w-0 flex-col gap-6">
 						{@render moduleName()}
 						{@render editorActions()}
 						<details bind:open={optionalOpen} class="group min-w-0">
@@ -928,7 +959,7 @@
 							class="min-h-11 self-start px-0 whitespace-normal"
 							onclick={openFullEditor}>Ouvrir l’éditeur complet</Button
 						>
-					</WorkSurface>
+					</div>
 					<aside class="creation-guide">
 						<h2>Après la création</h2>
 						<p>Préparez le contenu, associez une classe et définissez les évaluations quand vous en avez besoin.</p>
@@ -938,7 +969,7 @@
 			{:else}
 				<Tabs.Root orientation="vertical" value={section} onValueChange={selectSection} class="module-layout">
 					<ModuleTaskNavigation {section} {sections} onSelect={selectSection} />
-					<WorkSurface element="div">
+					<div class="editor-document">
 						<Tabs.Content value="information" class="min-w-0"
 							><ModuleInformation {moduleId} {moduleName} {optionalInformation} /></Tabs.Content
 						>
@@ -953,12 +984,29 @@
 						<Tabs.Content value="resources" class="min-w-0">
 							<SectionHeader
 								title="Contenu étudiant"
-								description="Préparez les supports, les consignes et les exercices destinés aux étudiants. Ces contenus apparaissent sur leur page uniquement après votre publication ou sa mise à jour."
+								description="Quand la diffusion est activée, chaque enregistrement met la page étudiante à jour. Les documents en brouillon restent privés."
 							/>
-							<div class="mt-6">
-								<LinkEditor {form} student />
-								<div class="mt-8"><StudentContentEditor {form} assessments={data.dossierAssessments ?? []} /></div>
-								<div class="mt-8"><CourseReaderEditor {form} assessments={data.dossierAssessments ?? []} /></div>
+							<div class="content-index" role="group" aria-label="Afficher les contenus étudiants">
+								{#each contentPanels as item (item.id)}<Button
+										type="button"
+										variant={contentPanel === item.id ? 'secondary' : 'ghost'}
+										size="sm"
+										aria-pressed={contentPanel === item.id}
+										onclick={() => selectContent(item.id)}>{item.label}</Button
+									>{/each}
+							</div>
+							<div class="content-pane">
+								{#if contentPanel === 'all' || contentPanel === 'links'}<div id="course-links" tabindex="-1">
+										<LinkEditor {form} student />
+									</div>{/if}
+								{#if contentPanel !== 'reader' && contentPanel !== 'links'}
+									<StudentContentEditor {form} assessments={data.dossierAssessments ?? []} panel={contentPanel} />
+								{/if}
+								{#if contentPanel === 'all' || contentPanel === 'reader'}
+									<div id="course-reader-settings" tabindex="-1">
+										<CourseReaderEditor {form} assessments={data.dossierAssessments ?? []} />
+									</div>
+								{/if}
 							</div>
 						</Tabs.Content>
 						<Tabs.Content value="planning" class="min-w-0">
@@ -981,7 +1029,7 @@
 								/>
 							</div>
 						</Tabs.Content>
-					</WorkSurface>
+					</div>
 				</Tabs.Root>
 			{/if}
 		</fieldset>
@@ -1070,9 +1118,59 @@
 	}
 	@media (min-width: 64rem) {
 		.module-editor :global(.module-layout) {
-			grid-template-columns: 13rem minmax(0, 1fr);
-			gap: 2rem;
+			grid-template-columns: clamp(12rem, 19%, 17rem) minmax(0, 1fr);
+			gap: clamp(1.75rem, 4vw, 5.75rem);
 			align-items: start;
+		}
+	}
+
+	.editor-document,
+	.creation-fields {
+		min-width: 0;
+		width: 100%;
+		max-width: 62rem;
+	}
+	.editor-document :global(.section-header > .min-w-0 > .section-title) {
+		font: 565 clamp(1.8rem, 2.6vw, 2.9rem)/1.12 var(--font-display, var(--font-ui));
+		letter-spacing: -0.02em;
+	}
+
+	.content-index {
+		display: flex;
+		align-items: center;
+		gap: 0.22rem;
+		flex-wrap: wrap;
+		margin-top: 1rem;
+		border-bottom: 1px solid var(--border);
+		padding-bottom: 0.5rem;
+	}
+	.content-index :global(button) {
+		min-height: 44px;
+	}
+	.content-pane {
+		display: grid;
+		min-width: 0;
+		gap: 2rem;
+		margin-top: 1.35rem;
+	}
+
+	.short-creation {
+		border-block-start: 1px solid var(--border);
+		padding-top: 1.75rem;
+	}
+	.creation-guide {
+		border-top: 1px solid var(--border);
+	}
+	.creation-guide h2 {
+		font: 500 1.6rem/1.1 var(--font-display, var(--font-ui));
+	}
+	.creation-fields {
+		max-width: 49rem;
+	}
+	@media (min-width: 64rem) {
+		.short-creation {
+			grid-template-columns: minmax(0, 2fr) minmax(13rem, 0.75fr);
+			gap: clamp(2rem, 7vw, 7.5rem);
 		}
 	}
 </style>

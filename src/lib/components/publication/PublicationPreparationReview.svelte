@@ -85,12 +85,12 @@
 </script>
 
 {#snippet preparationList(items: (typeof preparation)[number][])}
-	<ul class="grid min-w-0 divide-y border-y sm:grid-cols-2 sm:divide-y-0">
+	<ul class="grid min-w-0 divide-y border-y">
 		{#each items as item (item.id)}
 			{@const missingResources = !item.present && item.id === 'ressources'}
 			{@const action = item.present ? 'Modifier' : missingResources ? 'Ajouter' : 'Compléter'}
 			{@const subject = missingResources ? 'des ressources complémentaires' : item.subject}
-			<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 sm:pr-4">
+			<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2">
 				<span class="min-w-0 text-sm font-medium">{item.label}</span>
 				<Badge variant="secondary">{item.present ? 'Présent' : missingResources ? 'Aucune' : 'Absent'}</Badge>
 				{#if !selected.context.archived}
@@ -150,9 +150,8 @@
 
 <style>
 	.preparation-review {
-		padding: 0.75rem 1.25rem;
-		border-radius: var(--radius);
-		background: var(--card);
+		padding: 0.55rem 0;
+		border-block: 1px solid var(--border);
 	}
 	.preparation-toggle {
 		display: flex;
@@ -175,7 +174,7 @@
 	}
 	@media (max-width: 39.99rem) {
 		.preparation-review {
-			padding-inline: 1rem;
+			padding-inline: 0;
 		}
 	}
 </style>

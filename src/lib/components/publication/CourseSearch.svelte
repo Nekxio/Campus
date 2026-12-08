@@ -84,16 +84,15 @@
 <style>
 	.course-search {
 		max-width: 46rem;
-		margin-block: 0 1.25rem;
-		border-block: 1px solid var(--border);
+		width: 100%;
 	}
 	.course-search-label {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
+		gap: 0.26rem 0.45rem;
 		min-height: 2.75rem;
-		padding: 0.75rem 0.25rem;
+		padding: 0;
 		font-size: 0.86rem;
 		font-weight: 600;
 	}

@@ -203,9 +203,9 @@ async function publish(page: Page, app: BrowserFixture, moduleId: string, contex
 			response.url() === `${app.origin}/enseignant/modules/${moduleId}/publication?/decidePublication` &&
 			response.request().method() === 'POST'
 	);
-	const button = page
-		.getByRole('group', { name: 'Actions de publication', exact: true })
-		.getByRole('button', { name: /^Publier (pour cette classe|la mise à jour)$/ });
+	const button = page.getByRole('button', {
+		name: /^(?:Activer le partage étudiant|Approuver les contenus et activer la diffusion)$/
+	});
 	await expect(button).toBeEnabled();
 	await button.focus();
 	await page.keyboard.press('Enter');
@@ -223,7 +223,7 @@ async function reviewNavigation(page: Page, width: number, hasObjectives = true)
 	// Review decision controls are disabled until onMount; SSR links alone are not interactive readiness.
 	const readyDecision = page
 		.getByRole('button', {
-			name: /^(Publier pour cette classe|Publier la mise à jour|Dépublier)$/
+			name: /^(?:Activer le partage étudiant|Approuver les contenus et activer la diffusion|Dépublier)$/
 		})
 		.and(page.locator(':enabled'))
 		.first();

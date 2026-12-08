@@ -29,8 +29,8 @@
 				<li>
 					<div class="directory-heading">
 						<div>
-							<p class="directory-year">{item.academicYear}</p>
 							<h2 class="section-title">{item.className}</h2>
+							<p class="directory-year">{item.academicYear}</p>
 						</div>
 						<div class="directory-actions">
 							<Button
@@ -88,44 +88,53 @@
 <style>
 	.links-directory {
 		display: grid;
-		gap: 2rem;
+		gap: clamp(2rem, 4vw, 4rem);
 	}
-	.directory-heading,
-	.course-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.3rem 1.5rem;
-	}
-	.directory-heading {
-		border-bottom: 2px solid var(--foreground);
-		padding-block: 0.2rem 0.8rem;
+	.links-directory > li {
+		border-top: 1px solid var(--border);
+		padding-top: 1.2rem;
+		display: grid;
+		grid-template-columns: minmax(12rem, 0.85fr) minmax(0, 2.2fr);
+		gap: clamp(1.5rem, 5vw, 5rem);
+		align-items: start;
+		min-width: 0;
 	}
 	.directory-year {
-		color: var(--muted-foreground);
-		font-size: 0.8rem;
 		font-variant-numeric: tabular-nums;
-		margin-bottom: 0.2rem;
+		color: var(--muted-foreground);
+		font-size: 0.84rem;
+		margin-top: 0.3rem;
+	}
+	.directory-heading .section-title {
+		font: 575 clamp(1.7rem, 2.8vw, 2.65rem)/1.14 var(--font-display, var(--font-ui));
+		letter-spacing: -0.025em;
 	}
 	.directory-actions {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 0.4rem;
+		gap: 0.3rem 0.6rem;
+		margin-top: 0.85rem;
+	}
+	.directory-actions :global(button),
+	.directory-actions :global(a) {
+		font-size: 0.82rem;
 	}
 	.course-row {
-		padding-block: 0.55rem;
+		display: flex;
+		align-items: center;
+		gap: 0.25rem 1rem;
+		justify-content: space-between;
 		border-bottom: 1px solid var(--border);
+		padding: 0.55rem 0;
 	}
 	.course-link {
 		display: inline-flex;
-		min-height: 2.75rem;
 		align-items: center;
+		min-height: 44px;
 		gap: 0.6rem;
-		color: var(--primary);
 		font-weight: 550;
 		overflow-wrap: anywhere;
+		line-height: 1.4;
 	}
 	.course-link:hover {
 		text-decoration: underline;
@@ -134,16 +143,16 @@
 	.course-link :global(svg) {
 		width: 0.95rem;
 		flex-shrink: 0;
+		color: var(--muted-foreground);
 	}
-	@media (max-width: 40rem) {
-		.directory-heading {
-			align-items: flex-start;
-			flex-direction: column;
-			gap: 0.9rem;
+	@media (max-width: 47rem) {
+		.links-directory > li {
+			grid-template-columns: 1fr;
+			gap: 0.7rem;
 		}
 		.course-row {
 			align-items: flex-start;
-			flex-direction: column;
+			flex-wrap: wrap;
 		}
 	}
 </style>
