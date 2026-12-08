@@ -25,7 +25,7 @@ test('daily publication and quiz context omit year choices and a redundant singl
 	expect(review.selected?.context.id).toBe(app.ids.currentContext);
 	await expect(scope).not.toContainText('2025-2026');
 	await expect(scope).not.toContainText('2026-2027');
-	await expect(scope.getByRole('button', { name: 'Publier pour cette classe', exact: true })).toBeEnabled();
+	await expect(scope.getByRole('button', { name: 'Activer le partage étudiant', exact: true })).toBeEnabled();
 	await page.screenshot({ path: info.outputPath('current-publication-context.png'), fullPage: true });
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/quiz`);
 	await expect(page.getByRole('combobox', { name: /^Classe/ })).toHaveCount(0);

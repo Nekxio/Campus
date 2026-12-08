@@ -253,7 +253,7 @@ test('creation can retry its exact captured command after the current form retur
 	await expect(create).toBeEnabled();
 	await create.press('Enter');
 	await expect(
-		page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+		page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 			exact: true
 		})
 	).toBeVisible();
@@ -293,20 +293,26 @@ test('publication names first publication and update from the selected saved sta
 			response.url().endsWith(`/enseignant/modules/${moduleId}/publication?/decidePublication`) &&
 			response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Publier pour cette classe', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first().click();
 	const result = await published;
 	expect(result.status()).toBe(200);
 	const command = publicationDecisionSchema.parse(await readFormActionCommand(result.request()));
 	expect(command.contextId).toBe(contextId);
 	expect(command.expectedRevision).toBe(0);
-	await expect(state.getByRole('heading', { name: 'Mise à jour de la publication', exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first()).toBeDisabled();
+	await expect(state.getByRole('heading', { name: 'Diffusion automatique', exact: true })).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Approuver les contenus et activer la diffusion', exact: true })
+	).toHaveCount(0);
 	await page.goto(
 		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
 	);
-	await expect(state.getByRole('heading', { name: 'Mise à jour de la publication', exact: true })).toBeVisible();
-	await expect(state).toContainText('Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.');
-	await expect(page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first()).toBeEnabled();
+	await expect(state.getByRole('heading', { name: 'Activation de la diffusion', exact: true })).toBeVisible();
+	await expect(state).toContainText(
+		'Des modifications privées sont en attente. Comparez les versions avant d’activer leur diffusion.'
+	);
+	await expect(
+		page.getByRole('button', { name: 'Approuver les contenus et activer la diffusion', exact: true }).first()
+	).toBeEnabled();
 });
 
 test('preparation saves reader links and hidden resources for the next publication', async ({ app, page }) => {
@@ -345,9 +351,11 @@ test('preparation saves reader links and hidden resources for the next publicati
 	await page.goto(
 		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
 	);
-	const publish = page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first();
+	const publish = page
+		.getByRole('button', { name: 'Approuver les contenus et activer la diffusion', exact: true })
+		.first();
 	await publish.click({ timeout: 15000 });
-	await expect(publish).toBeDisabled();
+	await expect(publish).toHaveCount(0);
 	await page.goto(published);
 	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toHaveCount(0);
 	await page.goto(lesson);

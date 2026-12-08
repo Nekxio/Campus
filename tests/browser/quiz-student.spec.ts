@@ -85,7 +85,7 @@ const mockStudentParticipation = async (page: Page, fixture: NativeQuizFixture, 
 	};
 	await page.route('**' + roomPath, (route) =>
 		route.fulfill({
-			json: { id: fixture.runId, title: fixture.content.title, status: view.status, roster: [], joined: true }
+			json: { id: fixture.runId, title: fixture.content.title, status: view.status, joined: true }
 		})
 	);
 	await page.routeWebSocket('**' + roomPath, (socket) => {
@@ -259,7 +259,7 @@ for (const ending of ['interrupted', 'expired', 'submitted', 'closed'] as const)
 		const broadcast = () => channel?.send(JSON.stringify({ type: 'state', view }));
 		await page.route('**' + roomPath, (route) =>
 			route.fulfill({
-				json: { id: fixture.runId, title: view.title, status: view.status, roster: [], joined: true }
+				json: { id: fixture.runId, title: view.title, status: view.status, joined: true }
 			})
 		);
 		await page.routeWebSocket('**' + roomPath, (socket) => {
@@ -456,7 +456,7 @@ test('an unreadable quiz response preserves choices and waits for confirmed reco
 				id: fixture.runId,
 				title: fixture.content.title,
 				status: 'running',
-				roster: [],
+
 				joined: true
 			}
 		})
@@ -553,7 +553,7 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 		if (route.request().method() === 'PUT') return route.fulfill({ json: { prepared: true } });
 		if (route.request().method() === 'POST') {
 			expect(route.request().postDataJSON()).toEqual({
-				participantId: fixture.roster[0].id,
+				code: 'ABCDEFGHJKMN',
 				fullscreenConfirmed: true
 			});
 			joined = true;
@@ -564,7 +564,7 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 					id: fixture.runId,
 					title: fixture.content.title,
 					status: view.status,
-					roster: fixture.roster,
+
 					joined
 				}
 			});
@@ -663,16 +663,16 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 		});
 	});
 	await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
-	const participant = page.getByLabel('Votre prénom et nom', { exact: true });
+	const participant = page.getByLabel('Code individuel', { exact: true });
 	await page.getByRole('button', { name: 'Passer en plein écran et rejoindre', exact: true }).click();
 	await expect(participant).toHaveAttribute('aria-invalid', 'true');
-	await expect(participant).toHaveAccessibleDescription(/Sélectionnez votre prénom et nom/);
+	await expect(participant).toHaveAccessibleDescription(/Saisissez les 12 caractères/);
 	await expect(participant).toBeFocused();
 	await expect(
-		page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Sélectionnez votre prénom et nom.' })
+		page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Vérifiez votre code individuel.' })
 	).toBeVisible();
 	expect(joined).toBe(false);
-	await participant.selectOption(fixture.roster[0].id);
+	await participant.fill('ABCD-EFGH-JKMN');
 	await expect(participant).not.toHaveAttribute('aria-invalid', 'true');
 	await page.getByRole('button', { name: 'Passer en plein écran et rejoindre', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Vous êtes dans la salle', exact: true })).toBeVisible();
@@ -881,7 +881,7 @@ for (const capability of ['disabled', 'missing'] as const) {
 			if (route.request().method() === 'PUT') return route.fulfill({ json: { prepared: true } });
 			if (route.request().method() === 'POST') {
 				expect(route.request().postDataJSON()).toEqual({
-					participantId: fixture.roster[0].id,
+					code: 'ABCDEFGHJKMN',
 					fullscreenConfirmed: false
 				});
 				claims++;
@@ -893,7 +893,7 @@ for (const capability of ['disabled', 'missing'] as const) {
 					id: fixture.runId,
 					title: fixture.content.title,
 					status: 'lobby',
-					roster: fixture.roster,
+
 					joined: false
 				}
 			});
@@ -914,9 +914,9 @@ for (const capability of ['disabled', 'missing'] as const) {
 		const joinButton = page.getByRole('button', { name: 'Rejoindre la salle', exact: true });
 		await expect(joinButton).toBeEnabled();
 		await joinButton.click();
-		await expect(page.getByLabel('Votre prénom et nom', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+		await expect(page.getByLabel('Code individuel', { exact: true })).toHaveAttribute('aria-invalid', 'true');
 		expect(claims).toBe(0);
-		await page.getByLabel('Votre prénom et nom', { exact: true }).selectOption(fixture.roster[0].id);
+		await page.getByLabel('Code individuel', { exact: true }).fill('ABCD-EFGH-JKMN');
 		await joinButton.click();
 		await expect(page.getByRole('heading', { name: 'Vous êtes dans la salle', exact: true })).toBeVisible();
 		expect(claims).toBe(1);
@@ -954,7 +954,7 @@ test('the shared server deadline freezes input without revealing answers', async
 				id: fixture.runId,
 				title: fixture.content.title,
 				status: 'running',
-				roster: [],
+
 				joined: true
 			}
 		})

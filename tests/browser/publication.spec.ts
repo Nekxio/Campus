@@ -69,9 +69,9 @@ function reviewUrl(app: BrowserFixture) {
 	return `${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`;
 }
 function publishButton(page: Page) {
-	return page
-		.getByRole('group', { name: 'Actions de publication', exact: true })
-		.getByRole('button', { name: /^Publier (pour cette classe|la mise à jour)$/ });
+	return page.getByRole('button', {
+		name: /^(?:Activer le partage étudiant|Approuver les contenus et activer la diffusion)$/
+	});
 }
 async function decide(page: Page, app: BrowserFixture, action: PublicationDecision['action']) {
 	const response = page.waitForResponse(
@@ -154,6 +154,22 @@ test('history navigation restores the reviewed context and publication command',
 	expect(receipt.publicPath).toBe(`/modules/${app.ids.currentContext}`);
 });
 
+test('mobile review reads the student preview before approving a private change', async ({ app, page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await activate(page, app);
+	await page.goto(reviewUrl(app));
+	const jump = page.getByRole('link', { name: 'Consulter l’aperçu étudiant' });
+	await jump.click();
+	const preview = page.getByRole('region', { name: 'Aperçu privé du contenu étudiant' });
+	await expect(preview).toBeFocused();
+	const approve = publishButton(page);
+	await expect(approve).toBeEnabled();
+	expect((await approve.boundingBox())!.y).toBeGreaterThan((await preview.boundingBox())!.y);
+	await approve.click();
+	await expect(page.getByRole('heading', { name: 'Diffusion automatique' })).toBeVisible();
+	await expect(approve).toHaveCount(0);
+});
+
 test('preview scroll chains to the page at its boundaries', async ({ app, page }, testInfo) => {
 	test.skip(testInfo.project.name !== 'desktop', 'The preview has its own scroll area on desktop.');
 	await page.setViewportSize({ width: 1440, height: 800 });
@@ -172,7 +188,11 @@ test('preview scroll chains to the page at its boundaries', async ({ app, page }
 	await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
 });
 
-test('publication snapshot stays stable while a private module draft changes', async ({ app, page, request }) => {
+test('a course awaiting approval keeps its public snapshot until the teacher enables continuous sharing', async ({
+	app,
+	page,
+	request
+}) => {
 	const path = app.origin + '/modules/' + app.ids.publicationContext;
 	const before = await request.get(path + '/__data.json');
 	expect(before.ok()).toBe(true);
@@ -213,7 +233,7 @@ test('publish, unpublish and republish retain the exact module and class URLs', 
 	await expect(publicLink).toHaveAttribute('href', modulePath);
 	const published = await decide(page, app, 'publish');
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 	await expect(publicLink).toHaveAttribute('href', modulePath);
 	const first = await request.get(app.origin + modulePath + '/__data.json');
@@ -293,7 +313,7 @@ test('a real second window causes 409 without replacing the reviewed preview bef
 		await expect(other.locator('.preview-content')).toContainText('Version enregistrée dans la deuxième fenêtre');
 		await decide(other, app, 'publish');
 		await expect(other.locator('.publication-state')).toContainText(
-			'Le brouillon enregistré correspond à la version publiée.'
+			'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 		);
 		const changedPublic = await request.get(`${app.origin}/modules/${app.ids.publicationContext}/__data.json`);
 		expect(changedPublic.status()).toBe(200);
@@ -320,9 +340,9 @@ test('a real second window causes 409 without replacing the reviewed preview bef
 		await expect(preview).toContainText('Version enregistrée dans la deuxième fenêtre');
 		await expect(feedback).toHaveCount(0);
 		await expect(page.locator('.publication-state')).toContainText(
-			'Le brouillon enregistré correspond à la version publiée.'
+			'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 		);
-		await expect(publishButton(page)).toBeDisabled();
+		await expect(publishButton(page)).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
 	} finally {
 		await other.close();
@@ -371,7 +391,7 @@ test('a committed publication with a lost response retries the identical command
 	expect(receipts[1]).toEqual(receipts[0]);
 	expect(retried.receipt).toEqual(receipts[0]);
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 	const afterRetry = await request.get(`${app.origin}/modules/${app.ids.publicationContext}/__data.json`);
 	expect(afterRetry.status()).toBe(200);
@@ -441,7 +461,7 @@ test('a failed manual refresh or mismatched read preserves the review and blocks
 	await expect(publishButton(page)).toBeEnabled();
 	await decide(page, app, 'publish');
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 });
 
@@ -489,8 +509,8 @@ test('a valid publication receipt followed by a failed refresh remains a confirm
 	await page.getByRole('button', { name: 'Actualiser les références', exact: true }).first().click();
 	await expect(warning).toHaveCount(0);
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 	await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
-	await expect(publishButton(page)).toBeDisabled();
+	await expect(publishButton(page)).toHaveCount(0);
 });

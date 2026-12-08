@@ -5,5 +5,5 @@
 	let { data }: PageProps = $props();
 </script>
 
-<PageHead title="Créer un module" description="Créer un module et préparer son contenu pédagogique." />
+<PageHead title="Créer un cours" description="Créer un cours et préparer son contenu pédagogique." />
 <ModuleEditor {data} />

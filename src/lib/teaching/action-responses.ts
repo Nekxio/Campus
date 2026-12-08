@@ -1,3 +1,4 @@
+import { gradePolicySchema, gradeDecisionReceiptSchema } from '../domain/grade-policy.js';
 import { z } from 'zod';
 import { assessmentKindSchema, assessmentStatusSchema, idSchema, preparationSchema } from '../domain/contracts.js';
 import type { RubricData, StudentGrading } from '../domain/grading.js';
@@ -25,7 +26,26 @@ export const commentReceiptSchema = z.object({ revision, content: z.string() });
 // Read contracts check structure, not today's authoring rules. Historical points and
 // incomplete/retired references must reach the existing review and calculation code unchanged.
 const scoreSchema = z.object({ lineId: idSchema, points: z.number().nullable() });
+const gradeFields = {
+	rawPoints: z.number().nullable(),
+	maxPoints: z.number(),
+	rawMark: z.number().nullable(),
+	latenessDays: z.int().nonnegative(),
+	penalty: z.number(),
+	issues: z.array(z.string())
+};
+const savedGradeSchema = z.discriminatedUnion('state', [
+	z.object({ ...gradeFields, state: z.literal('ready'), mark: z.number().min(0).max(20) }),
+	z.object({ ...gradeFields, state: z.enum(['pending', 'invalid']), mark: z.null() })
+]);
 const studentSchema = z.object({
+	finalCalculation: z
+		.object({
+			assessments: z.record(z.string(), savedGradeSchema),
+			results: z.record(z.string(), savedGradeSchema),
+			complete: z.boolean()
+		})
+		.optional(),
 	id: idSchema,
 	name: z.string(),
 	corrections: z.array(
@@ -88,6 +108,8 @@ const rubricSchema = z.object({
 			classId: idSchema.nullable(),
 			className: z.string(),
 			academicYear: z.string(),
+			gradeFinalizedAt: receiptTimestamp.optional(),
+			latenessPolicy: gradePolicySchema.extend({ revision }).optional(),
 			expectedRevision: revision,
 			deadlines: z.array(
 				z.object({
@@ -151,6 +173,7 @@ export const annualHistorySchema = z.object({
 					academicYear: z.string()
 				})
 			),
+			finalization: gradeDecisionReceiptSchema.optional(),
 			rubric: rubricSchema.nullable(),
 			contextId: idSchema.nullable(),
 			students: z.array(studentSchema)

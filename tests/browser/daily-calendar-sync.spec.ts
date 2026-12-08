@@ -4,7 +4,7 @@ import { activate } from './support/auth.js';
 
 const notice = (page: Page) => page.getByText('Le calendrier de l’école a changé.', { exact: false });
 const openEditor = (page: Page) =>
-	page.getByRole('main').getByRole('link', { name: 'Créer un module', exact: true }).first().click();
+	page.getByRole('main').getByRole('link', { name: 'Créer un cours', exact: true }).first().click();
 
 const setVisible = (page: Page, visible: boolean) =>
 	page.evaluate((value) => {

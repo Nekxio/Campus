@@ -28,8 +28,8 @@ const fixture = async () => {
 	const runId = crypto.randomUUID();
 	const contextId = crypto.randomUUID();
 	const roster = [
-		{ id: crypto.randomUUID(), name: 'Fictional First' },
-		{ id: crypto.randomUUID(), name: 'Fictional Second' }
+		{ id: crypto.randomUUID(), name: 'Fictional homonym' },
+		{ id: crypto.randomUUID(), name: 'Fictional homonym' }
 	];
 	const entries = new Map<string, unknown>();
 	let alarm: number | null = null;
@@ -80,12 +80,15 @@ const fixture = async () => {
 			]
 		}
 	});
+	const codes = new Map(
+		await Promise.all(roster.map(async (entry) => [entry.id, await room.accessCode(entry.id)] as const))
+	);
 	let loseRpcResponse = false;
 	const actors: string[] = [];
 	namespace.get.mockReturnValue({
 		rpc: async (input: QuizRoomRpcInput) => {
 			const result = await room.rpc(input);
-			if (input.method === 'command' && input.actor.kind === 'participant') {
+			if (input.method === 'claimAccessCode') {
 				actors.push(input.actor.credentialHash);
 				if (loseRpcResponse) {
 					loseRpcResponse = false;
@@ -101,7 +104,8 @@ const fixture = async () => {
 		handler: (event: RequestEvent) => Promise<Response>,
 		participantId = roster[0].id,
 		deliverCookies = true,
-		cookieJar = jar
+		cookieJar = jar,
+		suppliedCode = codes.get(participantId)
 	) => {
 		const staged = new Map<string, string>();
 		const set = vi.fn((name: string, value: string) => staged.set(name, value));
@@ -115,7 +119,7 @@ const fixture = async () => {
 				headers: { origin, 'content-type': 'application/json' },
 				...(handler === readStudentQuizRoom
 					? {}
-					: { body: JSON.stringify({ participantId, fullscreenConfirmed: true }) })
+					: { body: JSON.stringify({ code: suppliedCode, fullscreenConfirmed: true }) })
 			}),
 			cookies: { get: (name: string) => cookieJar.get(name), set }
 		} as unknown as RequestEvent);
@@ -130,6 +134,7 @@ const fixture = async () => {
 		path,
 		dispatch,
 		actors,
+		codes,
 		loseRpc: () => {
 			loseRpcResponse = true;
 		}
@@ -142,6 +147,37 @@ afterEach(() => {
 });
 
 describe('first quiz claim response loss', () => {
+	it('issues distinct stable classroom codes in one private batch, omitting pending erasures', async () => {
+		const f = await fixture();
+		const [first, second] = f.roster;
+		const codes = await f.room.rpc({ method: 'admissionCodes', exclude: [second.id] });
+		expect(codes).toMatchObject({ ok: true, value: [{ id: first.id, code: f.codes.get(first.id) }] });
+		const all = await f.room.rpc({ method: 'admissionCodes', exclude: [] });
+		expect(all).toMatchObject({
+			ok: true,
+			value: [
+				{ id: first.id, code: f.codes.get(first.id) },
+				{ id: second.id, code: f.codes.get(second.id) }
+			]
+		});
+		expect(f.codes.get(first.id)).not.toBe(f.codes.get(second.id));
+	});
+	it('exposes no roster or individual identifiers before admission and refuses a public roster UUID as proof', async () => {
+		const f = await fixture();
+		const response = await (await f.dispatch(readStudentQuizRoom)).response.json();
+		expect(response).not.toHaveProperty('roster');
+		expect(new Set(f.codes.values()).size).toBe(2);
+		expect((await f.dispatch(prepareStudentQuiz, f.roster[0].id, true, f.jar, f.roster[0].id)).response.status).toBe(
+			422
+		);
+		expect((await f.dispatch(prepareStudentQuiz, f.roster[0].id, true, f.jar, 'ZZZZZZZZZZZZ')).response.status).toBe(
+			403
+		);
+		for (const person of f.roster) {
+			expect(JSON.stringify(response)).not.toContain(person.name);
+			expect(JSON.stringify(response)).not.toContain(person.id);
+		}
+	});
 	it.each(['lobby', 'running'] as const)(
 		'recovers the same durable claim in a %s room after losing its RPC response',
 		async (status) => {
@@ -171,7 +207,7 @@ describe('first quiz claim response loss', () => {
 		const before = (await f.room.teacherState()).participants[0];
 		expect(before.status).toBe('active');
 		const read = await (await f.dispatch(readStudentQuizRoom)).response.json();
-		expect(read).toMatchObject({ joined: true, preparedParticipantId: null });
+		expect(read).toMatchObject({ joined: true });
 		expect((await f.dispatch(joinStudentQuiz)).response.status).toBe(200);
 		const after = (await f.room.teacherState()).participants[0];
 		expect(after.startedAt).toBe(before.startedAt);
@@ -204,7 +240,7 @@ describe('first quiz claim response loss', () => {
 		await f.dispatch(prepareStudentQuiz, f.roster[0].id, true, other);
 		await f.dispatch(joinStudentQuiz, f.roster[0].id, true, other);
 		const read = await (await f.dispatch(readStudentQuizRoom)).response.json();
-		expect(read).toMatchObject({ joined: false, preparedParticipantId: null, roster: [f.roster[1]] });
+		expect(read).toMatchObject({ joined: false });
 		expect((await f.dispatch(prepareStudentQuiz, f.roster[0].id)).response.status).toBe(409);
 		expect((await f.dispatch(prepareStudentQuiz, f.roster[1].id)).response.status).toBe(200);
 		expect((await f.dispatch(joinStudentQuiz, f.roster[1].id)).response.status).toBe(200);
@@ -233,9 +269,7 @@ describe('first quiz claim response loss', () => {
 				id: expect.any(String),
 				title: 'Fictional retry quiz',
 				status: 'lobby',
-				joined: false,
-				preparedParticipantId: f.roster[0].id,
-				roster: f.roster
+				joined: false
 			});
 			expect((await f.dispatch(joinStudentQuiz)).response.status).toBe(200);
 		}
@@ -263,15 +297,16 @@ describe('first quiz claim response loss', () => {
 			id: expect.any(String),
 			title: 'Fictional retry quiz',
 			status: 'lobby',
-			roster: [f.roster[1]],
-			joined: false,
-			preparedParticipantId: null
+			joined: false
 		});
 		await f.room.command(
 			{ kind: 'teacher' },
 			{ type: 'remove_lobby', participantId: f.roster[0].id, requestId: crypto.randomUUID() }
 		);
-		expect((await f.dispatch(joinStudentQuiz)).response.status).toBe(409);
+		expect((await f.dispatch(joinStudentQuiz)).response.status).toBe(403);
+		const replacement = await f.room.accessCode(f.roster[0].id);
+		expect(replacement).not.toBe(f.codes.get(f.roster[0].id));
+		expect((await f.dispatch(joinStudentQuiz, f.roster[0].id, true, f.jar, replacement)).response.status).toBe(409);
 		expect((await f.dispatch(prepareStudentQuiz, f.roster[1].id)).response.status).toBe(409);
 		expect((await f.dispatch(joinStudentQuiz, f.roster[1].id)).response.status).toBe(409);
 		expect((await f.dispatch(readStudentQuizRoom)).response.status).toBe(409);

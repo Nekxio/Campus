@@ -98,7 +98,7 @@ test('the empty class module dialog preserves its class and year through draft c
 		await page.getByRole('button', { name: 'Rattacher un module', exact: true }).click();
 		await expect(page.getByRole('dialog')).toBeVisible({ timeout: 1000 });
 	}).toPass({ timeout: 60000 });
-	const create = page.getByRole('dialog').getByRole('link', { name: 'Créer un module', exact: true });
+	const create = page.getByRole('dialog').getByRole('link', { name: 'Créer un cours', exact: true });
 	await expect(create).toHaveAttribute(
 		'href',
 		`/enseignant/modules/nouveau?classe=${app.ids.currentClass}&annee=2026-2027`

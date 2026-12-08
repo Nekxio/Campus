@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GradeGridData, RubricAssessment } from './grading.js';
 import { rubricDraftSchema } from './grading.js';
 import {
+	blockingCorrectionQueue,
 	firstBlockingCorrection,
 	gradeExportStatus,
 	projectFinalGradeExport,
@@ -93,6 +94,19 @@ const scoredGrid = (sections: { kind: RubricAssessment['kind']; maxPoints: numbe
 };
 const date = new Date('2026-10-13T12:00:00Z');
 describe('First actionable PDF blocker', () => {
+	it('lists every required blocker in roster order with its cause, including retakes', () => {
+		const grid = completeGrid();
+		grid.students[0].corrections[0].scores[0].points = null;
+		grid.students[1].corrections[0].status = 'absent_justified';
+		grid.students[2].corrections[0].scores[0].points = 0;
+		const queue = blockingCorrectionQueue(grid, gradeExportStatus(grid));
+		expect(queue.map((item) => [item.studentId, item.assessmentId])).toEqual([
+			['student-0', 'assessment-0'],
+			['student-1', 'assessment-0']
+		]);
+		expect(queue[0].reason).toContain('manquants');
+		expect(queue[1].reason).toContain('Rattrapage');
+	});
 	it('uses roster order and skips valid zeroes, justified absences and formative work', () => {
 		const grid = completeGrid();
 		grid.students[0].corrections[0].status = 'absent_unjustified';

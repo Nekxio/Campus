@@ -214,7 +214,7 @@ async function publish(page: Page, app: BrowserFixture, moduleId: string, contex
 	const receipt = publicationReceiptSchema.parse(await readFormActionReceipt(saved));
 	expect(receipt.contextId).toBe(contextId);
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 	return receipt.publicPath;
 }
@@ -1463,7 +1463,9 @@ test('four shared panels retain their content, deadlines and project documents a
 	await page.goto(
 		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
 	);
-	await expect(page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first()).toBeEnabled();
+	await expect(
+		page.getByRole('button', { name: 'Approuver les contenus et activer la diffusion', exact: true }).first()
+	).toBeEnabled();
 	await expect(
 		page
 			.getByRole('region', { name: 'Aperçu privé du contenu étudiant', exact: true })
@@ -1498,7 +1500,7 @@ test('four shared panels retain their content, deadlines and project documents a
 		await publicPage.goto(app.origin + publicPath);
 		await expect(publicPage.getByRole('main')).toHaveCount(1);
 		await expect(publicPage.getByRole('navigation', { name: 'Navigation principale', exact: true })).toHaveCount(0);
-		await expect(publicPage.getByRole('link', { name: 'Publication', exact: true })).toHaveCount(0);
+		await expect(publicPage.getByRole('link', { name: 'Partage', exact: true })).toHaveCount(0);
 		const previewRoot = page.locator(`#review-${app.ids.publicationContext}`);
 		const publicRoot = publicPage.locator(`#cours-${app.ids.publicationContext}`);
 		const widths = info.project.name === 'mobile' ? [320, 390] : [1440];
@@ -1789,7 +1791,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	await expect(page.locator('.publication-state')).toContainText(
 		'Ce module n’a pas encore de page publique pour cette classe.'
 	);
-	await expect(page.getByRole('button', { name: 'Publier pour cette classe', exact: true }).first()).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	expect((await request.get(`${app.origin}/modules/${app.ids.currentContext}`)).status()).toBe(404);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.oldContext}`);
 	await expect(page.getByText('Classe archivée', { exact: true })).toBeVisible();
@@ -1859,7 +1861,7 @@ test('annual continuation retains the published snapshot and an archived read-on
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${newContext}`);
 	await expect(page.getByLabel('Classe sélectionnée', { exact: true })).toContainText('2027-2028');
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.'
+		'Des modifications privées sont en attente. Comparez les versions avant d’activer leur diffusion.'
 	);
 	await expect(page.locator(`#review-${newContext}`)).toContainText('2027-2028');
 	await expect(page.getByRole('link', { name: 'Voir la page publiée · nouvel onglet', exact: true })).toHaveAttribute(

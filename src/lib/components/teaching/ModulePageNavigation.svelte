@@ -11,10 +11,11 @@
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import LayoutListIcon from '@lucide/svelte/icons/layout-list';
 	import TableIcon from '@lucide/svelte/icons/table-2';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 
-	type ModulePage = 'module' | 'quiz' | 'rubric' | 'grading' | 'publication';
+	type ModulePage = 'overview' | 'module' | 'quiz' | 'rubric' | 'grading' | 'publication';
 	let {
 		moduleId,
 		moduleTitle,
@@ -61,6 +62,12 @@
 			studentId
 		});
 		return [
+			{
+				id: 'overview',
+				label: 'Vue d’ensemble',
+				icon: LayoutListIcon,
+				href: scopedPath(resolve('/enseignant/modules/[moduleId]/atelier', { moduleId }), scope)
+			},
 			{ id: 'module', label: 'Préparer', icon: BookOpenIcon, href: modulePath },
 			{
 				id: 'quiz',
@@ -82,7 +89,7 @@
 			},
 			{
 				id: 'publication',
-				label: 'Publication',
+				label: 'Partage',
 				icon: GlobeIcon,
 				href: scopedPath(resolve('/enseignant/modules/[moduleId]/publication', { moduleId }), scope)
 			}

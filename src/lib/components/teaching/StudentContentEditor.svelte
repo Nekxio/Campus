@@ -9,6 +9,7 @@
 	import type { ModuleEditorInput } from './module-editor-input.js';
 	import EditorFields from './EditorFields.svelte';
 	import StudentDossiersEditor from './StudentDossiersEditor.svelte';
+	import ReferenceDocumentsEditor from './ReferenceDocumentsEditor.svelte';
 	import StudentResourceChoices from './StudentResourceChoices.svelte';
 	let {
 		form,
@@ -54,8 +55,8 @@
 <Form.Fieldset {form} name="studentContent" class="student-content-editor flex min-w-0 flex-col gap-6">
 	<Form.Legend variant="panel">Consignes et exercices</Form.Legend>
 	<Form.Description
-		>Ces contenus seront accessibles avec leurs corrigés après votre publication, sans compte ni verrou de date. Les
-		quiz Wayground restent externes.</Form.Description
+		>La page étudiante réunit les consignes, les exercices et leurs corrigés. Les quiz Wayground s’ouvrent sur leur
+		site.</Form.Description
 	>
 	<Field.FieldGroup class="gap-6">
 		<EditorFields
@@ -77,6 +78,7 @@
 			maxlength={20000}
 		/>
 		<StudentDossiersEditor {form} {assessments} />
+		<ReferenceDocumentsEditor {form} />
 		{#each $data.studentContent.exercises as exercise, index (exercise.id)}
 			<Form.Fieldset
 				{form}

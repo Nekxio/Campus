@@ -641,7 +641,7 @@ export const reviewQuizDraft = async (db: ImpactStore, value: QuizImpactCommand)
 	const current = await getQuizDraft(db, command.id);
 	if (value.kind === 'patch' && value.moduleId !== undefined && current.moduleId !== value.moduleId)
 		error(404, 'Ce quiz est indisponible.');
-	if (current.revision !== command.expectedRevision || current.archived || (patch && !current.lessonId)) staleImpact();
+	if (current.revision !== command.expectedRevision || current.archived) staleImpact();
 	const [run] = await db.select({ id: quizRuns.id }).from(quizRuns).where(eq(quizRuns.quizId, current.id)).limit(1);
 	if (run) staleImpact();
 	const next =

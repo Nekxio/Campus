@@ -167,7 +167,12 @@
 		canDecide && selected?.status === 'active' && (selected.contexts.length > 0 || selected.classes.length > 0)
 	);
 	const canReopen = $derived(canDecide && selected?.status === 'archived' && selected.classes.length > 0);
-	const canPurge = $derived(canDecide && selected?.status !== 'purged' && (selected?.removed.classes ?? 0) > 0);
+	const canPurge = $derived(
+		canDecide &&
+			selected?.status !== 'purged' &&
+			!!selected &&
+			(selected.classes.length > 0 || selected.contexts.length > 0)
+	);
 	const scopeLocked = $derived(busy || confirmOpen || retryCommand !== null);
 	beforeNavigate((navigation) => {
 		if (
@@ -579,20 +584,23 @@
 			{#if status && receipt?.action === 'purge'}<Alert.Root class="mt-3"
 					><CircleCheckIcon aria-hidden="true" /><Alert.Title>Données étudiantes supprimées</Alert.Title
 					>{#if receipt?.action === 'purge'}<Alert.Description class="tabular-nums"
-							>Suppression enregistrée : {receipt.removed.classes} classe{receipt.removed.classes > 1 ? 's' : ''}, {receipt
-								.removed.students} étudiant{receipt.removed.students > 1 ? 's' : ''}, {receipt.removed.corrections} correction{receipt
-								.removed.corrections > 1
+							>Suppression enregistrée pour {receipt.academicYear}. {receipt.removed.students} étudiant{receipt.removed
+								.students > 1
 								? 's'
-								: ''}, {receipt.removed.scores} saisie{receipt.removed.scores > 1 ? 's' : ''} de points, {receipt
-								.removed.comments} commentaire{receipt.removed.comments > 1 ? 's' : ''}, {receipt.removed.proposals} proposition{receipt
-								.removed.proposals > 1
+								: ''}, {receipt.removed.corrections} correction{receipt.removed.corrections > 1 ? 's' : ''}, {receipt
+								.removed.scores} saisie{receipt.removed.scores > 1 ? 's' : ''} de points, {receipt.removed.comments} commentaire{receipt
+								.removed.comments > 1
 								? 's'
-								: ''} et {receipt.removed.decisions} décision{receipt.removed.decisions > 1 ? 's' : ''}.
-							{#if receipt.calendar}
+								: ''}, {receipt.removed.proposals} proposition{receipt.removed.proposals > 1 ? 's' : ''} et {receipt
+								.removed.decisions} décision{receipt.removed.decisions > 1 ? 's' : ''}.
+							{#if receipt.calendar?.connection}
 								Calendrier effacé : {receipt.calendar.lessons} séance{receipt.calendar.lessons > 1 ? 's' : ''} importée{receipt
 									.calendar.lessons > 1
 									? 's'
 									: ''}, toutes années confondues.
+							{:else if receipt.calendar}
+								Les préparations et les séances sont conservées. Les autres promotions peuvent continuer à synchroniser
+								leur calendrier.
 							{/if}</Alert.Description
 						>{/if}</Alert.Root
 				>{/if}

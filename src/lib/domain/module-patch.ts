@@ -172,6 +172,7 @@ export const patchModuleImportSchema = z
 		moduleId: idSchema,
 		expectedRevision: revisionSchema,
 		patch: modulePatchSchema,
+		shareSaved: z.boolean().optional(),
 		rubric: rubricPatchSchema.optional(),
 		remove: explicitRemovalSchema.optional()
 	})

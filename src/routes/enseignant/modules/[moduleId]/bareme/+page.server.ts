@@ -2,7 +2,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { rubricUpdateSchema } from '#lib/domain/grading.js';
 import { requireTeacherPage } from '#lib/server/auth/page-access.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
-import { getRubric, replaceRubric } from '#lib/server/teaching/grading.js';
+import { getRubric, getRubricScoreRanges, replaceRubric } from '#lib/server/teaching/grading.js';
 import { teachingId } from '#lib/server/teaching/http.js';
 import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
 
@@ -16,7 +16,9 @@ export const actions = {
 } satisfies Actions;
 export const load: PageServerLoad = ({ locals, params }) => {
 	requireTeacherPage(locals);
-	return withTeacherDatabase(locals, async (db) => ({
-		rubric: await getRubric(db, teachingId(params.moduleId))
-	}));
+	const moduleId = teachingId(params.moduleId);
+	return withTeacherDatabase(locals, async (db) => {
+		const [rubric, scoreRanges] = await Promise.all([getRubric(db, moduleId), getRubricScoreRanges(db, moduleId)]);
+		return { rubric, scoreRanges };
+	});
 };

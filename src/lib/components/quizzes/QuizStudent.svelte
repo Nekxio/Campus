@@ -3,6 +3,7 @@
 	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
 	import { flushSync, onMount, tick } from 'svelte';
 	import { SvelteSet, SvelteURL } from 'svelte/reactivity';
+	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -23,7 +24,10 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
-	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { quizAccessCodeSchema, formatQuizAccessCode } from '#lib/domain/quiz-admission.js';
+	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import QuizPersonalReview from './QuizPersonalReview.svelte';
 	import {
@@ -53,9 +57,9 @@
 	let draft = $state.raw<QuizAnswerDraft | null>(null);
 	let review = $state.raw<QuizSessionReview | null>(null);
 	const joinSchema = z.strictObject({
-		participantId: z.uuid('Sélectionnez votre prénom et nom.')
+		code: quizAccessCodeSchema
 	});
-	const joinForm = superForm(defaults({ participantId: '' }, zod4Client(joinSchema)), {
+	const joinForm = superForm(defaults({ code: '' }, zod4Client(joinSchema)), {
 		SPA: true,
 		validators: zod4Client(joinSchema),
 		applyAction: 'never',
@@ -64,7 +68,7 @@
 		taintedMessage: false,
 		validationMethod: 'submit-only'
 	});
-	const { form: joinData } = joinForm;
+	const { form: joinData, errors: joinErrors } = joinForm;
 	let loading = $state(true);
 	let joining = $state(false);
 	let problem = $state('');
@@ -291,7 +295,7 @@
 			if (code === 1008 && reason === 'Participation removed') {
 				clearSession();
 				room = null;
-				$joinData.participantId = '';
+				$joinData.code = '';
 				participationErased = true;
 				problem = 'Votre participation à ce quiz a été effacée. Prévenez l’enseignant si nécessaire.';
 				return;
@@ -316,7 +320,6 @@
 			const loaded = await readQuizRoom(endpoint);
 			if (disposed) return;
 			room = loaded;
-			if (loaded.preparedParticipantId) $joinData.participantId = loaded.preparedParticipantId;
 			if (loaded.joined) connect();
 		} catch (cause) {
 			if (!disposed) problem = cause instanceof Error ? cause.message : 'La salle est indisponible. Réessayez.';
@@ -339,7 +342,7 @@
 		const element = event.currentTarget;
 		const validated = await joinForm.validateForm({ update: true, focusOnError: false });
 		if (!validated.valid) {
-			notify('Sélectionnez votre prénom et nom.', 'error');
+			notify('Vérifiez votre code individuel.', 'error');
 			await focusFirstInvalidField(element);
 			return;
 		}
@@ -347,8 +350,9 @@
 		problem = '';
 		try {
 			if (fullscreenSupported) await enterFullscreen();
-			await joinQuizRoom(endpoint, validated.data.participantId, fullscreen);
+			await joinQuizRoom(endpoint, validated.data.code, fullscreen);
 			if (!disposed) {
+				$joinData.code = '';
 				notify('Vous avez rejoint la salle.');
 				room = room ? { ...room, joined: true } : null;
 				connect();
@@ -454,6 +458,15 @@
 		}
 	};
 	onMount(() => {
+		const url = new SvelteURL(window.location.href);
+		if (url.hash.startsWith('#code=')) {
+			const shared = quizAccessCodeSchema.safeParse(url.hash.slice(6));
+			if (shared.success) $joinData.code = formatQuizAccessCode(shared.data);
+			replaceState(
+				(resolve('/modules/[contextId]/quiz/[runId]', { contextId, runId }) + url.search) as ResolvedPathname,
+				page.state
+			);
+		}
 		fullscreenSupported = !!document.fullscreenEnabled && !!document.documentElement.requestFullscreen;
 		fullscreen = !!document.fullscreenElement;
 		void loadRoom();
@@ -511,36 +524,37 @@
 	{:else if review}<QuizPersonalReview {review} onexpire={expireReview} />
 	{:else if !view && !room.joined && room.status !== 'closed'}
 		<section class="mx-auto max-w-xl py-3" aria-labelledby="quiz-join-title">
-			<h2 id="quiz-join-title" class="text-lg font-semibold">Choisissez votre nom</h2>
+			<h2 id="quiz-join-title" class="text-lg font-semibold">Rejoindre la salle</h2>
 			<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-				L’enseignant vérifiera votre présence avant de vous autoriser à répondre.
+				Saisissez le code que l’enseignant vous a remis pour ce quiz. Il vérifiera votre présence avant le démarrage.
 			</p>
 			{#if !fullscreenSupported}<p class="mt-4 text-sm text-muted-foreground">
 					Vous pouvez rejoindre le quiz sans plein écran sur ce navigateur. Gardez cette page ouverte pendant le quiz.
 				</p>{/if}
 			<form method="POST" class="mt-6 flex flex-col gap-5" onsubmit={join} novalidate aria-busy={joining}>
-				<Form.Field form={joinForm} name="participantId">
-					<Form.Control id="quiz-student-name">
+				<Form.Field form={joinForm} name="code">
+					<Form.Control id="quiz-access-code">
 						{#snippet children({ props })}
-							<Form.Label>Votre prénom et nom</Form.Label>
-							<NativeSelect.Root
+							<Form.Label>Code individuel</Form.Label>
+							<Input
 								{...props}
-								bind:value={$joinData.participantId}
-								onchange={() => joinForm.validate('participantId', { update: 'errors' })}
+								bind:value={$joinData.code}
+								oninput={(event) => {
+									if ($joinErrors.code)
+										void joinForm.validate('code', { value: event.currentTarget.value, update: 'errors' });
+								}}
 								required
 								disabled={joining}
-								class="w-full border"
-							>
-								<NativeSelect.Option value="">Sélectionner mon nom</NativeSelect.Option>
-								{#each room?.roster ?? [] as student (student.id)}
-									<NativeSelect.Option value={student.id}
-										>{student.name} · repère {studentRosterMarker(student.id)}</NativeSelect.Option
-									>
-								{/each}
-							</NativeSelect.Root>
+								autocomplete="off"
+								autocapitalize="characters"
+								spellcheck={false}
+								maxlength={40}
+								placeholder="XXXX-XXXX-XXXX"
+								class="max-w-xs font-mono tracking-wider"
+							/>
 						{/snippet}
 					</Form.Control>
-					<Form.Description>Si votre nom manque, prévenez l’enseignant.</Form.Description>
+					<Form.Description>12 caractères. Si vous avez perdu votre code, demandez-le à l’enseignant.</Form.Description>
 					<Form.FieldErrors />
 				</Form.Field>
 				<PrivacyNotice>

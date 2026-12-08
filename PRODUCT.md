@@ -18,11 +18,18 @@ Campus centralizes teaching preparation, student-facing material and grading wit
 duplicate pages, repeated edits and publication mistakes experienced with the previous Notion
 workspace. The teacher must be able to edit it comfortably by hand as well as with AI assistance.
 
+## Course workspace, sharing and historical grades
+
+The course workshop brings together preparation, public material, quizzes, assessments and teaching contexts. Exercises and reference documents can exist before a session is planned. The student reader searches the approved projection from its stable class or course URL. Private search uses an authenticated POST and carries course, class and year into its destinations.
+
+Ordinary valid edits in an existing course are debounced and acknowledged by the server. An active continuous student link updates in the same transaction. Private notes, scoring keys, rosters and grades stay outside that projection. Old public pages keep the approved version until the teacher enables continuous sharing. A three-way comparison retains simultaneous edits. Divergent fields present the teacher’s value and the current value for a decision.
+
+The grading grid groups students by assessment, opens the next blocking correction and presents the annual delay policy. The rubric simulator works with fictional points. Explicit finalization freezes the saved rubric, computed results and the eligible roster for that context. Reopening requires a separate teacher decision. Personal snapshots are erased through the existing individual and annual lifecycle.
+
 ## Operating Context
 
 - Start with a new hub; historical Notion data is outside the current migration scope.
-- A compact teacher home connects module preparation, the next intervention, ready-to-publish
-  material and grading. Link to existing sources instead of duplicating them.
+- The home opens the teacher’s course workspace, classes and next lesson. A dated calendar entry opens the associated course and session. The private command menu searches the teacher’s available material. Link to existing sources instead of duplicating them.
 - A student class page lists modules. Each module has course materials, instructions and rubrics,
   deadlines and submission details, useful resources, and an optional short lesson recap/to-do.
 - Grade grids contain students and calculated assessment/module results, including independent
@@ -36,13 +43,13 @@ workspace. The teacher must be able to edit it comfortably by hand as well as wi
 
 One teaching organization and one teacher account per deployment; Léo is the sole production teacher. Invitations can create the initial account or recover that same account without changing its identity, but cannot add a second teacher. A module belongs to one class; reuse for another class makes an independent copy without students, scores, planning or deadlines. Public material includes selected links, module/project instructions, blank criteria and ungraded exercises with freely accessible corrections. No student accounts, file storage or date locks. Native graded quizzes are included; their contract is described below and in [GLOSSARY.md](GLOSSARY.md).
 
-Quiz sections normalize each native or external Wayground quiz score and average quizzes equally. Sections and independent results are configurable. Numerical rubric changes retain raw points and mark affected corrections for review. Projects lose one point per Paris calendar day for 1–5 days; beyond five days they are zero, with explicit exceptions and a zero floor.
+Quiz sections normalize each native or external Wayground quiz score and average quizzes equally. Sections and independent results are configurable. Numerical rubric changes retain raw points and mark affected corrections for review. Each academic year can set the deduction per Paris calendar day, its duration and whether a late project beyond that duration receives zero or the capped deduction. The default is one point per day through day five, then zero. Explicit exemptions and refusals take precedence.
 
-Native quizzes are graded classroom examinations, with manual room opening/start/closure, a global timer, exact-set scoring, saved answers, reconnect and teacher-approved absence retakes. The teacher can open and start a reviewed quiz on any day, before or after its associated lesson date, provided its course is published and the other room eligibility checks pass; the planned lesson date is unchanged. A closed room also offers a separate first sitting for selected newcomers who have neither a mark nor a previous cohort for that quiz. Eligibility is checked per quiz scoring line at opening and first start; prior marks, including earned or manual zeroes, remain protected. Students choose a roster name without creating an account. Fullscreen and focus incidents inform the teacher; browsers cannot lock operating-system navigation or prevent screenshots. The final correction is available only in the live final screen after closure, for a single 15-minute consultation. At expiry, the browser clears the private quiz data and replaces the quiz page with the module URL without requiring a network response; loading the module itself still requires connectivity. Sleep and background time count toward the limit. No practice mode, in-app AI authoring feature or permanent student correction history is included. The approved interface uses a wide workspace with contextual detail drawers.
+The reusable quiz library accepts content before a lesson or grading line is chosen. A scored sitting requires a reviewed quiz and a valid scoring line in its own teaching context. Native quizzes are supervised classroom examinations, with manual room opening/start/closure, a global timer, exact-set scoring, saved answers, reconnect and teacher-approved absence retakes. The teacher can open and start a reviewed quiz on any day, before or after its associated lesson date, provided its course is published and the other room eligibility checks pass; the planned lesson date is unchanged. A closed room also offers a separate first sitting for selected newcomers who have neither a mark nor a previous cohort for that quiz. Eligibility is checked per quiz scoring line at opening and first start; prior marks, including earned or manual zeroes, remain protected. Students join with an individual invitation or code provided by their teacher. The admission page reveals no roster. Fullscreen and focus incidents inform the teacher; browsers cannot lock operating-system navigation or prevent screenshots. The final correction is available only in the live final screen after closure, for a single 15-minute consultation. At expiry, the browser clears the private quiz data and replaces the quiz page with the module URL without requiring a network response; loading the module itself still requires connectivity. Sleep and background time count toward the limit. No practice mode, in-app AI authoring feature or permanent student correction history is included. The approved interface uses a wide workspace with contextual detail drawers.
 
 Class PDFs cover every student in the selected class regardless of search/filters, with section marks/weights and all defined final results. Individual PDFs contain one student's complete rubric, section subtotals and contributions, without the module description. Neither includes comments. Missing, incomplete or invalid required results block a final export; there is no provisional final PDF or invented annual average.
 
-Annual close is manual with a reviewed per-module continue/pause choice. It deletes the selected annual student records in Campus, including associated private quiz-room data, while preserving every module and external Drive/PDF files. Continued module/class public URLs stay stable through distinct annual contexts; paused modules become private until explicit resumption and publication, and uncontinued classes lose their directory. Archived contexts can be unpublished but cannot be republished. Annual SQL deletion and a durable list of quiz rooms to clean are committed together before external room deletion. The annual dossier remains readable with a count of pending rooms. The teacher can explicitly resume cleanup from that dossier, and an authorized client can repeat the identical decision or resume the exact year. Each request processes at most eight rooms and records each durable confirmation before continuing. Campus returns the final decision receipt after all room acknowledgements are stored. Module imports remain drafts, preserve omitted content and name removals explicitly.
+Annual close is manual with a reviewed per-module continue/pause choice. It deletes the selected annual student records in Campus, including associated private quiz-room data, while preserving every module and external Drive/PDF files. Continued module/class public URLs stay stable through distinct annual contexts; paused modules become private until explicit resumption and publication, and a retained class with no available course has no public directory listing. The prior cohort is detached and its student data is erased. Its lessons, course preparation and the teacher’s shared calendar connection survive. Only calendar associations for the closed year are deactivated. Archived contexts can be unpublished but cannot be republished. Annual SQL deletion and a durable list of quiz rooms to clean are committed together before external room deletion. The annual dossier remains readable with a count of pending rooms. The teacher can explicitly resume cleanup from that dossier, and an authorized client can repeat the identical decision or resume the exact year. Each request processes at most eight rooms and records each durable confirmation before continuing. Campus returns the final decision receipt after all room acknowledgements are stored. Module patches preserve omitted content and name removals explicitly. Existing assistant grants preserve their original visibility effects.
 
 Daily teacher class choices use the current academic year in Europe/Paris, changing on September 1.
 Creating a class in the web interface assigns that year automatically. Previous or future cohorts
@@ -82,8 +89,7 @@ and submission instructions. Dossiers can link to published case documents and s
 rules and document layout. Public rubric summaries are attached to existing groups by identity.
 Criteria and points still come from the structured rubric.
 Préparer and the module draft tools let the teacher add internal reader links and hide selected
-resources. Publication previews and saves the destinations available in that class context. Saved
-public pages keep those choices until the next publication. Independent copies remap reader links
+resources. Publication previews and saves the destinations available in that class context. An active student link reflects validated, authorized saves. A historical divergence or an increase in visibility requires review. The previous student projection remains available for comparison. Independent copies remap reader links
 to the copied material and omit destinations tied to annual planning or unavailable content.
 Workshops can belong to a semester, link to public resources or case sections, and appear in
 lesson order in the current teaching context. Cases use the same search and semester filter as
@@ -91,8 +97,7 @@ workshops. Workshop pagination counts workshops. Only a workshop with a written 
 or correction code offers the correction view. Existing publications remain readable without
 these associations.
 In a supervised room, the teacher checks the selected claimed identities, can deselect exceptions,
-and confirms the displayed group with one start action. The class roster and both quiz screens
-show the same short marker to distinguish homonyms. A change to the roster or a claim after
+and confirms the displayed group with one start action. The teacher’s private roster and admission controls distinguish homonyms, with a different invitation for each eligible participant. A change to the roster or a claim after
 confirmation requires a fresh review. A disconnect, reconnect with the same credential, or
 focus incident preserves the review. Deselected and late arrivals require individual admission.
 The full eligible cohort still drives absences and follow-up eligibility.
@@ -108,7 +113,7 @@ The teacher can permanently erase one student from a class. Campus removes that 
 notes, grades, submissions, proposals, comments, oral registrations, quiz answers and room access.
 The existing roster shows pending cleanup if a quiz room is unavailable. The teacher can resume
 cleanup there. Other students retain their data and scheduled sessions.
-Annual classes and student records can also be purged together. Points are whole numbers; calculations retain full precision and /20 results display one
+A reviewed annual purge erases the selected year’s student records and retains its classes and teaching preparation. Points are whole numbers; calculations retain full precision and /20 results display one
 decimal. Raw points survive changed maxima; excess points are flagged without clamping, and removed
 lines/assessments retain their history outside active calculations. New lines remain pending and a
 missing score never means zero. The four assessment states separate pending work, graded work,
@@ -116,8 +121,7 @@ unjustified absence at zero and justified absence awaiting a decision. Absence d
 erasing points. Group and assessment maxima derive from scoring lines; result rules support weighted
 components or raw-point aggregation with independent /20 outputs and formative exclusions. The
 15/25/60 fixture is not a global formula. Project delay uses Paris calendar days with explicit
-exemptions/refusals; refusal resolves the project to zero. Manual saves, draft retention and revision conflicts protect private
-corrections and the separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
+exemptions/refusals; refusal resolves the project to zero. Acknowledged saves, retained edits and revision checks protect each assessment and its separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
 
 ### Oral defenses
 
@@ -158,7 +162,7 @@ Remote OAuth supports teacher operations for saved grading, proposals, oral defe
 final PDF exports, the academic year, calendar, roster, quizzes, live rooms and the teacher's own profile
 and existing credentials. Each capability uses the consented rights and the same checked services,
 identities, revisions and retry receipts as Campus. A teacher answers in writing before destructive
-operations. Point and comment decisions remain independent; draft imports never publish automatically.
+operations. Point and comment decisions remain independent. Only an authorized remote patch with the explicit public-save option can synchronize an already active student link.
 
 Quiz draft imports mark content for review. A separately authorized teacher can save reviewed content,
 open live rooms and retakes, and operate the live room. Students use the dedicated participant protocol.

@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { reconcileCourseEdits, type CourseEditChoice } from '#lib/components/teaching/course-reconciliation.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import {
+		copyQuizContent,
 		quizDraftSchema,
 		quizDraftWriteSchema,
 		quizQuestionSchema,
@@ -85,16 +88,17 @@
 				(quiz) => quiz.contextId === snapshot.contextId && quiz.lineId === line.id && quiz.id !== snapshot.initial?.id
 			)
 	);
-	const firstLine = availableLines[0];
 	const input: QuizEditorInput = snapshot.initial
-		? quizEditorInput({ ...snapshot.initial, lessonId: snapshot.initial.lessonId ?? '' })
+		? quizEditorInput(snapshot.initial)
 		: {
 				moduleId: snapshot.data.module.id,
 				contextId: snapshot.contextId,
-				lessonId: context?.lessons[0]?.id ?? '',
-				assessmentId: firstLine?.assessmentId ?? '',
-				lineId: firstLine?.id ?? '',
-				content: { version: 1, title: '', durationSeconds: 600, questions: [createQuizQuestion()] }
+				lessonId: null,
+				assessmentId: null,
+				lineId: null,
+				content: snapshot.data.copyContent
+					? copyQuizContent(snapshot.data.copyContent, 'Copie · ' + snapshot.data.copyContent.title)
+					: { version: 1, title: '', durationSeconds: 600, questions: [createQuizQuestion()] }
 			};
 	const schema = quizDraftWriteSchema
 		.omit({ id: true, requestId: true, expectedRevision: true })
@@ -102,13 +106,13 @@
 			const line = availableLines.find(
 				(entry) => entry.id === value.lineId && entry.assessmentId === value.assessmentId
 			);
-			if (!line || line.maxPoints !== value.content.questions.length)
+			if (value.lineId && (!line || line.maxPoints !== value.content.questions.length))
 				ctx.addIssue({
 					code: 'custom',
 					path: ['lineId'],
 					message: 'Le maximum de cette ligne doit être égal au nombre de questions (un point par question).'
 				});
-			if (!context?.lessons.some((lesson) => lesson.id === value.lessonId))
+			if (value.lessonId && !context?.lessons.some((lesson) => lesson.id === value.lessonId))
 				ctx.addIssue({
 					code: 'custom',
 					path: ['lessonId'],
@@ -153,10 +157,64 @@
 	let revision = $state(snapshot.initial?.revision ?? 0);
 	let needsReview = $state(snapshot.initial?.needsReview ?? false);
 	let baseline = $state(JSON.stringify(quizEditorInput(input)));
+	let online = $state(true);
 	let pending = $state(false);
 	let pendingCommand = $state.raw<QuizDraftWrite | null>(null);
 	let conflict = $state(false);
+	let comparison = $state.raw<QuizDraft | null>(null);
+	let choices = $state<Record<string, CourseEditChoice>>({});
+	let compareOpen = $state(false);
+	const differences = $derived(
+		comparison
+			? reconcileCourseEdits<QuizEditorInput>(
+					JSON.parse(baseline),
+					quizEditorInput($formData),
+					quizEditorInput(comparison)
+				).conflicts
+			: []
+	);
+	const fieldTitle = (path: string[]) => {
+		const labels: Record<string, string> = {
+			title: 'Titre',
+			durationSeconds: 'Durée',
+			questions: 'Questions',
+			options: 'Réponses',
+			correctOptionIds: 'Bonnes réponses',
+			prompt: 'Énoncé',
+			code: 'Extrait de code',
+			codeLanguage: 'Langage',
+			type: 'Type de question',
+			text: 'Texte',
+			assessmentId: 'Section notée',
+			lineId: 'Ligne du barème',
+			lessonId: 'Séance'
+		};
+		return path
+			.filter((part) => part !== 'content')
+			.map((part) => {
+				if (labels[part]) return labels[part];
+				const collection = [...$formData.content.questions, ...(comparison?.content.questions ?? [])];
+				const question = collection.find((entry) => entry.id === part);
+				if (question) return question.prompt;
+				const option = collection.flatMap((entry) => entry.options).find((entry) => entry.id === part);
+				return option?.text ?? part;
+			})
+			.join(' › ');
+	};
+	const displayValue = (value: unknown, path: string[]) => {
+		if (value === null || value === undefined || value === '') return 'Non renseigné';
+		if (path.at(-1) === 'durationSeconds' && typeof value === 'number') return formatDurationSeconds(value);
+		if (typeof value === 'string') return fieldTitle([value]);
+		if (Array.isArray(value))
+			return value
+				.map((entry) => (typeof entry === 'string' ? fieldTitle([entry]) : (entry.prompt ?? entry.text ?? '')))
+				.join(' · ');
+		if (typeof value === 'object' && 'prompt' in value) return String(value.prompt);
+		if (typeof value === 'object' && 'text' in value) return String(value.text);
+		return String(value);
+	};
 	let errorMessage = $state('');
+	let failedSnapshot = $state<string | null>(null);
 	let notice = $state('');
 	let settingsOpen = $state(false);
 	let questionOpen = $state(false);
@@ -165,15 +223,14 @@
 	let confirmKind = $state<'leave' | 'reload' | 'close'>('close');
 	let destination: ResolvedPathname = resolve('/');
 	let allowNavigation = false;
-	const dirty = $derived(
-		JSON.stringify(quizEditorInput($formData)) !== baseline || (durationEdited && durationSeconds === null)
-	);
+	const serialized = $derived(JSON.stringify(quizEditorInput($formData)));
+	const dirty = $derived(serialized !== baseline || (durationEdited && durationSeconds === null));
 	const questionIndex = $derived(
 		$formData.content.questions.findIndex((question) => question.id === selectedQuestionId)
 	);
 	const question = $derived($formData.content.questions[questionIndex]);
 	const line = $derived(lines.find((entry) => entry.id === $formData.lineId));
-	const lineMismatch = $derived(!line || line.maxPoints !== $formData.content.questions.length);
+	const lineMismatch = $derived(!!line && line.maxPoints !== $formData.content.questions.length);
 	const errorMessages = $derived([...new Set($allErrors.flatMap((entry) => entry.messages))]);
 	const typeLabels: Record<QuizQuestion['type'], string> = {
 		single: 'Une réponse',
@@ -181,7 +238,7 @@
 		true_false: 'Vrai / Faux'
 	};
 	const lessonOptions = [
-		{ value: '', label: 'Choisir une séance' },
+		{ value: '', label: 'Aucune séance' },
 		...(context?.lessons.map((lesson) => ({ value: lesson.id, label: lesson.title })) ?? [])
 	];
 
@@ -200,20 +257,31 @@
 		if (element instanceof HTMLFormElement) await focusFirstInvalidField(element);
 	};
 
-	const save = async (event?: SubmitEvent) => {
+	const save = async (event?: SubmitEvent, automatic = false) => {
 		event?.preventDefault();
-		if (pending || conflict || frozen) return;
+		if (pending || conflict || frozen || !online) return;
+		if (
+			automatic &&
+			(needsReview ||
+				pendingCommand ||
+				durationSeconds === null ||
+				!schema.safeParse(quizEditorInput($formData)).success)
+		)
+			return;
+		pending = true;
 		if (!pendingCommand) {
 			const checked = await form.validateForm({ update: true, focusOnError: false });
 			if (durationEdited && durationSeconds === null) {
 				setError(checked, 'content.durationSeconds', 'Choisissez une durée de 0:30 à 240:00, par pas de 30 secondes.');
 				form.errors.set(checked.errors);
+				pending = false;
 				await revealErrors();
 				return;
 			}
 			if (!checked.valid) {
 				errorMessage = 'Corrigez les champs signalés. Vos saisies sont conservées.';
 				notify(errorMessage, 'error');
+				pending = false;
 				await revealErrors();
 				return;
 			}
@@ -225,7 +293,7 @@
 			};
 		}
 		const command = pendingCommand;
-		pending = true;
+		failedSnapshot = null;
 		errorMessage = '';
 		notice = '';
 		try {
@@ -240,8 +308,9 @@
 			needsReview = false;
 			pendingCommand = null;
 			onSaved({ id: command.id, ...saved.baseline, revision: saved.revision, needsReview: false, archived: false });
-			notice = 'Quiz enregistré.';
+			if (!automatic) notice = 'Quiz enregistré.';
 		} catch (cause) {
+			failedSnapshot = JSON.stringify(quizEditorInput(command));
 			errorMessage = cause instanceof Error ? cause.message : 'Enregistrement non confirmé. Réessayez.';
 			notify(errorMessage, 'error');
 			if (
@@ -268,6 +337,26 @@
 			pending = false;
 		}
 	};
+	$effect(() => {
+		const value = serialized;
+		if (
+			!online ||
+			!dirty ||
+			pending ||
+			pendingCommand ||
+			conflict ||
+			frozen ||
+			needsReview ||
+			durationSeconds === null ||
+			failedSnapshot === value
+		)
+			return;
+		const timer = window.setTimeout(() => {
+			void save(undefined, true);
+		}, 1200);
+		return () => window.clearTimeout(timer);
+	});
+
 	const editQuestion = (id: string) => {
 		selectedQuestionId = id;
 		questionOpen = true;
@@ -299,14 +388,64 @@
 	};
 	const changeLine = (lineId: string) => {
 		const next = availableLines.find((entry) => entry.id === lineId);
-		$formData.lineId = lineId;
-		$formData.assessmentId = next?.assessmentId ?? '';
+		$formData.lineId = next?.id ?? null;
+		$formData.assessmentId = next?.assessmentId ?? null;
 	};
 	const closeEditor = () => {
 		if (dirty || pendingCommand || pending) {
 			confirmKind = 'close';
 			confirmOpen = true;
 		} else onClose();
+	};
+	const readSaved = async () => {
+		const response = await fetch('/api/teaching/quizzes/' + quizId, { credentials: 'same-origin', cache: 'no-store' });
+		if (!response.ok) throw new Error('Unavailable saved quiz.');
+		const saved = quizDraftSchema.parse(await response.json());
+		if (saved.id !== quizId || saved.contextId !== snapshot.contextId || saved.moduleId !== snapshot.data.module.id)
+			throw new Error('Unexpected quiz.');
+		return saved;
+	};
+	const compare = async () => {
+		if (pending || !quizId) return;
+		pending = true;
+		try {
+			comparison = await readSaved();
+			choices = {};
+			compareOpen = true;
+		} catch {
+			errorMessage = 'Comparaison indisponible. Vos modifications sont conservées.';
+		} finally {
+			pending = false;
+		}
+	};
+	const merge = () => {
+		if (
+			!comparison ||
+			comparison.archived ||
+			comparison.revision <= revision ||
+			differences.some((entry) => !choices[entry.key])
+		)
+			return;
+		const saved = quizEditorInput(comparison);
+		const merged = reconcileCourseEdits<QuizEditorInput>(
+			JSON.parse(baseline),
+			quizEditorInput($formData),
+			saved,
+			choices
+		);
+		if (merged.conflicts.length) return;
+		$formData = merged.value;
+		if (!durationEdited || durationSeconds !== null)
+			durationInput = formatDurationInput(merged.value.content.durationSeconds);
+		baseline = JSON.stringify(saved);
+		revision = comparison.revision;
+		needsReview = comparison.needsReview;
+		onSaved(comparison);
+		failedSnapshot = null;
+		errorMessage = '';
+		conflict = false;
+		compareOpen = false;
+		comparison = null;
 	};
 	const confirmDiscard = async () => {
 		if (pending) return;
@@ -317,14 +456,8 @@
 			errorMessage = '';
 			notice = '';
 			try {
-				const response = await fetch(`/api/teaching/quizzes/${quizId}`, {
-					credentials: 'same-origin'
-				});
-				if (!response.ok) throw new Error('Unavailable saved quiz.');
-				const saved = quizDraftSchema.parse(await response.json());
-				if (saved.id !== quizId || saved.contextId !== snapshot.contextId || saved.moduleId !== snapshot.data.module.id)
-					throw new Error('Unexpected quiz.');
-				const next = quizEditorInput({ ...saved, lessonId: saved.lessonId ?? '' });
+				const saved = await readSaved();
+				const next = quizEditorInput(saved);
 				form.reset({ data: next });
 				durationInput = formatDurationInput(next.content.durationSeconds);
 				durationEdited = false;
@@ -364,6 +497,7 @@
 	});
 </script>
 
+<svelte:window bind:online />
 <section class="space-y-6">
 	<div class="space-y-4">
 		<Button variant="ghost" class="-ml-3" onclick={closeEditor}
@@ -385,7 +519,7 @@
 				>{#if !frozen}<Button
 						type="submit"
 						form={formId}
-						disabled={pending || conflict || (!dirty && !needsReview && !pendingCommand && revision > 0)}
+						disabled={!online || pending || conflict || (!dirty && !needsReview && !pendingCommand && revision > 0)}
 						>{#if pending}<Spinner data-icon="inline-start" />{/if}{pendingCommand
 							? 'Réessayer l’enregistrement'
 							: 'Enregistrer le quiz'}</Button
@@ -404,15 +538,17 @@
 				? 'Archivé'
 				: frozen
 					? 'Version figée après ouverture d’une salle'
-					: pending
-						? 'Enregistrement…'
-						: pendingCommand
-							? 'Enregistrement à confirmer'
-							: dirty
-								? 'Modifications non enregistrées'
-								: revision > 0
-									? 'Enregistré'
-									: 'Nouveau brouillon'}</span
+					: !online && dirty
+						? 'Hors ligne · modifications en attente'
+						: pending
+							? 'Enregistrement…'
+							: pendingCommand
+								? 'Enregistrement à confirmer'
+								: dirty
+									? 'Modifications non enregistrées'
+									: revision > 0
+										? 'Enregistré'
+										: 'Nouveau brouillon'}</span
 		>
 	</div>
 	{#if needsReview && !initial?.archived}<Alert.Root
@@ -452,6 +588,12 @@
 					>
 						{#each errorMessages as message (message)}<li>{message}</li>{/each}
 					</ul>{/if}{#if conflict && quizId}<Button
+						type="button"
+						class="mt-3 mr-2"
+						variant="outline"
+						disabled={pending}
+						onclick={compare}>Comparer les versions</Button
+					><Button
 						variant="outline"
 						class="mt-3"
 						onclick={() => {
@@ -594,36 +736,42 @@
 					un supplément individuel peut être accordé.</Form.Description
 				><Form.FieldErrors /></Form.Field
 			>
-			<CorrectionField
-				{form}
-				name="lessonId"
-				id={`${formId}-lesson`}
-				label="Séance"
-				options={lessonOptions}
-				disabled={frozen}
-				required
-				{formId}
-				description="Le quiz apparaît dans cette séance du cours publié."
-			/>
+			{#if context?.lessons.length}
+				<Form.Field {form} name="lessonId"
+					><Form.Control>
+						{#snippet children({ props })}<Form.Label>Séance facultative</Form.Label>
+							<NativeSelect.Root
+								{...props}
+								form={formId}
+								value={$formData.lessonId ?? ''}
+								disabled={frozen}
+								onchange={(event) => ($formData.lessonId = event.currentTarget.value || null)}
+							>
+								{#each lessonOptions as option (option.value)}<NativeSelect.Option value={option.value}
+										>{option.label}</NativeSelect.Option
+									>{/each}
+							</NativeSelect.Root>{/snippet}</Form.Control
+					><Form.FieldErrors /></Form.Field
+				>
+			{/if}
 			<Form.Field {form} name="lineId"
 				><Form.Control
 					>{#snippet children({ props })}<Form.Label>Ligne du barème</Form.Label><NativeSelect.Root
 							{...props}
 							form={formId}
 							class="w-full"
-							value={$formData.lineId}
+							value={$formData.lineId ?? ''}
 							disabled={frozen}
 							onchange={(event) => changeLine(event.currentTarget.value)}
-							><NativeSelect.Option value="">Choisir une ligne de quiz notée</NativeSelect.Option
+							><NativeSelect.Option value="">Choisir plus tard</NativeSelect.Option
 							>{#each availableLines as option (option.id)}<NativeSelect.Option value={option.id}
 									>{option.sectionTitle} · {option.label} / {option.maxPoints}</NativeSelect.Option
 								>{/each}</NativeSelect.Root
 						>{/snippet}</Form.Control
 				><Form.Description
-					>Une ligne par quiz. Le maximum doit être de {$formData.content.questions.length} point{$formData.content
-						.questions.length > 1
-						? 's'
-						: ''}, soit un point par question.</Form.Description
+					>Pour lancer une salle notée, choisissez ou créez une ligne depuis la bibliothèque. Son maximum est de {$formData
+						.content.questions.length} point{$formData.content.questions.length > 1 ? 's' : ''}, soit un point par
+					question.</Form.Description
 				><Form.FieldErrors /></Form.Field
 			>
 			<Button
@@ -803,6 +951,12 @@
 	{#if errorMessage}<Alert.Root variant="destructive" role="alert"
 			><CircleAlert /><Alert.Title>Enregistrement à vérifier</Alert.Title><Alert.Description
 				>{errorMessage}{#if conflict && quizId}<Button
+						type="button"
+						class="mt-3 mr-2"
+						variant="outline"
+						disabled={pending}
+						onclick={compare}>Comparer les versions</Button
+					><Button
 						variant="outline"
 						class="mt-3"
 						onclick={() => {
@@ -813,3 +967,49 @@
 			></Alert.Root
 		>{/if}
 {/snippet}
+
+<Dialog.Root bind:open={compareOpen}>
+	<Dialog.Content class="max-h-[85dvh] overflow-y-auto">
+		<Dialog.Header
+			><Dialog.Title>Comparer les versions du quiz</Dialog.Title>
+			<Dialog.Description
+				>{comparison?.archived
+					? 'Ce quiz a été archivé. Votre saisie reste disponible dans l’éditeur.'
+					: comparison && comparison.revision <= revision
+						? 'Le contenu enregistré est identique à la version de départ. Le contexte du quiz doit être vérifié avant de reprendre.'
+						: 'Les modifications compatibles sont réunies. Choisissez la valeur à conserver lorsque les deux versions diffèrent.'}</Dialog.Description
+			>
+		</Dialog.Header>
+		{#if comparison && !comparison.archived && comparison.revision > revision}
+			{#each differences as diff (diff.key)}
+				<fieldset class="min-w-0 space-y-2 border-b pb-3">
+					<legend class="font-medium wrap-anywhere">{fieldTitle(diff.path)}</legend>
+					<details>
+						<summary>Version de départ</summary>
+						<p class="wrap-anywhere whitespace-pre-wrap">{displayValue(diff.base, diff.path)}</p>
+					</details>
+					{#each ['local', 'saved'] as which (which)}<label class="flex min-h-11 items-start gap-2"
+							><input
+								type="radio"
+								name={diff.key}
+								checked={choices[diff.key] === which}
+								onchange={() => (choices[diff.key] = which as CourseEditChoice)}
+							/><span
+								><strong>{which === 'local' ? 'Ma saisie' : 'Version enregistrée'}</strong><span
+									class="block wrap-anywhere whitespace-pre-wrap"
+									>{displayValue(which === 'local' ? diff.local : diff.saved, diff.path)}</span
+								></span
+							></label
+						>{/each}
+				</fieldset>
+			{:else}<p>Les deux versions sont compatibles.</p>{/each}
+		{/if}
+		<Dialog.Footer
+			><Button variant="outline" onclick={() => (compareOpen = false)}>Retour à ma saisie</Button
+			>{#if comparison && !comparison.archived && comparison.revision > revision}<Button
+					disabled={differences.some((entry) => !choices[entry.key])}
+					onclick={merge}>Appliquer mes choix</Button
+				>{/if}</Dialog.Footer
+		>
+	</Dialog.Content>
+</Dialog.Root>

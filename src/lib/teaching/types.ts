@@ -76,13 +76,38 @@ export type EditorData = {
 	}[];
 };
 export type HomeData = {
-	modules: ModuleSummary[];
+	modules: (Pick<ModuleSummary, 'id' | 'title' | 'paused'> & { classes: { name: string }[] })[];
+	classes?: { id: string; name: string }[];
+	upcomingDeadlines?: {
+		id: string;
+		title: string;
+		dueAt: string;
+		contextId: string;
+		moduleId: string;
+		moduleTitle: string;
+		className: string;
+		classId: string;
+	}[];
 	calendar: {
 		month: string;
 		lessonDates: string[];
-		lessonTimes?: Record<string, { startsAt: string; endsAt: string }[]>;
+		lessonTimes?: Record<
+			string,
+			{
+				startsAt: string;
+				endsAt: string;
+				id?: string;
+				title?: string;
+				moduleId?: string;
+				moduleTitle?: string;
+				contextId?: string;
+				classId?: string;
+				className?: string;
+			}[]
+		>;
 	};
 	nextLesson: {
+		id?: string;
 		moduleId: string;
 		contextId?: string;
 		classId?: string;

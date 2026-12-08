@@ -170,7 +170,7 @@ export const openQuizRoom = async (
 		}
 		const quiz = await getQuizDraft(tx, input.quizId);
 		if (quiz.archived) error(409, 'Restaurez ce quiz avant d’ouvrir une salle.');
-		if (quiz.revision !== input.expectedQuizRevision || quiz.needsReview || !quiz.lessonId) conflict();
+		if (quiz.revision !== input.expectedQuizRevision || quiz.needsReview) conflict();
 		await requirePublishedQuizContext(tx, quiz.contextId);
 		const baselines = await getQuizGradeBaselines(tx, quiz.id);
 		const [active] = await tx
@@ -232,13 +232,7 @@ export const openQuizRoom = async (
 
 const initializeQuizRoom = async (db: Database, roomFor: QuizRoomResolver, run: QuizRun) => {
 	const quiz = await getQuizDraft(db, run.quizId);
-	if (
-		quiz.revision !== run.quizRevision ||
-		quiz.contextId !== run.contextId ||
-		quiz.archived ||
-		quiz.needsReview ||
-		!quiz.lessonId
-	)
+	if (quiz.revision !== run.quizRevision || quiz.contextId !== run.contextId || quiz.archived || quiz.needsReview)
 		conflict();
 	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);
 	try {
@@ -394,7 +388,7 @@ const freezeStartingCohort = async (
 		if (run.status === 'closed') conflict();
 		if (run.status === 'running') return { run, roster: getChangedReviewedRoster(run.gradeBaselines, reviewedRoster) };
 		const quiz = await getQuizDraft(tx, run.quizId);
-		if (quiz.revision !== run.quizRevision || quiz.archived || quiz.needsReview || !quiz.lessonId) conflict();
+		if (quiz.revision !== run.quizRevision || quiz.archived || quiz.needsReview) conflict();
 		const baselines = await getQuizGradeBaselines(tx, run.quizId);
 		const expected = run.sourceRunId
 			? await selectRetakeBaselines(
@@ -443,7 +437,16 @@ export const commandQuizRoom = async (
 ) => {
 	let run = await requireQuizRun(db, runId, teacherId);
 	if (
-		!['start', 'admit_late', 'add_time', 'interrupt', 'close', 'remove_lobby', 'remove_expected'].includes(command.type)
+		![
+			'start',
+			'admit_late',
+			'add_time',
+			'interrupt',
+			'close',
+			'remove_lobby',
+			'remove_expected',
+			'replace_device'
+		].includes(command.type)
 	)
 		error(403, 'Cette commande ne relève pas du pilotage enseignant.');
 	await reconcileRoomErasures(db, run, roomFor(run.id).eraseParticipant);

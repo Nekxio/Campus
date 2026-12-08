@@ -136,6 +136,7 @@ export const quizSessionCommandSchema = z.discriminatedUnion('type', [
 	z.strictObject({ ...commandFields, type: z.literal('disconnect') }),
 	startCommand,
 	removeLobbyCommand,
+	z.strictObject({ ...commandFields, type: z.literal('replace_device'), participantId: idSchema }),
 	z.strictObject({
 		...commandFields,
 		type: z.literal('set_roster'),
@@ -298,6 +299,7 @@ const requireStatus = (state: QuizSessionState, status: QuizSessionStatus) => {
 const teacherCommands = new Set<QuizSessionCommand['type']>([
 	'start',
 	'remove_lobby',
+	'replace_device',
 	'set_roster',
 	'remove_expected',
 	'admit_late',
@@ -628,14 +630,16 @@ const joinParticipant = (state: QuizSessionState, actor: ParticipantActor, recon
 	const participant = requireParticipant(state, actor.participantId);
 	if (!reconnect) {
 		if (state.status === 'closed') fail('invalid_state', 'Cette session est clôturée.');
+		const resume = participant.status === 'active' && participant.credentialHash === null;
 		if (
+			!resume &&
 			participant.status !== 'not_joined' &&
 			participant.status !== 'lobby' &&
 			participant.status !== 'awaiting_admission'
 		)
 			fail('invalid_state', 'Cet accès doit reprendre la tentative existante.');
 		participant.credentialHash = actor.credentialHash;
-		participant.status = state.status === 'lobby' ? 'lobby' : 'awaiting_admission';
+		if (!resume) participant.status = state.status === 'lobby' ? 'lobby' : 'awaiting_admission';
 	}
 	if (state.participants.some((other) => other.id !== participant.id && other.connectionId === actor.connectionId))
 		fail('connection_conflict', 'Cette connexion est déjà liée à un autre étudiant.');
@@ -646,6 +650,15 @@ const joinParticipant = (state: QuizSessionState, actor: ParticipantActor, recon
 
 const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionCommand, now: number) => {
 	switch (command.type) {
+		case 'replace_device': {
+			const participant = requireParticipant(state, command.participantId);
+			if (state.status === 'closed' || !['active', 'not_joined'].includes(participant.status))
+				fail('invalid_state', 'Le code ne peut plus être remplacé pour cette tentative.');
+			revokeCredential(state, participant);
+			participant.credentialHash = null;
+			participant.connectionId = null;
+			return;
+		}
 		case 'remove_lobby': {
 			if (state.status === 'closed') fail('invalid_state', 'Cette session est clôturée.');
 			const participant = requireParticipant(state, command.participantId);

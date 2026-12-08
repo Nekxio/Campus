@@ -16,8 +16,8 @@
 <SectionHeader
 	title="Informations"
 	description={moduleId
-		? 'Ces informations identifient le module et peuvent être publiées après vérification.'
-		: 'Seul le nom est nécessaire pour créer le brouillon.'}
+		? 'Le titre et la description figurent sur la page étudiante lorsque son partage est actif.'
+		: 'Seul le nom est nécessaire pour créer le cours.'}
 />
 <div class="mt-6 min-w-0">
 	<Field.FieldGroup class="min-w-0 gap-6">

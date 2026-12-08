@@ -41,7 +41,7 @@ const grading: GradeWorkspaceData = {
  modules: [], contexts: [], rubric: null, contextId: null, students: []
 };
 const active = $derived(state === 'classes' || state === 'class-roster' || state === 'annual' ? 'classes' : state === 'grading' || state === 'proposals' ? 'grading' : state === 'published' ? 'student-view' : 'modules');
-const title = $derived(state === 'annual' ? 'Fin d’année' : state === 'proposals' ? 'Propositions' : active === 'classes' ? 'Classes' : active === 'grading' ? 'Notation' : active === 'student-view' ? 'Pages publiées' : 'Modules');
+const title = $derived(state === 'annual' ? 'Fin d’année' : state === 'proposals' ? 'Propositions' : active === 'classes' ? 'Classes' : active === 'grading' ? 'Notation' : active === 'student-view' ? 'Liens étudiants' : 'Modules');
 </script>
 <span data-empty-fixture-ready={ready} hidden></span>
 {#if state === 'home'}
@@ -63,8 +63,8 @@ const title = $derived(state === 'annual' ? 'Fin d’année' : state === 'propos
 {/if}`;
 
 const surfaces = [
-	{ state: 'home', heading: 'Mon atelier', empty: 'Votre premier module', action: 'Créer un module' },
-	{ state: 'modules', heading: 'Mes modules', empty: 'Aucun module créé', action: 'Créer un module' },
+	{ state: 'home', heading: 'Mon atelier', empty: 'Votre premier cours', action: 'Créer un cours' },
+	{ state: 'modules', heading: 'Mes cours', empty: 'Aucun cours créé', action: 'Créer un cours' },
 	{ state: 'classes', heading: 'Mes classes', empty: 'Votre première classe', action: 'Créer une classe' },
 	{ state: 'class-roster', heading: 'Mes classes', empty: 'Aucun module associé', action: 'Ajouter un étudiant' },
 	{ state: 'grading', heading: 'Notation', empty: 'Aucune classe disponible', action: 'Voir les classes' },
@@ -76,13 +76,13 @@ const surfaces = [
 	},
 	{
 		state: 'published',
-		heading: 'Pages publiées',
-		empty: 'Aucune page publiée',
-		action: 'Choisir un module à publier'
+		heading: 'Liens étudiants',
+		empty: 'Aucune page étudiante disponible',
+		action: 'Ouvrir mes cours'
 	},
 	{
 		state: 'publication',
-		heading: 'Publication du module',
+		heading: 'Partage du cours',
 		empty: 'Aucune classe pour cette publication',
 		action: 'Associer une classe'
 	},

@@ -30,18 +30,26 @@
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import OralScoring from './OralScoring.svelte';
+	import type { oralSequence } from '#lib/grading/oral-sequence.js';
+	import OralPostpone from './OralPostpone.svelte';
 	import OralTimer from './OralTimer.svelte';
 
 	let {
 		data,
 		durationMinutes,
 		chooser,
+		order,
+		onnext,
+		onpostponed,
 		onfinish
 	}: {
 		data: OralWorkspaceData;
 		durationMinutes?: number;
 		chooser: Snippet;
-		onfinish: (receipt: OralGradeReceipt) => Promise<void>;
+		order: ReturnType<typeof oralSequence>;
+		onnext: () => Promise<unknown>;
+		onpostponed: () => Promise<void>;
+		onfinish: (receipt: OralGradeReceipt, advance?: boolean) => Promise<void>;
 	} = $props();
 	const initial = untrack(() => data);
 	let source = $state.raw(initial);
@@ -94,6 +102,7 @@
 	let destination = $state<ResolvedPathname>(resolve('/enseignant/notation'));
 	let leaveOpen = $state(false);
 	let leaving = false;
+	let advanceAfterSave = false;
 	let rosterOpen = $state(false);
 	let rosterTrigger = $state<HTMLButtonElement | null>(null);
 	let rosterHeading = $state<HTMLHeadingElement>();
@@ -157,7 +166,7 @@
 	const finish = async (receipt: OralGradeReceipt) => {
 		leaving = true;
 		try {
-			await onfinish(receipt);
+			await onfinish(receipt, advanceAfterSave);
 		} catch {
 			message = 'Passage enregistré. Rouvrez la liste des passages pour continuer.';
 			await focusError();
@@ -186,6 +195,7 @@
 		reviewNotice = '';
 		try {
 			if (!captured) {
+				advanceAfterSave = event.submitter instanceof HTMLButtonElement && event.submitter.value === 'next';
 				const result = await form.validateForm({ update: true, focusOnError: false });
 				if (!result.valid) {
 					message = 'Vérifiez les critères signalés. Les saisies de tout le passage sont conservées.';
@@ -277,7 +287,9 @@
 <div class="passage min-w-0" {@attach fitDesktopPassage}>
 	<header class="passage-heading flex min-w-0 flex-wrap items-center justify-between gap-2">
 		<div class="min-w-0">
-			<p class="text-sm text-muted-foreground">Passage en cours</p>
+			<p class="text-sm text-muted-foreground">
+				Passage en cours{order.position ? ` · ${order.position} / ${order.total}` : ''}
+			</p>
 			<h2 class="panel-title wrap-anywhere">{names}</h2>
 		</div>
 		<Button
@@ -410,6 +422,19 @@
 				{:else}<p>Aucune modification en attente.</p>{/if}
 			</div>
 		</div>
+		{#if order.slot && !order.slot.postponed}
+			<OralPostpone data={source} slotId={order.slot.id} disabled={dirty || locked} ondone={onpostponed} />
+		{/if}
+		{#if order.next && !acknowledged}
+			{#if changed.length}<Button
+					type="submit"
+					form="oral-passage-form"
+					value="next"
+					variant="outline"
+					disabled={locked}>Enregistrer et passer au suivant</Button
+				>
+			{:else}<Button type="button" variant="outline" disabled={locked} onclick={onnext}>Passage suivant</Button>{/if}
+		{/if}
 		{#if acknowledged}
 			<Button type="button" onclick={() => acknowledged && finish(acknowledged)}>Revenir au choix des passages</Button>
 		{:else}

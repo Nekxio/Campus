@@ -399,7 +399,7 @@ test('dossier introduction links coexist with the subject reference in preview a
 	await page.goto(`${previewPath}?contexte=${contextId}&${query}#review-${contextId}-dossiers`);
 	const publish = page
 		.getByRole('group', { name: 'Actions de publication', exact: true })
-		.getByRole('button', { name: 'Publier la mise à jour', exact: true });
+		.getByRole('button', { name: 'Approuver les contenus et activer la diffusion', exact: true });
 	await expect(publish).toBeEnabled();
 	const preview = page.getByRole('region', { name: 'Contenu de l’aperçu, défilement au clavier' });
 	await expect(preview.getByRole('link', { name: subjectLabel, exact: true })).toHaveCount(1);
@@ -410,7 +410,7 @@ test('dossier introduction links coexist with the subject reference in preview a
 
 	await publish.click();
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 	await page.goto(`${app.origin}${selection.publicPath}?tab=dossiers&${query}`);
 	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();

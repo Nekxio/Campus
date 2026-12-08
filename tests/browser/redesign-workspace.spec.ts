@@ -66,14 +66,14 @@ test('redesigned routes retain their content across sizes and themes', async ({ 
 	}
 	await page.goto(app.origin + '/enseignant/modules');
 	await page
-		.getByRole('searchbox', { name: 'Rechercher un module', exact: true })
+		.getByRole('searchbox', { name: 'Rechercher un cours', exact: true })
 		.fill('no fictional module matches this');
-	await expect(page.getByText('Aucun module trouvé', { exact: true })).toBeVisible();
+	await expect(page.getByText('Aucun cours trouvé', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Réinitialiser la recherche', exact: true }).click();
-	await expect(page.getByText('Aucun module trouvé', { exact: true })).not.toBeVisible();
+	await expect(page.getByText('Aucun cours trouvé', { exact: true })).not.toBeVisible();
 	await page.reload();
 	await page.waitForLoadState('networkidle');
-	await expect(page.getByRole('heading', { name: 'Mes modules', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Mes cours', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Choisir le thème', exact: true }).click();
 	await page.getByRole('menuitemradio', { name: 'Thème clair', exact: true }).click();
 	await page.reload();
@@ -162,7 +162,14 @@ test('preparation opened from grading retains the selected class and context', a
 	expect(destination.searchParams.get('classe')).toBe(app.ids.currentClass);
 	await preparation.click();
 	const workflow = await openModulePages(page);
-	await expect(workflow.getByRole('link')).toHaveText(['Préparer', 'Quiz', 'Barème', 'Notation', 'Publication']);
+	await expect(workflow.getByRole('link')).toHaveText([
+		'Vue d’ensemble',
+		'Préparer',
+		'Quiz',
+		'Barème',
+		'Notation',
+		'Partage'
+	]);
 	for (const link of await workflow.getByRole('link').all()) {
 		const target = new URL((await link.getAttribute('href'))!, app.origin);
 		expect(target.searchParams.get('contexte')).toBe(app.ids.currentContext);

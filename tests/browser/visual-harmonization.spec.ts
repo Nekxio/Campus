@@ -138,14 +138,14 @@ test('shared commands preserve complete words, contained long actions and settle
 			await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}`);
 			await readyModuleEditor(page);
 			const moduleNavigation = await openModulePages(page);
-			await expect(moduleNavigation.getByRole('link')).toHaveCount(5);
+			await expect(moduleNavigation.getByRole('link')).toHaveCount(6);
 			for (const link of await moduleNavigation.getByRole('link').all()) {
 				await expectUnclipped(link);
 				const bounds = await measure(link);
 				checkBounds(`module-navigation-${scheme}`, bounds);
 			}
 			const focused = moduleNavigation.getByRole('link', { name: 'Quiz', exact: true });
-			await moduleNavigation.getByRole('link').first().focus();
+			await moduleNavigation.getByRole('link', { name: 'Préparer', exact: true }).focus();
 			await page.keyboard.press('Tab');
 			await expect(focused).toBeFocused();
 			await expect
@@ -282,16 +282,16 @@ test('publication candidates retain long titles and usable actions for six, one 
 		const candidates = titles.map((title) => ({ id: crypto.randomUUID(), title }));
 		await db.insert(tables.modules).values(candidates);
 		await page.goto(`${app.origin}/enseignant/vue-etudiante`);
-		await expect(page.getByText('Aucune page publiée', { exact: true })).toBeVisible();
-		await page.getByRole('link', { name: 'Choisir un module à publier', exact: true }).click();
-		await page.getByLabel('Rechercher un module', { exact: true }).fill('');
+		await expect(page.getByText('Aucune page étudiante disponible', { exact: true })).toBeVisible();
+		await page.getByRole('link', { name: 'Ouvrir mes cours', exact: true }).click();
+		await page.getByLabel('Rechercher un cours', { exact: true }).fill('');
 		const choices = page.locator('.module-index');
 		await expect(choices.getByRole('listitem')).toHaveCount(9);
 		if (info.project.name === 'desktop') expect((await choices.boundingBox())!.width).toBeGreaterThanOrEqual(640);
 		for (const candidate of candidates) {
 			const title = choices.getByText(candidate.title, { exact: true });
 			const row = choices.getByRole('listitem').filter({ has: page.getByText(candidate.title, { exact: true }) });
-			const action = row.getByRole('link', { name: 'Publication', exact: true });
+			const action = row.getByRole('link', { name: 'Partage', exact: true });
 			await expectUnclipped(title);
 			await expect(action).toHaveAttribute('href', `/enseignant/modules/${candidate.id}/publication`);
 			await expectUnclipped(action);
@@ -312,16 +312,16 @@ test('publication candidates retain long titles and usable actions for six, one 
 		await choices
 			.getByRole('listitem')
 			.filter({ hasText: remaining.title })
-			.getByRole('link', { name: 'Publication', exact: true })
+			.getByRole('link', { name: 'Partage', exact: true })
 			.focus();
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(`${app.origin}/enseignant/modules/${remaining.id}/publication`);
-		await expect(page.getByRole('heading', { name: 'Publication du module', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Partage du cours', exact: true })).toBeVisible();
 		await db.update(tables.modules).set({ pausedAt: new Date() }).where(eq(tables.modules.id, remaining.id));
 		await page.goto(`${app.origin}/enseignant/vue-etudiante`);
 		await expect(choices).toHaveCount(0);
 		const create = page.getByRole('link', {
-			name: 'Choisir un module à publier',
+			name: 'Ouvrir mes cours',
 			exact: true
 		});
 		await expect(create).toHaveAttribute('href', '/enseignant/modules');

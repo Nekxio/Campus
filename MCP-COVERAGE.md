@@ -10,16 +10,16 @@ Remote OAuth permissions do not widen local agent keys.
 
 ## Capabilities
 
-| Area                      | Remote capabilities                                                                                                                                        |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Home, classes and roster  | Teaching home, module and class lists, class creation/rename, roster reads/additions/renames, individual erasure and recovery, module attachment/copy      |
-| Module preparation        | Drafts, resources, lessons, exercises, reference documents, dossiers, reader settings and rubrics                                                          |
-| Grading and oral defenses | Individual corrections and comments, grid, proposal review and decisions, live oral workspace reads, group passages and private schedules                  |
-| Final PDFs                | Class and individual checks and document projections, with the same renderer available locally                                                             |
-| Publication and year      | Private review, explicit publish/unpublish, public classes/modules/quizzes, archived history, year archive/reopen, irreversible purge and cleanup recovery |
-| Calendar                  | Settings, preview, connect, sync and disconnect                                                                                                            |
-| Quizzes and live rooms    | Draft/edit/review, archive/restore, room listing, teacher state, eligibility, opening, retakes, first sittings and live commands                           |
-| Teacher account           | Own profile and name, existing passkey list and safe revocation, OAuth application list and revocation, browser handoff for new OAuth consent              |
+| Area                      | Remote capabilities                                                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home, classes and roster  | Teaching home, module and class lists, class creation/rename, roster reads/additions/renames, individual erasure and recovery, module attachment/copy                                                       |
+| Module preparation        | Drafts, resources, lessons, exercises, reference documents, dossiers, reader settings and rubrics                                                                                                           |
+| Grading and oral defenses | Individual corrections and comments, grid, proposal review and decisions, live oral workspace reads, group passages and private schedules                                                                   |
+| Final PDFs                | Class and individual checks and document projections, with the same renderer available locally                                                                                                              |
+| Publication and year      | Private review, opt-in continuous updates on authorized saves, enable/withdraw public links, public classes/modules/quizzes, archived history, year archive/reopen, irreversible purge and cleanup recovery |
+| Calendar                  | Settings, preview, connect, sync and disconnect                                                                                                                                                             |
+| Quizzes and live rooms    | Draft/edit/review, archive/restore, room listing, teacher state, eligibility, opening, retakes, first sittings and live commands                                                                            |
+| Teacher account           | Own profile and name, existing passkey list and safe revocation, OAuth application list and revocation, browser handoff for new OAuth consent                                                               |
 
 PDF tools apply the same saved-data checks and class/individual allowlists as Campus. Use the exported
 `structuredContent` as JSON on standard input to `node --import=tsx scripts/campus-grade-pdf.ts <class|student> OUTPUT.pdf`
@@ -58,6 +58,16 @@ to 20 students and accept a `limit` from 1 to 25. They follow roster position, t
 Pass the returned `nextCursor` as `cursor` with the same selection and continue until it is `null`.
 Keep pages from the same `snapshot`. On `CONFLICT`, discard the collected pages, request a fresh
 summary and start again without a cursor.
+
+## Course workshop, live delivery and frozen results
+
+`patch_module_draft` continues to accept version 2 patches. It validates explicitly named changes together with any rubric replacement. Omitting `shareSaved` keeps the public page on its last approved version. A connected client choosing `shareSaved: true` must hold the separate `publications:sync` scope in addition to the course update scopes. This only synchronizes an active continuous student link. Initial sharing, old divergences, expanding visibility and withdrawal remain separate decisions. The scope was added without changing existing grants. Local keys cannot enable it.
+
+For example, after reading the current revision, submit `{version: 2, moduleId, expectedRevision, requestId, shareSaved: true, patch: {title: newTitle}}`. The field and receipt use the existing module patch schema. Resend the identical request ID and payload after a lost response. Reread on a revision conflict. A missing scope returns HTTP 403 before the write. A saved private-only change leaves the public projection intact.
+
+Quiz creation and imports accept unbound library content. A scored room still requires the assessment/scoring-line pair. Teacher-only data and individual invitations stay outside the public directory and quiz landing response. Use the existing quiz import, preview and room tools for the capabilities granted to the caller.
+
+With `modules:read` and `grades:read`, the grade-grid tool exposes frozen calculation information when it exists. Rubric-inclusive reads include the applicable annual delay policy. The class and individual export tools use the same frozen result and record the finalization date. Grade writes and point decisions need the separate authorized grading capability and respect finalized contexts. Writing a separate private comment does not reopen points. Policy edits, finalization and reopening are explicit teacher-session actions. An existing grading or proposal grant cannot exercise them.
 
 ## Authorization and recovery
 
@@ -213,33 +223,35 @@ installation.
 
 ## Page reads (GET / load)
 
-| Page                                                         | MCP equivalent / disposition                                         |
-| ------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `/`                                                          | get_teacher_home (account identity omitted)                          |
-| `/activation`                                                | Manual invitation and authenticator                                  |
-| `/autoriser`                                                 | Trusted teacher OAuth consent via the connection handoff             |
-| `/classes/[classId]`                                         | get_public_class                                                     |
-| `/connexion`                                                 | Teacher WebAuthn sign-in                                             |
-| `/connexion/application`                                     | begin_teacher_application_consent (trusted client completes OAuth)   |
-| `/enseignant/applications`                                   | list_teacher_applications / get_calendar_settings                    |
-| `/enseignant/classes`                                        | get_classes / get_class_roster                                       |
-| `/enseignant/classes/annees`                                 | get_annual_data                                                      |
-| `/enseignant/compte`                                         | get_teacher_profile / list_teacher_passkeys                          |
-| `/enseignant/modules`                                        | list_modules                                                         |
-| `/enseignant/modules/[moduleId]`                             | get_import_context                                                   |
-| `/enseignant/modules/[moduleId]/bareme`                      | get_import_context (includes rubric)                                 |
-| `/enseignant/modules/[moduleId]/publication`                 | get_publication_review                                               |
-| `/enseignant/modules/[moduleId]/quiz`                        | get_quiz_context / list_quiz_rooms                                   |
-| `/enseignant/modules/nouveau`                                | get_import_context / get_classes                                     |
-| `/enseignant/notation`                                       | get_grade_grid (explicit IDs; browser selection preferences omitted) |
-| `/enseignant/notation/[contextId]/[studentId]`               | get_correction_context / get_grade_grid                              |
-| `/enseignant/notation/[contextId]/soutenance/[assessmentId]` | get_oral_workspace                                                   |
-| `/enseignant/propositions`                                   | get_proposal_review                                                  |
-| `/enseignant/quiz/[runId]`                                   | get_quiz_room / get_quiz_room_candidates                             |
-| `/enseignant` layout                                         | get_teacher_profile; navigation and browser session are UI concerns  |
-| `/enseignant/vue-etudiante`                                  | list_published_classes / list_modules / get_public_module            |
-| `/modules/[contextId]`                                       | get_public_module                                                    |
-| `/modules/[contextId]/quiz/[runId]`                          | Student participant protocol                                         |
+| Page                                                         | MCP equivalent / disposition                                                                        |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `/`                                                          | get_teacher_home (account identity omitted)                                                         |
+| `/activation`                                                | Manual invitation and authenticator                                                                 |
+| `/autoriser`                                                 | Trusted teacher OAuth consent via the connection handoff                                            |
+| `/classes/[classId]`                                         | get_public_class                                                                                    |
+| `/connexion`                                                 | Teacher WebAuthn sign-in                                                                            |
+| `/connexion/application`                                     | begin_teacher_application_consent (trusted client completes OAuth)                                  |
+| `/enseignant/applications`                                   | list_teacher_applications / get_calendar_settings                                                   |
+| `/enseignant/classes`                                        | get_classes / get_class_roster                                                                      |
+| `/enseignant/classes/annees`                                 | get_annual_data                                                                                     |
+| `/enseignant/compte`                                         | get_teacher_profile / list_teacher_passkeys                                                         |
+| `/enseignant/modules`                                        | list_modules                                                                                        |
+| `/enseignant/modules/[moduleId]`                             | get_import_context                                                                                  |
+| `/enseignant/modules/[moduleId]/bareme`                      | get_import_context (includes rubric)                                                                |
+| `/enseignant/modules/[moduleId]/publication`                 | get_publication_review                                                                              |
+| `/enseignant/modules/[moduleId]/quiz`                        | get_quiz_context / list_quiz_rooms                                                                  |
+| `/enseignant/modules/nouveau`                                | get_import_context / get_classes                                                                    |
+| `/enseignant/modules/[moduleId]/atelier`                     | list_modules / get_import_context / get_quiz_context / get_grade_grid under their respective rights |
+| `/enseignant/quiz`                                           | get_quiz_context for each authorized course and context                                             |
+| `/enseignant/notation`                                       | get_grade_grid (explicit IDs; browser selection preferences omitted)                                |
+| `/enseignant/notation/[contextId]/[studentId]`               | get_correction_context / get_grade_grid                                                             |
+| `/enseignant/notation/[contextId]/soutenance/[assessmentId]` | get_oral_workspace                                                                                  |
+| `/enseignant/propositions`                                   | get_proposal_review                                                                                 |
+| `/enseignant/quiz/[runId]`                                   | get_quiz_room / get_quiz_room_candidates                                                            |
+| `/enseignant` layout                                         | get_teacher_profile; navigation and browser session are UI concerns                                 |
+| `/enseignant/vue-etudiante`                                  | list_published_classes / list_modules / get_public_module                                           |
+| `/modules/[contextId]`                                       | get_public_module                                                                                   |
+| `/modules/[contextId]/quiz/[runId]`                          | Student participant protocol                                                                        |
 
 ## Named form actions (POST)
 

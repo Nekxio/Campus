@@ -10,38 +10,46 @@
 
 :root {
 	color-scheme: light;
-	--background: #f7f6f2;
-	--foreground: #282c33;
+	--background: #f1f4f2;
+	--foreground: #182725;
 	--card: #ffffff;
 	--card-foreground: var(--foreground);
 	--popover: var(--card);
 	--popover-foreground: var(--foreground);
-	--primary: oklch(0.48 0.19 263);
+	--primary: #075c50;
 	--primary-foreground: #ffffff;
-	--primary-hover: oklch(0.42 0.18 263);
+	--primary-hover: #06483e;
 	--secondary: var(--muted);
 	--secondary-foreground: var(--foreground);
-	--muted: #eeede7;
-	--muted-foreground: #5a6068;
-	--accent: #e8edfc;
-	--accent-foreground: #1e43b8;
-	--practice: #e9edf2;
-	--practice-foreground: #43536a;
-	--deadline: #fcf0d7;
-	--deadline-foreground: #805416;
-	--destructive: #b32e29;
+	--muted: #e5ece8;
+	--muted-foreground: #4c615b;
+	--accent: #d7efe5;
+	--accent-foreground: #074c40;
+	--practice: #e8eaf4;
+	--practice-foreground: #464d75;
+	--deadline: #fff0cf;
+	--deadline-foreground: #75480b;
+	--destructive: #a23530;
 	--destructive-action: var(--destructive);
 	--destructive-action-foreground: #ffffff;
-	--border: #d5d4cc;
+	--border: #cad6d0;
 	--input: var(--card);
 	--ring: var(--primary);
-	--control-border: #8b8e95;
+	--control-border: #74847d;
 	--chart-1: var(--primary);
 	--chart-2: var(--practice-foreground);
 	--chart-3: var(--deadline-foreground);
 	--chart-4: var(--quiz-correct);
 	--chart-5: var(--muted-foreground);
-	--radius: 0.5rem;
+	--radius: 0.4rem;
+	--radius-panel: 0.875rem;
+	--font-reading: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+	--reading-paper: #fbfaf6;
+	--feature-surface: #174e42;
+	--feature-ink: #f2fbf4;
+	--feature-secondary: #c3ded0;
+	--feature-action: #d7ed9f;
+	--feature-action-text: #173c26;
 	--space-label: 0.5rem;
 	--space-content: 1rem;
 	--space-fields: 1.5rem;
@@ -57,7 +65,7 @@
 	--surface-padding: 1.25rem;
 	--reading-measure: 75ch;
 	--legal-reading-measure: 58ch;
-	--sidebar: var(--muted);
+	--sidebar: #e6ede8;
 	--sidebar-foreground: var(--foreground);
 	--sidebar-primary: var(--primary);
 	--sidebar-primary-foreground: var(--primary-foreground);
@@ -65,7 +73,7 @@
 	--sidebar-accent-foreground: var(--accent-foreground);
 	--sidebar-border: var(--border);
 	--sidebar-ring: var(--ring);
-	--quiz-correct: #17623b;
+	--quiz-correct: #276232;
 	--overlay: rgb(20 24 30 / 35%);
 	--shadow-color: rgb(20 24 30 / 16%);
 	--syntax-tag: var(--primary);
@@ -81,30 +89,36 @@
 
 .dark {
 	color-scheme: dark;
-	--background: #202226;
-	--foreground: #f2f1ed;
-	--card: #292c31;
-	--primary: oklch(0.78 0.111 260);
-	--primary-foreground: #17253f;
-	--primary-hover: oklch(0.85 0.074 260);
+	--background: #111b19;
+	--foreground: #eaf2ed;
+	--card: #1a2824;
+	--primary: #8de1c4;
+	--primary-foreground: #0a3329;
+	--primary-hover: #b0ecd6;
 	--secondary: var(--muted);
 	--secondary-foreground: var(--foreground);
-	--muted: #303338;
-	--muted-foreground: #b3b6be;
-	--accent: #283b5d;
+	--muted: #243630;
+	--muted-foreground: #b4c6bc;
+	--accent: #234d40;
 	--accent-foreground: var(--primary);
-	--practice: #333a45;
-	--practice-foreground: #c4cfdf;
-	--deadline: #3b3222;
-	--deadline-foreground: #e7c47f;
-	--destructive: #ffa59a;
-	--destructive-action: #a92b27;
-	--border: #4d5157;
-	--control-border: #8b9098;
-	--sidebar: #1b1d21;
-	--quiz-correct: #8cddb0;
+	--practice: #31334b;
+	--practice-foreground: #d2d3ff;
+	--deadline: #41351c;
+	--deadline-foreground: #f1cf88;
+	--destructive: #ffb3aa;
+	--destructive-action: #93312b;
+	--border: #3e5149;
+	--control-border: #839b8f;
+	--sidebar: #15221e;
+	--quiz-correct: #a9de9d;
 	--overlay: rgb(0 0 0 / 55%);
 	--shadow-color: rgb(0 0 0 / 30%);
+	--reading-paper: #161e19;
+	--feature-surface: #254a3f;
+	--feature-ink: #f2fbf4;
+	--feature-secondary: #d0e4d7;
+	--feature-action: #c5e28c;
+	--feature-action-text: #143720;
 }
 
 @theme inline {
@@ -153,9 +167,9 @@
 	--radius-md: var(--radius);
 	--radius-lg: var(--radius);
 	--radius-control: var(--radius);
-	--radius-container: var(--radius);
-	--radius-shell: var(--radius);
-	--radius-xl: var(--radius);
+	--radius-container: var(--radius-panel);
+	--radius-shell: var(--radius-panel);
+	--radius-xl: var(--radius-panel);
 	--radius-2xl: var(--radius);
 	--radius-3xl: var(--radius);
 	--radius-4xl: var(--radius);
@@ -521,6 +535,7 @@
 	display: flex;
 	min-height: 100svh;
 	flex-direction: column;
+	background: var(--reading-paper);
 }
 .public-reading-shell > main {
 	flex: 1;
@@ -586,10 +601,10 @@ details::details-content {
 }
 
 @utility campus-wordmark {
-	color: var(--primary);
+	color: var(--foreground);
 	font-size: var(--type-section);
-	font-weight: 600;
-	letter-spacing: -0.025em;
+	font-weight: 720;
+	letter-spacing: -0.055em;
 }
 
 /* Icon geometry stays consistent across controls, headings and status labels. */

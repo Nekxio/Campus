@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageHead from '#lib/components/shared/PageHead.svelte';
+	import CopyLink from '#lib/components/shared/CopyLink.svelte';
 	import { resolve } from '$app/paths';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
@@ -9,39 +10,64 @@
 	let { data }: PageProps = $props();
 </script>
 
-<PageHead title="Pages publiées" description="Retrouver les pages de cours publiées pour les étudiants." />
-
-<div class="published-workspace page-sections">
-	<header class="published-heading">
-		<div class="flex min-w-0 flex-col gap-2">
-			<h1 class="page-title">Pages publiées</h1>
-			<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
-				Retrouvez les liens des cours accessibles à vos étudiants.
+<PageHead title="Liens étudiants" description="Ouvrir ou copier les liens étudiants des classes et des cours." />
+<div class="page-sections min-w-0">
+	<header class="flex flex-wrap items-start justify-between gap-4">
+		<div>
+			<h1 class="page-title">Liens étudiants</h1>
+			<p class="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
+				Partagez le répertoire d’une classe ou le lien direct d’un cours.
 			</p>
 		</div>
-		{#if data.publishedClasses.length}<Button href={resolve('/enseignant/modules')} variant="outline" class="self-start"
-				>Choisir un module à publier</Button
+		{#if data.publishedClasses.length}<Button variant="outline" href={resolve('/enseignant/modules')}
+				>Ouvrir mes cours</Button
 			>{/if}
 	</header>
 	{#if data.publishedClasses.length}
-		<ul class="published-classes data-list" aria-label="Classes avec des pages publiées">
+		<ul class="links-directory" aria-label="Classes avec des pages publiées">
 			{#each data.publishedClasses as item (item.publicPath)}
 				<li>
-					<a
-						href={resolve('/classes/[classId]', { classId: item.publicId })}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="published-class data-row focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-					>
-						<span class="flex min-w-0 flex-col gap-1">
-							<span class="class-name">{item.className}</span>
-							<span class="text-sm text-muted-foreground">
-								{item.moduleCount} module{item.moduleCount > 1 ? 's' : ''} publié{item.moduleCount > 1 ? 's' : ''}
-							</span>
-						</span>
-						<ExternalLinkIcon class="size-4 shrink-0" aria-hidden="true" />
-						<span class="sr-only">Ouvrir la page de classe · nouvel onglet</span>
-					</a>
+					<div class="directory-heading">
+						<div>
+							<p class="directory-year">{item.academicYear}</p>
+							<h2 class="section-title">{item.className}</h2>
+						</div>
+						<div class="directory-actions">
+							<Button
+								href={resolve('/classes/[classId]', { classId: item.publicId })}
+								target="_blank"
+								rel="noopener noreferrer"
+								variant="outline"
+								aria-label={'Ouvrir la classe ' + item.className + ', nouvel onglet'}
+								>Ouvrir la classe<ExternalLinkIcon aria-hidden="true" data-icon="inline-end" /></Button
+							>
+							<CopyLink
+								href={resolve('/classes/[classId]', { classId: item.publicId })}
+								label="Copier le lien"
+								accessibleLabel={'Copier le lien de la classe ' + item.className}
+							/>
+						</div>
+					</div>
+					<ul aria-label={'Cours de ' + item.className}>
+						{#each item.courses as course (course.publicPath)}
+							<li class="course-row">
+								<a
+									href={resolve(course.publicPath.slice(1) as `modules/${string}`)}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="course-link"
+									>{course.title}<ExternalLinkIcon aria-hidden="true" /><span class="sr-only"
+										>Ouvrir le cours, nouvel onglet</span
+									></a
+								>
+								<CopyLink
+									href={resolve(course.publicPath.slice(1) as `modules/${string}`)}
+									label="Copier le lien"
+									accessibleLabel={'Copier le lien du cours ' + course.title}
+								/>
+							</li>
+						{/each}
+					</ul>
 				</li>
 			{/each}
 		</ul>
@@ -49,67 +75,75 @@
 		<Empty.Root variant="surface">
 			<Empty.Header>
 				<Empty.Media variant="icon"><GlobeIcon aria-hidden="true" /></Empty.Media>
-				<Empty.Title>Aucune page publiée</Empty.Title>
+				<Empty.Title>Aucune page étudiante disponible</Empty.Title>
 				<Empty.Description
-					>Publiez un module pour rendre son cours accessible aux étudiants et retrouver son lien ici.</Empty.Description
+					>Associez un cours à une classe, puis consultez son partage depuis l’atelier.</Empty.Description
 				>
 			</Empty.Header>
-			<Empty.Content><Button href={resolve('/enseignant/modules')}>Choisir un module à publier</Button></Empty.Content>
+			<Empty.Content><Button href={resolve('/enseignant/modules')}>Ouvrir mes cours</Button></Empty.Content>
 		</Empty.Root>
 	{/if}
 </div>
 
 <style>
-	.published-workspace {
-		min-width: 0;
+	.links-directory {
+		display: grid;
+		gap: 2rem;
 	}
-	.published-heading {
+	.directory-heading,
+	.course-row {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: start;
-		gap: 1rem;
-	}
-	.published-classes {
-		padding-inline: 0;
-	}
-	.published-classes li + li {
-		border-top: 1px solid var(--border);
-	}
-	.published-class {
-		display: flex;
-		min-height: 2.75rem;
-		flex-direction: row;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1.5rem;
-		padding: 1.5rem 0.5rem;
-		border-radius: var(--radius-control);
-		transition: background-color var(--motion-fast) var(--ease-work);
+		gap: 0.3rem 1.5rem;
 	}
-	.class-name {
-		font-size: 1.25rem;
-		font-weight: 600;
-		letter-spacing: -0.02em;
+	.directory-heading {
+		border-bottom: 2px solid var(--foreground);
+		padding-block: 0.2rem 0.8rem;
+	}
+	.directory-year {
+		color: var(--muted-foreground);
+		font-size: 0.8rem;
+		font-variant-numeric: tabular-nums;
+		margin-bottom: 0.2rem;
+	}
+	.directory-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 0.4rem;
+	}
+	.course-row {
+		padding-block: 0.55rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.course-link {
+		display: inline-flex;
+		min-height: 2.75rem;
+		align-items: center;
+		gap: 0.6rem;
+		color: var(--primary);
+		font-weight: 550;
 		overflow-wrap: anywhere;
 	}
-	.published-class:focus-visible {
-		background: var(--accent);
+	.course-link:hover {
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
 	}
-	.published-class:active {
-		background: var(--muted);
+	.course-link :global(svg) {
+		width: 0.95rem;
+		flex-shrink: 0;
 	}
-	@media (hover: hover) and (pointer: fine) {
-		.published-class:hover {
-			background: var(--muted);
+	@media (max-width: 40rem) {
+		.directory-heading {
+			align-items: flex-start;
+			flex-direction: column;
+			gap: 0.9rem;
 		}
-		.published-class:hover .class-name {
-			color: var(--primary);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.published-class {
-			transition: none;
+		.course-row {
+			align-items: flex-start;
+			flex-direction: column;
 		}
 	}
 </style>

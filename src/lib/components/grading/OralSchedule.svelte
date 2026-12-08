@@ -31,8 +31,10 @@
 	} from './OralScheduleDraft.js';
 	import OralScheduleFields from './OralScheduleFields.svelte';
 
-	let { data, onopen }: { data: OralWorkspaceData; onopen: (ids: string[], durationMinutes?: number) => void } =
-		$props();
+	let {
+		data,
+		onopen
+	}: { data: OralWorkspaceData; onopen: (ids: string[], durationMinutes?: number, slotId?: string) => void } = $props();
 	const initial = untrack(() => data);
 	let saved = $state.raw(initial.schedule);
 	let roster = $state.raw(initial.roster);
@@ -311,7 +313,7 @@
 									class="min-h-11"
 									aria-describedby={`oral-read-${slot.id}`}
 									disabled={!hydrated}
-									onclick={() => onopen([...slot.studentIds], slot.durationMinutes)}>Ouvrir le passage</Button
+									onclick={() => onopen([...slot.studentIds], slot.durationMinutes, slot.id)}>Ouvrir le passage</Button
 								>
 							{/if}
 						</li>

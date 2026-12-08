@@ -15,7 +15,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import type { GradeGridData } from '#lib/domain/grading.js';
-	import { firstBlockingCorrection, gradeExportStatus, finalGradeExportSchema } from '#lib/domain/grade-export.js';
+	import { blockingCorrectionQueue, gradeExportStatus, finalGradeExportSchema } from '#lib/domain/grade-export.js';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 
 	let {
@@ -50,7 +50,11 @@
 	let staleContext = $state<string | null>(null);
 	const needsRefresh = $derived(data.contextId !== null && staleContext === data.contextId);
 	const ready = $derived(status.ready && !needsRefresh);
-	const blockingCorrection = $derived(needsRefresh ? null : firstBlockingCorrection(data, status));
+	const blockingCorrection = $derived.by(() => {
+		if (needsRefresh) return null;
+		const blockers = blockingCorrectionQueue(data, status);
+		return blockers.find((item) => !item.retake) ?? blockers[0] ?? null;
+	});
 	const currentFeedback = $derived(feedbackContext === data.contextId ? feedback : '');
 	const download = async () => {
 		if (!browser) return;
@@ -134,7 +138,7 @@
 			href={resolve('/enseignant/notation/[contextId]/[studentId]', {
 				contextId: data.contextId,
 				studentId: blockingCorrection.studentId
-			}) + `?${gradingSelectionQuery({ assessmentId: blockingCorrection.assessmentId })}`}
+			}) + `?${gradingSelectionQuery({ assessmentId: blockingCorrection.assessmentId })}&file=blocages`}
 			>Ouvrir la correction de {blockingCorrection.name}</Button
 		>
 	{/if}

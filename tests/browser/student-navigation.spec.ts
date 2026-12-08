@@ -16,7 +16,7 @@ test('student navigation opens published pages while keeping the draft private',
 		await expect(async () => {
 			const show = page.getByRole('button', { name: /^(Ouvrir|Afficher) la navigation$/ });
 			if (await show.isVisible()) await show.click();
-			await expect(page.getByRole('link', { name: 'Pages publiées', exact: true })).toBeVisible({
+			await expect(page.getByRole('link', { name: 'Liens étudiants', exact: true })).toBeVisible({
 				timeout: 1000
 			});
 		}).toPass({ timeout: 60000 });
@@ -31,20 +31,20 @@ test('student navigation opens published pages while keeping the draft private',
 	await expect(applications).toHaveAttribute('href', '/enseignant/applications');
 	await expect(page.getByRole('menuitem', { name: 'Notifications' })).toHaveCount(0);
 	await page.keyboard.press('Escape');
-	const nav = page.getByRole('link', { name: 'Pages publiées', exact: true });
+	const nav = page.getByRole('link', { name: 'Liens étudiants', exact: true });
 	await expect(nav).not.toHaveAttribute('target', '_blank');
 	await nav.click();
 	const choice = page;
 	await expect(choice).toHaveURL(app.origin + privatePath);
-	await expect(choice.getByRole('heading', { name: 'Pages publiées', exact: true })).toBeVisible();
+	await expect(choice.getByRole('heading', { name: 'Liens étudiants', exact: true })).toBeVisible();
 	const list = choice.getByRole('list', { name: 'Classes avec des pages publiées' });
-	await expect(list.getByRole('link')).toHaveCount(1);
+	await expect(list.getByRole('link')).toHaveCount(2);
 	await choice.screenshot({
 		path: info.outputPath('student-view-class-choice.png'),
 		fullPage: true
 	});
 	const publicOpened = choice.waitForEvent('popup');
-	await list.getByRole('link').click();
+	await list.getByRole('link', { name: /Ouvrir la classe/ }).click();
 	const publicClass = await publicOpened;
 	await expect(publicClass).toHaveURL(app.origin + '/classes/' + app.ids.currentClass);
 	await expect(publicClass.getByRole('heading', { name: 'B2 Demo', exact: true })).toBeVisible();
@@ -55,7 +55,7 @@ test('student navigation opens published pages while keeping the draft private',
 	await title.fill('PRIVATE_UNSAVED_STUDENT_NAVIGATION');
 	const published = page.getByRole('link', { name: /Voir la page publiée/ });
 	await expect(published).toHaveAttribute('href', '/modules/' + app.ids.publicationContext);
-	await expect((await openModulePages(page)).getByRole('link', { name: 'Publication', exact: true })).toHaveAttribute(
+	await expect((await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true })).toHaveAttribute(
 		'href',
 		/\/enseignant\/modules\/.+\/publication/
 	);
@@ -68,7 +68,7 @@ test('student navigation opens published pages while keeping the draft private',
 	).toBeVisible();
 	await expect(publicModule.getByRole('navigation', { name: 'Navigation principale' })).toHaveCount(0);
 	await expect(publicModule.getByRole('link', { name: 'Voir mes modules' })).toHaveCount(0);
-	await expect(publicModule.getByRole('link', { name: 'Publication', exact: true })).toHaveCount(0);
+	await expect(publicModule.getByRole('link', { name: 'Partage', exact: true })).toHaveCount(0);
 	expect(await publicModule.content()).not.toContain('PRIVATE_UNSAVED_STUDENT_NAVIGATION');
 	await expect(title).toHaveValue('PRIVATE_UNSAVED_STUDENT_NAVIGATION');
 	await publicModule.screenshot({

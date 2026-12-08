@@ -122,6 +122,7 @@ export async function seedPublicationFixtures(db: Database) {
 	const saved = await getModule(db, module.id);
 	const draft = editableModule(saved);
 	draft.resources[0].url = 'https://example.test/course-version-2.pdf';
-	await updateModule(db, module.id, { ...draft, expectedRevision: saved.revision });
+	// A private import leaves the existing student link on its last approved version.
+	await updateModule(db, module.id, { ...draft, expectedRevision: saved.revision }, [], 'form', 'private');
 	return { ...ids, publicationModule: module.id, publicationContext: contextId };
 }

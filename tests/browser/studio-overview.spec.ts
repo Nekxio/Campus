@@ -74,14 +74,14 @@ test('studio routes preserve content, themes and responsive access', async ({ pa
 	}
 	await page.goto(app.origin + '/enseignant/modules');
 	await page
-		.getByRole('searchbox', { name: 'Rechercher un module', exact: true })
+		.getByRole('searchbox', { name: 'Rechercher un cours', exact: true })
 		.fill('no fictional module matches this');
-	await expect(page.getByText('Aucun module trouvé', { exact: true })).toBeVisible();
+	await expect(page.getByText('Aucun cours trouvé', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Réinitialiser la recherche', exact: true }).click();
-	await expect(page.getByText('Aucun module trouvé', { exact: true })).not.toBeVisible();
+	await expect(page.getByText('Aucun cours trouvé', { exact: true })).not.toBeVisible();
 	await page.reload();
 	await page.waitForLoadState('networkidle');
-	await expect(page.getByRole('heading', { name: 'Mes modules', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Mes cours', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Choisir le thème', exact: true }).click();
 	await page.getByRole('menuitemradio', { name: 'Thème clair', exact: true }).click();
 	await page.reload();

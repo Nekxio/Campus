@@ -56,7 +56,7 @@ export const listPublicQuizzes = async (db: Store, publicId: string) => {
 			status: rankedRuns.status
 		})
 		.from(quizDrafts)
-		.innerJoin(lessons, and(eq(quizDrafts.lessonId, lessons.id), eq(lessons.contextId, quizDrafts.contextId)))
+		.leftJoin(lessons, and(eq(quizDrafts.lessonId, lessons.id), eq(lessons.contextId, quizDrafts.contextId)))
 		.innerJoin(assessments, eq(quizDrafts.assessmentId, assessments.id))
 		.innerJoin(rubricLines, eq(quizDrafts.lineId, rubricLines.id))
 		.innerJoin(rubricGroups, eq(rubricLines.groupId, rubricGroups.id))

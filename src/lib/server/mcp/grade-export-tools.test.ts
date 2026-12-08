@@ -10,8 +10,9 @@ import { createDatabase } from '../db/index.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import { seedOralDefense } from '../db/testing/oral-defense-fixtures.js';
 import { getFinalGradeExport, getStudentGradeExport } from '../teaching/grade-export.js';
+import { applyGradeDecision, gradeReviewToken } from '../teaching/grade-finalization.js';
 import { saveOralPassage } from '../teaching/oral-defense.js';
-import { saveSemesterComment } from '../teaching/grading.js';
+import { getGradeGrid, saveSemesterComment } from '../teaching/grading.js';
 import { decideAnnualYear, getAnnualData } from '../teaching/annual.js';
 import { getClassGradeExportStatus, getStudentGradeExportStatus } from './grade-export-tools.js';
 
@@ -79,46 +80,60 @@ it('keeps an individual diagnostic scoped to the roster entry and hides links in
 	expect(await getStudentGradeExportStatus(db, contextId, second.id)).toMatchObject({ ready: false, correction: null });
 });
 
-it('renders both authorized PDF projections locally, rejects incomplete and foreign data, and preserves output on retry', async () => {
-	const [first, second] = fixture.members;
-	const { contextId } = fixture;
-	await expect(getStudentGradeExport(db, contextId, owner.oldStudent)).rejects.toMatchObject({ status: 404 });
-	await expect(getStudentGradeExport(db, contextId, second.id)).rejects.toMatchObject({ status: 409 });
-	await expect(getFinalGradeExport(db, contextId)).rejects.toMatchObject({ status: 409 });
-	await saveSemesterComment(db, contextId, first.id, { expectedRevision: 0, content: 'FICTIVE_PRIVATE_COMMENT' });
-	await saveOralPassage(db, owner.teacher, contextId, fixture.oral.id, {
-		requestId: crypto.randomUUID(),
-		contextRevision: fixture.contextRevision,
-		rubricRevision: fixture.rubricRevision,
-		students: fixture.members.map(({ id }, index) => ({
-			studentId: id,
-			expectedRevision: 0,
-			status: 'graded',
-			observation: 'FICTIVE_PRIVATE_OBSERVATION',
-			scores: fixture.oral.lines.map(({ id, maxPoints }) => ({ lineId: id, points: maxPoints - index }))
-		}))
-	});
-	const directory = await mkdtemp(join(tmpdir(), 'campus-grade-pdf-'));
-	const individualPath = join(directory, 'individual.pdf');
-	const classPath = join(directory, 'class.pdf');
-	const rejectedPath = join(directory, 'rejected.pdf');
-	const individual = await getStudentGradeExport(db, contextId, first.id);
-	const group = await getFinalGradeExport(db, contextId);
-	expect(
-		await render('student', { ...individual, results: [{ ...individual.results[0], mark: null }] }, rejectedPath)
-	).toMatchObject({ code: 1 });
-	await expect(stat(rejectedPath)).rejects.toMatchObject({ code: 'ENOENT' });
-	expect(await render('student', individual, individualPath)).toEqual({ code: 0, stderr: '' });
-	expect(await render('class', group, classPath)).toEqual({ code: 0, stderr: '' });
-	expect(await render('class', group, individualPath)).toMatchObject({ code: 1 });
-	expect((await stat(individualPath)).mode & 0o777).toBe(0o600);
-	const individualText = await readPdfText(individualPath);
-	expect(individualText).toContain(first.name);
-	expect(individualText).toContain('Démonstration');
-	expect(individualText).toContain('20,0');
-	expect(individualText).not.toMatch(new RegExp(`${second.name}|17,0|FICTIVE_PRIVATE_`));
-	const classText = await readPdfText(classPath);
-	for (const student of fixture.members) expect(classText).toContain(student.name);
-	expect(classText).not.toMatch(/FICTIVE_PRIVATE_|Démonstration/);
-	expect(await getClassGradeExportStatus(db, contextId)).toMatchObject({ ready: true, correction: null });
-});
+it(
+	'renders both finalized PDF projections locally, rejects incomplete and foreign data, and preserves output on retry',
+	{ timeout: 30000 },
+	async () => {
+		const [first, second] = fixture.members;
+		const { contextId } = fixture;
+		await expect(getStudentGradeExport(db, contextId, owner.oldStudent)).rejects.toMatchObject({ status: 404 });
+		await expect(getStudentGradeExport(db, contextId, second.id)).rejects.toMatchObject({ status: 409 });
+		await expect(getFinalGradeExport(db, contextId)).rejects.toMatchObject({ status: 409 });
+		await saveSemesterComment(db, contextId, first.id, { expectedRevision: 0, content: 'FICTIVE_PRIVATE_COMMENT' });
+		await saveOralPassage(db, owner.teacher, contextId, fixture.oral.id, {
+			requestId: crypto.randomUUID(),
+			contextRevision: fixture.contextRevision,
+			rubricRevision: fixture.rubricRevision,
+			students: fixture.members.map(({ id }, index) => ({
+				studentId: id,
+				expectedRevision: 0,
+				status: 'graded',
+				observation: 'FICTIVE_PRIVATE_OBSERVATION',
+				scores: fixture.oral.lines.map(({ id, maxPoints }) => ({ lineId: id, points: maxPoints - index }))
+			}))
+		});
+		const directory = await mkdtemp(join(tmpdir(), 'campus-grade-pdf-'));
+		const individualPath = join(directory, 'individual.pdf');
+		const classPath = join(directory, 'class.pdf');
+		const rejectedPath = join(directory, 'rejected.pdf');
+		const { finalizedAt } = await applyGradeDecision(db, {
+			contextId,
+			action: 'finalize',
+			requestId: crypto.randomUUID(),
+			reviewToken: await gradeReviewToken(await getGradeGrid(db, fixture.moduleId, contextId))
+		});
+		const finalizedLabel =
+			'Résultats finalisés le ' + new Date(finalizedAt!).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' });
+		const individual = await getStudentGradeExport(db, contextId, first.id);
+		const group = await getFinalGradeExport(db, contextId);
+		expect(
+			await render('student', { ...individual, results: [{ ...individual.results[0], mark: null }] }, rejectedPath)
+		).toMatchObject({ code: 1 });
+		await expect(stat(rejectedPath)).rejects.toMatchObject({ code: 'ENOENT' });
+		expect(await render('student', individual, individualPath)).toEqual({ code: 0, stderr: '' });
+		expect(await render('class', group, classPath)).toEqual({ code: 0, stderr: '' });
+		expect(await render('class', group, individualPath)).toMatchObject({ code: 1 });
+		expect((await stat(individualPath)).mode & 0o777).toBe(0o600);
+		const individualText = await readPdfText(individualPath);
+		expect(individualText).toContain(finalizedLabel);
+		expect(individualText).toContain(first.name);
+		expect(individualText).toContain('Démonstration');
+		expect(individualText).toContain('20,0');
+		expect(individualText).not.toMatch(new RegExp(`${second.name}|17,0|FICTIVE_PRIVATE_`));
+		const classText = await readPdfText(classPath);
+		expect(classText).toContain(finalizedLabel);
+		for (const student of fixture.members) expect(classText).toContain(student.name);
+		expect(classText).not.toMatch(/FICTIVE_PRIVATE_|Démonstration/);
+		expect(await getClassGradeExportStatus(db, contextId)).toMatchObject({ ready: true, correction: null });
+	}
+);

@@ -201,7 +201,7 @@
 				<Button
 					href={resolve('/enseignant/modules/nouveau') +
 						`?classe=${encodeURIComponent(original.id)}&annee=${encodeURIComponent(original.academicYear)}`}
-					class="min-h-11">Créer un module</Button
+					class="min-h-11">Créer un cours</Button
 				>
 			</Dialog.Footer>
 		{/if}

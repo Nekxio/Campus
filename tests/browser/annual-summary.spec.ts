@@ -15,7 +15,10 @@ import { readPdfText } from './support/pdf.js';
 
 const year = '2026-2027';
 
-test('annual closure reviews and removes the complete calendar including next-year lessons', async ({ app, page }) => {
+test('annual closure retains both cohorts’ preparations and keeps next year’s calendar connected', async ({
+	app,
+	page
+}) => {
 	await activate(page, app);
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	const db = createDatabase(client);
@@ -49,18 +52,19 @@ test('annual closure reviews and removes the complete calendar including next-ye
 				id: lessonId,
 				contextId,
 				title: 'Imported demo',
-				startsAt: new Date('2027-10-04T08:00:00Z'),
-				endsAt: new Date('2027-10-04T10:00:00Z')
+				startsAt: new Date(index ? '2027-10-04T08:00:00Z' : '2026-10-04T08:00:00Z'),
+				endsAt: new Date(index ? '2027-10-04T10:00:00Z' : '2026-10-04T10:00:00Z')
 			});
 			await db.insert(t.calendarLessons).values({ lessonId, mappingId, eventKey: `event-${index}` });
 		}
 		await page.goto(`${app.origin}/enseignant/classes/annees?annee=${year}`);
 		await chooseClose(page);
-		await expect(consequences(page)).toContainText('2 séances importées');
-		await expect(consequences(page)).toContainText('dont 1 d’une autre année');
+		await expect(consequences(page)).toContainText(
+			'Les préparations et les événements de chaque année sont conservés.'
+		);
 		await prepare(page).click();
 		const dialog = page.getByRole('alertdialog');
-		await expect(consequences(dialog)).toContainText('toutes les années sont concernées');
+		await expect(consequences(dialog)).toContainText('Le calendrier reste connecté pour les autres promotions.');
 		await expect(dialog).not.toContainText('private-demo.ics');
 		await acknowledge(dialog);
 		const response = page.waitForResponse(
@@ -76,13 +80,25 @@ test('annual closure reviews and removes the complete calendar including next-ye
 		expect(calls).toBeLessThanOrEqual(40);
 		test.info().annotations.push({ type: 'authenticated-annual-driver-calls', description: String(calls) });
 		await expect(dialog).toHaveCount(0);
-		await expect(
-			page.getByText('Calendrier effacé : 2 séances importées, toutes années confondues.', { exact: false })
-		).toBeVisible();
-		expect(await db.select().from(t.calendarSubscriptions)).toEqual([]);
-		expect(await db.select().from(t.calendarMappings)).toEqual([]);
-		expect(await db.select().from(t.calendarLessons)).toEqual([]);
-		expect(await db.select().from(t.lessons).where(eq(t.lessons.contextId, nextContext))).toEqual([]);
+		await expect(page.getByText('Les préparations et les séances sont conservées.', { exact: false })).toBeVisible();
+		const [subscription] = await db
+			.select({ generation: t.calendarSubscriptions.generation })
+			.from(t.calendarSubscriptions);
+		expect(subscription?.generation).toBe('demo');
+		const mappings = await db
+			.select({ contextId: t.calendarMappings.contextId, active: t.calendarMappings.active })
+			.from(t.calendarMappings);
+		expect(mappings).toEqual(
+			expect.arrayContaining([
+				{ contextId: nextContext, active: true },
+				{ contextId: app.ids.currentContext, active: false }
+			])
+		);
+		expect(await db.select().from(t.calendarLessons)).toHaveLength(2);
+		expect(await db.select().from(t.lessons).where(eq(t.lessons.contextId, nextContext))).toHaveLength(1);
+		expect(
+			await db.select({ id: t.classes.id }).from(t.classes).where(eq(t.classes.id, app.ids.currentClass))
+		).toHaveLength(1);
 		await noOverflow(page);
 	} finally {
 		client.close();

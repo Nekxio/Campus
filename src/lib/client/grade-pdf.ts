@@ -38,7 +38,7 @@ export function gradePdfDefinition(document: FinalGradeExport): TDocumentDefinit
 				margin: [0, 0, 0, 4]
 			},
 			{
-				text: `Grille complète · ${document.students.length} étudiants`,
+				text: `Grille complète · ${document.students.length} étudiants${document.finalizedAt ? ' · Résultats finalisés le ' + new Date(document.finalizedAt).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' }) : ''}`,
 				color: '#525252',
 				margin: [0, 0, 0, 16]
 			},

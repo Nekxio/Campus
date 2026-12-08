@@ -108,7 +108,7 @@ test('assessment workspaces retain their context and fit compact and wide screen
 		{
 			name: 'publication',
 			path: `/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.currentContext}`,
-			title: 'Publication du module'
+			title: 'Partage du cours'
 		}
 	];
 	for (const width of [1440, 1280, 390, 375]) {

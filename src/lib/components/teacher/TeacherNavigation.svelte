@@ -9,6 +9,8 @@
 	import HomeIcon from '@lucide/svelte/icons/house';
 	import BookIcon from '@lucide/svelte/icons/book-open';
 	import UsersIcon from '@lucide/svelte/icons/users';
+	import QuizIcon from '@lucide/svelte/icons/list-checks';
+	import BrandMark from '#lib/components/shared/BrandMark.svelte';
 	import PenIcon from '@lucide/svelte/icons/clipboard-pen';
 	import DotsIcon from '@lucide/svelte/icons/ellipsis-vertical';
 	import UserIcon from '@lucide/svelte/icons/user-round';
@@ -25,7 +27,7 @@
 		active = 'home'
 	}: {
 		userName: string;
-		active?: 'home' | 'classes' | 'modules' | 'grading' | 'student-view' | 'applications' | 'account';
+		active?: 'home' | 'classes' | 'modules' | 'quiz' | 'grading' | 'student-view' | 'applications' | 'account';
 	} = $props();
 	const sidebar = Sidebar.useSidebar();
 	const initials = $derived(getInitials(userName));
@@ -94,23 +96,25 @@
 {/snippet}
 
 <Sidebar.Root
-	variant="inset"
+	variant="sidebar"
 	collapsible="offcanvas"
 	inert={!sidebar.isMobile && !sidebar.open}
 	aria-hidden={!sidebar.isMobile && !sidebar.open ? true : undefined}
 >
 	<Sidebar.Header class="h-16 shrink-0 justify-center px-4 py-2">
-		<Sidebar.Menu>
-			<Sidebar.MenuItem>
-				<Sidebar.MenuButton class="[&_svg]:size-6">
-					{#snippet child({ props })}
-						<a {...props} href={resolve('/')} onclick={closeNavigation}>
-							<BookIcon aria-hidden="true" /><span class="campus-wordmark">Campus</span>
-						</a>
-					{/snippet}
-				</Sidebar.MenuButton>
-			</Sidebar.MenuItem>
-		</Sidebar.Menu>
+		<nav aria-label="Accueil de Campus">
+			<Sidebar.Menu>
+				<Sidebar.MenuItem>
+					<Sidebar.MenuButton class="[&_svg]:size-6">
+						{#snippet child({ props })}
+							<a {...props} href={resolve('/')} onclick={closeNavigation}>
+								<BrandMark /><span class="campus-wordmark">Campus</span>
+							</a>
+						{/snippet}
+					</Sidebar.MenuButton>
+				</Sidebar.MenuItem>
+			</Sidebar.Menu>
+		</nav>
 	</Sidebar.Header>
 	<Sidebar.Content class="pt-4">
 		<Sidebar.Group>
@@ -140,7 +144,7 @@
 										href={resolve('/enseignant/modules')}
 										onclick={closeNavigation}
 									>
-										<BookIcon aria-hidden="true" /><span>Modules</span>
+										<BookIcon aria-hidden="true" /><span>Mes cours</span>
 									</a>
 								{/snippet}
 							</Sidebar.MenuButton>
@@ -155,6 +159,16 @@
 									>{/snippet}
 							</Sidebar.MenuButton></Sidebar.MenuItem
 						>
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton isActive={active === 'quiz'}>
+								{#snippet child({ props })}<a
+										{...props}
+										href={resolve('/enseignant/quiz')}
+										aria-current={active === 'quiz' ? 'page' : undefined}
+										onclick={closeNavigation}><QuizIcon aria-hidden="true" /><span>Quiz</span></a
+									>{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
 						<Sidebar.MenuItem>
 							<Sidebar.MenuButton isActive={active === 'grading'}>
 								{#snippet child({ props })}
@@ -192,7 +206,7 @@
 										aria-current={active === 'student-view' ? 'page' : undefined}
 										onclick={closeNavigation}
 									>
-										<BookIcon aria-hidden="true" /><span>Pages publiées</span>
+										<BookIcon aria-hidden="true" /><span>Liens étudiants</span>
 									</a>
 								{/snippet}
 							</Sidebar.MenuButton>

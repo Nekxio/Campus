@@ -2326,6 +2326,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		for (const [name, input, missing] of [
 			['create_module_draft', {}, 'modules:create'],
 			['patch_module_draft', { rubric: {} }, 'modules:rubric'],
+			['patch_module_draft', { shareSaved: true }, 'publications:sync'],
 			['get_correction_context', {}, 'corrections:read']
 		] as const) {
 			const response = await handleRemoteMcp(

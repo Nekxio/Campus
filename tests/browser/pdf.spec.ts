@@ -48,7 +48,7 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	await expect(correction).toHaveCount(1);
 	const target = new URL((await correction.getAttribute('href'))!, page.url()).href;
 	const ordinary = `${app.origin}/enseignant/notation/${contextId}/${studentId}`;
-	expect(target).toBe(`${ordinary}?evaluation=${assessmentId}`);
+	expect(target).toBe(`${ordinary}?evaluation=${assessmentId}&file=blocages`);
 	await showGradingContext(page);
 	await setGradingFilters(page, { search: 'zzzzzzz', filter: 'complete' });
 	await expect(page.getByRole('status').filter({ hasText: /0 \/ 12 étudiants/ })).toBeVisible();

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
-	import { afterNavigate, goto } from '$app/navigation';
+	import { afterNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
@@ -11,6 +11,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 	import type { OralGradeReceipt, OralWorkspaceData } from '#lib/domain/oral-defense.js';
+	import { oralSequence } from '#lib/grading/oral-sequence.js';
 	import OralPassage from './OralPassage.svelte';
 	import OralRoster from './OralRoster.svelte';
 	import OralRubricNotice from './OralRubricNotice.svelte';
@@ -29,8 +30,18 @@
 		`${resolve('/enseignant/notation')}?${gradingSelectionQuery({ academicYear: data.academicYear, classId: data.classId, moduleId: data.module.id, contextId: data.contextId })}`
 	);
 	const ids = $derived(data.participants.map((student) => student.id));
+	const order = $derived(oralSequence(data, ids, page.url.searchParams.get('creneau')));
 	const duration = $derived(Number(page.url.searchParams.get('duree')) || undefined);
-	const key = $derived(JSON.stringify([data.contextId, data.assessment.id, ids, duration, samePassage]));
+	const key = $derived(
+		JSON.stringify([
+			data.contextId,
+			data.assessment.id,
+			ids,
+			duration,
+			page.url.searchParams.get('creneau'),
+			samePassage
+		])
+	);
 	afterNavigate(({ type, from, to }) => {
 		if (type === 'goto' && from?.url.href === to?.url.href && ids.length) samePassage++;
 	});
@@ -38,18 +49,25 @@
 		try {
 			await goto(path);
 			notice = '';
+			return true;
 		} catch (cause) {
 			if (!(cause instanceof Error && cause.message === 'navigation cancelled'))
 				notice = 'Impossible d’ouvrir le passage. Réessayez.';
+			return false;
 		}
 	};
-	const open = async (studentIds: string[], durationMinutes?: number) => {
+	const open = async (studentIds: string[], durationMinutes?: number, slotId?: string) => {
 		const search = new SvelteURLSearchParams();
 		for (const id of studentIds) search.append('etudiant', id);
+		if (slotId) search.set('creneau', slotId);
 		if (durationMinutes) search.set('duree', String(durationMinutes));
-		await navigate((assessmentPath(data.assessment.id) + (search.size ? `?${search}` : '')) as ResolvedPathname);
+		return navigate((assessmentPath(data.assessment.id) + (search.size ? `?${search}` : '')) as ResolvedPathname);
 	};
-	const finish = async (receipt: OralGradeReceipt) => {
+	const nextPassage = async () => {
+		const next = order.next;
+		return next ? open(next.studentIds, next.durationMinutes, next.slotId) : false;
+	};
+	const finish = async (receipt: OralGradeReceipt, advance = false) => {
 		const outcomes = [
 			receipt.graded &&
 				`${receipt.graded} note${receipt.graded > 1 ? 's' : ''} validée${receipt.graded > 1 ? 's' : ''}`,
@@ -59,6 +77,13 @@
 			receipt.updated &&
 				`${receipt.updated} fiche${receipt.updated > 1 ? 's' : ''} mise${receipt.updated > 1 ? 's' : ''} à jour`
 		].filter(Boolean);
+		if (advance && order.next) {
+			const advanced = await nextPassage();
+			notice =
+				outcomes.join(', ') + (advanced ? '. Passage suivant ouvert.' : '. Impossible d’ouvrir le passage suivant.');
+			await refreshAll();
+			return;
+		}
 		await goto(assessmentPath(data.assessment.id), { refreshAll: true, reset: false });
 		notice = outcomes.length ? outcomes.join(', ') + '.' : 'Passage enregistré.';
 		await tick();
@@ -99,10 +124,26 @@
 				</p>{/if}
 		</div>
 	</header>
-	{#if ids.length}
+	{#if data.finalizedAt}<section class="grid gap-3 rounded-lg bg-card p-4">
+			<h2 class="panel-title">Résultats finalisés</h2>
+			<p>Rouvrez la notation de cette classe pour modifier la soutenance.</p>
+			<Button href={gridLink} variant="outline" class="justify-self-start">Consulter les résultats</Button>
+		</section>
+	{:else if ids.length}
 		{#if notice}<p role="status" class="text-sm">{notice}</p>{/if}
 		{#key key}
-			<OralPassage {data} durationMinutes={duration} onfinish={finish}>
+			<OralPassage
+				{data}
+				{order}
+				durationMinutes={duration}
+				onfinish={finish}
+				onnext={nextPassage}
+				onpostponed={async () => {
+					await open([]);
+					await refreshAll();
+					notice = 'Créneau reporté.';
+				}}
+			>
 				{#snippet chooser()}
 					<OralRoster roster={data.roster} initialIds={ids} onopen={open} />
 					<Button variant="ghost" class="mt-2 min-h-11" onclick={() => open([])}>Revenir au choix des passages</Button>

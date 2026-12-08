@@ -23,13 +23,10 @@ export const listPublishedClasses = async (db: Store, academicYear?: string) => 
 		.from(classes)
 		.leftJoin(publicClassLinks, eq(publicClassLinks.classId, classes.id))
 		.where(academicYear ? eq(classes.academicYear, academicYear) : undefined);
-	const links = await readPublishedClassSummaries(
-		db,
-		rows.map((row) => row.publicId ?? row.id)
-	);
-	return links.sort(
-		(a, b) => b.academicYear.localeCompare(a.academicYear) || a.className.localeCompare(b.className, 'fr')
-	);
+	const links = await readPublishedClassSummaries(db, [...new Set(rows.map((row) => row.publicId ?? row.id))]);
+	return links
+		.filter((link) => !academicYear || link.academicYear === academicYear)
+		.sort((a, b) => b.academicYear.localeCompare(a.academicYear) || a.className.localeCompare(b.className, 'fr'));
 };
 
 export async function getPublishedModulePath(db: Store, moduleId: string) {

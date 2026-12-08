@@ -15,6 +15,7 @@ export const mcpScopes = [
 	'grades:read',
 	'grades:write',
 	'publications:write',
+	'publications:sync',
 	'annual:read',
 	'annual:write',
 	'annual:purge',
@@ -48,6 +49,7 @@ export const defaultMcpScopes = (requested: readonly McpScope[], existing: reado
 ];
 
 const scopeDependencies: Partial<Record<McpScope, readonly McpScope[]>> = {
+	'publications:sync': ['modules:update'],
 	'corrections:propose': ['corrections:read'],
 	'quizzes:write': ['quizzes:read'],
 	'quizzes:review': ['quizzes:read', 'quizzes:write'],
@@ -108,7 +110,7 @@ const scopeGroups: { id: string; title: string; scopes: McpScope[] }[] = [
 		title: 'Notes et corrections',
 		scopes: ['grades:read', 'grades:write', 'corrections:read', 'corrections:propose']
 	},
-	{ id: 'publication', title: 'Publication', scopes: ['publications:write'] },
+	{ id: 'publication', title: 'Partage étudiant', scopes: ['publications:write', 'publications:sync'] },
 	{ id: 'annual', title: 'Années scolaires', scopes: ['annual:read', 'annual:write', 'annual:purge'] },
 	{ id: 'calendar', title: 'Calendrier', scopes: ['calendar:read', 'calendar:write'] },
 	{ id: 'quiz-rooms', title: 'Salles de quiz', scopes: ['quiz-rooms:read', 'quiz-rooms:control'] },
@@ -207,6 +209,11 @@ export const scopeDetails: Record<McpScope, { title: string; description: string
 	'grades:write': {
 		title: 'Enregistrer les notes et commentaires',
 		description: 'Modifier les corrections enregistrées et décider des propositions privées.'
+	},
+	'publications:sync': {
+		title: 'Actualiser les cours déjà partagés',
+		description:
+			'Une modification de contenu destinée aux étudiants peut devenir visible dès son enregistrement. L’ouverture ou le retrait du lien demande une autorisation distincte.'
 	},
 	'publications:write': {
 		title: 'Publier et dépublier les modules',

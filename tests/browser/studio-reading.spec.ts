@@ -21,7 +21,7 @@ test('annual history can be consulted without choosing an annual mutation', asyn
 	expect(writes).toEqual([]);
 	await page.screenshot({ path: info.outputPath('annual-reading.png'), fullPage: true });
 	await page.goto(app.origin + '/enseignant/vue-etudiante');
-	await expect(page.getByRole('heading', { name: 'Pages publiées', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Liens étudiants', exact: true })).toBeVisible();
 	await page.screenshot({ path: info.outputPath('publication-directory.png'), fullPage: true });
 	await page.goto(app.origin + '/enseignant/compte');
 	await expect(page.getByRole('navigation', { name: 'Sections du compte' })).toBeVisible();
@@ -57,7 +57,7 @@ test('students can filter published modules and recover an empty search', async 
 	await page.screenshot({ path: info.outputPath('public-directory.png'), fullPage: true });
 	await expect(results).toHaveCSS('clip-path', 'inset(50%)');
 	await courses.first().click();
-	await expect(page.getByRole('banner')).not.toContainText('B2 Demo');
+	await expect(page.getByRole('banner')).toContainText('B2 Demo');
 });
 
 test('students can navigate a published course', async ({ app, page }, info) => {

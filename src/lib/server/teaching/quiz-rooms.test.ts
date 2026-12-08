@@ -155,6 +155,23 @@ afterEach(() => {
 	client.close();
 });
 const opening = () => ({ id: crypto.randomUUID(), quizId, expectedQuizRevision: 1 });
+it('opens and starts a graded quiz without a lesson, and refuses an unbound quiz before creating a room', async () => {
+	await db.update(t.quizDrafts).set({ lessonId: null }).where(eq(t.quizDrafts.id, quizId));
+	const command = opening();
+	const lobby = await openQuizRoom(db, roomFor, ids.teacher, command, now);
+	expect(lobby.status).toBe('lobby');
+	expect(
+		(await commandQuizRoom(db, roomFor, ids.teacher, lobby.id, { type: 'start', requestId: crypto.randomUUID() })).view
+			.status
+	).toBe('running');
+	const [source] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
+	const separate = { ...source, id: crypto.randomUUID(), lessonId: null, lineId: null, assessmentId: null };
+	await db.insert(t.quizDrafts).values(separate);
+	await expect(
+		openQuizRoom(db, roomFor, ids.teacher, { ...opening(), quizId: separate.id }, now)
+	).rejects.toMatchObject({ status: 422 });
+	expect(await db.select().from(t.quizRuns).where(eq(t.quizRuns.quizId, separate.id))).toHaveLength(0);
+});
 const close = (id: string) =>
 	commandQuizRoom(db, roomFor, ids.teacher, id, {
 		type: 'close',
@@ -277,7 +294,7 @@ const finishFirstRoom = async () => {
 
 const addQuiz = async () => {
 	const [quiz] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
-	const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId));
+	const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId!));
 	const id = crypto.randomUUID();
 	const lineId = crypto.randomUUID();
 	await db.insert(t.rubricLines).values({
@@ -448,7 +465,7 @@ describe('quiz room orchestration', () => {
 			reports: await db.select().from(t.quizGradeReports),
 			receipts: await db.select().from(t.quizGradeReceipts),
 			corrections: await db.select().from(t.corrections).where(eq(t.corrections.assessmentId, ids.quiz)),
-			scores: await db.select().from(t.scores).where(eq(t.scores.lineId, quiz.lineId))
+			scores: await db.select().from(t.scores).where(eq(t.scores.lineId, quiz.lineId!))
 		});
 		let committed = 0;
 		let loseResponse = true;
@@ -686,7 +703,7 @@ describe('quiz room orchestration', () => {
 			studentId,
 			assessmentId: ids.quiz
 		});
-		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId, points });
+		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId!, points });
 		expect((await getQuizRoomCandidates(db, source.id, ids.teacher)).some((entry) => entry.id === studentId)).toBe(
 			false
 		);
@@ -705,7 +722,7 @@ describe('quiz room orchestration', () => {
 		const source = await finishFirstRoom();
 		const studentId = await addStudent('Newcomer with another quiz mark');
 		const [quiz] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
-		const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId));
+		const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId!));
 		const otherLineId = crypto.randomUUID();
 		await db.insert(t.rubricLines).values({
 			id: otherLineId,
@@ -748,7 +765,7 @@ describe('quiz room orchestration', () => {
 		expect((await close(room.id)).grades).toEqual({ reported: 1, conflicts: [] });
 		const marks = await db.select().from(t.scores).where(eq(t.scores.correctionId, correctionId));
 		expect(marks.find((entry) => entry.lineId === otherLineId)?.points).toBe(4);
-		expect(marks.find((entry) => entry.lineId === quiz.lineId)?.points).toBe(0);
+		expect(marks.find((entry) => entry.lineId === quiz.lineId!)?.points).toBe(0);
 	});
 
 	it('keeps candidate identities private and rejects students from another class', async () => {
@@ -798,7 +815,7 @@ describe('quiz room orchestration', () => {
 			studentId,
 			assessmentId: ids.quiz
 		});
-		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId, points: 0 });
+		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId!, points: 0 });
 		await roomFor(room.id).command(
 			{
 				kind: 'participant',

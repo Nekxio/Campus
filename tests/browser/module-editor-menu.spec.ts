@@ -40,7 +40,14 @@ test('module links keep real scoped destinations, keyboard focus and clean cance
 	await expect(published).toHaveAttribute('rel', 'noopener noreferrer');
 	const workflow = await openModulePages(page);
 	await expect(workflow).toBeVisible();
-	await expect(workflow.getByRole('link')).toHaveText(['Préparer', 'Quiz', 'Barème', 'Notation', 'Publication']);
+	await expect(workflow.getByRole('link')).toHaveText([
+		'Vue d’ensemble',
+		'Préparer',
+		'Quiz',
+		'Barème',
+		'Notation',
+		'Partage'
+	]);
 	for (const link of await workflow.getByRole('link').all()) await expectTarget(link);
 	await expect(page.getByRole('button', { name: actionName, exact: true })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Barème', exact: true })).toHaveCount(1);
@@ -132,7 +139,7 @@ test('creation hides unavailable actions and recovered identity exposes only val
 	await title.fill('Création fictive menu local conservé');
 	await save.press('Enter');
 	await expect(
-		page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+		page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 			exact: true
 		})
 	).toBeVisible();
@@ -147,7 +154,14 @@ test('creation hides unavailable actions and recovered identity exposes only val
 	);
 	await expect(title).toHaveValue('Création fictive menu local conservé');
 	const workflow = await openModulePages(page);
-	await expect(workflow.getByRole('link')).toHaveText(['Préparer', 'Quiz', 'Barème', 'Notation', 'Publication']);
+	await expect(workflow.getByRole('link')).toHaveText([
+		'Vue d’ensemble',
+		'Préparer',
+		'Quiz',
+		'Barème',
+		'Notation',
+		'Partage'
+	]);
 	await expect(page.getByRole('link', { name: /Voir la page publiée/ })).toHaveCount(0);
 	const notation = new URL(
 		(await workflow.getByRole('link', { name: 'Notation', exact: true }).getAttribute('href'))!,
@@ -216,7 +230,7 @@ test('module editor batched light dark inspection preserves sections errors and 
 	await readyModuleEditor(page);
 	await inspect('edit-navigation', async () => {
 		const workflow = await openModulePages(page);
-		await expect(workflow.getByRole('link')).toHaveCount(5);
+		await expect(workflow.getByRole('link')).toHaveCount(6);
 		for (const link of await workflow.getByRole('link').all()) {
 			await expectTarget(link);
 			const bounds = await link.boundingBox();

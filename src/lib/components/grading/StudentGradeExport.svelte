@@ -48,7 +48,8 @@
 			rubric.assessments,
 			rubric.results,
 			student,
-			rubric.contexts.find((item) => item.id === contextId)?.deadlines
+			rubric.contexts.find((item) => item.id === contextId)?.deadlines,
+			rubric.contexts.find((item) => item.id === contextId)?.latenessPolicy
 		).complete
 	);
 	async function download() {

@@ -4,10 +4,19 @@ import { migrate } from 'drizzle-orm/libsql/migrator';
 import { and, eq, sql } from 'drizzle-orm';
 import { createDatabase, type Database } from '../db/index.js';
 import { seedGradingFixtures } from '../db/testing/grading-fixtures.js';
-import { getGradeGrid, saveCorrection, replaceRubric } from './grading.js';
+import { getRubricScoreRanges, getGradeGrid, saveCorrection, saveSemesterComment, replaceRubric } from './grading.js';
+import { applyGradeDecision, gradeReviewToken, saveAnnualGradePolicy } from './grade-finalization.js';
 import { getFinalGradeExport, getStudentGradeExport } from './grade-export.js';
 import { projectStudentGradeExport } from '../../domain/student-export.js';
-import { assessmentDeadlines, classes, corrections, scores, students, teachingContexts } from '../db/schema.js';
+import {
+	assessmentDeadlines,
+	classes,
+	corrections,
+	scores,
+	students,
+	teachingContexts,
+	finalizedStudentGrades
+} from '../db/schema.js';
 let client: Client, db: Database, ids: Awaited<ReturnType<typeof seedGradingFixtures>>;
 beforeEach(async () => {
 	client = createClient({ url: ':memory:' });
@@ -16,6 +25,16 @@ beforeEach(async () => {
 	ids = await seedGradingFixtures(db);
 });
 afterEach(() => client.close());
+const currentGrid = () => getGradeGrid(db, ids.module, ids.currentContext);
+const correctionDraft = (row: Awaited<ReturnType<typeof currentGrid>>['students'][number]['corrections'][number]) => ({
+	expectedRevision: row.revision,
+	rubricRevision: row.rubricRevision,
+	status: row.status,
+	submittedAt: row.submittedAt,
+	submissionUrl: row.submissionUrl,
+	latenessDecision: row.latenessDecision,
+	scores: row.scores
+});
 async function completeClass() {
 	const grid = await getGradeGrid(db, ids.module, ids.currentContext);
 	for (const student of grid.students)
@@ -33,6 +52,150 @@ async function completeClass() {
 		}
 }
 describe('Saved final grade export', () => {
+	it('freezes reviewed class and student results, supports exact replay, and explicitly reopens them', async () => {
+		const contextId = ids.currentContext;
+		const review = async () => gradeReviewToken(await getGradeGrid(db, ids.module, contextId));
+		const decide = async (action: 'finalize' | 'reopen') => ({
+			contextId,
+			action,
+			reviewToken: await review(),
+			requestId: crypto.randomUUID()
+		});
+		await expect(applyGradeDecision(db, await decide('finalize'))).rejects.toMatchObject({ status: 409 });
+		await completeClass();
+		const command = await decide('finalize');
+		const row = (await getGradeGrid(db, ids.module, contextId)).students[0].corrections[0];
+		const { assessmentId } = row;
+		const correction = correctionDraft(row);
+		await saveCorrection(db, contextId, ids.students[0], assessmentId, correction);
+		await expect(applyGradeDecision(db, command)).rejects.toMatchObject({ status: 409 });
+		const current = await decide('finalize');
+		const receipt = await applyGradeDecision(db, current);
+		const saved = await getStudentGradeExport(db, contextId, ids.students[0]);
+		expect(saved.finalizedAt).toBe(receipt.finalizedAt);
+		expect(saved.results[0].mark).toBe(20);
+		expect((await getFinalGradeExport(db, contextId)).finalizedAt).toBe(receipt.finalizedAt);
+		const live = (await currentGrid()).rubric!;
+		await replaceRubric(db, ids.module, {
+			expectedRevision: live.module.revision,
+			assessments: live.assessments.map((a) => ({ ...a, title: 'Revised ' + a.title })),
+			results: live.results,
+			contexts: live.contexts.map(({ id, expectedRevision, deadlines }) => ({ id, expectedRevision, deadlines }))
+		});
+		expect(await getStudentGradeExport(db, contextId, ids.students[0])).toEqual(saved);
+		await expect(
+			saveCorrection(db, contextId, ids.students[0], assessmentId, {
+				...correction,
+				expectedRevision: row.revision + 1
+			})
+		).rejects.toMatchObject({ status: 409 });
+		await applyGradeDecision(db, await decide('reopen'));
+		expect(await applyGradeDecision(db, current)).toEqual(receipt);
+		expect((await getGradeGrid(db, ids.module, contextId)).finalization?.finalizedAt).toBeNull();
+	});
+	it('changes only the selected year and rejects a stale policy command', async () => {
+		const context = (await currentGrid()).rubric!.contexts.find((item) => item.id === ids.currentContext)!;
+		const old = await getStudentGradeExport(db, context.id, ids.students[0]);
+		const history = await getGradeGrid(db, ids.module, ids.oldContext, true);
+		const archived = history.rubric!.contexts.find((item) => item.id === ids.oldContext)!;
+		const command = {
+			academicYear: context.academicYear,
+			expectedRevision: 0,
+			pointsPerDay: 2,
+			limitDays: 5,
+			afterLimit: 'cap' as const
+		};
+		const applied = await saveAnnualGradePolicy(db, command);
+		expect(await saveAnnualGradePolicy(db, command)).toEqual(applied);
+		const other = await getGradeGrid(db, ids.module, ids.oldContext, true);
+		expect(other.rubric!.contexts.find((item) => item.id === ids.oldContext)?.latenessPolicy).toEqual(
+			archived.latenessPolicy
+		);
+		await expect(saveAnnualGradePolicy(db, { ...command, academicYear: archived.academicYear })).rejects.toMatchObject({
+			status: 409
+		});
+		const next = await getStudentGradeExport(db, context.id, ids.students[0]);
+		expect(next.sections.find((s) => s.kind === 'project')!.penalty).toBe(4);
+		expect(next.results[0].mark).toBeLessThan(old.results[0].mark);
+		await expect(saveAnnualGradePolicy(db, { ...command, pointsPerDay: 3 })).rejects.toMatchObject({ status: 409 });
+	});
+	it('identifies existing raw scores affected by a smaller maximum without exposing students or finalized work', async () => {
+		const grid = await currentGrid();
+		const line = grid.rubric!.assessments[0].lines[0];
+		const scoresByLine = await getRubricScoreRanges(db, ids.module);
+		expect(scoresByLine[line.id]).toBe(
+			Math.max(
+				...grid.students.flatMap((s) =>
+					s.corrections.flatMap((c) =>
+						c.scores.filter((p) => p.lineId === line.id && p.points !== null).map((p) => p.points!)
+					)
+				)
+			)
+		);
+		expect(Object.values(scoresByLine).every((n) => typeof n === 'number')).toBe(true);
+		await completeClass();
+		await applyGradeDecision(db, {
+			contextId: ids.currentContext,
+			action: 'finalize',
+			reviewToken: await gradeReviewToken(await currentGrid()),
+			requestId: crypto.randomUUID()
+		});
+		expect(await getRubricScoreRanges(db, ids.module)).toEqual({});
+	});
+	it('acknowledges exact draft retries and retains later changes independently for scores and comments', async () => {
+		const person = (await currentGrid()).students[0];
+		const row = person.corrections[0];
+		const id = crypto.randomUUID();
+		const input = correctionDraft(row);
+		const save = (body: typeof input, key: string) =>
+			saveCorrection(db, ids.currentContext, person.id, row.assessmentId, body, false, key);
+		const response = await save(input, id);
+		expect(await save(input, id)).toEqual(response);
+		await expect(save({ ...input, status: 'to_evaluate' }, id)).rejects.toMatchObject({ status: 409 });
+		const comment = { expectedRevision: person.comment.revision, content: 'Private observation' };
+		const saveComment = (body: typeof comment, key: string) =>
+			saveSemesterComment(db, ids.currentContext, person.id, body, false, key);
+		const commentKey = crypto.randomUUID();
+		const ack = await saveComment(comment, commentKey);
+		expect(await saveComment(comment, commentKey)).toEqual(ack);
+		await saveComment({ expectedRevision: ack.revision, content: 'Later observation' }, crypto.randomUUID());
+		await expect(saveComment(comment, commentKey)).rejects.toMatchObject({ status: 409 });
+		await save({ ...input, expectedRevision: input.expectedRevision + 1 }, crypto.randomUUID());
+		await expect(save(input, id)).rejects.toMatchObject({ status: 409 });
+		expect((await currentGrid()).students[0].comment.content).toBe('Later observation');
+	});
+	it('does not attest a late roster addition and erases one person’s frozen details on removal', async () => {
+		await completeClass();
+		const before = await currentGrid();
+		const context = before.rubric!.contexts.find((ctx) => ctx.id === ids.currentContext)!;
+		const person = before.students[0];
+		await applyGradeDecision(db, {
+			contextId: context.id,
+			action: 'finalize',
+			reviewToken: await gradeReviewToken(before),
+			requestId: crypto.randomUUID()
+		});
+		const frozen = await getStudentGradeExport(db, context.id, person.id);
+		const [snapshot] = await db
+			.select()
+			.from(finalizedStudentGrades)
+			.where(eq(finalizedStudentGrades.studentId, person.id));
+		expect(snapshot.corrections.every((record) => !('submissionUrl' in record))).toBe(true);
+		expect(snapshot).not.toHaveProperty('comment');
+		const late = { id: crypto.randomUUID(), classId: context.classId!, name: 'New fictional student', position: 30 };
+		await db.insert(students).values(late);
+		await expect(getStudentGradeExport(db, context.id, late.id)).rejects.toMatchObject({ status: 409 });
+		await expect(getFinalGradeExport(db, context.id)).rejects.toMatchObject({ status: 409 });
+		expect(await getStudentGradeExport(db, context.id, person.id)).toEqual(frozen);
+		await db.delete(students).where(eq(students.id, late.id));
+		await db.delete(students).where(eq(students.id, person.id));
+		expect(
+			await db.select().from(finalizedStudentGrades).where(eq(finalizedStudentGrades.studentId, person.id))
+		).toEqual([]);
+		const remaining = await getFinalGradeExport(db, context.id);
+		expect(remaining.students.map((entry) => entry.name)).toEqual(before.students.slice(1).map((entry) => entry.name));
+		await expect(getStudentGradeExport(db, context.id, person.id)).rejects.toMatchObject({ status: 404 });
+	});
 	it.each([1, 30])('scopes an individual snapshot in a class of %s students', async (size) => {
 		const classId = crypto.randomUUID();
 		const contextId = crypto.randomUUID();

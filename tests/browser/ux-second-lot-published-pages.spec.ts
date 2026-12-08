@@ -18,10 +18,10 @@ test('unpublished pages lead to preparation for zero, one and several available 
 	try {
 		await db.update(tables.modulePublications).set({ unpublishedAt: new Date() });
 		await page.reload();
-		await expect(page.getByRole('heading', { level: 1, name: 'Pages publiées', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Liens étudiants', exact: true })).toBeVisible();
 		await expect(page.getByText(/Choisissez une classe pour consulter/)).toHaveCount(0);
 
-		const action = page.getByRole('link', { name: 'Choisir un module à publier', exact: true });
+		const action = page.getByRole('link', { name: 'Ouvrir mes cours', exact: true });
 		await expect(action).toHaveAttribute('href', '/enseignant/modules');
 		await expect(page.getByRole('list', { name: 'Modules à préparer', exact: true })).toHaveCount(0);
 		await page.screenshot({ path: info.outputPath('pages-unpublished.png'), fullPage: true });
@@ -30,7 +30,7 @@ test('unpublished pages lead to preparation for zero, one and several available 
 		await expect(action).toHaveCount(1);
 		await action.click();
 		await expect(page).toHaveURL(`${app.origin}/enseignant/modules`);
-		await expect(page.getByRole('heading', { level: 1, name: 'Mes modules', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Mes cours', exact: true })).toBeVisible();
 		await db.update(tables.modules).set({ pausedAt: new Date() });
 		await page.goto(`${app.origin}/enseignant/vue-etudiante`);
 		await expect(action).toHaveAttribute('href', '/enseignant/modules');

@@ -1,3 +1,4 @@
+import { personalQuizCode } from './support/quiz-admission.js';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
 import { eq } from 'drizzle-orm';
@@ -337,7 +338,10 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	await expect(start).toBeDisabled();
 	const admission = {
 		headers: { Origin: app.origin },
-		data: { participantId: fixture.roster[0].id, fullscreenConfirmed: true }
+		data: {
+			code: await personalQuizCode(context.request, app.origin, runId, fixture.roster[0].id),
+			fullscreenConfirmed: true
+		}
 	};
 	const prepared = await context.request.put(roomUrl, admission);
 	expect(prepared.status()).toBe(200);
@@ -345,7 +349,13 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	expect(joined.status()).toBe(200);
 	const second = await browser.newContext();
 	try {
-		const secondAdmission = { ...admission, data: { ...admission.data, participantId: fixture.roster[1].id } };
+		const secondAdmission = {
+			...admission,
+			data: {
+				...admission.data,
+				code: await personalQuizCode(context.request, app.origin, runId, fixture.roster[1].id)
+			}
+		};
 		expect((await second.request.put(roomUrl, secondAdmission)).status()).toBe(200);
 		expect((await second.request.post(roomUrl, secondAdmission)).status()).toBe(200);
 	} finally {
@@ -556,9 +566,17 @@ test('reviews homonyms in person and requires a fresh review after an anonymous 
 				return studentPage;
 			})
 		);
-		const choose = (studentPage: Page) => studentPage.getByLabel('Votre prénom et nom', { exact: true });
+		const choose = (studentPage: Page) => studentPage.getByLabel('Code individuel', { exact: true });
 		const claim = async (studentPage: Page, marker: string) => {
-			await choose(studentPage).selectOption({ label: `${original.name} · repère ${marker}` });
+			await expect(studentPage.getByText(original.name, { exact: false })).toHaveCount(0);
+			await choose(studentPage).fill(
+				await personalQuizCode(
+					context.request,
+					app.origin,
+					fixture.runId,
+					marker === markers[0] ? original.id : peer.id
+				)
+			);
 			await studentPage.getByRole('button', { name: 'Rejoindre la salle', exact: true }).click();
 			await expect(studentPage.getByRole('heading', { name: 'Vous êtes dans la salle' })).toBeVisible();
 			await expect(studentPage.getByText(`${original.name} · repère ${marker}`, { exact: true })).toBeVisible();

@@ -169,12 +169,26 @@
 		})
 	);
 	const proposedInput = $derived(proposalInput(review));
-	const recorded = $derived(calculateStudent(rubric.assessments, rubric.results, review.student, context?.deadlines));
+	const recorded = $derived(
+		calculateStudent(rubric.assessments, rubric.results, review.student, context?.deadlines, context?.latenessPolicy)
+	);
 	const proposed = $derived(
-		calculateStudent(rubric.assessments, rubric.results, proposalPreview(review, proposedInput), context?.deadlines)
+		calculateStudent(
+			rubric.assessments,
+			rubric.results,
+			proposalPreview(review, proposedInput),
+			context?.deadlines,
+			context?.latenessPolicy
+		)
 	);
 	const retained = $derived(
-		calculateStudent(rubric.assessments, rubric.results, proposalPreview(review, current), context?.deadlines)
+		calculateStudent(
+			rubric.assessments,
+			rubric.results,
+			proposalPreview(review, current),
+			context?.deadlines,
+			context?.latenessPolicy
+		)
 	);
 	const diagnostics = $derived.by(() => {
 		const groups = rubric.assessments.flatMap((item) => {
@@ -223,7 +237,7 @@
 		return `${sum} / ${lines.reduce((total, line) => total + line.maxPoints, 0)}${complete ? '' : ' · incomplet'}`;
 	}
 	function delayLabel() {
-		return projectDelayLabel(assessment, record, deadline);
+		return projectDelayLabel(assessment, record, deadline, context?.latenessPolicy);
 	}
 	async function focusError() {
 		notify(errorMessage, 'error');

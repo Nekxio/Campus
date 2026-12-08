@@ -41,7 +41,7 @@ test('publication without a class opens association directly and offers a return
 		}
 	}
 	await schoolClass.selectOption(app.ids.currentClass);
-	await (await openModulePages(page)).getByRole('link', { name: 'Publication', exact: true }).click();
+	await (await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true }).click();
 	await expect(page.getByRole('alertdialog', { name: 'Quitter le module ?', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
 	await expect(schoolClass).toHaveValue(app.ids.currentClass);
@@ -52,7 +52,7 @@ test('publication without a class opens association directly and offers a return
 	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
 	expect((await saved).status()).toBe(200);
 	await expect(page.getByText('Module enregistré.', { exact: true })).toBeVisible();
-	await (await openModulePages(page)).getByRole('link', { name: 'Publication', exact: true }).click();
+	await (await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Première publication', exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Associer une classe', exact: true })).toHaveCount(0);
 	await page.screenshot({

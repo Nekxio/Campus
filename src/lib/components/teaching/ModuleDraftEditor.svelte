@@ -8,6 +8,7 @@
 		toModuleEditorInput,
 		type ModuleEditorInput
 	} from './module-editor-input.js';
+	import { reconcileCourseEdits, type CourseEditChoice, type CourseConflict } from './course-reconciliation.js';
 	import { cn } from '#lib/utils.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import SectionHeader from '#lib/components/shared/SectionHeader.svelte';
@@ -18,7 +19,7 @@
 	import ModulePreparation from './ModulePreparation.svelte';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -120,7 +121,7 @@
 	let errorMessage = $state('');
 	let errorTitle = $state('Enregistrement non confirmé');
 	let conflict = $state(false);
-	let status = $state(untrack(() => (initial && page.state.createdModuleId === initial.id ? 'Brouillon créé.' : '')));
+	let status = $state(untrack(() => (initial && page.state.createdModuleId === initial.id ? 'Cours créé.' : '')));
 	let statusKind = $state<'success' | 'warning'>('success');
 	let creationConfirmed = $state(false);
 	let saveUnconfirmed = $state(false);
@@ -130,7 +131,18 @@
 	let destination = $state<ResolvedPathname>(resolve('/'));
 	let allowNavigation = false;
 	let creationCommand: ModuleCreationCommand | undefined;
+	let baseEditor = $state.raw(untrack(() => $state.snapshot($formData)));
 	let baseline = $state(untrack(() => moduleEditorFingerprint($formData)));
+	let conflictVersion = $state.raw<ModuleDetail | null>(null);
+	let conflicts = $state.raw<CourseConflict[]>([]);
+	let choices = $state<Record<string, CourseEditChoice>>({});
+	let online = $state(true);
+	onMount(() => {
+		online = navigator.onLine;
+	});
+	let lastAutomatic = '';
+	let automatic = $state(false);
+	let validationPending = $state(false);
 	const dirty = $derived(moduleEditorFingerprint($formData) !== baseline);
 	const canSave = $derived(!pending && (moduleId === null || dirty || saveUnconfirmed));
 	const privateReferenceCount = $derived(
@@ -186,7 +198,11 @@
 		persistedLessonIds = value.contexts.flatMap((context) => context.lessons.map((lesson) => lesson.id));
 		conflict = false;
 		errorMessage = '';
+		baseEditor = $state.snapshot($formData);
 		baseline = moduleEditorFingerprint($formData);
+		conflictVersion = null;
+		conflicts = [];
+		choices = {};
 	}
 	function sectionFor(path: string) {
 		if (path.startsWith('contexts') || path === 'addClassId') return 'planning';
@@ -253,6 +269,24 @@
 		}
 		return labels[parts.at(-1) ?? ''] ?? 'Module';
 	}
+	const conflictLabel = (parts: string[]) => {
+		let cursor: unknown = $formData;
+		const indexed: string[] = [];
+		for (const part of parts) {
+			if (Array.isArray(cursor)) {
+				const index = cursor.findIndex(
+					(item) => typeof item === 'object' && item !== null && (item.id === part || item.assessmentId === part)
+				);
+				if (index < 0) return fieldLabel(indexed.join('.'));
+				indexed.push(String(index));
+				cursor = cursor[index];
+			} else {
+				indexed.push(part);
+				cursor = cursor && typeof cursor === 'object' ? (cursor as Record<string, unknown>)[part] : undefined;
+			}
+		}
+		return fieldLabel(indexed.join('.'));
+	};
 	function applyRequestErrors(fields: Record<string, string>) {
 		const snapshot = form.capture();
 		for (const [rawPath, message] of Object.entries(friendlyModuleFields(fields))) {
@@ -308,9 +342,61 @@
 			);
 		return validateModuleDetail(await response.json(), id);
 	}
-	async function save(event: SubmitEvent) {
-		event.preventDefault();
-		if (!canSave) return;
+	const showVersion = (value: unknown) =>
+		value === undefined
+			? 'Élément supprimé'
+			: typeof value === 'string'
+				? value || 'Vide'
+				: JSON.stringify(value, null, 2);
+	const resolveConflict = (saved: ModuleDetail) => {
+		const current = toModuleEditorInput(saved);
+		const merged = reconcileCourseEdits(baseEditor, $formData, current, choices);
+		conflictVersion = saved;
+		conflicts = merged.conflicts;
+		if (conflicts.length) return;
+		applySaved(saved);
+		$formData = { ...merged.value, contexts: reconcileContextRevisions(merged.value.contexts, saved) };
+		lastAutomatic = '';
+		status = dirty ? 'Modifications réunies. Enregistrement en cours.' : 'La version enregistrée est à jour.';
+	};
+	const loadConflict = async () => {
+		if (!moduleId) return;
+		const saved = await readSavedModule(moduleId);
+		resolveConflict(saved);
+	};
+	$effect(() => {
+		const fingerprint = moduleEditorFingerprint($formData);
+		if (
+			!moduleId ||
+			!dirty ||
+			pending ||
+			conflict ||
+			!online ||
+			confirmOpen ||
+			saveUnconfirmed ||
+			fingerprint === lastAutomatic
+		)
+			return;
+		const timer = setTimeout(() => {
+			lastAutomatic = fingerprint;
+			void save(undefined, true);
+		}, 1100);
+		return () => clearTimeout(timer);
+	});
+	const reconnect = () => {
+		online = true;
+		lastAutomatic = '';
+		if (!dirty || pending || !moduleId) return;
+		if (saveUnconfirmed || conflict)
+			void loadConflict().catch(() => {
+				errorMessage = 'Connexion rétablie. Réessayez de charger la version enregistrée.';
+			});
+	};
+	async function save(event?: SubmitEvent, background = false) {
+		event?.preventDefault();
+		if (!canSave || conflict || !online) return;
+		automatic = background;
+		validationPending = false;
 		pending = true;
 		errorMessage = '';
 		errorTitle = 'Enregistrement non confirmé';
@@ -340,8 +426,12 @@
 			let payload: ModuleDraft;
 			if (command) payload = command.payload;
 			else {
-				const validated = await form.validateForm({ update: true, focusOnError: false });
+				const validated = await form.validateForm({ update: !background, focusOnError: false });
 				if (!validated.valid) {
+					if (background) {
+						validationPending = true;
+						return;
+					}
 					errorMessage = 'Vérifiez les champs indiqués. Vos saisies sont conservées.';
 					await focusErrors();
 					return;
@@ -353,6 +443,7 @@
 			if (!requestedId) throw new Error('Missing module identity.');
 			const decode = (value: unknown) => validateModuleDetail(value, requestedId);
 			updateAttempted = !creating;
+			const submittedEditor = $state.snapshot($formData);
 			const saved = creating
 				? await actionTransport.submit(actionPath, { id: requestedId, draft: payload }, decode)
 				: await actionTransport.submit(actionPath, { ...payload, expectedRevision: revision }, decode);
@@ -369,12 +460,18 @@
 				conflict = false;
 				errors.set({});
 				creationConfirmed = true;
-				status = 'Brouillon créé.';
+				status = 'Cours créé.';
 				return;
 			}
+			const editsSinceSubmit = reconcileCourseEdits(submittedEditor, $formData, toModuleEditorInput(saved));
 			applySaved(saved);
+			if (!creating)
+				$formData = {
+					...editsSinceSubmit.value,
+					contexts: reconcileContextRevisions(editsSinceSubmit.value.contexts, saved)
+				};
 			creationCommand = undefined;
-			status = creating ? '' : 'Module enregistré.';
+			status = creating || background ? '' : 'Module enregistré.';
 			if (creating) {
 				try {
 					allowNavigation = true;
@@ -392,11 +489,11 @@
 					await goto(createdDestination, { state: { ...page.state, createdModuleId: saved.id } });
 				} catch {
 					statusKind = 'warning';
-					status = 'Brouillon créé. Vous pouvez continuer à le modifier ici.';
+					status = 'Cours créé. Vous pouvez continuer à le modifier ici.';
 				} finally {
 					allowNavigation = false;
 				}
-			} else {
+			} else if (!background) {
 				try {
 					await refreshAll();
 				} catch {
@@ -413,6 +510,14 @@
 			if (!retainModuleCreation(error)) creationCommand = undefined;
 			if (error instanceof TeachingRequestError) {
 				conflict = error.status === 409;
+				if (conflict && moduleId && !creationCommand) {
+					try {
+						await loadConflict();
+						if (!conflict) return;
+					} catch {
+						conflictVersion = null;
+					}
+				}
 				if (conflict && creationCommand) {
 					try {
 						// Confirm identity only. A newer revision requires the explicit discard decision.
@@ -428,12 +533,13 @@
 					Object.fromEntries(Object.entries(error.fields).map(([path, text]) => [path.replace(/^draft\./, ''), text]))
 				);
 				errorMessage = conflict
-					? 'Le module ou son planning a changé depuis son ouverture. Vos saisies sont conservées. Rechargez la version actuelle avant de reprendre les modifications.'
+					? 'Une autre version du cours a été enregistrée. Choisissez les valeurs à conserver.'
 					: error.message;
 			} else errorMessage = 'Enregistrement impossible. Vos saisies sont conservées ; réessayez.';
-			await focusErrors();
+			if (!background) await focusErrors();
 		} finally {
 			pending = false;
+			automatic = false;
 		}
 	}
 	beforeNavigate((navigation) => {
@@ -559,7 +665,13 @@
 	};
 </script>
 
-<svelte:window onresize={() => revealFocusedField(document.activeElement)} />
+<svelte:window
+	ononline={reconnect}
+	onoffline={() => {
+		online = false;
+	}}
+	onresize={() => revealFocusedField(document.activeElement)}
+/>
 
 {#snippet moduleName()}
 	<EditorFields id="module-title" label="Nom du module" {form} name="title" required maxlength={200} />
@@ -588,29 +700,39 @@
 {/snippet}
 
 {#snippet saveButton()}
-	<Button type="submit" form="module-form" disabled={!canSave} onpointerdown={retainActionPointer}
+	<Button
+		type="submit"
+		form="module-form"
+		disabled={!canSave || conflict || !online}
+		onpointerdown={retainActionPointer}
 		>{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
 			? 'Enregistrement…'
 			: moduleId
 				? 'Enregistrer le module'
-				: 'Créer le brouillon'}</Button
+				: 'Créer le cours'}</Button
 	>
 {/snippet}
 
 {#snippet editorActions()}
 	<div class={cn('editor-save-bar', !completeEditor && 'short-save-bar')} bind:this={saveBar}>
 		<div role="status" aria-live="polite" class="min-h-5 text-sm text-muted-foreground">
-			{pending
-				? 'Enregistrement du module en cours…'
-				: saveUnconfirmed
-					? 'Enregistrement non confirmé. Vos saisies sont conservées.'
-					: dirty
-						? creationConfirmed
-							? 'Brouillon créé. Vos modifications actuelles restent à enregistrer.'
-							: 'Modifications non enregistrées.'
-						: moduleId
-							? 'Toutes les modifications sont enregistrées.'
-							: 'Le brouillon n’est pas encore créé.'}
+			{!online
+				? 'Hors connexion. Vos saisies sont conservées dans cette page.'
+				: conflict
+					? 'Conflit à résoudre.'
+					: pending
+						? 'Enregistrement du cours en cours…'
+						: saveUnconfirmed
+							? 'Enregistrement non confirmé. Vos saisies sont conservées.'
+							: dirty && validationPending
+								? 'Saisie conservée. Complétez les champs pour enregistrer.'
+								: dirty
+									? creationConfirmed
+										? 'Cours créé. Vos modifications actuelles restent à enregistrer.'
+										: 'Modifications en cours d’enregistrement.'
+									: moduleId
+										? 'Toutes les modifications sont enregistrées.'
+										: 'Le cours sera privé à sa création.'}
 		</div>
 		<div class="flex flex-wrap items-center gap-3">
 			<Button
@@ -629,31 +751,29 @@
 <ActionNotice message={status} kind={statusKind} />
 
 <div class="module-editor page-sections">
-	{#if data.module?.needsReview}<Alert.Root role="region" aria-label="Brouillon à relire">
-			<CircleAlertIcon aria-hidden="true" /><Alert.Title>Brouillon à relire avant publication</Alert.Title>
+	{#if data.module?.needsReview}<Alert.Root role="region" aria-label="Modifications à relire">
+			<CircleAlertIcon aria-hidden="true" /><Alert.Title>Modifications à relire</Alert.Title>
 			<Alert.Description
 				><ul>
 					{#each data.module.agentChanges ?? [] as change, index (index)}<li>{change}</li>{/each}
 				</ul>
-				La page publique conserve sa dernière version jusqu’à votre décision dans Publication.</Alert.Description
+				Consultez les différences et la version visible par les étudiants dans Partage.</Alert.Description
 			>
 		</Alert.Root>{/if}
 	{#snippet moduleHeading()}
 		<div class="module-heading section-header" data-persisted={Boolean(moduleId)}>
 			<div class="flex min-w-0 flex-col gap-label">
 				<h1 class="min-w-0 page-title">
-					{moduleId ? $formData.title || initial?.title : 'Créer un module'}
+					{moduleId ? $formData.title || initial?.title : 'Créer un cours'}
 				</h1>
 				<p class="min-w-0 text-sm text-muted-foreground">
 					{#if openedClass || creationClass}{@const schoolClass = openedClass ?? creationClass!}
 						{schoolClass.name}{#if schoolClass.academicYear !== currentAcademicYear()}
 							· {schoolClass.academicYear}{/if}<span aria-hidden="true"> · </span>
 					{/if}
-					{moduleId ? 'Préparation privée' : 'Nouveau brouillon'}
+					{moduleId ? 'Préparation privée' : 'Nouveau cours privé'}
 				</p>
-				{#if !moduleId}<p class="text-sm text-muted-foreground">
-						Donnez un nom au module pour créer le brouillon.
-					</p>{/if}
+				{#if !moduleId}<p class="text-sm text-muted-foreground">Le nom suffit pour créer le cours.</p>{/if}
 			</div>
 			<div class="section-actions">
 				{#if moduleId && data.publishedPath}
@@ -727,6 +847,41 @@
 								</li>{/each}
 						</ul>
 					{/if}
+					{#if conflict && conflictVersion && conflicts.length}
+						{#each conflicts as change (change.key)}
+							<fieldset class="min-w-0 space-y-2 border-b pb-3">
+								<legend class="font-medium">{conflictLabel(change.path)}</legend>
+								<details>
+									<summary>Version de départ</summary>
+									<pre class="wrap-anywhere whitespace-pre-wrap">{showVersion(change.base)}</pre>
+								</details>
+								{#each ['local', 'saved'] as which (which)}
+									<label class="flex min-h-11 items-start gap-2"
+										><input
+											type="radio"
+											name={change.key}
+											checked={choices[change.key] === which}
+											onchange={() => (choices[change.key] = which as CourseEditChoice)}
+										/>
+										<span
+											><strong>{which === 'local' ? 'Ma saisie' : 'Version enregistrée'}</strong>
+											<span class="block wrap-anywhere whitespace-pre-wrap"
+												>{showVersion(which === 'local' ? change.local : change.saved)}</span
+											></span
+										></label
+									>
+								{/each}
+							</fieldset>
+						{/each}
+						<Button
+							type="button"
+							class="self-start"
+							disabled={conflicts.some((item) => !choices[item.key]) || pending}
+							onclick={() => {
+								if (conflictVersion) resolveConflict(conflictVersion);
+							}}>Appliquer mes choix</Button
+						>
+					{/if}
 					{#if conflict}<Button
 							type="button"
 							variant="outline"
@@ -749,7 +904,7 @@
 		onfocusin={(event) => revealFocusedField(event.target)}
 		aria-busy={pending}
 	>
-		<fieldset disabled={pending} class="min-w-0">
+		<fieldset disabled={(pending && !automatic) || conflict} class="min-w-0">
 			{#if !completeEditor}
 				<div class="short-creation">
 					<WorkSurface element="div" class="flex min-w-0 flex-col gap-6">
@@ -777,7 +932,7 @@
 					<aside class="creation-guide">
 						<h2>Après la création</h2>
 						<p>Préparez le contenu, associez une classe et définissez les évaluations quand vous en avez besoin.</p>
-						<p>La publication reste une décision séparée, après votre vérification.</p>
+						<p>Vous pourrez activer le lien étudiant depuis Partage.</p>
 					</aside>
 				</div>
 			{:else}

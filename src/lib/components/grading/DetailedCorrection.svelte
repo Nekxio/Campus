@@ -6,10 +6,16 @@
 		students: StudentGrading[];
 		studentId: string;
 		requestedAssessmentId?: string | null;
+		queueMode?: string;
+		finalization?: { finalizedAt: string | null; revision: number };
 	};
 </script>
 
 <script lang="ts">
+	import { formatMark } from '#lib/domain/grade-calculation.js';
+	import { projectStudentGradeExport } from '#lib/domain/student-export.js';
+	import { gradePolicyLabel } from '#lib/domain/grade-policy.js';
+	import StudentGradeExport from './StudentGradeExport.svelte';
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
@@ -19,15 +25,86 @@
 	import DetailedCorrectionDraft from './DetailedCorrectionDraft.svelte';
 	let { data }: { data: DetailedCorrectionData } = $props();
 	const student = $derived(data.students.find((item) => item.id === data.studentId));
+	const frozenDocument = $derived(student?.finalCalculation ? projectStudentGradeExport(data, student.id) : null);
 	let reloadVersion = $state(0);
+	let copyMessage = $state('');
+	const copyFrozenComment = async () => {
+		try {
+			await navigator.clipboard.writeText(student?.comment.content ?? '');
+			copyMessage = 'Commentaire copié.';
+		} catch {
+			copyMessage = 'Sélectionnez le commentaire pour le copier.';
+		}
+	};
 	async function reload() {
 		await refreshAll();
 		reloadVersion += 1;
 	}
 </script>
 
-{#if student && data.rubric.assessments.length > 0}
-	{#key `${data.contextId}:${data.studentId}:${data.requestedAssessmentId ?? ''}:${reloadVersion}`}
+{#if student && data.finalization?.finalizedAt}
+	<section class="grid min-w-0 gap-4 rounded-lg bg-card p-4">
+		<Button
+			class="justify-self-start"
+			variant="ghost"
+			href={resolve('/enseignant/notation') + `?module=${data.rubric.module.id}&contexte=${data.contextId}`}
+			>Retour à la notation</Button
+		>
+		<h1 class="page-title">{student.name}</h1>
+		<p>{data.rubric.module.title} · {data.rubric.contexts[0]?.className} · {data.rubric.contexts[0]?.academicYear}</p>
+		{#if student.finalCalculation}
+			<h2 class="panel-title">Résultats finalisés</h2>
+			<p class="text-sm text-muted-foreground">
+				Arrêtés le {new Date(data.finalization.finalizedAt).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })} · Barème
+				révision {data.rubric.module.revision}.
+			</p>
+			<dl>
+				{#each data.rubric.results as result (result.id)}<div class="flex flex-wrap gap-3">
+						<dt>{result.title}</dt>
+						<dd class="font-semibold">{formatMark(student.finalCalculation.results[result.id].mark)} /20</dd>
+					</div>{/each}
+			</dl>
+			<details>
+				<summary class="cursor-pointer py-3">Référentiel de calcul</summary>
+				<p class="mb-2 text-sm">{gradePolicyLabel(data.rubric.contexts[0]?.latenessPolicy)}</p>
+				{#each frozenDocument?.sections ?? [] as section, sectionIndex (data.rubric.assessments[sectionIndex].id)}
+					<details class="border-t py-1">
+						<summary class="cursor-pointer py-2 text-sm font-medium"
+							>{section.title} · {section.mark === null ? 'En attente' : formatMark(section.mark) + ' /20'} · {section.weight}</summary
+						>
+						{#if section.kind === 'project'}<p class="mb-2 text-sm">
+								Note avant pénalité · {formatMark(section.rawMark)} /20. {section.latenessDecision === 'exempt'
+									? 'Exception de retard accordée.'
+									: section.latenessDecision === 'refused'
+										? 'Projet refusé.'
+										: `Retard de ${section.latenessDays} jour${section.latenessDays > 1 ? 's' : ''} · pénalité de ${formatMark(section.penalty)} point${section.penalty > 1 ? 's' : ''}.`}
+							</p>{/if}
+						{#each section.groups as group, groupIndex (data.rubric.assessments[sectionIndex].groups[groupIndex].id)}
+							<h3 class="mt-2 text-sm font-medium">{group.title}</h3>
+							<dl class="text-sm">
+								{#each group.lines as line, lineIndex (lineIndex)}<div class="flex flex-wrap justify-between gap-2">
+										<dt>{line.label}</dt>
+										<dd class="tabular-nums">{line.points ?? 'Non renseigné'} / {line.maximum}</dd>
+									</div>{/each}
+							</dl>
+						{/each}
+						{#each section.contributions as contribution, index (index)}<p class="mt-2 text-sm">
+								{contribution.title} · contribution de {formatMark(contribution.mark)} /20.
+							</p>{/each}
+					</details>
+				{/each}
+			</details>
+			<StudentGradeExport rubric={data.rubric} contextId={data.contextId} {student} />
+			{#if student.comment.content}<details>
+					<summary class="cursor-pointer py-3">Commentaire semestriel privé</summary>
+					<p class="mb-2 wrap-anywhere whitespace-pre-wrap">{student.comment.content}</p>
+					<Button type="button" variant="outline" onclick={copyFrozenComment}>Copier le commentaire</Button
+					>{#if copyMessage}<p role="status">{copyMessage}</p>{/if}
+				</details>{/if}
+		{:else}<p>Cet étudiant a rejoint la classe après sa finalisation. Rouvrez la notation pour l’évaluer.</p>{/if}
+	</section>
+{:else if student && data.rubric.assessments.length > 0}
+	{#key `${data.contextId}:${data.studentId}:${data.requestedAssessmentId ?? ''}:${data.queueMode}:${reloadVersion}`}
 		<DetailedCorrectionDraft {data} {student} onreload={reload} />
 	{/key}
 {:else}
