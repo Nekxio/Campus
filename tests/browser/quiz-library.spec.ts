@@ -92,7 +92,7 @@ test('a teacher can consult questions and answers from a closed year in the libr
 	const row = page.locator('#quiz-' + quiz.quizId);
 	const reading = page.getByRole('dialog', { name: quiz.content.title, exact: true });
 	await expect(async () => {
-		await page.getByRole('combobox', { name: 'État', exact: true }).selectOption('archive');
+		await page.getByRole('tab', { name: 'Archivés', exact: true }).click();
 		await page.getByRole('combobox', { name: 'Année', exact: true }).selectOption('2019-2020');
 		await row.getByRole('button', { name: 'Consulter ' + quiz.content.title, exact: true }).click();
 		await expect(reading).toBeVisible({ timeout: 500 });
@@ -221,4 +221,36 @@ test('the teacher distributes private individual codes and the public room shows
 	} finally {
 		await guest.close();
 	}
+});
+
+test('a teacher reads a selected question and its correct options without changing the saved quiz', async ({
+	app,
+	page
+}) => {
+	await activate(page, app);
+	const source = await app.call<NativeQuizFixture>('native-quiz');
+	const saved = () =>
+		page.request
+			.get(app.origin + '/api/teaching/quizzes/' + source.quizId)
+			.then((response) => response.json() as Promise<QuizDraft>);
+	const before = await saved();
+	await page.goto(app.origin + '/enseignant/quiz');
+	await page
+		.locator('#quiz-' + source.quizId)
+		.getByRole('link', { name: /Consulter/ })
+		.click();
+	const preview = page.getByRole('region', { name: 'Aperçu de la question' });
+	const [first, second] = before.content.questions;
+	await expect(preview.getByRole('heading', { name: first.prompt })).toBeVisible();
+	const picker = page.getByLabel('Question à consulter', { exact: true });
+	if (await picker.isVisible()) await picker.selectOption(second.id);
+	else await page.getByRole('button', { name: 'Question 2 · ' + second.prompt, exact: true }).click();
+	await expect(preview.getByRole('heading', { name: second.prompt })).toBeVisible();
+	for (const option of second.options) {
+		const row = preview.getByRole('listitem').filter({ hasText: option.text });
+		await expect(row).toBeVisible();
+		if (second.correctOptionIds.includes(option.id)) await expect(row).toContainText('Bonne réponse');
+	}
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect((await saved()).revision).toBe(before.revision);
 });
