@@ -38,7 +38,7 @@
 	};
 </script>
 
-<div class="flex flex-col gap-2">
+<div class="summary-identity flex flex-col gap-2">
 	<h2 class="panel-title">
 		{student.name}
 	</h2>
@@ -125,6 +125,18 @@
 	.module-results {
 		padding: 1rem;
 		border-radius: var(--radius);
-		background: var(--accent);
+	}
+
+	.summary-identity h2 {
+		font: 620 clamp(1.5rem, 2.4vw, 2.3rem)/1.09 var(--font-ui);
+		letter-spacing: -0.03em;
+	}
+	.module-results {
+		border-block: 1px solid var(--border);
+		padding-block: 0.8rem;
+	}
+	.module-results {
+		background: var(--muted);
+		border: 0;
 	}
 </style>

@@ -60,7 +60,7 @@
 </script>
 
 <section
-	class="grid min-w-0 gap-4 rounded-lg bg-card p-4"
+	class="queue-work min-w-0"
 	aria-label={mode === 'blocages' ? 'Blocages de l’export' : 'Corrections par évaluation'}
 >
 	<header>
@@ -71,7 +71,7 @@
 				: 'Suivez la même évaluation d’un étudiant au suivant.'}
 		</p>
 	</header>
-	<div class="grid gap-3 sm:grid-cols-2">
+	<div class="queue-filters">
 		{#if mode === 'evaluations'}<div>
 				<Label for="queue-assessment">Évaluation à corriger</Label><NativeSelect.Root
 					id="queue-assessment"
@@ -92,40 +92,91 @@
 			/>
 		</div>
 	</div>
-	<p role="status" class="text-sm text-muted-foreground">
-		{filtered.length} correction{filtered.length > 1 ? 's' : ''}
-		{mode === 'blocages' ? 'à traiter' : ''}
-	</p>
-	{#if filtered.length}
-		<ol class="divide-y">
-			{#each filtered.slice(0, limit) as entry (entry.studentId + entry.assessmentId)}
-				<li class="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2">
-					<div class="min-w-0 flex-1">
-						<strong class="text-sm wrap-anywhere">{entry.name}</strong>
-						<p class="text-sm wrap-anywhere text-muted-foreground">
-							{mode === 'blocages' ? entry.assessmentTitle + ' · ' : ''}{entry.reason}
-						</p>
-					</div>
-					<Button
-						variant="outline"
-						href={href(entry)}
-						aria-label={'Ouvrir ' + entry.assessmentTitle + ' pour ' + entry.name}
-						>{grid.finalization?.finalizedAt ? 'Consulter' : 'Ouvrir'}</Button
-					>
-				</li>
-			{/each}
-		</ol>
-		{#if filtered.length > limit}<Button
-				type="button"
-				class="justify-self-start"
-				variant="outline"
-				onclick={() => (limit += 40)}>Afficher la suite</Button
-			>{/if}
-	{:else}<p class="text-sm">
-			{search
-				? 'Aucune correction ne correspond à la recherche.'
-				: status.ready
-					? 'Tous les résultats requis sont complets.'
-					: status.reason || 'Aucune correction à afficher.'}
-		</p>{/if}
+	<div class="queue-list">
+		<p role="status" class="text-sm text-muted-foreground">
+			{filtered.length} correction{filtered.length > 1 ? 's' : ''}
+			{mode === 'blocages' ? 'à traiter' : ''}
+		</p>
+		{#if filtered.length}
+			<ol class="divide-y">
+				{#each filtered.slice(0, limit) as entry (entry.studentId + entry.assessmentId)}
+					<li class="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2">
+						<div class="min-w-0 flex-1">
+							<strong class="text-sm wrap-anywhere">{entry.name}</strong>
+							<p class="text-sm wrap-anywhere text-muted-foreground">
+								{mode === 'blocages' ? entry.assessmentTitle + ' · ' : ''}{entry.reason}
+							</p>
+						</div>
+						<Button
+							variant="outline"
+							href={href(entry)}
+							aria-label={'Ouvrir ' + entry.assessmentTitle + ' pour ' + entry.name}
+							>{grid.finalization?.finalizedAt ? 'Consulter' : 'Ouvrir'}</Button
+						>
+					</li>
+				{/each}
+			</ol>
+			{#if filtered.length > limit}<Button
+					type="button"
+					class="justify-self-start"
+					variant="outline"
+					onclick={() => (limit += 40)}>Afficher la suite</Button
+				>{/if}
+		{:else}<p class="text-sm">
+				{search
+					? 'Aucune correction ne correspond à la recherche.'
+					: status.ready
+						? 'Tous les résultats requis sont complets.'
+						: status.reason || 'Aucune correction à afficher.'}
+			</p>{/if}
+	</div>
 </section>
+
+<style>
+	.queue-work {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: 1rem;
+	}
+	.queue-filters {
+		display: grid;
+		gap: 0.75rem;
+		align-content: start;
+	}
+	.queue-list {
+		display: grid;
+		gap: 0.5rem;
+	}
+	.queue-list ol {
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		padding-inline: 1rem;
+	}
+	.queue-filters :global([data-slot='native-select-wrapper']) {
+		width: 100%;
+	}
+	.queue-list li {
+		align-items: center;
+		padding-block: 0.68rem;
+	}
+	.queue-filters :global(label) {
+		display: block;
+		margin-bottom: 0.3rem;
+	}
+	@media (min-width: 70rem) {
+		.queue-work {
+			grid-template-columns: minmax(13rem, 0.6fr) minmax(0, 1.9fr);
+			column-gap: clamp(1.5rem, 4vw, 4rem);
+		}
+		.queue-work header {
+			grid-column: 1/-1;
+		}
+		.queue-filters {
+			background: var(--muted);
+			padding: 1rem;
+			border-radius: var(--radius-lg);
+		}
+	}
+</style>

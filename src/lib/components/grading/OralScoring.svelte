@@ -152,7 +152,7 @@
 					<Form.FieldErrors />
 				</Form.Field>
 			{/if}
-			<details class="min-w-0 rounded-control border px-3">
+			<details class="min-w-0 border-t">
 				<summary class="cursor-pointer py-3 text-sm font-medium wrap-anywhere"
 					>{matrix ? `Observation privée · ${student.name}` : 'Observation privée'}</summary
 				>
