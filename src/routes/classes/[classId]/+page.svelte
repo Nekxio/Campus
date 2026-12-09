@@ -113,16 +113,16 @@
 	.class-directory {
 		width: min(100%, 84rem);
 		margin-inline: auto;
-		padding: clamp(1.6rem, 4vw, 4rem) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left))
+		padding: clamp(1rem, 2vw, 1.75rem) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left))
 			max(4rem, env(safe-area-inset-bottom));
 		overflow-wrap: anywhere;
 	}
 	.directory-introduction {
 		display: grid;
 		grid-template-columns: minmax(0, 1.9fr) minmax(13rem, 0.8fr);
-		align-items: end;
+		align-items: center;
 		gap: 2rem;
-		padding-bottom: clamp(1.1rem, 3vw, 2.4rem);
+		padding-bottom: clamp(1rem, 2.4vw, 1.75rem);
 		border-bottom: 1px solid var(--border);
 	}
 	.directory-introduction h1 {
@@ -143,7 +143,7 @@
 		display: grid;
 		grid-template-columns: minmax(12rem, 0.85fr) minmax(0, 2.2fr);
 		gap: clamp(1.5rem, 5vw, 5rem);
-		padding-top: clamp(1.25rem, 3vw, 2.2rem);
+		padding-top: clamp(1.05rem, 2.5vw, 1.8rem);
 	}
 	.directory-section-heading h2 {
 		font-size: 1.1rem;
