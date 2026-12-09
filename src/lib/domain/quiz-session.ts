@@ -11,13 +11,15 @@ import {
 	type QuizQuestion
 } from './quiz-content.js';
 
+export const quizRosterLimit = 200;
+
 export const quizRoomOpenSchema = z
 	.strictObject({
 		id: idSchema,
 		quizId: idSchema,
 		expectedQuizRevision: z.int().positive(),
 		sourceRunId: idSchema.optional(),
-		participantIds: z.array(idSchema).min(1).max(200).optional()
+		participantIds: z.array(idSchema).min(1).max(quizRosterLimit).optional()
 	})
 	.superRefine((input, context) => {
 		if (
@@ -39,7 +41,7 @@ const rosterEntrySchema = z.strictObject({
 const rosterSchema = z
 	.array(rosterEntrySchema)
 	.min(1)
-	.max(200)
+	.max(quizRosterLimit)
 	.refine(
 		(roster) => new Set(roster.map((entry) => entry.id)).size === roster.length,
 		'La liste des étudiants contient un doublon.'
@@ -78,7 +80,7 @@ export const quizStartReviewSchema = z.strictObject({
 	revision: z.int().nonnegative(),
 	participantIds: z
 		.array(idSchema)
-		.max(200)
+		.max(quizRosterLimit)
 		.refine((ids) => new Set(ids).size === ids.length)
 });
 const startCommand = z.strictObject({
