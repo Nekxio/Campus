@@ -166,7 +166,7 @@ test('links the calendar to the exact lesson and copies both stable student addr
 	).toBeVisible();
 });
 
-test('the public reader searches only its released content and opens the exact lesson without teacher cookies', async ({
+test('the public reader searches only content available in the student reader without teacher cookies', async ({
 	app,
 	page,
 	request
@@ -181,12 +181,10 @@ test('the public reader searches only its released content and opens the exact l
 	await input.fill('préparation privée fictive');
 	await expect(page.getByText('Aucun résultat pour cette recherche.')).toBeVisible();
 	await input.fill('parcours clavier');
-	const lesson = page.getByRole('link', { name: /Du brief à la navigation/ });
-	await expect(lesson).toBeVisible();
+	await expect(page.getByRole('link', { name: /Du brief à la navigation/ })).toHaveCount(0);
+	await input.fill('Documentation Svelte');
+	await expect(page.getByRole('link', { name: /Documentation Svelte/ }).first()).toBeVisible();
 	await page.screenshot({ path: info.outputPath('recherche-etudiante.png') });
-	await lesson.click();
-	await expect(page).toHaveURL(/tab=suivi&seance=/);
-	await expect(page.getByRole('heading', { name: 'Du brief à la navigation' })).toBeFocused();
 	await expect(page.getByRole('button', { name: 'Rechercher dans Campus' })).toHaveCount(0);
 });
 

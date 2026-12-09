@@ -31,7 +31,7 @@ The grading grid groups students by assessment, opens the next blocking correcti
 - Start with a new hub; historical Notion data is outside the current migration scope.
 - The home opens the teacher’s course workspace, classes and next lesson. A dated calendar entry opens the associated course and session. The private command menu searches the teacher’s available material. Link to existing sources instead of duplicating them.
 - A student class page lists modules. Each module has course materials, instructions and rubrics,
-  deadlines and submission details, useful resources, and an optional short lesson recap/to-do.
+  deadlines and submission details, and useful resources. The teacher plans sessions by title and time.
 - Grade grids contain students and calculated assessment/module results, including independent
   results when required by the module. The school receives the complete final PDF once all
   required results are resolved; detailed criterion lines and comments remain private.

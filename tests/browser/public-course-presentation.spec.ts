@@ -66,10 +66,9 @@ const test = base.extend<{ runtime: void }>({
 const sections = [
 	{ id: 'supports', label: 'Supports du cours' },
 	{ id: 'dossiers', label: 'Dossiers et remises' },
-	{ id: 'ressources', label: 'Ressources complémentaires' },
-	{ id: 'suivi', label: 'Vu en cours / à faire' }
+	{ id: 'ressources', label: 'Ressources complémentaires' }
 ] as const;
-const [supportsSection, dossiersSection, resourcesSection, lessonsSection] = sections;
+const [supportsSection, dossiersSection, resourcesSection] = sections;
 type Section = (typeof sections)[number];
 const longInstructions = (
 	'Déposez le lien GitHub et la démonstration dans le devoir Teams. ' +
@@ -1134,11 +1133,11 @@ test('a teacher links a dossier and a workshop to their files and the published 
 	}
 });
 
-test('session notes render Markdown and distinguish future lessons in both course readers', async ({
+test('the removed lesson section stays absent from the preview and legacy public links', async ({
 	app,
 	page,
 	context
-}, info) => {
+}) => {
 	await activate(page, app);
 	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;
 	const endpoint = `${app.origin}/api/teaching/modules/${moduleId}`;
@@ -1146,8 +1145,9 @@ test('session notes render Markdown and distinguish future lessons in both cours
 	const draft = editableModule(saved);
 	const teachingContext = draft.contexts.find((entry) => entry.id === contextId);
 	if (!teachingContext) throw new Error('Missing fictional publication context.');
+	const lessonId = randomUUID();
 	teachingContext.lessons.push({
-		id: randomUUID(),
+		id: lessonId,
 		title: 'Démonstrations de projet',
 		startsAt: '2026-10-27T12:30:00Z',
 		endsAt: '2026-10-27T15:30:00Z',
@@ -1165,57 +1165,18 @@ test('session notes render Markdown and distinguish future lessons in both cours
 		data: { ...draft, expectedRevision: saved.revision }
 	});
 	expect(updated.status()).toBe(200);
-	const now = new Date('2026-10-25T00:00:00Z');
-	await page.clock.setFixedTime(now);
-	await page.goto(`${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`);
+	const previewUrl = `${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`;
+	await page.goto(previewUrl);
 	const publicPath = await publish(page, app, moduleId, contextId);
+	await page.goto(`${previewUrl}&seance=${lessonId}#review-${contextId}-suivi`);
+	await expect(page.getByRole('heading', { name: 'Supports du cours', exact: true })).toBeVisible();
+	await expect(page.getByText('Vu en cours / à faire', { exact: true })).toHaveCount(0);
 	const student = await context.newPage();
 	try {
-		await student.clock.setFixedTime(now);
-		await student.goto(app.origin + publicPath);
-		for (const current of [page, student]) {
-			await current.bringToFront();
-			const width = current.viewportSize()!.width;
-			const followUp =
-				current === page
-					? await selectReview(page, contextId, lessonsSection, width, false)
-					: await selectPublic(student, contextId, lessonsSection, false);
-			const past = current.getByRole('link', { name: 'Du brief à la navigation', exact: true });
-			const future = current.getByRole('link', { name: 'Démonstrations de projet', exact: true });
-			const cards = followUp.locator('[data-content-card]');
-			const futureCard = cards.filter({ has: future });
-			const pastCard = cards.filter({ has: past });
-			await expect(futureCard).toContainText('Prévue');
-			await expect(futureCard.locator('time')).toHaveText('27 octobre 2026 · 13 h 30');
-			await expect(pastCard).not.toContainText('Prévue');
-			await expect(pastCard.locator('time')).toHaveText('12 octobre 2026 · 09 h 00');
-			await past.click();
-			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toBeVisible();
-			await followUp.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
-			await expect(past).toBeFocused();
-			await future.click();
-			await expect(followUp.getByRole('heading', { name: 'Démonstrations de projet', exact: true })).toBeFocused();
-			await expect(followUp.getByRole('heading', { name: 'Programme', exact: true })).toBeVisible();
-			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toHaveCount(0);
-			await expect(followUp.getByRole('heading', { name: 'Déroulement des passages', exact: true })).toBeVisible();
-			await expect(followUp.getByRole('table').getByRole('columnheader')).toHaveText([
-				'Passage',
-				'Horaire',
-				'Travail attendu',
-				'Durée'
-			]);
-			await expect(followUp.getByRole('cell', { name: '13 h 30', exact: true })).toBeVisible();
-			await expect(followUp.getByRole('listitem').filter({ hasText: /^Préparer le lien du projet\.$/ })).toBeVisible();
-			expect(await current.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-			if (width === 390) {
-				const scroller = followUp.getByRole('region', {
-					name: 'Défilement horizontal du tableau · Déroulement des passages'
-				});
-				await scroller.focus();
-				await expect(scroller).toBeFocused();
-				if (current === student) await followUp.screenshot({ path: info.outputPath('planned-lesson-markdown.png') });
-			}
-		}
+		await student.goto(`${app.origin}${publicPath}?tab=suivi&seance=${lessonId}#deroulement-des-passages`);
+		await expect(student.getByRole('heading', { name: 'Supports du cours', exact: true })).toBeVisible();
+		await expect(student.getByText('Vu en cours / à faire', { exact: true })).toHaveCount(0);
+		await expect(student.getByText('Présenter le parcours principal', { exact: true })).toHaveCount(0);
 	} finally {
 		await student.close();
 	}
@@ -1449,7 +1410,7 @@ test('student reading preserves long text and opens each rubric independently wi
 	}
 });
 
-test('four shared panels retain their content, deadlines and project documents across the approved navigation matrix', async ({
+test('three shared panels retain their content, deadlines and project documents across the approved navigation matrix', async ({
 	app,
 	page,
 	context,
@@ -1634,27 +1595,6 @@ test('four shared panels retain their content, deadlines and project documents a
 							await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 							await expect(panel.getByRole('link', { name: /Exercice libre · 013/ })).toBeFocused();
 						}
-					} else if (section.id === 'suivi') {
-						for (const panel of [privatePanel, publicPanel]) {
-							await panel.page().bringToFront();
-							const card = panel.getByRole('link', { name: /Du brief à la navigation/ });
-							await expect(card).toBeVisible();
-							await expect(card).not.toContainText('Vu en cours');
-							await expect(
-								panel.getByText('Nous avons travaillé le brief, les parcours et la structure de l’application.')
-							).toHaveCount(0);
-							await card.focus();
-							await panel.page().keyboard.press('Enter');
-							await expect(panel.getByRole('heading', { name: 'Du brief à la navigation', exact: true })).toBeFocused();
-							await expect(
-								panel.getByText('Nous avons travaillé le brief, les parcours et la structure de l’application.')
-							).toBeVisible();
-							await expect(
-								panel.getByText('Vérifier les parcours au clavier et préparer une première version fonctionnelle.')
-							).toBeVisible();
-							await panel.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
-							await expect(card).toBeFocused();
-						}
 					} else if (section.id === 'dossiers') {
 						await expect(publicPanel.getByText('Consigne publique du module · 013', { exact: true })).toBeVisible();
 						for (const panel of [privatePanel, publicPanel]) {
@@ -1772,12 +1712,6 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 		await selectReview(page, app.ids.secondContext, section, width, false);
 		await expect(preview.locator('.deadline-reminder')).toHaveCount(0);
 		await expect(preview.getByRole('heading', { name: 'Autres échéances', exact: true })).toHaveCount(0);
-		if (section.id === 'suivi')
-			await expect(
-				preview.getByText('Aucun récapitulatif ni travail à faire n’est indiqué pour le moment.', {
-					exact: true
-				})
-			).toBeVisible();
 	}
 	const publicPath = await publish(page, app, app.ids.secondModule, app.ids.secondContext);
 	await page.goto(app.origin + publicPath);
@@ -1814,7 +1748,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	await expect(page.getByRole('button', { name: 'Actualiser les références', exact: true }).first()).toBeEnabled();
 });
 
-test('annual continuation retains the published snapshot and an archived read-only preview of all four panels', async ({
+test('annual continuation retains the published snapshot and an archived read-only preview of all three panels', async ({
 	app,
 	page,
 	context,

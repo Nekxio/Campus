@@ -59,15 +59,11 @@ test('publication preparation identifies long context and only counts student-vi
 	await page.goto(`${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`);
 	const identity = page.getByLabel('Classe sélectionnée', { exact: true });
 	await expect(identity).toHaveText(className);
-	const summary = page.locator('details.preparation-review');
-	const toggle = summary.locator(':scope > summary');
-	await expect(summary).toBeVisible();
-	await expect(summary).not.toHaveAttribute('open', '');
-	await expect(toggle).toContainText('2 / 6 contenus présents');
+	const toggle = page.getByRole('button', { name: /^Vérifier la préparation/ });
+	const summary = page.getByRole('dialog', { name: 'Vérifier la préparation', exact: true });
+	await expect(toggle).toContainText('2 / 5 contenus présents');
 	await toggle.click();
-	const presentContents = summary.locator('details').filter({ hasText: 'Contenus présents' });
-	await expect(presentContents).not.toHaveAttribute('open', '');
-	await expect(summary.locator('li')).toHaveCount(6);
+	await expect(summary.getByRole('listitem')).toHaveCount(5);
 	await expect(summary.getByRole('heading', { name: 'Contenus absents de l’aperçu' })).toBeVisible();
 	const complementary = summary.getByRole('listitem').filter({ hasText: 'Ressources complémentaires' });
 	await expect(complementary.getByText('Aucune', { exact: true })).toBeVisible();
@@ -75,14 +71,11 @@ test('publication preparation identifies long context and only counts student-vi
 		'href',
 		/section=resources/
 	);
-	await presentContents.locator('summary').click();
-	await expect(summary.getByRole('listitem').filter({ hasText: 'Supports du cours' })).toContainText('Présent');
-	await expect(summary.getByRole('listitem').filter({ hasText: 'Consignes' })).toContainText('Présent');
-	await presentContents.locator('summary').click();
+	await expect(summary.getByRole('link', { name: 'Modifier les supports du cours' })).toBeVisible();
+	await expect(summary.getByRole('link', { name: 'Modifier les consignes' })).toBeVisible();
 	await expect(summary.getByRole('listitem').filter({ hasText: 'Barème' })).toContainText('Absent');
-	await expect(summary.getByRole('listitem').filter({ hasText: 'Séances' })).toContainText('Absent');
+	await expect(summary.getByText('Séances', { exact: true })).toHaveCount(0);
 	await expect(summary).not.toContainText('PRIVATE_PREPARATION');
-	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	await expect(identity).toHaveCSS('white-space', 'normal');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 	expect(await identity.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -129,17 +122,10 @@ test('publication preparation identifies long context and only counts student-vi
 		filledClient.close();
 	}
 	await page.goto(`${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`);
-	await expect(summary).not.toHaveAttribute('open', '');
-	await expect(toggle).toContainText('6 / 6 contenus présents');
+	await expect(toggle).toContainText('5 / 5 contenus présents');
 	await toggle.click();
-	await expect(presentContents).not.toHaveAttribute('open', '');
-	await expect(summary.locator('li')).toHaveCount(6);
-	await expect(summary.getByRole('link')).toHaveCount(0);
-	await presentContents.locator('summary').click();
-	await expect(summary.getByText('Présent', { exact: true })).toHaveCount(6);
+	await expect(summary.getByRole('listitem')).toHaveCount(5);
+	await expect(summary.getByRole('heading', { name: 'Contenus présents (5)' })).toBeVisible();
 	await expect(summary.getByRole('heading', { name: 'Contenus absents de l’aperçu' })).toHaveCount(0);
-	await expect(summary.getByRole('link')).toHaveCount(6);
-	await presentContents.locator('summary').click();
-	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	await page.screenshot({ path: info.outputPath('publication-ready.png'), fullPage: true });
 });

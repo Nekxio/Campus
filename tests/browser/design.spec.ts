@@ -175,12 +175,7 @@ test('calendar, draft recovery, contextual returns and public preview keep the c
 		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
 	);
 	const preview = page.locator('.preview-content');
-	const sectionLabels = [
-		'Supports du cours',
-		'Dossiers et remises',
-		'Ressources complémentaires',
-		'Vu en cours / à faire'
-	];
+	const sectionLabels = ['Supports du cours', 'Dossiers et remises', 'Ressources complémentaires'];
 	await expect(preview.getByRole('tab')).toHaveCount(0);
 	const sectionTrigger = page.getByRole('button', { name: /^Sections/ });
 	if (await sectionTrigger.isVisible()) await sectionTrigger.click();
@@ -238,7 +233,7 @@ test('publication desktop keeps stable document dimensions and a scrollable prev
 	}
 	const preview = page.locator('.preview-content');
 	const sectionLinks = page.getByRole('navigation', { name: 'Sections de l’aperçu', exact: true }).getByRole('link');
-	await expect(sectionLinks).toHaveCount(4);
+	await expect(sectionLinks).toHaveCount(3);
 	await expect(preview.getByRole('tab')).toHaveCount(0);
 	for (const link of await sectionLinks.all()) {
 		await link.focus();

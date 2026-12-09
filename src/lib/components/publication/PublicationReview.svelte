@@ -267,9 +267,7 @@
 					? [row.reader?.dossiers, row.reader?.assessmentNote, row.reader?.pdfTemplate]
 					: id === 'ressources'
 						? [row.reader?.resourceDescriptions, row.reader?.watchResources]
-						: id === 'suivi'
-							? row.reader?.lessonLinks
-							: undefined;
+						: undefined;
 		if (JSON.stringify(readerParts(before)) !== JSON.stringify(readerParts(after))) return true;
 		if (id === 'objectives') return JSON.stringify(before.objectives) !== JSON.stringify(after.objectives);
 		const supports = ({ studentContent, lessonNotes }: PublicationSnapshot) => [
@@ -291,11 +289,6 @@
 			return (
 				JSON.stringify([complementaryResources(before), before.studentContent.resourceGroups]) !==
 				JSON.stringify([complementaryResources(after), after.studentContent.resourceGroups])
-			);
-		if (id === 'suivi')
-			return (
-				JSON.stringify([before.recap, before.toDo, before.lessonNotes]) !==
-				JSON.stringify([after.recap, after.toDo, after.lessonNotes])
 			);
 		const kinds = id === 'supports' ? ['course'] : ['instructions', 'rubric'];
 		return (
@@ -480,11 +473,7 @@
 				activeSection === section.id && 'bg-accent font-medium text-accent-foreground'
 			)}
 		>
-			<span class="min-w-0 flex-1"
-				>{section.label}{#if section.id === 'suivi'}<span class="mt-1 block text-xs text-muted-foreground"
-						>Facultatif</span
-					>{/if}</span
-			>
+			<span class="min-w-0 flex-1">{section.label}</span>
 			{#if sectionChanged(section.id)}<Badge variant="secondary">Modifié</Badge>{/if}
 		</a>
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->

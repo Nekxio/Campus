@@ -1,25 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { publicationSnapshotSchema } from '#lib/domain/publication.js';
 import type { CourseReaderReferences } from '#lib/domain/course-reader-config.js';
-import { formatCourseDeadline, isUpcomingLesson } from './course-presentation.js';
+import { formatCourseDeadline } from './course-presentation.js';
 import { courseLocation, courseUrl } from './course-navigation.js';
 import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
 import { prepareDossier, projectCourseReader } from './course-reader.js';
-
-const now = Date.parse('2026-12-02T12:00:00Z');
 
 describe('course dates', () => {
 	it('shows the Paris date and time without changing either deadline instant', () => {
 		expect(formatCourseDeadline('2027-01-23T22:59:59.999Z')).toBe('23 janvier 2027, 23 h 59');
 		expect(formatCourseDeadline('2027-05-01T21:59:00Z')).toBe('1er mai 2027, 23 h 59');
-	});
-
-	it('uses the end of a lesson where available and the start on older publications', () => {
-		expect(isUpcomingLesson({ startsAt: '2026-11-18T08:00:00Z' }, now)).toBe(false);
-		expect(isUpcomingLesson({ startsAt: '2026-12-03T08:00:00Z' }, now)).toBe(true);
-		expect(isUpcomingLesson({ startsAt: '2026-12-03T12:30:00Z' }, now)).toBe(true);
-		expect(isUpcomingLesson({ startsAt: '2026-12-02T10:00:00Z', endsAt: '2026-12-02T13:00:00Z' }, now)).toBe(true);
-		expect(isUpcomingLesson({ startsAt: '2026-12-02T10:00:00Z', endsAt: '2026-12-02T12:00:00Z' }, now)).toBe(false);
 	});
 });
 

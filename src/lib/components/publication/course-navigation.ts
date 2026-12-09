@@ -34,7 +34,6 @@ export const courseLocation = (url: CourseUrl, previewPrefix?: string): CourseLo
 		exercise: search.get('atelier') || undefined,
 		document,
 		documentOrigin: document ? search.get('origine') || undefined : undefined,
-		lesson: search.get('seance') || undefined,
 		dossier: search.get('dossier') || undefined,
 		section:
 			section && dossierSections.has(section)
@@ -42,7 +41,7 @@ export const courseLocation = (url: CourseUrl, previewPrefix?: string): CourseLo
 				: rawTab === 'remise' && search.get('dossier')
 					? 'remise'
 					: undefined,
-		anchor: anchor && anchorPattern.test(anchor) ? anchor : undefined,
+		anchor: rawTab !== 'suivi' && anchor && anchorPattern.test(anchor) ? anchor : undefined,
 		supports: {
 			query: search.get('q') ?? '',
 			scope: supportScopes.has(scope) || scope.startsWith('lesson:') ? (scope as CourseSupportScope) : 'all',
@@ -81,7 +80,6 @@ export const courseUrl = (
 		search.set('doc', destination.document);
 		if (documentOrigin) search.set('origine', documentOrigin);
 	}
-	if (destination.lesson) search.set('seance', destination.lesson);
 	if (destination.dossier) search.set('dossier', destination.dossier);
 	if (destination.section) search.set(sectionKey, destination.section);
 	return coursePath(url);

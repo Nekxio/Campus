@@ -3,7 +3,7 @@ import { createClient } from '@libsql/client';
 import { pathToFileURL } from 'node:url';
 import { createDatabase } from '../../src/lib/server/db/index.js';
 import * as tables from '../../src/lib/server/db/schema.js';
-import type { ModuleDetail, ModuleDraft } from '../../src/lib/teaching/types.js';
+import { editableModule, type ModuleDetail, type ModuleDraft } from '../../src/lib/teaching/types.js';
 import { publicationDecisionSchema } from '../../src/lib/domain/publication.js';
 import { test, expect, draftCreationSubmit, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
@@ -317,6 +317,32 @@ test('publication names first publication and update from the selected saved sta
 
 test('preparation saves reader links and hidden resources for the next publication', async ({ app, page }) => {
 	await activate(page, app);
+	const endpoint = `${app.origin}/api/teaching/modules/${app.ids.publicationModule}`;
+	const saved: ModuleDetail = await (await page.request.get(endpoint)).json();
+	const draft = editableModule(saved);
+	const exerciseId = crypto.randomUUID();
+	const updated = await page.request.patch(endpoint, {
+		headers: { Origin: app.origin },
+		data: {
+			...draft,
+			expectedRevision: saved.revision,
+			studentContent: {
+				instructions: '',
+				projectInstructions: '',
+				...draft.studentContent,
+				exercises: [
+					{
+						id: exerciseId,
+						title: 'Atelier de démonstration',
+						instructions: 'Lire les supports.',
+						solution: '',
+						code: ''
+					}
+				]
+			}
+		}
+	});
+	expect(updated.ok()).toBe(true);
 	const editor = `${app.origin}/enseignant/modules/${app.ids.publicationModule}?section=resources`;
 	const published = `${app.origin}/modules/${app.ids.publicationContext}?tab=ressources`;
 	await page.goto(editor);
@@ -331,11 +357,13 @@ test('preparation saves reader links and hidden resources for the next publicati
 	await reader.getByRole('button', { name: 'Ajouter un renvoi' }).click();
 	const source = reader.getByLabel('Afficher dans', { exact: true });
 	await expect(source).toBeFocused();
-	const [lessonChoice] = await source.selectOption({ label: 'Séance · Du brief à la navigation' });
+	await expect(source.locator('option[value^="lesson:"]')).toHaveCount(0);
+	await source.selectOption(`exercise:${exerciseId}`);
 	const label = 'Reprendre les supports de la séance';
 	await reader.getByLabel('Texte du renvoi', { exact: true }).fill(label);
 	const destination = reader.getByLabel('Destination', { exact: true });
-	await expect(destination.locator('option[value="lesson:general"]')).toHaveCount(0);
+	await expect(destination.locator('option[value^="lesson:"]')).toHaveCount(0);
+	await expect(destination.locator('option[value="tab:suivi"]')).toHaveCount(0);
 	await destination.selectOption({ label: 'Supports du cours' });
 	const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
 	await save.click();
@@ -343,9 +371,6 @@ test('preparation saves reader links and hidden resources for the next publicati
 	await page.reload();
 	await expect(resource).toBeChecked();
 	await expect(reader.getByLabel('Texte du renvoi', { exact: true })).toHaveValue(label);
-	const lesson = `${app.origin}/modules/${app.ids.publicationContext}?tab=suivi&seance=${lessonChoice.split(':')[1]}`;
-	await page.goto(lesson);
-	await expect(page.getByRole('link', { name: label })).toHaveCount(0);
 	await page.goto(published);
 	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toBeVisible();
 	await page.goto(
@@ -359,6 +384,6 @@ test('preparation saves reader links and hidden resources for the next publicati
 	await expect(publish).toHaveCount(0);
 	await page.goto(published);
 	await expect(page.getByRole('link', { name: 'Documentation Svelte' })).toHaveCount(0);
-	await page.goto(lesson);
+	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}?tab=supports&atelier=${exerciseId}`);
 	await expect(page.getByRole('link', { name: label })).toHaveAttribute('href', /tab=supports/);
 });

@@ -73,19 +73,11 @@
 		{#if data.lessons.length}
 			<ul class="divide-y">
 				{#each data.lessons as lesson (lesson.id)}
-					<li class="flex min-w-0 flex-col gap-2 py-3 first:pt-0 last:pb-0">
-						<div class="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-							<h4 class="min-w-0 text-sm font-medium wrap-anywhere">{lesson.title}</h4>
-							<p class="text-sm text-muted-foreground">
-								{formatLessonDate(lesson.startsAt)} – {formatLessonDate(lesson.endsAt)}
-							</p>
-						</div>
-						{#if lesson.recap.trim()}<p class="max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-								<span class="font-medium">Bilan : </span>{lesson.recap}
-							</p>{/if}
-						{#if lesson.toDo.trim()}<p class="max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-								<span class="font-medium">À faire : </span>{lesson.toDo}
-							</p>{/if}
+					<li class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-5 gap-y-1 py-3 first:pt-0 last:pb-0">
+						<h4 class="min-w-0 text-sm font-medium wrap-anywhere">{lesson.title}</h4>
+						<p class="text-sm text-muted-foreground">
+							{formatLessonDate(lesson.startsAt)} – {formatLessonDate(lesson.endsAt)}
+						</p>
 					</li>
 				{/each}
 			</ul>

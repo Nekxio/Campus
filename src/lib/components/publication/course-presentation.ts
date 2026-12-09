@@ -29,11 +29,6 @@ const supportsPerPage = 6;
 export const formatCourseDeadline = (value: string) =>
 	`${formatTeachingDate(value).replace(/^1 /, '1er ')}, ${formatTeachingTime(value)}`;
 
-export const isUpcomingLesson = (lesson: { startsAt?: string; endsAt?: string }, now: number) => {
-	const time = lesson.endsAt ?? lesson.startsAt;
-	return Boolean(time && Date.parse(time) > now);
-};
-
 export const publicRubricTotals = (assessment: PublicationSnapshot['rubric'][number]) => {
 	const lines = assessment.groups.flatMap((group) => group.lines);
 	return { criteria: lines.length, points: lines.reduce((total, line) => total + line.maxPoints, 0) };
