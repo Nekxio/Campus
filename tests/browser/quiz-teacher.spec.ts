@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
 import { eq } from 'drizzle-orm';
 import { createDatabase } from '../../src/lib/server/db/index.js';
-import { students } from '../../src/lib/server/db/schema.js';
+import { quizGradeReports, quizRuns, students } from '../../src/lib/server/db/schema.js';
+import { quizRosterLimit } from '../../src/lib/domain/quiz-session.js';
 import { studentRosterMarker } from '../../src/lib/domain/roster-import.js';
 import { readFormActionCommand, fulfillFormAction } from './support/form-actions.js';
 import type { Page } from '@playwright/test';
@@ -59,6 +60,64 @@ test('abandons a waiting room only after confirmation', async ({ app, page }) =>
 	await expect(abandon).toHaveCount(0);
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Salle abandonnée', exact: true })).toBeVisible();
+});
+
+test('recovers a legacy lobby indexed with an oversized roster before the room initialized', async ({ app, page }) => {
+	await activate(page, app);
+	const quiz = await app.call<NativeQuizFixture>('native-quiz');
+	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	const db = createDatabase(client);
+	try {
+		await db.insert(quizRuns).values({
+			id: quiz.runId,
+			quizId: quiz.quizId,
+			contextId: quiz.contextId,
+			teacherId: app.ids.teacher,
+			quizRevision: quiz.quizRevision,
+			openingFingerprint: 'legacy-opening',
+			shuffleSeed: 'legacy-shuffle-seed',
+			gradeBaselines: Array.from({ length: quizRosterLimit + 1 }, (_, index) => ({
+				studentId: crypto.randomUUID(),
+				name: `Fictional student ${index + 1}`,
+				correctionRevision: 0,
+				requestId: crypto.randomUUID()
+			}))
+		});
+		const workspace = `${app.origin}/enseignant/modules/${quiz.moduleId}/quiz?contexte=${quiz.contextId}`;
+		const indexedRoom = () => db.select().from(quizRuns).where(eq(quizRuns.id, quiz.runId)).get();
+		await page.goto(workspace);
+		await readyWorkspace(page);
+		await page.getByRole('link', { name: 'Piloter la salle', exact: true }).click();
+		await expect(page.getByText('Cette salle n’a pas pu être ouverte.', { exact: false })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Copier le lien étudiant', exact: true })).toBeHidden();
+		const controls = page.getByRole('region', { name: 'Contexte et commandes du quiz' });
+		await expect(controls.getByRole('button', { name: 'Démarrer avec ces étudiants' })).toBeDisabled();
+		const abandon = controls.getByRole('button', { name: 'Abandonner la salle', exact: true });
+		await abandon.click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog.getByText('Aucune note ni absence ne sera enregistrée.', { exact: false })).toBeVisible();
+		await dialog.getByRole('button', { name: 'Annuler', exact: true }).click();
+		expect(await indexedRoom()).toMatchObject({ status: 'lobby' });
+		await abandon.click();
+		await dialog.getByRole('button', { name: 'Confirmer', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Salle abandonnée', exact: true })).toBeVisible();
+		await page.reload();
+		await expect(page.getByText('Aucune note ni absence enregistrée.', { exact: true })).toBeVisible();
+		expect(await indexedRoom()).toMatchObject({ status: 'closed', gradeBaselines: [] });
+		expect(await db.select().from(quizGradeReports).where(eq(quizGradeReports.runId, quiz.runId))).toEqual([]);
+		await page.goto(workspace);
+		await readyWorkspace(page);
+		const reopen = page.getByRole('link', { name: 'Ouvrir une salle', exact: true });
+		await expect(reopen).toBeVisible();
+		await reopen.click();
+		const newRoom = page.getByRole('dialog', { name: 'Nouvelle salle', exact: true });
+		await newRoom.getByRole('checkbox', { name: `${quiz.roster[0].name} · repère` }).check();
+		await newRoom.getByRole('button', { name: 'Créer la salle', exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/enseignant/quiz/(?!${quiz.runId})[a-f0-9-]{36}$`));
+		await expect(page.getByRole('heading', { name: 'Admission', exact: true })).toBeVisible();
+	} finally {
+		client.close();
+	}
 });
 
 test('quiz actions align across draft, open and archived rows', async ({ app, page }, info) => {

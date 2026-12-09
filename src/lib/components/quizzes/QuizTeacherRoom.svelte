@@ -88,6 +88,7 @@
 	let pendingCommand = $state.raw<QuizSessionCommand | null>(null);
 	let blocked = $state(false);
 	let abandonmentPending = $state(initial.abandonmentPending === true);
+	let initializationPending = $state(initial.initializationPending === true);
 	let refreshing = $state(false);
 	let confirmCommand = $state.raw<QuizSessionCommand | null>(null);
 	let confirmOpen = $state(false);
@@ -226,7 +227,7 @@
 	};
 	let stopHeartbeat: (() => void) | undefined;
 	const connect = () => {
-		if (stopped) return;
+		if (stopped || initializationPending) return;
 		clearTimeout(reconnectTimer);
 		if (socket) {
 			socket.onclose = null;
@@ -287,6 +288,9 @@
 			const current = quizRoomPageSchema.parse(await response.json());
 			acceptView(current.view);
 			abandonmentPending = current.abandonmentPending === true;
+			const becameAvailable = initializationPending && !current.initializationPending;
+			initializationPending = current.initializationPending === true;
+			if (becameAvailable && view.status !== 'closed') connect();
 			blocked = false;
 			errorMessage = '';
 			notice = 'État de la salle actualisé.';
@@ -312,6 +316,7 @@
 				personalAccess = null;
 				blocked = false;
 				abandonmentPending = false;
+				initializationPending = false;
 			}
 			if (result.grades) grades = result.grades;
 			pendingCommand = null;
@@ -531,16 +536,18 @@
 	<div class="room-desk">
 		<aside class="room-context" aria-labelledby="room-stage">
 			<h2 id="room-stage">
-				{view.status === 'lobby'
-					? 'Admission'
-					: view.status === 'running'
-						? 'Épreuve en cours'
-						: abandoned
-							? 'Salle abandonnée'
-							: 'Résultats'}
+				{initializationPending
+					? 'Ouverture incomplète'
+					: view.status === 'lobby'
+						? 'Admission'
+						: view.status === 'running'
+							? 'Épreuve en cours'
+							: abandoned
+								? 'Salle abandonnée'
+								: 'Résultats'}
 			</h2>
 			<div class="stage-progress">{@render roomProgress()}</div>
-			{#if !abandoned}<div class="student-links">
+			{#if !abandoned && !initializationPending}<div class="student-links">
 					<Button variant="outline" size="sm" onclick={copyLink}
 						><Copy data-icon="inline-start" />Copier le lien étudiant</Button
 					>
@@ -554,7 +561,7 @@
 					>
 				</div>{/if}
 
-			{#if view.status === 'lobby'}<div class="room-distribution">
+			{#if view.status === 'lobby' && !initializationPending}<div class="room-distribution">
 					<p class="text-sm text-muted-foreground">
 						Distribuez les codes individuels en privé, puis vérifiez les présences avant le démarrage.
 					</p>
@@ -588,7 +595,7 @@
 						></Alert.Root
 					>{/if}
 			{/if}
-			{#if view.status === 'lobby'}
+			{#if view.status === 'lobby' && !initializationPending}
 				<p class="text-sm text-muted-foreground" id="quiz-review-help">
 					Vérifiez les présents et décochez ceux à admettre plus tard. En cas d’homonymie, comparez les repères avec la
 					liste de la classe.
@@ -623,7 +630,7 @@
 				{/if}
 			</div>
 		</aside>
-		<div class="room-roster">
+		<div class="room-roster" hidden={initializationPending}>
 			<h2>Participants</h2>
 			{#if view.participants.length > 1}
 				<div class="grid gap-3 sm:grid-cols-[minmax(12rem,1fr)_auto]">
@@ -1070,7 +1077,9 @@
 {/snippet}
 
 {#snippet roomProgress()}
-	{#if abandoned}
+	{#if initializationPending}
+		<span>Cette salle n’a pas pu être ouverte. Abandonnez-la pour pouvoir ouvrir une nouvelle salle.</span>
+	{:else if abandoned}
 		<span>Quiz arrêté avant le départ</span>
 	{:else if view.status === 'closed'}
 		<span role="status" aria-label="Bilan du quiz">
@@ -1196,7 +1205,7 @@
 		min-height: 2.75rem;
 		align-content: center;
 	}
-	.room-roster {
+	.room-roster:not([hidden]) {
 		display: grid;
 		gap: 1rem;
 		min-width: 0;

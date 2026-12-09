@@ -407,10 +407,15 @@ const buildQuizSession = (input: QuizSessionCreate): QuizSessionState => ({
 
 export const createQuizSession = (value: QuizSessionCreate) => buildQuizSession(parse(quizSessionCreateSchema, value));
 
+export const createEmptyQuizLobby = (input: QuizLobbyRetirement): QuizSessionState => ({
+	...buildQuizSession({ ...input, roster: [] }),
+	sourceSessionId: input.sourceSessionId
+});
+
 const getRosterRevision = (state: QuizSessionState) => state.rosterRevision ?? state.revision;
 
 export const retireEmptyQuizLobby = (state: QuizSessionState | undefined, input: QuizLobbyRetirement, now: number) => {
-	const lobby = state ?? { ...buildQuizSession({ ...input, roster: [] }), sourceSessionId: input.sourceSessionId };
+	const lobby = state ?? createEmptyQuizLobby(input);
 	if (lobby.status !== 'lobby' || lobby.participants.length || lobby.excludedParticipants.length) return lobby;
 	const at = serverInstant(lobby, now);
 	return {

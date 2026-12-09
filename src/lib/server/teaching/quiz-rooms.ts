@@ -8,6 +8,7 @@ import { quizRoomOpenSchema, quizRosterLimit } from '../../domain/quiz-session.j
 import type {
 	QuizRetakeCreate,
 	QuizDelegatedRoomGuard,
+	QuizLobbyRetirement,
 	QuizSessionActor,
 	QuizSessionCommand,
 	QuizSessionCreate,
@@ -34,7 +35,8 @@ type QuizRoomPort = {
 	command: (
 		actor: QuizSessionActor,
 		command: QuizSessionCommand,
-		delegated?: QuizDelegatedRoomGuard
+		delegated?: QuizDelegatedRoomGuard,
+		uninitializedLobby?: QuizLobbyRetirement
 	) => Promise<{
 		receipt: QuizSessionReceipt;
 		view: unknown;
@@ -132,6 +134,25 @@ export const getQuizRoomCandidates = async (db: Database, runId: string, teacher
 	if (source.status !== 'closed') conflict();
 	const candidates = await followUpCandidates(db, source, await getQuizGradeBaselines(db, source.quizId));
 	return candidates.map(({ baseline, kind }) => ({ id: baseline.studentId, name: baseline.name, kind }));
+};
+
+export const isUninitializedQuizRoom = (cause: unknown) =>
+	cause instanceof Error && cause.message === 'quiz_room_not_initialized';
+
+export const getQuizLobbyRecovery = async (
+	db: Pick<Database, 'select'>,
+	run: QuizRun
+): Promise<QuizLobbyRetirement | undefined> => {
+	if (run.status !== 'lobby') return;
+	const quiz = await getQuizDraft(db, run.quizId);
+	if (quiz.revision !== run.quizRevision || quiz.contextId !== run.contextId) return;
+	return {
+		id: run.id,
+		content: quiz.content,
+		createdAt: run.createdAt.getTime(),
+		shuffleSeed: run.shuffleSeed,
+		sourceSessionId: run.sourceRunId
+	};
 };
 
 export const getQuizRoomMetadata = async (db: Pick<Database, 'select'>, run: QuizRun) => {
@@ -243,8 +264,7 @@ const initializeQuizRoom = async (db: Database, roomFor: QuizRoomResolver, run: 
 	try {
 		return await roomFor(run.id).teacherState();
 	} catch (cause) {
-		if (!(cause instanceof Error) || !cause.message.includes('quiz_room_not_initialized') || run.status !== 'lobby')
-			throw cause;
+		if (!isUninitializedQuizRoom(cause) || run.status !== 'lobby') throw cause;
 	}
 	if (run.sourceRunId) {
 		const source = await requireQuizRun(db, run.sourceRunId, run.teacherId);
@@ -484,7 +504,14 @@ export const commandQuizRoom = async (
 			}
 		}
 	}
-	const result = await roomFor(run.id).command({ kind: 'teacher' }, command, delegated);
+	const room = roomFor(run.id);
+	const actor = { kind: 'teacher' } as const;
+	const result = await room.command(actor, command, delegated).catch(async (cause: unknown) => {
+		if (command.type !== 'abandon_lobby' || delegated || !isUninitializedQuizRoom(cause)) throw cause;
+		const lobby = await getQuizLobbyRecovery(db, run);
+		if (!lobby) throw cause;
+		return room.command(actor, command, undefined, lobby);
+	});
 	return completeQuizRoomCommand(db, roomFor, run, result.receipt, !delegated || command.type === 'close');
 };
 
