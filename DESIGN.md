@@ -24,7 +24,7 @@ Lucide icons identify actions. Four original three-dimensional teaching objects 
 
 ## Composition and interaction
 
-- The shadcn sidebar occupies 14.5rem when expanded and 3.5rem as an icon rail. Its sections cover teaching, evaluation and publication. The account menu is anchored below the destinations. Each collapsed destination retains its name and tooltip. Below 48rem the navigation becomes a sheet. The single toolbar contains the parent destination, current location, command search and theme menu.
+- The shadcn sidebar occupies 14.5rem when expanded and 3.5rem as an icon rail. The Campus masthead and workspace toolbar share the same height and divider. The masthead, destinations and account control center on the same axis in the rail, with 44px targets. Each collapsed destination retains its name and tooltip. Below 48rem the navigation becomes a sheet. The single toolbar contains the parent destination, current location, command search and theme menu.
 - On the home page, the next lesson opens its exact preparation. Upcoming work and the monthly calendar remain distinct. Courses and classes are short lists. Use a compact invitation to resume work when the calendar is empty.
 - The course catalogue has an illustrated two-column grid when its actual container allows, a single column on smaller screens, a class filter and a status filter. The query and selected class survive returning from a course. Quiz cards use the same object language.
 - Preparation and correction use a local index beside a single object in focus. Context travels with the destination. On narrow screens the index becomes a named selector. The reader has its own neutral masthead, local section navigation, search and reading measure.

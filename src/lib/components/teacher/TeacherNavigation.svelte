@@ -33,6 +33,8 @@
 		active?: 'home' | 'classes' | 'modules' | 'quiz' | 'grading' | 'student-view' | 'applications' | 'account';
 	} = $props();
 	const sidebar = Sidebar.useSidebar();
+	const railButtonLayout =
+		'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!';
 	const proposalsOpen = $derived(page.url.pathname === '/enseignant/propositions');
 	const destinationsList = [
 		{ key: 'home', label: 'Accueil', href: '/', icon: HomeIcon },
@@ -113,23 +115,25 @@
 {/snippet}
 
 <Sidebar.Root variant="sidebar" collapsible="icon" class="campus-sidebar">
-	<Sidebar.Header class="min-h-16 justify-center px-4 py-2">
+	<Sidebar.Header class="justify-center px-4 py-0 group-data-[collapsible=icon]:px-0">
 		<nav aria-label="Accueil de Campus">
 			<a href={resolve('/')} onclick={closeNavigation} class="brand-home" aria-label="Campus" title="Campus"
 				><BrandMark /><span class="nav-label">Campus</span></a
 			>
 		</nav>
 	</Sidebar.Header>
-	<Sidebar.Content>
+	<Sidebar.Content
+		class="group-data-[collapsible=icon]:overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto"
+	>
 		<nav aria-label="Navigation principale" class="pt-3">
 			{#each navigationGroups as group (group.name)}
-				<Sidebar.Group role="group" aria-label={`Navigation · ${group.name}`} class="sidebar-section"
+				<Sidebar.Group role="group" aria-label={`Navigation · ${group.name}`} class="group-data-[collapsible=icon]:px-0"
 					><p class="sidebar-caption">{group.name}</p>
 					<Sidebar.Menu>
 						{#each group.items as item (item.href)}
 							{@const selected = active === item.key && !(item.key === 'grading' && proposalsOpen)}
 							<Sidebar.MenuItem
-								><Sidebar.MenuButton isActive={selected} tooltipContent={item.label}>
+								><Sidebar.MenuButton isActive={selected} tooltipContent={item.label} class={railButtonLayout}>
 									{#snippet child({ props })}<a
 											{...props}
 											href={resolve(item.href)}
@@ -144,7 +148,7 @@
 						{/each}
 						{#if group.name === 'Évaluation' && active === 'grading'}
 							<Sidebar.MenuItem
-								><Sidebar.MenuButton isActive={proposalsOpen} tooltipContent="Propositions">
+								><Sidebar.MenuButton isActive={proposalsOpen} tooltipContent="Propositions" class={railButtonLayout}>
 									{#snippet child({ props })}<a
 											{...props}
 											href={resolve('/enseignant/propositions')}
@@ -161,7 +165,7 @@
 			{/each}
 		</nav>
 	</Sidebar.Content>
-	<Sidebar.Footer class="px-2 py-3">
+	<Sidebar.Footer class="px-2 py-3 group-data-[collapsible=icon]:px-0">
 		<Sidebar.Menu
 			><Sidebar.MenuItem>
 				<DropdownMenu.Root bind:open={userMenuOpen}>
@@ -170,7 +174,7 @@
 								{...props}
 								size="lg"
 								tooltipContent={userName}
-								class="flex w-full items-center gap-2"
+								class={railButtonLayout}
 								aria-label={`Menu utilisateur de ${userName}`}
 							>
 								<span class="identity-initials" aria-hidden="true">{initials}</span><span class="identity-label"
@@ -247,9 +251,6 @@
 		width: 1.75rem;
 		height: 1.75rem;
 	}
-	.sidebar-section {
-		padding-inline: 0.5rem;
-	}
 	.sidebar-caption {
 		color: var(--muted-foreground);
 		font-size: 0.73rem;
@@ -257,13 +258,13 @@
 		margin: 0.55rem 0.65rem;
 	}
 	:global(.campus-sidebar [data-slot='sidebar-header']) {
+		min-height: var(--workspace-band-height);
 		border-bottom: 1px solid var(--sidebar-border);
 	}
 	:global(.campus-sidebar [data-sidebar='menu-button']) {
 		color: var(--sidebar-foreground);
 		font-size: 0.88rem;
 		min-height: 44px;
-		justify-content: start;
 		padding-inline: 0.65rem;
 	}
 	:global(.campus-sidebar [data-sidebar='menu-button'][aria-current='page']) {
@@ -310,19 +311,9 @@
 	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .account-more) {
 		display: none;
 	}
-	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar [data-sidebar='menu-button']) {
-		width: 44px;
-		height: 44px;
+	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar) .brand-home {
+		width: 2.75rem;
+		margin-inline: auto;
 		justify-content: center;
-		padding: 0;
-	}
-	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .sidebar-section) {
-		padding-inline: 0.3rem;
-	}
-	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .brand-home) {
-		justify-content: center;
-	}
-	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar [data-slot='sidebar-header']) {
-		padding-inline: 0.25rem;
 	}
 </style>
