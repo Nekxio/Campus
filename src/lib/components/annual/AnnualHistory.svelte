@@ -37,36 +37,23 @@
 </script>
 
 <div class="annual-history min-w-0">
-	<section aria-label="Préparation conservée" class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-sm font-semibold">Préparation</h3>
-		{#if data.preparation.framing.trim() || data.preparation.nextSteps.trim() || data.preparation.sourceLinks.length}
-			{#if data.preparation.framing.trim()}<div>
-					<h4 class="text-sm font-medium">Cadrage</h4>
-					<p class="mt-1 max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-						{data.preparation.framing}
-					</p>
-				</div>{/if}
-			{#if data.preparation.nextSteps.trim()}<div>
-					<h4 class="text-sm font-medium">Suite à préparer</h4>
-					<p class="mt-1 max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-						{data.preparation.nextSteps}
-					</p>
-				</div>{/if}
-			{#if data.preparation.sourceLinks.length}<ul class="flex flex-col gap-1">
-					{#each data.preparation.sourceLinks as source, index (index + source.url + source.label)}<li class="min-w-0">
-							<Button
-								href={source.url}
-								target="_blank"
-								rel="noopener noreferrer"
-								variant="link"
-								class="min-h-11 max-w-full"
-								><span class="min-w-0 wrap-anywhere whitespace-normal">{source.label}</span><ExternalLinkIcon
-									data-icon="inline-end"
-								/></Button
-							>
-						</li>{/each}
-				</ul>{/if}
-		{:else}<p class="text-sm text-muted-foreground">Aucune préparation enregistrée.</p>{/if}
+	<section aria-label="Références conservées" class="flex min-w-0 flex-col gap-3">
+		<h3 class="text-sm font-semibold">Références privées</h3>
+		{#if data.preparation.sourceLinks.length}<ul class="flex flex-col gap-1">
+				{#each data.preparation.sourceLinks as source, index (index + source.url + source.label)}<li class="min-w-0">
+						<Button
+							href={source.url}
+							target="_blank"
+							rel="noopener noreferrer"
+							variant="link"
+							class="min-h-11 max-w-full"
+							><span class="min-w-0 wrap-anywhere whitespace-normal">{source.label}</span><ExternalLinkIcon
+								data-icon="inline-end"
+							/></Button
+						>
+					</li>{/each}
+			</ul>
+		{:else}<p class="text-sm text-muted-foreground">Aucune référence enregistrée.</p>{/if}
 	</section>
 	<section aria-label="Calendrier conservé" class="flex min-w-0 flex-col gap-3">
 		<h3 class="text-sm font-semibold">Calendrier · {data.lessons.length} séances</h3>
@@ -105,7 +92,7 @@
 		<h3 class="text-sm font-semibold">Résultats et corrections</h3>
 		{#if grid === null}
 			<p class="text-sm text-muted-foreground">
-				Les données étudiantes ont été purgées. Le calendrier et la préparation restent consultables.
+				Les données étudiantes ont été purgées. Le calendrier et les références restent consultables.
 			</p>
 		{:else if !students.length}
 			<Empty.Root
@@ -263,7 +250,7 @@
 			grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
 			gap: 1.5rem 2rem;
 		}
-		.annual-history > section[aria-label='Préparation conservée'] {
+		.annual-history > section[aria-label='Références conservées'] {
 			grid-row: span 2;
 		}
 	}

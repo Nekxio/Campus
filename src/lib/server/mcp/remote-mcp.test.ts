@@ -1269,7 +1269,7 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		const studentView = await invoke('get_public_module', { publicContextId: publicId });
 		expect(studentView.result.isError).not.toBe(true);
 		expect(JSON.stringify(studentView)).not.toContain('Student Demo');
-		expect(JSON.stringify(studentView)).not.toContain('Teacher-only preparation.');
+		expect(JSON.stringify(studentView)).not.toContain('Teacher-only reference.');
 		const fresh = (await invoke('get_publication_review', { moduleId: ids.module, contextId: ids.currentContext }))
 			.result.structuredContent as PublicationReviewData;
 		const unpublish = {

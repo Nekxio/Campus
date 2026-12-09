@@ -145,27 +145,14 @@ test('optional values and originating class survive the short form, full editor 
 	await expect(page.getByLabel('Description (optionnel)', { exact: true })).toHaveValue(
 		'Test UX — Description conservée'
 	);
-	await openSection(page, 'preparation', 'Notes privées');
-	const framing = page.getByLabel('Cadrage pédagogique (optionnel)', { exact: true });
-	const nextSteps = page.getByLabel('Prochaines étapes (optionnel)', { exact: true });
+	await openSection(page, 'preparation', 'Références privées');
 	const source = page.getByLabel('Dossier source local (optionnel)', { exact: true });
 	const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
-	await expect(framing).toBeVisible();
-	await expect(nextSteps).toBeVisible();
-	expect((await framing.boundingBox())!.height).toBeLessThanOrEqual(88);
-	expect((await nextSteps.boundingBox())!.height).toBeLessThanOrEqual(88);
 	await references.click();
 	await expect(source).toBeVisible();
-	expect((await source.boundingBox())!.y).toBeGreaterThan((await nextSteps.boundingBox())!.y);
 	await source.fill('/fictional/test-ux/private-references');
-	const longText = Array.from(
-		{ length: 14 },
-		(_, index) => `Test UX — Note privée ${index + 1} conservée avec son contenu.`
-	).join('\n');
-	await framing.fill(longText);
-	await nextSteps.fill('Test UX — Préparer les exemples');
-	await nextSteps.focus();
-	await expect(nextSteps).toBeFocused();
+	await source.focus();
+	await expect(source).toBeFocused();
 	const submit = page.locator('.editor-save-bar').getByRole('button', { name: 'Créer le cours', exact: true });
 	await submit.focus();
 	await expect(submit).toBeFocused();
@@ -185,15 +172,12 @@ test('optional values and originating class survive the short form, full editor 
 	const associatedClass = page.getByRole('group', { name: 'Classe associée', exact: true });
 	await expect(associatedClass.getByText(/^B2 Demo(?: · 2026-2027)?$/)).toBeVisible();
 	await expect(associatedClass.getByText('À enregistrer', { exact: true })).toHaveCount(0);
-	await openSection(page, 'preparation', 'Notes privées');
-	await expect(framing).toHaveValue(longText);
-	await expect(nextSteps).toHaveValue('Test UX — Préparer les exemples');
+	await openSection(page, 'preparation', 'Références privées');
 	if (!(await source.isVisible())) await references.click();
 	await expect(source).toBeVisible();
 	await expect(source).toHaveValue('/fictional/test-ux/private-references');
-	expect((await framing.boundingBox())!.height).toBeGreaterThan(112);
-	await nextSteps.fill('Test UX — Étapes révisées');
-	await nextSteps.focus();
+	await source.fill('/fictional/test-ux/revised-references');
+	await source.focus();
 	const clearance = await page.evaluate(() => {
 		const field = document.activeElement!.getBoundingClientRect();
 		const bar = document.querySelector('.editor-save-bar')!.getBoundingClientRect();
@@ -209,7 +193,8 @@ test('optional values and originating class survive the short form, full editor 
 	await expect(page.getByText('Module enregistré.', { exact: true }).first()).toBeVisible();
 	await page.reload();
 	await readyNavigation(page);
-	await openSection(page, 'preparation', 'Notes privées');
-	await expect(nextSteps).toHaveValue('Test UX — Étapes révisées');
+	await openSection(page, 'preparation', 'Références privées');
+	if (!(await source.isVisible())) await references.click();
+	await expect(source).toHaveValue('/fictional/test-ux/revised-references');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 });

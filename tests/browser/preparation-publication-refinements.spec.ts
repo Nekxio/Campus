@@ -12,7 +12,7 @@ import { fulfillFormAction, readFormActionCommand, readFormActionReceipt } from 
 const openPreparation = async (page: Page) => {
 	const select = page.getByLabel('Section du module', { exact: true });
 	if (await select.isVisible()) await select.selectOption('preparation');
-	else await page.getByRole('tab', { name: 'Notes privées', exact: false }).click();
+	else await page.getByRole('tab', { name: 'Références privées', exact: false }).click();
 };
 
 test('module save follows real changes and returns to a clean disabled state', async ({ app, page }) => {
@@ -112,10 +112,7 @@ for (const failure of ['network', 'invalid-receipt-applied'] as const) {
 	});
 }
 
-test('private references are secondary, retain values and reveal invalid fields before saving', async ({
-	app,
-	page
-}) => {
+test('private references remain editable after removing both private note fields', async ({ app, page }) => {
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}`);
 	await readyModuleEditor(page);
@@ -126,10 +123,9 @@ test('private references are secondary, retain values and reveal invalid fields 
 	const summary = references.locator('summary').first();
 	const framing = page.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true });
 	const nextSteps = page.getByLabel(/^Prochaines étapes(?: \(optionnel\))?$/, { exact: true });
-	await expect(framing).toBeVisible();
-	await expect(nextSteps).toBeVisible();
+	await expect(framing).toHaveCount(0);
+	await expect(nextSteps).toHaveCount(0);
 	await expect(references).not.toHaveAttribute('open', '');
-	expect((await nextSteps.boundingBox())!.y).toBeLessThan((await summary.boundingBox())!.y);
 	await summary.focus();
 	await page.keyboard.press('Enter');
 	await expect(references).toHaveAttribute('open', '');
@@ -173,6 +169,13 @@ test('private references are secondary, retain values and reveal invalid fields 
 	await summary.click();
 	await expect(source).toHaveValue('/fictional/private/reference-folder');
 	await expect(url).toHaveValue('https://example.test/private-reference.pdf');
+	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}/atelier?rubrique=notes`);
+	await expect(page.getByRole('heading', { name: 'Références privées', exact: true })).toBeVisible();
+	await expect(page.getByText('/fictional/private/reference-folder', { exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Document privé fictif', exact: true })).toHaveAttribute(
+		'href',
+		'https://example.test/private-reference.pdf'
+	);
 });
 
 test('private references close on the first pointer activation after blur validation and cancel a drag-out', async ({

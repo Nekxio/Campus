@@ -23,7 +23,7 @@ test('module task actions and proposal detail rows keep independent controls', a
 	await page.goto(app.origin + '/enseignant/modules');
 	await page.locator('.module-entry').first().getByRole('link', { name: 'Préparer', exact: true }).click();
 	await expect(page).toHaveURL(/section=preparation/);
-	await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible();
+	await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible();
 
 	// The normal route opens the first available proposal directly. Its queue appears
 	// when that assessment is unavailable, so seed that state only in the owned fixture.

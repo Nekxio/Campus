@@ -22,7 +22,9 @@ workspace. The teacher must be able to edit it comfortably by hand as well as wi
 
 The course workshop brings together preparation, public material, quizzes, assessments and teaching contexts. Exercises and reference documents can exist before a session is planned. The student reader searches the approved projection from its stable class or course URL. Private search uses an authenticated POST and carries course, class and year into its destinations.
 
-Ordinary valid edits in an existing course are debounced and acknowledged by the server. An active continuous student link updates in the same transaction. Private notes, scoring keys, rosters and grades stay outside that projection. Old public pages keep the approved version until the teacher enables continuous sharing. A three-way comparison retains simultaneous edits. Divergent fields present the teacher’s value and the current value for a decision.
+Private module references contain the local source folder and links. Archived teaching history shows saved reference links, lesson titles and times, and deadlines alongside any retained grading data. Migration 0027 erases the retired module preparation texts from current and archived records. Legacy import requests retain their retry identities and no longer save those texts.
+
+Ordinary valid edits in an existing course are debounced and acknowledged by the server. An active continuous student link updates in the same transaction. Private references, scoring keys, rosters and grades stay outside that projection. Old public pages keep the approved version until the teacher enables continuous sharing. A three-way comparison retains simultaneous edits. Divergent fields present the teacher’s value and the current value for a decision.
 
 The grading grid groups students by assessment, opens the next blocking correction and presents the annual delay policy. The rubric simulator works with fictional points. Explicit finalization freezes the saved rubric, computed results and the eligible roster for that context. Reopening requires a separate teacher decision. Personal snapshots are erased through the existing individual and annual lifecycle.
 

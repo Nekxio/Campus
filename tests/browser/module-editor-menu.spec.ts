@@ -32,7 +32,7 @@ test('module links keep real scoped destinations, keyboard focus and clean cance
 		if (request.url().includes('/api/teaching/') && request.method() !== 'GET')
 			writes.push(request.method() + ' ' + new URL(request.url()).pathname);
 	});
-	await moduleSection(page, 'preparation', 'Notes privées');
+	await moduleSection(page, 'preparation', 'Références privées');
 	const published = page.getByRole('link', { name: /Voir la page publiée/ });
 	await expectTarget(published);
 	await expect(published).toHaveAttribute('href', `/modules/${app.ids.publicationContext}`);
@@ -261,13 +261,12 @@ test('module editor batched light dark inspection preserves sections errors and 
 		expect(focus.bottom).toBeLessThanOrEqual(focus.footer);
 		measurements.push({ state: 'focus-clearance', ...focus });
 	});
-	await moduleSection(page, 'preparation', 'Notes privées');
-	const framing = page.getByLabel('Cadrage pédagogique (optionnel)', { exact: true });
-	await expect(framing).toBeVisible();
-	await framing.fill('Cadrage fictif conservé');
-	await expect(page.getByLabel('Prochaines étapes (optionnel)', { exact: true })).toBeVisible();
-	await page.locator('summary').filter({ hasText: 'Dossier et références privées' }).click();
-	await expect(page.getByLabel('Dossier source local (optionnel)', { exact: true })).toBeVisible();
+	await moduleSection(page, 'preparation', 'Références privées');
+	const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
+	await references.click();
+	const sourceFolder = page.getByLabel('Dossier source local (optionnel)', { exact: true });
+	await expect(sourceFolder).toBeVisible();
+	await sourceFolder.fill('/fictional/draft');
 	await expect(page.getByRole('button', { name: 'Ajouter une référence', exact: true })).toBeVisible();
 	await moduleSection(page, 'planning', 'Classe et planning');
 	await expect(page.getByRole('button', { name: 'Ajouter une séance', exact: true })).toBeVisible();
@@ -296,8 +295,9 @@ test('module editor batched light dark inspection preserves sections errors and 
 	);
 	expect(description).toMatch(/HTTPS/);
 	await inspect('other-section-error');
-	await moduleSection(page, 'preparation', 'Notes privées');
-	await expect(framing).toHaveValue('Cadrage fictif conservé');
+	await moduleSection(page, 'preparation', 'Références privées');
+	if (!(await sourceFolder.isVisible())) await references.click();
+	await expect(sourceFolder).toHaveValue('/fictional/draft');
 	expect(writes).toEqual([]);
 	await info.attach('module-editor-inspection-metrics', {
 		body: JSON.stringify(measurements, null, 2),

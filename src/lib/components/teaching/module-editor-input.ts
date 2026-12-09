@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { preparationReferences } from '#lib/domain/contracts.js';
 import { emptyStudentContent, studentContentSchema } from '#lib/domain/pedagogy.js';
 import { moduleDraftSchema, validationFields } from '#lib/domain/teaching.js';
 import { fromDateInput, toDateInput } from '#lib/teaching/calendar.js';
@@ -10,8 +11,6 @@ export type ModuleEditorInput = Omit<ModuleDraft, 'objectives' | 'preparation' |
 	readerSettings: ReaderEditorInput;
 	addClassId: string;
 	preparation: {
-		framing: string;
-		nextSteps: string;
 		sourceLinks: { id: string; label: string; url: string }[];
 	};
 };
@@ -40,8 +39,6 @@ export const toModuleEditorInput = (module: ModuleDetail | null, originClassId =
 	studentContent: structuredClone(module?.studentContent ?? emptyStudentContent()),
 	addClassId: module ? '' : originClassId,
 	preparation: {
-		framing: module?.preparation.framing ?? '',
-		nextSteps: module?.preparation.nextSteps ?? '',
 		sourceLinks: (module?.preparation.sourceLinks ?? []).map((link, index) => ({
 			...link,
 			id: `private-source-${index}`
@@ -76,11 +73,7 @@ export const toModuleDraft = (
 		input.readerSettings.hiddenResourceIds.length) && {
 		reader: readerDraft(input.readerSettings, input, issue)
 	}),
-	preparation: {
-		framing: input.preparation.framing,
-		nextSteps: input.preparation.nextSteps,
-		sourceLinks: input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))
-	},
+	preparation: preparationReferences(input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))),
 	resources: input.resources.map((row) => ({ ...row })),
 	contexts: input.contexts.map((context, contextIndex) => ({
 		...context,
@@ -110,7 +103,6 @@ export const moduleEditorFingerprint = (input: ModuleEditorInput) => {
 	const comparable = {
 		...input,
 		preparation: {
-			...input.preparation,
 			// Private reference IDs are UI keys, absent from the saved domain payload.
 			sourceLinks: input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))
 		},
@@ -165,8 +157,6 @@ export const createModuleEditorSchema = (getSavedDates: () => SavedModuleDates) 
 			sourcePath: z.string(),
 			addClassId: z.string(),
 			preparation: z.strictObject({
-				framing: z.string(),
-				nextSteps: z.string(),
 				sourceLinks: z.array(z.strictObject({ id: z.string(), label: z.string(), url: z.string() }))
 			}),
 			studentContent: studentContentSchema,

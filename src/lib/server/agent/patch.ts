@@ -151,7 +151,10 @@ export async function patchModule(
 			...patch,
 			reader: patch.reader === null ? {} : patch.reader && { ...original.reader, ...patch.reader },
 			expectedRevision: input.expectedRevision,
-			preparation: { ...original.preparation, ...patch.preparation },
+			preparation: {
+				...original.preparation,
+				sourceLinks: patch.preparation?.sourceLinks ?? original.preparation.sourceLinks
+			},
 			studentContent: patchStudentContent(content, patch.studentContent, remove),
 			resources: mergeIdentified(original.resources, patch.resources, remove.resources),
 			contexts: mergeIdentified(original.contexts, patch.contexts).map((context) => ({
@@ -250,7 +253,7 @@ export async function patchModule(
 			...(patch.title !== undefined || patch.description !== undefined || patch.objectives !== undefined
 				? ['Informations du module modifiées']
 				: []),
-			...(patch.preparation ? ['Préparation privée modifiée'] : []),
+			...(patch.preparation?.sourceLinks ? ['Références privées modifiées'] : []),
 			...(patch.resources || remove.resources ? ['Liens étudiants modifiés'] : []),
 			...(patch.studentContent ||
 			remove.exercises ||

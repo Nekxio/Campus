@@ -10,7 +10,7 @@ import { batchTransaction, type Database } from '../db/index.js';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
 import { advanceQuizRoomCleanup, type QuizRoomCleanup } from '../quizzes/cleanup.js';
 import * as t from '../db/schema.js';
-import { academicYearSchema } from '../../domain/contracts.js';
+import { academicYearSchema, preparationReferences } from '../../domain/contracts.js';
 import {
 	annualActionSchema,
 	type AnnualAction,
@@ -984,7 +984,7 @@ export function getAnnualHistory(
 		if (!context) error(404, 'Historique indisponible pour cette année.');
 		const [module] = await tx.select().from(t.modules).where(eq(t.modules.id, context.moduleId));
 		const schedule = await tx
-			.select()
+			.select({ id: t.lessons.id, title: t.lessons.title, startsAt: t.lessons.startsAt, endsAt: t.lessons.endsAt })
 			.from(t.lessons)
 			.where(eq(t.lessons.contextId, contextId))
 			.orderBy(asc(t.lessons.startsAt));
@@ -1003,14 +1003,14 @@ export function getAnnualHistory(
 			academicYear,
 			className: context.className,
 			moduleTitle: module.title,
-			preparation: context.preparation,
-			lessons: schedule.map(({ id, title, startsAt, endsAt, recap, toDo }) => ({
+			preparation: preparationReferences(context.preparation.sourceLinks),
+			lessons: schedule.map(({ id, title, startsAt, endsAt }) => ({
 				id,
 				title,
 				startsAt: startsAt.toISOString(),
 				endsAt: endsAt.toISOString(),
-				recap,
-				toDo
+				recap: '',
+				toDo: ''
 			})),
 			deadlines: deadlines.map(({ deadline, title }) => ({
 				id: deadline.id,

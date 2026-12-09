@@ -32,6 +32,23 @@ beforeEach(async () => {
 	ids = await seedFoundationFixtures(db);
 });
 afterEach(() => client.close());
+it('replays a legacy module creation without restoring private note text', async () => {
+	const id = crypto.randomUUID();
+	const sourceLinks = [{ label: 'Private reference', url: 'https://example.test/guide' }];
+	const draft = {
+		...emptyModule(),
+		title: 'Fictional legacy module',
+		sourcePath: '/fictional/source',
+		preparation: { framing: 'Old framing', nextSteps: 'Old steps', sourceLinks }
+	};
+	const saved = await createModule(db, draft, id);
+	expect(saved).toMatchObject({
+		sourcePath: draft.sourcePath,
+		preparation: { framing: '', nextSteps: '', sourceLinks }
+	});
+	expect(await createModule(db, draft, id)).toEqual(saved);
+});
+
 it('creates only reviewed homonym lines and preserves the import receipt on an identical retry', async () => {
 	const [original] = await db.select().from(tables.students).where(eq(tables.students.id, ids.students[0]));
 	const [cohort] = await db.select().from(tables.classes).where(eq(tables.classes.id, ids.currentClass));

@@ -28,7 +28,7 @@ test('library preparation shortcuts open preparation and section URLs survive re
 		page.waitForURL(/[?&]section=preparation(?:&|$)/, { waitUntil: 'domcontentloaded' }),
 		page.keyboard.press('Enter')
 	]);
-	await expect(modulePanel(page, 'Notes privées')).toBeVisible();
+	await expect(modulePanel(page, 'Références privées')).toBeVisible();
 	const query = new URLSearchParams({
 		section: 'planning',
 		classe: app.ids.currentClass,
@@ -39,21 +39,23 @@ test('library preparation shortcuts open preparation and section URLs survive re
 	await expect(modulePanel(page, 'Classe et planning')).toBeVisible();
 	await readyModuleEditor(page);
 	await chooseSection(page, 'planning', 'Classe et planning');
-	await chooseSection(page, 'preparation', 'Notes privées');
+	await chooseSection(page, 'preparation', 'Références privées');
 	await expect.poll(() => new URL(page.url()).searchParams.get('section')).toBe('preparation');
 	for (const [key, value] of query)
 		if (key !== 'section') expect(new URL(page.url()).searchParams.get(key)).toBe(value);
 	await page.reload();
-	await expect(modulePanel(page, 'Notes privées')).toBeVisible();
+	await expect(modulePanel(page, 'Références privées')).toBeVisible();
 	await readyModuleEditor(page);
-	await chooseSection(page, 'preparation', 'Notes privées');
-	await page.getByLabel('Prochaines étapes (optionnel)', { exact: true }).fill('Brouillon local à conserver');
+	await chooseSection(page, 'preparation', 'Références privées');
+	const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
+	const sourceFolder = page.getByLabel('Dossier source local (optionnel)', { exact: true });
+	await references.click();
+	await sourceFolder.fill('/fictional/draft');
 	await chooseSection(page, 'planning', 'Classe et planning');
 	await page.goBack();
-	await expect(modulePanel(page, 'Notes privées')).toBeVisible();
-	await expect(page.getByLabel('Prochaines étapes (optionnel)', { exact: true })).toHaveValue(
-		'Brouillon local à conserver'
-	);
+	await expect(modulePanel(page, 'Références privées')).toBeVisible();
+	if (!(await sourceFolder.isVisible())) await references.click();
+	await expect(sourceFolder).toHaveValue('/fictional/draft');
 	await expect(page.getByRole('alertdialog')).toHaveCount(0);
 	await page.goForward();
 	await expect(modulePanel(page, 'Classe et planning')).toBeVisible();

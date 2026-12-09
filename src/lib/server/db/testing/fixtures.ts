@@ -42,9 +42,9 @@ export async function seedFoundationFixtures(db: Database) {
 				title: 'Demo · Application web',
 				description: 'Fictional module for local verification.',
 				preparation: {
-					framing: 'Teacher-only preparation.',
-					nextSteps: 'Review selected materials.',
-					sourceLinks: []
+					framing: '',
+					nextSteps: '',
+					sourceLinks: [{ label: 'Teacher-only reference.', url: 'https://example.test/teacher-reference' }]
 				}
 			},
 			{ id: ids.secondModule, title: 'Demo · Independent module' }

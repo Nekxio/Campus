@@ -155,8 +155,6 @@ describe('Module and quiz impact', () => {
 		const review = await reviewModulePatch(db, clearing);
 		expect(review?.items).toEqual([
 			expect.objectContaining({ kind: 'module-field', id: `${ids.module}/description` }),
-			expect.objectContaining({ kind: 'module-field', id: `${ids.module}/preparation/framing` }),
-			expect.objectContaining({ kind: 'module-field', id: `${ids.module}/preparation/nextSteps` }),
 			expect.objectContaining({ kind: 'module-field', id: `${ids.module}/sourcePath` }),
 			expect.objectContaining({ kind: 'module-objective', id: `${ids.module}/objectives/2`, name: 'Objectif répété' })
 		]);

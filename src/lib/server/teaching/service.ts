@@ -43,6 +43,7 @@ import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
 import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
 import type { RubricAssessment } from '../../domain/grading.js';
+import { preparationReferences } from '../../domain/contracts.js';
 import { moduleDraftSchema, moduleUpdateSchema, type rosterInputSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
 import { importFingerprint } from '../../domain/module-import.js';
@@ -570,7 +571,7 @@ export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id
 		description: record.description,
 		objectives: record.objectives,
 		sourcePath: record.sourcePath,
-		preparation: record.preparation,
+		preparation: preparationReferences(record.preparation.sourceLinks),
 		studentContent: scopeLessonSemesters(
 			record.studentContent,
 			schedule.map(({ id }) => id)
@@ -873,7 +874,7 @@ function creationFingerprint(draft: ModuleDraft) {
 		description: draft.description,
 		objectives: draft.objectives,
 		sourcePath: draft.sourcePath,
-		preparation: draft.preparation,
+		preparation: preparationReferences(draft.preparation.sourceLinks),
 		studentContent: draft.studentContent ?? emptyStudentContent(),
 		reader: draft.reader ?? {},
 		resources: draft.resources,
@@ -996,7 +997,7 @@ export async function createModule(
 			description,
 			objectives,
 			sourcePath,
-			preparation,
+			preparation: preparationReferences(preparation.sourceLinks),
 			studentContent: draft.studentContent,
 			reader: draft.reader
 		});
@@ -1046,7 +1047,7 @@ export async function updateModule(
 				description,
 				objectives,
 				sourcePath,
-				preparation,
+				preparation: preparationReferences(preparation.sourceLinks),
 				studentContent: draft.studentContent,
 				...(draft.reader && { reader: draft.reader })
 			})

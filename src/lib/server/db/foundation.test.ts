@@ -96,8 +96,8 @@ describe('Locally migrated foundation', () => {
 		expect(await db.select().from(schema.assessmentDeadlines)).toHaveLength(1);
 		expect(await db.select().from(schema.modulePublications)).toHaveLength(1);
 		expect(
-			(await db.select().from(schema.modules).where(eq(schema.modules.id, ids.module)))[0].preparation.framing
-		).toBe('Teacher-only preparation.');
+			(await db.select().from(schema.modules).where(eq(schema.modules.id, ids.module)))[0].preparation.sourceLinks
+		).toEqual([{ label: 'Teacher-only reference.', url: 'https://example.test/teacher-reference' }]);
 		expect(await db.select().from(schema.resources)).toHaveLength(1);
 		expect(await db.select().from(schema.rubricLines)).toHaveLength(2);
 		expect(await db.select().from(schema.students).where(eq(schema.students.classId, ids.currentClass))).toHaveLength(

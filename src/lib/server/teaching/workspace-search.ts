@@ -69,8 +69,6 @@ const resultHref = (row: SearchRow) => {
 			);
 		case 'Quiz':
 			return scoped(course + '/quiz', {}, 'quiz-' + row.itemId);
-		case 'Notes privées':
-			return scoped(course, { section: 'preparation' }, 'module-framing');
 		case 'Consignes':
 			return scoped(course, { section: 'resources' }, 'module-instructions');
 		case 'Dossier':
@@ -112,7 +110,6 @@ export const searchTeacherWorkspace = async (
 			where t.archived_at is null
 		), objects(kind, title, body, module_id, context_id, class_id, item_id, student_id) as (
 			select 'Cours', m.title, m.description || ' ' || m.objectives, m.id, null, null, m.id, null from module m
-			union all select 'Notes privées', 'Notes privées', coalesce(json_extract(m.preparation, '$.framing'), '') || ' ' || coalesce(json_extract(m.preparation, '$.nextSteps'), ''), m.id, null, null, m.id, null from module m where json_extract(m.preparation, '$.framing') != '' or json_extract(m.preparation, '$.nextSteps') != ''
 			union all select 'Consignes', 'Consignes du cours', coalesce(json_extract(m.student_content, '$.instructions'), '') || ' ' || coalesce(json_extract(m.student_content, '$.projectInstructions'), ''), m.id, null, null, m.id, null from module m where json_extract(m.student_content, '$.instructions') != '' or json_extract(m.student_content, '$.projectInstructions') != ''
 			union all select 'Ressource', r.label, '', r.module_id, null, null, r.id, null from module_resource r
 			union all select 'Exercice', json_extract(e.value, '$.title'), json_extract(e.value, '$.instructions'), m.id, null, null, json_extract(e.value, '$.id'), null from module m, json_each(m.student_content, '$.exercises') e

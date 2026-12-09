@@ -16,8 +16,8 @@ export async function seedPublicationFixtures(db: Database) {
 		objectives: [],
 		sourcePath: '/fictional/private/module-folder',
 		preparation: {
-			framing: 'Préparation privée fictive. À ne pas publier.',
-			nextSteps: 'Vérifier le prochain support.',
+			framing: '',
+			nextSteps: '',
 			sourceLinks: []
 		},
 		resources: [
