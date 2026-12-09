@@ -10,7 +10,7 @@ A course (the UI’s _cours_) is a durable body of teaching content, preparation
 _Avoid_: Yearly class, grade grid
 
 **Module draft**:
-The editable course data, including private preparation and explicitly student-facing fields. An authorized save synchronizes a continuous, active student link. Historical divergent edits remain private pending a sharing decision.
+The editable course data includes a private source folder, private reference links and explicitly student-facing fields. An authorized save synchronizes a continuous, active student link. Historical divergent edits remain private pending a sharing decision.
 _Avoid_: Published course, student results
 
 **Class**:

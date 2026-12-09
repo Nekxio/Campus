@@ -13,7 +13,7 @@
 	} = $props();
 	const descriptions: Record<string, string> = {
 		information: 'Identité et objectifs',
-		preparation: 'Références et travail personnel',
+		preparation: 'Dossier source et liens privés',
 		resources: 'Supports, consignes, exercices',
 		planning: 'Association et séances'
 	};

@@ -25,7 +25,7 @@ test('library filters recover and browser history restores the chosen work', asy
 		.getByRole('navigation', { name: 'Travailler sur Application web · publication démo', exact: true })
 		.getByRole('link', { name: 'Préparer', exact: true })
 		.click();
-	await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible();
+	await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible();
 	expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
 	await page.keyboard.press('Tab');
 	expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');

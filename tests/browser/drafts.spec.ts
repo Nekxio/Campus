@@ -301,11 +301,12 @@ test('module creation recovers a committed lost response before saving later edi
 		await page.goto(app.origin + '/enseignant/modules/nouveau');
 		await readyModuleEditor(page);
 		const title = page.getByLabel('Nom du module', { exact: true });
+		const sourceFolder = page.getByLabel('Dossier source local (optionnel)', { exact: true });
+		const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
 		await title.fill('Création fictive originale');
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill('Préparation fictive originale');
+		await moduleSection(page, 'preparation', 'Références privées');
+		await references.click();
+		await sourceFolder.fill('/fictional/original');
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await page.getByRole('button', { name: 'Ajouter un support', exact: true }).click();
 		await page.getByLabel('Intitulé', { exact: true }).fill('Support fictif');
@@ -351,10 +352,9 @@ test('module creation recovers a committed lost response before saving later edi
 		});
 		diagnostic.phase('edited creation replay');
 		await title.fill('Création fictive avec modifications locales');
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill('Préparation fictive modifiée localement');
+		await moduleSection(page, 'preparation', 'Références privées');
+		if (!(await sourceFolder.isVisible())) await references.click();
+		await sourceFolder.fill('/fictional/local-edit');
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		const supportUrl = page.getByLabel('Lien HTTPS', { exact: true });
 		await supportUrl.fill('');
@@ -380,14 +380,13 @@ test('module creation recovers a committed lost response before saving later edi
 			await context.request.get(app.origin + '/api/teaching/modules/' + saved.id)
 		).json()) as ModuleDetail;
 		expect(original.title).toBe('Création fictive originale');
-		expect(original.preparation.framing).toBe('Préparation fictive originale');
+		expect(original.sourcePath).toBe('/fictional/original');
 		expect(original.revision).toBe(1);
 		expect(patches).toHaveLength(0);
 		await title.fill(original.title);
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill(original.preparation.framing);
+		await moduleSection(page, 'preparation', 'Références privées');
+		if (!(await sourceFolder.isVisible())) await references.click();
+		await sourceFolder.fill(original.sourcePath);
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await supportUrl.fill(original.resources[0].url);
 		await moduleSection(page, 'information', 'Informations');
@@ -398,10 +397,9 @@ test('module creation recovers a committed lost response before saving later edi
 			})
 		).not.toBeVisible();
 		await title.fill('Création fictive avec modifications locales');
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill('Préparation fictive modifiée localement');
+		await moduleSection(page, 'preparation', 'Références privées');
+		if (!(await sourceFolder.isVisible())) await references.click();
+		await sourceFolder.fill('/fictional/local-edit');
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await supportUrl.fill('');
 		await moduleSection(page, 'information', 'Informations');
@@ -435,7 +433,7 @@ test('module creation recovers a committed lost response before saving later edi
 			await context.request.get(app.origin + '/api/teaching/modules/' + saved.id)
 		).json()) as ModuleDetail;
 		expect(updated.title).toBe('Création fictive avec modifications locales');
-		expect(updated.preparation.framing).toBe('Préparation fictive modifiée localement');
+		expect(updated.sourcePath).toBe('/fictional/local-edit');
 		expect(updated.contexts[0].lessons).toEqual(original.contexts[0].lessons);
 		expect(updated.resources[0].id).toBe(original.resources[0].id);
 		await title.fill('Texte local après récupération et PATCH');

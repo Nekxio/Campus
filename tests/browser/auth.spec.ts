@@ -74,7 +74,9 @@ test('authentication boundaries refuse anonymous writes before decoding and keep
 	expect(publicData.ok()).toBe(true);
 	for (const body of [await page.content(), await publicData.text()]) {
 		for (const name of roster.names) expect(body).not.toContain(name);
-		expect(body).not.toMatch(/PRIVATE_BROWSER_COMMENT_MARKER|Préparation privée fictive|private-submission-marker/);
+		expect(body).not.toMatch(
+			/PRIVATE_BROWSER_COMMENT_MARKER|fictional\/private\/module-folder|private-submission-marker/
+		);
 		expect(body).not.toMatch(/"(?:corrections|scores|retiredScores|semesterComment|submissionUrl|teacherId)"/);
 	}
 });

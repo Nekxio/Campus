@@ -15,8 +15,8 @@ export const getCourseWorkspace = async (db: Database, moduleId: string, context
 			title: modules.title,
 			description: modules.description,
 			objectives: modules.objectives,
-			framing: excerpt(sql`json_extract(${modules.preparation}, '$.framing')`),
-			nextSteps: excerpt(sql`json_extract(${modules.preparation}, '$.nextSteps')`),
+			sourcePath: modules.sourcePath,
+			preparation: modules.preparation,
 			instructions: excerpt(sql`json_extract(${modules.studentContent}, '$.instructions')`),
 			projectInstructions: excerpt(sql`json_extract(${modules.studentContent}, '$.projectInstructions')`),
 			pausedAt: modules.pausedAt
@@ -75,5 +75,14 @@ export const getCourseWorkspace = async (db: Database, moduleId: string, context
 		contexts[0] ??
 		null;
 	const quizzes = quizTitles.filter((quiz) => quiz.contextId === context?.id).map(({ id, title }) => ({ id, title }));
-	return { module, context, contents, links, evaluations, quizzes, publishedPath };
+	const { preparation, ...course } = module;
+	return {
+		module: { ...course, sourceLinks: preparation.sourceLinks },
+		context,
+		contents,
+		links,
+		evaluations,
+		quizzes,
+		publishedPath
+	};
 };

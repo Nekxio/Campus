@@ -304,12 +304,6 @@ const modulePartsImpact = (module: ModuleDetail, command: ModulePatchImport) => 
 	const { patch, remove = {} } = command;
 	const target = { id: module.id, name: module.title };
 	const items = clearedFields(target, module, patch, { description: 'Description', sourcePath: 'Chemin source' });
-	items.push(
-		...clearedFields({ ...target, id: `${target.id}/preparation` }, module.preparation, patch.preparation, {
-			framing: 'Cadrage pédagogique',
-			nextSteps: 'Prochaines étapes'
-		})
-	);
 	const objectiveEntry = (objective: string, index: number) => ({ objective, index });
 	for (const { objective, index } of scopedRemoval(
 		module.objectives.map(objectiveEntry),

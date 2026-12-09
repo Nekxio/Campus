@@ -76,7 +76,7 @@ The following interaction contracts remain in force across the responsive compos
   Keep an empty state's explanation and next action 16px apart; empty validation containers
   must not introduce an extra layout gap.
 - **Preparation/navigation:** the workbench pairs a material index with one active item. The editor uses a task rail from 64rem and a labelled native selector below. Preserve
-  the four preparation sections, private-reference disclosure and manual tab activation.
+  the four preparation sections, the _Références privées_ disclosure for the local source folder and private links, and manual tab activation.
   Module destinations stay Préparer, Quiz, Barème, Notation, Publication, with desktop links/mobile
   bottom sheet, retained class/context/year/section, and existing dirty-navigation guards.
   Lesson forms group the title, start and end times, with a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.

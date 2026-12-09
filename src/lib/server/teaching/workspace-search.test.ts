@@ -109,22 +109,26 @@ it('prioritizes the open course among equal titles, escapes wildcard searches, a
 	expect(assessment.hash).toBe('#assessment-' + ids.oral + '-title');
 });
 
-it('returns short private preparation excerpts and preserves complete short entries in the workshop', async () => {
+it('keeps private references in the workshop and leaves legacy preparation notes out of search', async () => {
 	const longText = 'a'.repeat(650);
+	const sourceLinks = [{ label: 'Référence privée', url: 'https://example.test/reference' }];
 	await db
 		.update(modules)
 		.set({
-			preparation: { framing: longText, nextSteps: 'Relire les critères', sourceLinks: [] },
+			preparation: { framing: '', nextSteps: 'Relire les critères', sourceLinks },
+			sourcePath: '/fictional/references',
 			objectives: ['Structurer le document'],
 			studentContent: { instructions: 'Rédiger le plan', projectInstructions: longText, exercises: [] }
 		})
 		.where(eq(modules.id, ids.module));
 	const { module } = await getCourseWorkspace(db, ids.module, ids.currentContext);
 	expect(module.objectives).toEqual(['Structurer le document']);
-	expect(module.framing).toBe('a'.repeat(600) + '…');
-	expect(module.projectInstructions).toBe(module.framing);
-	expect(module.nextSteps).toBe('Relire les critères');
+	expect(module).toMatchObject({ sourcePath: '/fictional/references', sourceLinks });
+	expect(module).not.toHaveProperty('framing');
+	expect(module).not.toHaveProperty('nextSteps');
+	expect(module.projectInstructions).toBe('a'.repeat(600) + '…');
 	expect(module.instructions).toBe('Rédiger le plan');
+	expect(await searchTeacherWorkspace(db, 'Relire les critères')).toEqual([]);
 });
 
 it('lists active quiz titles in the selected workshop, including quizzes prepared without a scoring line or a lesson', async () => {

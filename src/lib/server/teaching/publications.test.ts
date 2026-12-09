@@ -77,12 +77,12 @@ async function command(action: 'publish' | 'unpublish' = 'publish', contextId = 
 const publish = async () => decidePublication(db, ids.teacher, ids.module, await command());
 
 describe('Public snapshots and teacher decisions', () => {
-	it('delivers an ordinary teacher save immediately to an active course and keeps private notes outside the projection', async () => {
+	it('delivers an ordinary teacher save immediately and keeps private references outside the projection', async () => {
 		await publish();
 		const module = await getModule(db, ids.module);
 		const draft = editableModule(module);
 		draft.description = 'Updated for the students';
-		draft.preparation.framing = 'Teacher-only material';
+		draft.preparation.sourceLinks = [{ label: 'Teacher-only material', url: 'https://example.test/teacher' }];
 		await updateModule(db, module.id, { ...draft, expectedRevision: module.revision });
 		const visible = await getPublicModule(db, ids.currentContext);
 		expect(visible.snapshot.description).toBe(draft.description);
@@ -115,14 +115,17 @@ describe('Public snapshots and teacher decisions', () => {
 			requestId: crypto.randomUUID(),
 			expectedRevision: module.revision,
 			shareSaved: true,
-			patch: { description: 'Shared exercise', preparation: { framing: 'Private agent framing' } }
+			patch: {
+				description: 'Shared exercise',
+				preparation: { sourceLinks: [{ label: 'Private agent reference', url: 'https://example.test/agent' }] }
+			}
 		};
 		await expect(patchModule(db, ids.teacher, input)).rejects.toMatchObject({ status: 403 });
 		const receipt = await patchModule(db, ids.teacher, input, undefined, 'patch_module_draft', true);
 		expect(await patchModule(db, ids.teacher, input, undefined, 'patch_module_draft', true)).toEqual(receipt);
 		const visible = await getPublicModule(db, ids.currentContext);
 		expect(visible.snapshot.description).toBe('Shared exercise');
-		expect(JSON.stringify(visible)).not.toContain('Private agent framing');
+		expect(JSON.stringify(visible)).not.toContain('Private agent reference');
 		await decidePublication(db, ids.teacher, ids.module, await command('unpublish'));
 		await patchModule(
 			db,

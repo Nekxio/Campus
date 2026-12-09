@@ -8,8 +8,7 @@ const recoveryName = 'Voir les cours de la classe';
 const neutralHelp = 'Demandez le lien du cours à votre enseignant.';
 const generalHelp = 'Vérifiez l’adresse de la page.';
 const missingId = '00000000-0000-4000-8000-000000000000';
-const privateDetails =
-	/PRIVATE_[A-Z_]+_MARKER|Préparation privée fictive|teacher-browser@example|fictional\/private|coursely\.session_token/;
+const privateDetails = /PRIVATE_[A-Z_]+_MARKER|teacher-browser@example|fictional\/private|coursely\.session_token/;
 
 test('error boundaries offer safe recovery without exposing server details', async ({
 	app,

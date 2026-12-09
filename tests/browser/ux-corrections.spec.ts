@@ -76,9 +76,9 @@ for (const theme of ['light', 'dark'] as const) {
 		expect(destination.searchParams.get('contexte')).toBe(app.ids.currentContext);
 		await preparation.focus();
 		await page.keyboard.press('Enter');
-		await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible();
+		await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible();
 		await page.reload();
-		await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible();
+		await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible();
 		await expectTheme(page, theme);
 		await expectNoOverflow(page);
 		await page.screenshot({ path: info.outputPath(`preparation-${theme}.png`), fullPage: true });

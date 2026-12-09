@@ -19,7 +19,6 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
-	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
@@ -52,10 +51,10 @@
 		{
 			id: 'notes',
 			group: 'notes',
-			title: 'Notes privées',
-			kind: 'Préparation personnelle',
+			title: 'Références privées',
+			kind: 'Dossier source et liens',
 			href: section('preparation'),
-			icon: NotebookPen
+			icon: LinkIcon
 		},
 		{
 			id: 'info',
@@ -137,9 +136,9 @@
 		{ id: 'quiz', icon: CircleHelp, label: 'Quiz du cours', action: 'Ouvrir les quiz du cours', section: 'quiz' },
 		{
 			id: 'notes',
-			icon: NotebookPen,
-			label: 'Notes privées',
-			action: 'Modifier les notes privées',
+			icon: LinkIcon,
+			label: 'Références privées',
+			action: 'Modifier les références privées',
 			section: 'preparation'
 		}
 	] as const;
@@ -273,13 +272,28 @@
 						</div>
 						{@render rows(resources.slice(0, 3))}{/if}
 				{:else if active.id === 'notes'}
-					{#if data.module.framing}<h3>Cadrage pédagogique</h3>
-						<p class="note-preview">{data.module.framing}</p>{/if}
-					{#if data.module.nextSteps}<h3>Prochaines étapes</h3>
-						<p class="note-preview">{data.module.nextSteps}</p>{/if}
-					{#if !data.module.framing && !data.module.nextSteps}<p class="empty-note">
-							Aucune note de préparation personnelle.
-						</p>{/if}
+					{#if data.module.sourcePath}<h3>Dossier source local</h3>
+						<p class="note-preview">{data.module.sourcePath}</p>{/if}
+					{#if data.module.sourceLinks.length}
+						<p id="private-source-link-description" class="sr-only">S’ouvre dans un nouvel onglet.</p>
+						<ul class="flex flex-col items-start gap-1">
+							{#each data.module.sourceLinks as link, index (index)}
+								<li class="max-w-full min-w-0">
+									<Button
+										href={link.url}
+										target="_blank"
+										rel="noopener noreferrer"
+										variant="link"
+										class="min-h-11 max-w-full"
+										aria-describedby="private-source-link-description"
+									>
+										<span class="min-w-0 wrap-anywhere whitespace-normal">{link.label}</span>
+										<ArrowUpRight aria-hidden="true" data-icon="inline-end" />
+									</Button>
+								</li>
+							{/each}
+						</ul>
+					{:else if !data.module.sourcePath}<p class="empty-note">Aucune référence privée enregistrée.</p>{/if}
 				{:else if active.id === 'consignes'}
 					{#if data.module.instructions}<h3>Consignes du module</h3>
 						<p class="note-preview">{data.module.instructions}</p>{/if}

@@ -174,7 +174,7 @@
 	const rubricQuery = $derived(new URLSearchParams({ ...navigationScope, section, retour: 'module' }).toString());
 	const sections = [
 		{ value: 'information', label: 'Informations' },
-		{ value: 'preparation', label: 'Notes privées' },
+		{ value: 'preparation', label: 'Références privées' },
 		{ value: 'resources', label: 'Contenu étudiant' },
 		{ value: 'planning', label: 'Classe et planning' }
 	];
@@ -244,8 +244,6 @@
 			description: 'Description',
 			objectives: 'Objectifs pédagogiques',
 			sourcePath: 'Dossier source local',
-			framing: 'Cadrage pédagogique',
-			nextSteps: 'Prochaines étapes',
 			label: 'Intitulé',
 			url: 'Lien HTTPS',
 			kind: 'Type de lien',

@@ -19,7 +19,7 @@ export async function readyModuleEditor(page: Page) {
 	if (await section.isVisible()) {
 		await expect(async () => {
 			await section.selectOption('preparation');
-			await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible({
+			await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible({
 				timeout: 1000
 			});
 		}).toPass({ timeout: 60000 });
@@ -31,7 +31,7 @@ export async function readyModuleEditor(page: Page) {
 		}).toPass({ timeout: 60000 });
 		return;
 	}
-	const preparation = page.getByRole('tab', { name: 'Notes privées', exact: false });
+	const preparation = page.getByRole('tab', { name: 'Références privées', exact: false });
 	await expect(async () => {
 		await preparation.click();
 		await expect(preparation).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });

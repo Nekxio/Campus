@@ -27,14 +27,16 @@ test('class directory, roster filtering and module task rail retain the teaching
 		await page.keyboard.press('ArrowDown');
 		await page.keyboard.press('Enter');
 	}
-	await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible();
-	await page.getByLabel('Prochaines étapes (optionnel)', { exact: true }).fill('Préparer la prochaine séance');
+	await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible();
+	const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
+	const sourceFolder = page.getByLabel('Dossier source local (optionnel)', { exact: true });
+	await references.click();
+	await sourceFolder.fill('/fictional/draft');
 	if (await mobile.isVisible()) await mobile.selectOption('planning');
 	else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
 	await page.goBack();
-	await expect(page.getByLabel('Prochaines étapes (optionnel)', { exact: true })).toHaveValue(
-		'Préparer la prochaine séance'
-	);
+	if (!(await sourceFolder.isVisible())) await references.click();
+	await expect(sourceFolder).toHaveValue('/fictional/draft');
 	expect(new URL(page.url()).searchParams.get('classe')).toBe(app.ids.currentClass);
 	expect(new URL(page.url()).searchParams.get('contexte')).toBe(app.ids.currentContext);
 	await page.screenshot({ path: info.outputPath('studio-teaching.png'), fullPage: true });

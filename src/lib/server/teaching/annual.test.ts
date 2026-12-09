@@ -267,7 +267,7 @@ describe('Annual lifecycle', () => {
 			publications: 0
 		});
 		expect(JSON.stringify(selected)).not.toContain('Aline Moreau');
-		expect(JSON.stringify(selected)).not.toContain('Teacher-only preparation');
+		expect(JSON.stringify(selected)).not.toContain('Teacher-only reference');
 		expect(selected!.reviewToken).toMatch(/^[a-f0-9]{64}$/);
 	});
 	it('archives classes even without modules and blocks stale manual and MCP writes', async () => {
@@ -309,8 +309,13 @@ describe('Annual lifecycle', () => {
 		expect((await getClassesData(db, ids.currentClass)).selected).not.toBeNull();
 	});
 	it('purges exactly a year, cascades private records and retains modules/calendar/publication/auth', async () => {
+		await db
+			.update(t.lessons)
+			.set({ recap: 'Former lesson recap', toDo: 'Former lesson task' })
+			.where(eq(t.lessons.contextId, ids.oldContext));
 		const state = await getAnnualData(db, ids.teacher, '2025-2026');
 		const oldHistory = await getAnnualHistory(db, '2025-2026', ids.oldContext);
+		expect(oldHistory.lessons).toMatchObject([{ recap: '', toDo: '' }]);
 		const modules = await db.select().from(t.modules);
 		const publications = await db.select().from(t.modulePublications);
 		const auth = await db.select().from(t.user);

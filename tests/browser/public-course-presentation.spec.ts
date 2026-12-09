@@ -119,7 +119,7 @@ async function enrichSavedDraft(
 	const draft = editableModule(saved);
 	draft.objectives = ['Expliquer ses choix et vérifier le parcours au clavier.'];
 	draft.sourcePath = '/fictional/PRIVATE_SOURCE_PATH_013';
-	draft.preparation.framing = 'PRIVATE_PREPARATION_013';
+	draft.preparation.sourceLinks = [{ label: 'PRIVATE_REFERENCE_013', url: 'https://example.test/private-013' }];
 	draft.studentContent = {
 		instructions,
 		projectInstructions: 'Consigne publique du projet · 013',
@@ -1452,7 +1452,7 @@ test('three shared panels retain their content, deadlines and project documents 
 	expect(anonymous.headers()['cache-control']).toBe('no-store');
 	expect(anonymous.headers()['x-robots-tag']).toBe('noindex, nofollow');
 	expect(await anonymous.text()).not.toMatch(
-		/PRIVATE_SOURCE_PATH_013|PRIVATE_PREPARATION_013|Aline Moreau|Camille Demo|Teacher Browser Demo|fictional-submission|semesterComment/
+		/PRIVATE_SOURCE_PATH_013|PRIVATE_REFERENCE_013|Aline Moreau|Camille Demo|Teacher Browser Demo|fictional-submission|semesterComment/
 	);
 	const publicPage = await context.newPage();
 	try {
