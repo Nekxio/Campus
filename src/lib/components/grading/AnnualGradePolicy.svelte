@@ -73,12 +73,12 @@
 	const save = async (event: SubmitEvent) => {
 		event.preventDefault();
 		if (pending || conflict) return;
-		const checked = await form.validateForm({ update: true });
-		if (!checked.valid) return;
 		pending = true;
-		failed = false;
-		message = '';
 		try {
+			const checked = await form.validateForm({ update: true });
+			if (!checked.valid) return;
+			failed = false;
+			message = '';
 			const saved = await transport.submit(
 				path,
 				checked.data,
@@ -116,6 +116,9 @@
 		{/snippet}
 	</Sheet.Trigger>
 	<Sheet.Content
+		showCloseButton={!pending}
+		escapeKeydownBehavior={pending ? 'ignore' : 'close'}
+		interactOutsideBehavior={pending ? 'ignore' : 'close'}
 		class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
 	>
 		<Sheet.Header class="shrink-0 pr-16">
@@ -130,6 +133,7 @@
 			action={path}
 			use:transport.enhance
 			onsubmit={transport.handleSubmit(save)}
+			aria-busy={pending}
 			class="grid min-h-0 gap-4 overflow-y-auto overscroll-contain border-t px-4 py-4 sm:px-6"
 		>
 			<Form.Field {form} name="pointsPerDay"

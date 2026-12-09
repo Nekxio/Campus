@@ -114,8 +114,32 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	const policy = page.getByRole('dialog', { name: /^Politique de retard/ });
 	await policy.getByLabel('Points retirés par jour').fill('2');
 	await expect(policy.getByText('13,0 /20')).toBeVisible();
+	const policySaved = Promise.withResolvers<number>();
+	const releasePolicyReceipt = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.search === '?/savePolicy',
+		async (route) => {
+			const response = await route.fetch();
+			policySaved.resolve(response.status());
+			await releasePolicyReceipt.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
 	await policy.getByRole('button', { name: /Appliquer à l’année/ }).click();
+	const closePolicy = policy.getByRole('button', { name: 'Fermer le panneau' });
+	try {
+		expect(await policySaved.promise).toBe(200);
+		await page.keyboard.press('Escape');
+		await page.mouse.click(10, 10);
+		await expect(closePolicy).toHaveCount(0);
+		await expect(policy).toBeVisible();
+	} finally {
+		releasePolicyReceipt.resolve();
+	}
 	await expect(policy.getByRole('status')).toContainText('enregistrée');
+	await closePolicy.click();
+	await expect(policy).toBeHidden();
 	const rubricPath = app.origin + '/enseignant/modules/' + moduleId + '/bareme';
 	const assessmentHref = (id: string) => rubricPath + '?evaluation=' + id + '#assessment-' + id + '-title';
 	await page.goto(assessmentHref(app.ids.project));
