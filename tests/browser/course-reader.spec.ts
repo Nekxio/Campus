@@ -647,7 +647,13 @@ test('dossier Markdown links focus rendered instruction and supplement headings 
 			: dossier
 	);
 	const url = await publishFixture(app, snapshot);
-	await page.goto(`${url}?tab=dossiers&dossier=${s1}&section=consignes`);
+	await page.goto(url);
+	await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: app.origin });
+	await page.getByRole('button', { name: 'Copier le lien de cette page' }).click();
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+	const dossierLink = page.getByRole('link', { name: 'Ouvrir le dossier S1', exact: true });
+	await expect(dossierLink).toHaveAttribute('href', new RegExp(`tab=dossiers&dossier=${s1}&section=consignes$`));
+	await dossierLink.click();
 	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
 	await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
 	const supplementHeading = page.getByRole('heading', { name: 'Pièces complémentaires', exact: true });

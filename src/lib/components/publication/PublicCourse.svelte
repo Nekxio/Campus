@@ -379,6 +379,28 @@
 		class={['public-course mx-auto', { preview }]}
 	>
 		<header class="course-introduction">
+			{#if !preview && data.classPath}
+				<Button
+					href={data.classPath}
+					variant="ghost"
+					class="col-span-full -ml-2 min-h-11 justify-start justify-self-start px-2 text-left text-muted-foreground"
+				>
+					<ArrowLeftIcon aria-hidden="true" />Retour à la classe
+				</Button>
+			{/if}
+			{#snippet dossierLinks()}
+				{#each course.dossiers as dossier (dossier.id)}
+					<Button
+						href={href({ tab: 'dossiers', dossier: dossier.id, section: 'consignes' })}
+						onclick={onCourseLink}
+						variant={preview ? 'link' : 'ghost'}
+						class={preview ? 'min-h-11 px-0 underline underline-offset-4' : 'min-h-11 px-2'}
+					>
+						{#if !preview}<FileTextIcon aria-hidden="true" data-icon="inline-start" />{/if}
+						Ouvrir {dossier.semester ? `le ${dossier.shortTitle}` : dossier.title}
+					</Button>
+				{/each}
+			{/snippet}
 			<div class="course-heading">
 				<svelte:element
 					this={preview ? 'h2' : 'h1'}
@@ -393,27 +415,16 @@
 				{#each description as paragraph, index (index)}
 					<p class="course-description whitespace-pre-line text-muted-foreground">{paragraph}</p>
 				{/each}
-				{#if course.dossiers.length}
-					<div class="flex flex-wrap gap-x-5">
-						{#each course.dossiers as dossier (dossier.id)}
-							<Button
-								href={href({ tab: 'dossiers', dossier: dossier.id, section: 'consignes' })}
-								onclick={onCourseLink}
-								variant="link"
-								class="min-h-11 px-0 underline underline-offset-4"
-								>Ouvrir {dossier.semester ? `le ${dossier.shortTitle}` : dossier.title}</Button
-							>
-						{/each}
-					</div>
+				{#if preview && course.dossiers.length}
+					<div class="flex flex-wrap gap-x-5">{@render dossierLinks()}</div>
 				{/if}
 			</div>
-			{#if !preview}<div class="course-utilities">
-					{#if data.classPath}
-						<Button href={data.classPath} variant="link" class="min-h-11 px-0"
-							><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour à la classe</Button
-						>
-					{/if}<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
-				</div>{/if}
+			{#if !preview}
+				<div class="course-utilities">
+					{@render dossierLinks()}
+					<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
+				</div>
+			{/if}
 		</header>
 
 		{#if invalidDestination}
@@ -547,8 +558,8 @@
 	.course-introduction {
 		display: grid;
 		grid-template-columns: minmax(0, 1.9fr) minmax(15rem, 0.85fr);
-		align-items: end;
-		gap: clamp(1rem, 5vw, 5rem);
+		align-items: start;
+		gap: 0.75rem clamp(1rem, 5vw, 5rem);
 		padding-bottom: clamp(1.15rem, 2.4vw, 2rem);
 		margin-bottom: clamp(1.2rem, 2.5vw, 2.25rem);
 		border-bottom: 1px solid var(--border);
@@ -571,15 +582,13 @@
 		text-wrap: pretty;
 	}
 	.course-utilities {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 0 0.75rem;
+		display: grid;
+		justify-items: start;
+		gap: 0.25rem;
 	}
-	.course-utilities :global(button),
-	.course-utilities :global(a) {
-		font-size: 0.8rem;
+	.course-utilities :global([data-slot='button']) {
+		justify-content: flex-start;
+		text-align: start;
 	}
 	.deadline-reminder {
 		display: grid;
@@ -777,10 +786,7 @@
 	@media (max-width: 46rem) {
 		.course-introduction {
 			grid-template-columns: 1fr;
-			gap: 0.85rem;
-		}
-		.course-utilities {
-			justify-content: flex-start;
+			row-gap: 1rem;
 		}
 		.course-description {
 			line-height: 1.4;
