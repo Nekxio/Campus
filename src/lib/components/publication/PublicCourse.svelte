@@ -407,15 +407,12 @@
 					</div>
 				{/if}
 			</div>
-			{#if !preview}<div class="reader-tools">
-					<CourseSearch snapshot={data.snapshot} {href} {onCourseLink} />
-					<div class="course-utilities">
-						{#if data.classPath}
-							<Button href={data.classPath} variant="link" class="min-h-11 px-0"
-								><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour à la classe</Button
-							>
-						{/if}<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
-					</div>
+			{#if !preview}<div class="course-utilities">
+					{#if data.classPath}
+						<Button href={data.classPath} variant="link" class="min-h-11 px-0"
+							><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour à la classe</Button
+						>
+					{/if}<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
 				</div>{/if}
 		</header>
 
@@ -529,7 +526,11 @@
 	{@render content()}
 {:else}
 	<div class="public-reading-shell min-h-screen">
-		<PublicHeader mainId={idPrefix} className={data.snapshot.className} academicYear={data.snapshot.academicYear} />
+		<PublicHeader mainId={idPrefix} className={data.snapshot.className} academicYear={data.snapshot.academicYear}>
+			{#snippet actions()}
+				<CourseSearch snapshot={data.snapshot} {href} {onCourseLink} />
+			{/snippet}
+		</PublicHeader>
 		{@render content()}
 		<LegalFooter />
 	</div>
@@ -553,7 +554,7 @@
 		border-bottom: 1px solid var(--border);
 	}
 	.course-heading,
-	.reader-tools {
+	.course-utilities {
 		min-width: 0;
 	}
 	.course-title {
@@ -568,10 +569,6 @@
 		max-width: 62ch;
 		font: 400 clamp(1rem, 1.22vw, 1.1rem)/1.5 var(--font-ui, Inter, sans-serif);
 		text-wrap: pretty;
-	}
-	.reader-tools {
-		display: grid;
-		gap: 0.45rem;
 	}
 	.course-utilities {
 		display: flex;
@@ -781,9 +778,6 @@
 		.course-introduction {
 			grid-template-columns: 1fr;
 			gap: 0.85rem;
-		}
-		.reader-tools {
-			gap: 0;
 		}
 		.course-utilities {
 			justify-content: flex-start;

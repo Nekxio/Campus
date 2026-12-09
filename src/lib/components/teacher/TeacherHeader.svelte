@@ -9,7 +9,7 @@
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import SearchIcon from '@lucide/svelte/icons/search';
+	import SearchTrigger from '#lib/components/shared/SearchTrigger.svelte';
 	import { useWorkspaceNavigation } from '#lib/components/teaching/workspace-navigation.svelte.js';
 
 	let {
@@ -60,21 +60,11 @@
 			>{/if}
 	</div>
 	{@render actions?.()}
-	<Button
-		data-command-trigger
+	<SearchTrigger
 		disabled={!navigation.commandsReady}
-		variant="outline"
-		class="command-trigger"
-		aria-label="Rechercher dans Campus"
-		aria-haspopup="dialog"
-		aria-keyshortcuts="Meta+K Control+K"
+		label="Rechercher dans Campus"
 		onclick={() => (navigation.commandsOpen = true)}
-	>
-		<SearchIcon aria-hidden="true" /><span class="search-label">Rechercher</span><kbd
-			class="search-shortcut"
-			aria-hidden="true">⌘ K</kbd
-		>
-	</Button>
+	/>
 	{#if demo}<Badge variant="outline">Données fictives</Badge>{/if}
 	<ThemeSwitcher />
 </header>
@@ -137,32 +127,10 @@
 		min-height: 44px;
 		min-width: 44px;
 	}
-	.teacher-header :global(.command-trigger) {
-		gap: 0.55rem;
-		min-height: 2.2rem;
-		padding-inline: 0.65rem;
-		min-width: 44px;
-		color: var(--muted-foreground);
-		font-size: 0.8rem;
-	}
-	.search-shortcut {
-		font: 0.68rem var(--font-ui);
-		padding: 0.14rem 0.3rem;
-		background: var(--muted);
-		border-radius: 0.23rem;
-	}
 	@container toolbar (max-width:38rem) {
 		.header-location :global(.header-parent span),
-		.crumb-divider,
-		.search-label,
-		.search-shortcut {
+		.crumb-divider {
 			display: none;
-		}
-		.teacher-header :global(.command-trigger) {
-			min-height: 44px;
-			min-width: 44px;
-			padding: 0;
-			border-color: transparent;
 		}
 		.header-location :global(.header-parent) {
 			padding: 0;
@@ -176,11 +144,6 @@
 			padding: env(safe-area-inset-top, 0px) max(0.6rem, env(safe-area-inset-right, 0px)) 0
 				max(0.6rem, env(safe-area-inset-left, 0px));
 			gap: 0.15rem;
-		}
-	}
-	@media (pointer: coarse) {
-		.teacher-header :global(.command-trigger) {
-			min-height: 44px;
 		}
 	}
 </style>
