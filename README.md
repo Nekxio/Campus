@@ -258,10 +258,9 @@ Local browser tests use the installed **Google Chrome Stable** through Playwrigh
 for both desktop and mobile emulation. Each scenario logs and annotates the browser version.
 Playwright uses a temporary isolated profile. GitHub CI installs the Chromium version pinned by
 Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows on both profiles:
-native application actions, short module creation, PDF export and live quiz runtime. Run the full
-suite locally before opening a PR into `develop`. The pre-push hook also runs it for `develop` and
-`release/*` pushes.
-Run `pnpm check:browser`, then `pnpm test:browser --project=desktop --project=mobile`. The runner
+native application actions, short module creation, PDF export and live quiz runtime.
+To validate the full suite locally, run `pnpm check:browser`, then
+`pnpm test:browser --project=desktop --project=mobile`. The runner
 creates an isolated environment and each scenario creates its own fictional source/database copy;
 see [Fictional browser workflows](#fictional-browser-workflows). Mobile emulation does not replace
 Safari or a physical-phone acceptance test.
@@ -548,12 +547,15 @@ and daylight-saving validation remain in `@internationalized/date`.
 
 ## Continuous Integration
 
-The [workflow](.github/workflows/ci.yml) checks every branch push (except reserved
-`automation/**` refs) and every pull request. Standard checks use the frozen lockfile and run
-formatting, lint, application/operator/browser-test types, unit tests and local integrations.
-PRs into `develop` or `main`, release branches and pushes to `develop`/`main` also run Worker
-tests, the Cloudflare build, a credentials-free bundle dry run and local HTTP privacy/CSRF probes.
-The critical browser scenarios gate CI and mutation testing remains an explicit diagnostic.
+The [workflow](.github/workflows/ci.yml) checks pull requests and pushes to `develop`, `main`
+and `release/**`. Pushing to a feature branch with an open PR updates the PR check.
+Every run uses the frozen lockfile and checks formatting, lint, application/operator/browser-test
+types, unit tests and local integrations. Ready-for-review PRs, pushes covered by CI and manual
+runs also exercise the critical browser scenarios. Marking a PR ready starts these checks, and
+returning it to draft starts the shorter run.
+Ready PRs into `develop` or `main`, ready PRs from release branches, pushes covered by CI and
+manual runs also run Worker tests, the Cloudflare build, a credentials-free bundle dry run and
+local HTTP privacy/CSRF probes. Mutation testing remains an explicit diagnostic.
 
 Node comes from `.node-version`, pnpm from `packageManager`, and Actions are pinned by SHA.
 Superseded quality runs may stop. Deployments use separate serialized queues per environment,
@@ -563,16 +565,10 @@ final upload, using private ephemeral files. Neither tests nor deployments migra
 
 ### Local Git hooks
 
-Campus does not run quality checks before commit; GitButler's own guards remain intact.
-The legacy `.githooks/pre-commit` is a no-op for already installed delegates. The pre-push hook checks
-formatting/lint on an isolated copy of each exact pushed commit. Pushes to `develop` and
-`release/*` additionally run the complete desktop/mobile browser suite against that copy.
-Install the pre-push hook with `pnpm hooks:install`. The installer leaves commit hooks untouched and refuses
-unrelated existing hooks rather than replacing them. Hooks can be bypassed, so they do not
-replace server checks.
-Before opening a PR into `develop`, run `pnpm check:browser` and `pnpm test:browser` locally,
-even when its source branch is a feature branch. Git has no local hook for a PR opened on GitHub.
-Temporary source copies use the system temporary directory; no environment file is copied.
+Campus quality checks run in CI. The tracked `.githooks/pre-commit` and `.githooks/pre-push`
+delegates return immediately for existing installations. GitButler's own guards still apply.
+For local validation, use the commands in [Browser and type checks](#browser-and-type-checks) and
+the development commands above.
 
 ### Release lifecycle
 
