@@ -39,6 +39,28 @@ test.beforeEach(async ({ page }, info) => {
 	});
 });
 
+test('abandons a waiting room only after confirmation', async ({ app, page }) => {
+	await activate(page, app);
+	const quiz = await app.call<NativeQuizFixture>('native-quiz');
+	await page.goto(`${app.origin}/enseignant/modules/${quiz.moduleId}/quiz?contexte=${quiz.contextId}`);
+	await readyWorkspace(page);
+	await page.getByRole('button', { name: 'Ouvrir une salle', exact: true }).click();
+	const controls = page.getByRole('region', { name: 'Contexte et commandes du quiz' });
+	await expect(controls.getByRole('button', { name: 'Démarrer avec ces étudiants' })).toBeDisabled();
+	const abandon = controls.getByRole('button', { name: 'Abandonner la salle', exact: true });
+	await abandon.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog.getByText('Aucune note ni absence ne sera enregistrée.', { exact: false })).toBeVisible();
+	await dialog.getByRole('button', { name: 'Annuler', exact: true }).click();
+	await expect(abandon).toBeVisible();
+	await abandon.click();
+	await dialog.getByRole('button', { name: 'Confirmer', exact: true }).click();
+	await expect(page.getByText('Aucune note ni absence enregistrée.', { exact: true })).toBeVisible();
+	await expect(abandon).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByRole('heading', { name: 'Salle abandonnée', exact: true })).toBeVisible();
+});
+
 test('quiz actions align across draft, open and archived rows', async ({ app, page }, info) => {
 	await activate(page, app);
 	const draft = await app.call<NativeQuizFixture>('native-quiz');

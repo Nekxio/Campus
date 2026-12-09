@@ -683,6 +683,9 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 					parsedCommand.type === 'replace_device')
 			)
 				this.#revokeAccessCode(parsedCommand.participantId);
+			if (parsedCommand.type === 'abandon_lobby' && transition.state.status === 'closed') {
+				for (const participant of previous.participants) this.#revokeAccessCode(participant.id);
+			}
 			// HTTP admission claims an identity, not a working realtime connection.
 			if (parsedActor.kind === 'participant' && ['join', 'reconnect'].includes(parsedCommand.type)) {
 				const participants = transition.state.participants.map((entry) =>

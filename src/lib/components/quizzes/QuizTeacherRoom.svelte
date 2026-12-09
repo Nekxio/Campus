@@ -87,6 +87,7 @@
 	let pending = $state(false);
 	let pendingCommand = $state.raw<QuizSessionCommand | null>(null);
 	let blocked = $state(false);
+	let abandonmentPending = $state(initial.abandonmentPending === true);
 	let refreshing = $state(false);
 	let confirmCommand = $state.raw<QuizSessionCommand | null>(null);
 	let confirmOpen = $state(false);
@@ -168,6 +169,9 @@
 		runId: initial.run.id
 	});
 	const busy = $derived(pending || !!pendingCommand || blocked);
+	const abandonDisabled = $derived(pending || !!pendingCommand || refreshing);
+	const abandoned = $derived(view.status === 'closed' && view.startedAt === null);
+	const followUpRunId = $derived(abandoned ? (initial.run.sourceRunId ?? initial.run.id) : initial.run.id);
 	const showDetail = (participantId: string, trigger: EventTarget | null) => {
 		personalAccess = null;
 		selectedId = participantId;
@@ -280,7 +284,9 @@
 		try {
 			const response = await fetch(endpoint, { credentials: 'same-origin' });
 			if (!response.ok) throw new Error('Unavailable room.');
-			acceptView(quizRoomPageSchema.parse(await response.json()).view);
+			const current = quizRoomPageSchema.parse(await response.json());
+			acceptView(current.view);
+			abandonmentPending = current.abandonmentPending === true;
 			blocked = false;
 			errorMessage = '';
 			notice = 'État de la salle actualisé.';
@@ -302,10 +308,19 @@
 			);
 			acceptView(result.view);
 			if (command.type === 'remove_lobby' || command.type === 'replace_device') personalAccess = null;
+			if (command.type === 'abandon_lobby') {
+				personalAccess = null;
+				blocked = false;
+				abandonmentPending = false;
+			}
 			if (result.grades) grades = result.grades;
 			pendingCommand = null;
 			notice =
-				command.type === 'close' ? 'Quiz clôturé. Le transfert des notes a été vérifié.' : 'Décision enregistrée.';
+				command.type === 'close'
+					? 'Quiz clôturé. Le transfert des notes a été vérifié.'
+					: command.type === 'abandon_lobby'
+						? 'Salle abandonnée avant le départ.'
+						: 'Décision enregistrée.';
 		} catch (cause) {
 			errorMessage = cause instanceof Error ? cause.message : 'Action non confirmée. Réessayez.';
 			if (cause instanceof TeachingRequestError && command.type === 'add_time' && cause.fields.seconds)
@@ -326,15 +341,19 @@
 	const issue = (
 		command:
 			| Omit<Extract<QuizSessionCommand, { type: 'start' }>, 'requestId'>
-			| { type: 'close' }
+			| { type: 'close' | 'abandon_lobby' }
 			| {
 					type: 'admit_late' | 'interrupt' | 'remove_lobby' | 'remove_expected' | 'replace_device';
 					participantId: string;
 			  }
 	) => {
-		if (busy) return;
+		if (command.type === 'abandon_lobby' ? abandonDisabled : busy) return;
 		const input: QuizSessionCommand = { ...command, requestId: crypto.randomUUID() };
-		if (['close', 'interrupt', 'remove_expected', 'remove_lobby', 'replace_device'].includes(command.type)) {
+		if (
+			['close', 'abandon_lobby', 'interrupt', 'remove_expected', 'remove_lobby', 'replace_device'].includes(
+				command.type
+			)
+		) {
 			confirmCommand = input;
 			confirmOpen = true;
 		} else void execute(input);
@@ -398,7 +417,9 @@
 		candidatesLoading = true;
 		candidatesError = '';
 		try {
-			const response = await fetch(`${endpoint}/candidates`, { credentials: 'same-origin' });
+			const response = await fetch(`/api/teaching/quiz-rooms/${followUpRunId}/candidates`, {
+				credentials: 'same-origin'
+			});
 			if (!response.ok) throw new Error('La liste des étudiants est indisponible. Réessayez.');
 			candidates = quizRoomCandidatesSchema.parse(await response.json());
 			$retakeData.participantIds = $retakeData.participantIds.filter((id) =>
@@ -434,13 +455,13 @@
 					id: crypto.randomUUID(),
 					quizId: quiz.id,
 					expectedQuizRevision: quiz.revision,
-					sourceRunId: initial.run.id,
+					sourceRunId: followUpRunId,
 					participantIds: [...checked.data.participantIds]
 				};
 			}
 			const opening = retakeInput;
 			const result = await retakeTransport.submit(
-				resolve('/enseignant/quiz/[runId]', { runId: initial.run.id }) + '?/createRetake',
+				resolve('/enseignant/quiz/[runId]', { runId: opening.sourceRunId }) + '?/createRetake',
 				opening,
 				(payload) => {
 					const projected = quizTeacherProjectionSchema.parse(payload);
@@ -510,22 +531,28 @@
 	<div class="room-desk">
 		<aside class="room-context" aria-labelledby="room-stage">
 			<h2 id="room-stage">
-				{view.status === 'lobby' ? 'Admission' : view.status === 'running' ? 'Épreuve en cours' : 'Résultats'}
+				{view.status === 'lobby'
+					? 'Admission'
+					: view.status === 'running'
+						? 'Épreuve en cours'
+						: abandoned
+							? 'Salle abandonnée'
+							: 'Résultats'}
 			</h2>
 			<div class="stage-progress">{@render roomProgress()}</div>
-			<div class="student-links">
-				<Button variant="outline" size="sm" onclick={copyLink}
-					><Copy data-icon="inline-start" />Copier le lien étudiant</Button
-				>
-				<Button
-					variant="ghost"
-					size="sm"
-					href={studentPath}
-					target="_blank"
-					rel="noopener noreferrer"
-					aria-label="Ouvrir le quiz étudiant · nouvel onglet"><ExternalLink data-icon="inline-start" />Ouvrir</Button
-				>
-			</div>
+			{#if !abandoned}<div class="student-links">
+					<Button variant="outline" size="sm" onclick={copyLink}
+						><Copy data-icon="inline-start" />Copier le lien étudiant</Button
+					>
+					<Button
+						variant="ghost"
+						size="sm"
+						href={studentPath}
+						target="_blank"
+						rel="noopener noreferrer"
+						aria-label="Ouvrir le quiz étudiant · nouvel onglet"><ExternalLink data-icon="inline-start" />Ouvrir</Button
+					>
+				</div>{/if}
 
 			{#if view.status === 'lobby'}<div class="room-distribution">
 					<p class="text-sm text-muted-foreground">
@@ -536,16 +563,18 @@
 			{#if view.status === 'closed'}
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<p class="text-sm text-muted-foreground">
-						{grades
-							? `${grades.reported} note${grades.reported > 1 ? 's' : ''} transférée${grades.reported > 1 ? 's' : ''}.`
-							: 'Les notes se vérifient dans la grille de notation.'}
+						{abandoned
+							? 'Aucune note ni absence enregistrée.'
+							: grades
+								? `${grades.reported} note${grades.reported > 1 ? 's' : ''} transférée${grades.reported > 1 ? 's' : ''}.`
+								: 'Les notes se vérifient dans la grille de notation.'}
 					</p>
 					<div class="flex flex-wrap gap-2">
-						<Button
-							variant="outline"
-							href={`${resolve('/enseignant/notation')}?${new URLSearchParams({ module: initial.quiz.moduleId, contexte: initial.run.contextId })}` as ResolvedPathname}
-							>Vérifier les notes</Button
-						><Button disabled={busy} onclick={showNewRoom}>Nouvelle salle</Button>
+						{#if !abandoned}<Button
+								variant="outline"
+								href={`${resolve('/enseignant/notation')}?${new URLSearchParams({ module: initial.quiz.moduleId, contexte: initial.run.contextId })}` as ResolvedPathname}
+								>Vérifier les notes</Button
+							>{/if}<Button disabled={busy || abandonmentPending} onclick={showNewRoom}>Nouvelle salle</Button>
 					</div>
 				</div>
 				{#if grades?.conflicts.length}<Alert.Root variant="destructive"
@@ -879,39 +908,44 @@
 	><AlertDialog.Content
 		><AlertDialog.Header
 			><AlertDialog.Title
-				>{confirmCommand?.type === 'close'
-					? 'Clôturer « ' + view.title + ' » ?'
-					: confirmCommand?.type === 'interrupt'
-						? 'Interrompre ' + decisionName + ' avec zéro point ?'
-						: confirmCommand?.type === 'remove_lobby'
-							? 'Libérer l’accès de ' + decisionName + ' ?'
-							: confirmCommand?.type === 'replace_device'
-								? 'Remplacer l’accès de ' + decisionName + ' ?'
-								: 'Retirer ' + decisionName + ' de la salle ?'}</AlertDialog.Title
+				>{confirmCommand?.type === 'abandon_lobby'
+					? 'Abandonner la salle « ' + view.title + ' » ?'
+					: confirmCommand?.type === 'close'
+						? 'Clôturer « ' + view.title + ' » ?'
+						: confirmCommand?.type === 'interrupt'
+							? 'Interrompre ' + decisionName + ' avec zéro point ?'
+							: confirmCommand?.type === 'remove_lobby'
+								? 'Libérer l’accès de ' + decisionName + ' ?'
+								: confirmCommand?.type === 'replace_device'
+									? 'Remplacer l’accès de ' + decisionName + ' ?'
+									: 'Retirer ' + decisionName + ' de la salle ?'}</AlertDialog.Title
 			>
 			<AlertDialog.Description
-				>{confirmCommand?.type === 'close'
-					? 'Les réponses confirmées seront notées. Les absents recevront zéro et les notes seront transférées vers la grille de ' +
-						classLabel +
-						'. Les étudiants encore actifs ne pourront plus répondre.'
-					: confirmCommand?.type === 'interrupt'
-						? decisionName + ' recevra zéro pour cette tentative à la clôture.'
-						: confirmCommand?.type === 'remove_lobby'
-							? 'L’ancien code et l’accès actuel seront révoqués. Remettez un nouveau code à ' +
-								decisionName +
-								' pour rejoindre la salle.'
-							: confirmCommand?.type === 'replace_device'
-								? 'L’ancien code et l’appareil précédent perdront leur accès. Remettez le nouveau code à ' +
+				>{confirmCommand?.type === 'abandon_lobby'
+					? 'Les codes de cette salle seront désactivés. Aucune note ni absence ne sera enregistrée.'
+					: confirmCommand?.type === 'close'
+						? 'Les réponses confirmées seront notées. Les absents recevront zéro et les notes seront transférées vers la grille de ' +
+							classLabel +
+							'. Les étudiants encore actifs ne pourront plus répondre.'
+						: confirmCommand?.type === 'interrupt'
+							? decisionName + ' recevra zéro pour cette tentative à la clôture.'
+							: confirmCommand?.type === 'remove_lobby'
+								? 'L’ancien code et l’accès actuel seront révoqués. Remettez un nouveau code à ' +
 									decisionName +
-									'. Les réponses confirmées et le temps restant seront conservés.'
-								: decisionName +
-									' sortira de la cohorte à noter. Aucun zéro d’absence ne sera créé.'}</AlertDialog.Description
+									' pour rejoindre la salle.'
+								: confirmCommand?.type === 'replace_device'
+									? 'L’ancien code et l’appareil précédent perdront leur accès. Remettez le nouveau code à ' +
+										decisionName +
+										'. Les réponses confirmées et le temps restant seront conservés.'
+									: decisionName +
+										' sortira de la cohorte à noter. Aucun zéro d’absence ne sera créé.'}</AlertDialog.Description
 			>
 		</AlertDialog.Header><AlertDialog.Footer
 			><AlertDialog.Cancel>Annuler</AlertDialog.Cancel><AlertDialog.Action
-				disabled={busy}
+				variant={confirmCommand?.type === 'abandon_lobby' ? 'destructive' : 'default'}
+				disabled={confirmCommand?.type === 'abandon_lobby' ? abandonDisabled : busy}
 				onclick={() => {
-					if (!confirmCommand || busy) return;
+					if (!confirmCommand || (confirmCommand.type === 'abandon_lobby' ? abandonDisabled : busy)) return;
 					const command = confirmCommand;
 					confirmOpen = false;
 					confirmCommand = null;
@@ -1023,13 +1057,22 @@
 			onclick={() => issue({ type: 'start', review: startReview })}
 			><Play data-icon="inline-start" />Démarrer avec ces étudiants</Button
 		>
+		<Button variant="outline" disabled={abandonDisabled} onclick={() => issue({ type: 'abandon_lobby' })}>
+			Abandonner la salle
+		</Button>
 	{:else if view.status === 'running'}
 		<Button disabled={busy} onclick={() => issue({ type: 'close' })}>Clôturer le quiz</Button>
-	{:else}<Badge variant="secondary">Quiz clôturé</Badge>{/if}
+	{:else if abandonmentPending}
+		<Button variant="outline" disabled={abandonDisabled} onclick={() => issue({ type: 'abandon_lobby' })}>
+			Terminer la fermeture de la salle
+		</Button>
+	{:else}<Badge variant="secondary">{abandoned ? 'Salle abandonnée' : 'Quiz clôturé'}</Badge>{/if}
 {/snippet}
 
 {#snippet roomProgress()}
-	{#if view.status === 'closed'}
+	{#if abandoned}
+		<span>Quiz arrêté avant le départ</span>
+	{:else if view.status === 'closed'}
 		<span role="status" aria-label="Bilan du quiz">
 			{completedCount} copie{completedCount > 1 ? 's' : ''} terminée{completedCount > 1 ? 's' : ''} ·
 			{absentCount}

@@ -15,6 +15,7 @@ import { decidePublication, getPublicationReview } from './publications.js';
 import { requirePublicQuizRun } from './quiz-public.js';
 import { changeStudent } from './service.js';
 import { listTeacherActivity, recordTeacherActivity, withTeacherActivity } from '../mcp/activity.js';
+import { decideAnnualYear, getAnnualData } from './annual.js';
 import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
@@ -796,7 +797,7 @@ describe('quiz room orchestration', () => {
 		expect(await getQuizRoomCandidates(db, source.id, ids.teacher)).toEqual([]);
 	});
 
-	it('rechecks a newcomer mark at first start and preserves the waiting room on conflict', async () => {
+	it('lets the teacher abandon an ineligible follow-up without changing grades or blocking annual closure', async () => {
 		const source = await finishFirstRoom();
 		const studentId = await addStudent('Newcomer graded before start');
 		const room = await openQuizRoom(
@@ -833,6 +834,39 @@ describe('quiz room orchestration', () => {
 			})
 		).rejects.toMatchObject({ status: 409 });
 		expect(states.get(room.id)?.status).toBe('lobby');
+		const reports = await db.select().from(t.quizGradeReports);
+		const scores = await db.select().from(t.scores);
+		const abandon = { type: 'abandon_lobby' as const, requestId: crypto.randomUUID() };
+		await client.execute(
+			"CREATE TRIGGER fail_abandonment BEFORE UPDATE OF status ON quiz_run BEGIN SELECT RAISE(ABORT, 'fictional index failure'); END"
+		);
+		await expect(commandQuizRoom(db, roomFor, ids.teacher, room.id, abandon)).rejects.toMatchObject({
+			cause: { message: expect.stringContaining('fictional index failure') }
+		});
+		const [pending] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, room.id));
+		expect(pending.status).toBe('lobby');
+		expect(await roomFor(room.id).teacherState()).toMatchObject({
+			status: 'closed',
+			startedAt: null,
+			participants: []
+		});
+		await client.execute('DROP TRIGGER fail_abandonment');
+		const answer = await commandQuizRoom(db, roomFor, ids.teacher, room.id, abandon);
+		expect(answer.view).toMatchObject({ status: 'closed', startedAt: null, participants: [] });
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, room.id, abandon)).receipt).toEqual(answer.receipt);
+		expect(await db.select().from(t.quizGradeReports)).toEqual(reports);
+		expect(await db.select().from(t.scores)).toEqual(scores);
+		const { selected } = await getAnnualData(db, ids.teacher, '2026-2027');
+		await expect(
+			decideAnnualYear(db, ids.teacher, {
+				academicYear: '2026-2027',
+				action: 'archive',
+				requestId: crypto.randomUUID(),
+				reviewToken: selected!.reviewToken,
+				typedYear: '',
+				pdfsKept: false
+			})
+		).resolves.toMatchObject({ action: 'archive' });
 	});
 
 	it('refuses an unpublished course before creating or freezing a room', async () => {

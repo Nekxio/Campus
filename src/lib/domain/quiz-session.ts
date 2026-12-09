@@ -160,6 +160,7 @@ export const quizSessionCommandSchema = z.discriminatedUnion('type', [
 	addTimeCommand,
 	interruptCommand,
 	closeCommand,
+	z.strictObject({ ...commandFields, type: z.literal('abandon_lobby') }),
 	z.strictObject({
 		...commandFields,
 		type: z.literal('report_incident'),
@@ -305,7 +306,8 @@ const teacherCommands = new Set<QuizSessionCommand['type']>([
 	'admit_late',
 	'add_time',
 	'interrupt',
-	'close'
+	'close',
+	'abandon_lobby'
 ]);
 const authorize = (state: QuizSessionState, actor: QuizSessionActor, command: QuizSessionCommand) => {
 	if ((actor.kind === 'teacher') !== teacherCommands.has(command.type))
@@ -761,6 +763,14 @@ const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionComman
 				if (participant.startedAt !== null && participant.connected && participant.connectionId !== null)
 					participant.review = { connectionId: participant.connectionId, status: 'available' };
 			}
+			return;
+		case 'abandon_lobby':
+			if (state.status === 'closed' && state.startedAt === null) return;
+			requireStatus(state, 'lobby');
+			state.status = 'closed';
+			state.closedAt = now;
+			state.participants = [];
+			state.revokedCredentialHashes = [];
 			return;
 	}
 };

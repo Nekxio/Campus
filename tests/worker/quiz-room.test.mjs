@@ -933,6 +933,37 @@ test('individual erasure removes active and excluded room identities without dis
 	}
 });
 
+test('abandoning a quiz lobby closes student sockets and durably revokes admission codes', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-abandonment-'));
+	let runtime = await createRoomRuntime(directory);
+	try {
+		await callRoom(runtime, 'initialize', input);
+		const { value: code } = await callRoom(runtime, 'rpc', { method: 'accessCode', participantId });
+		await issue(runtime, actor, { type: 'join' });
+		const socket = await openSocket(runtime, actor);
+		const disconnected = new Promise((resolve) => socket.addEventListener('close', resolve, { once: true }));
+		const command = { type: 'abandon_lobby', requestId: crypto.randomUUID() };
+		const rejected = await callRoom(runtime, 'rpc', { method: 'command', actor, command });
+		assert.equal(rejected.error.code, 'forbidden');
+		const completed = await callRoom(runtime, 'command', { actor: teacher, command });
+		await disconnected;
+		assert.equal(completed.view.status, 'closed');
+		assert.equal(completed.view.startedAt, null);
+		assert.deepEqual(completed.view.participants, []);
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		const restored = await callRoom(runtime, 'teacher', {});
+		assert.deepEqual(restored.participants, []);
+		const rejectedCode = await callRoom(runtime, 'rpc', { method: 'resolveAccessCode', code });
+		assert.equal(rejectedCode.error.status, 403);
+		const stored = await callRoom(runtime, 'storage-for-test', {});
+		assert.ok(!Object.keys(stored).some((key) => key.startsWith('admission-')));
+		assert.deepEqual((await callRoom(runtime, 'command', { actor: teacher, command })).receipt, completed.receipt);
+	} finally {
+		await runtime.dispose();
+	}
+});
+
 test('purging refuses lobby and running rooms without losing saved answers or closing sockets', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-purge-guard-'));
 	const runtime = await createRoomRuntime(directory);
