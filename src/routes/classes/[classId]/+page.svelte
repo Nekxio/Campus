@@ -46,8 +46,10 @@
 		</header>
 		<section aria-labelledby="published-modules" class="directory-content">
 			<div class="directory-section-heading">
-				<h2 id="published-modules" class="section-title">Modules</h2>
-				<p class="directory-total">{data.modules.length} publié{data.modules.length > 1 ? 's' : ''}</p>
+				<div class="directory-heading-copy">
+					<h2 id="published-modules" class="section-title">Modules</h2>
+					<p class="directory-total">{data.modules.length} publié{data.modules.length > 1 ? 's' : ''}</p>
+				</div>
 				{#if data.modules.length}<Field.FieldGroup class="directory-search"
 						><Field.Field
 							><Field.FieldLabel for="course-search">Rechercher un cours</Field.FieldLabel><Input
@@ -141,21 +143,35 @@
 	}
 	.directory-content {
 		display: grid;
-		grid-template-columns: minmax(12rem, 0.85fr) minmax(0, 2.2fr);
-		gap: clamp(1.5rem, 5vw, 5rem);
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.25rem;
+		max-width: 58rem;
+		margin-inline: auto;
 		padding-top: clamp(1.05rem, 2.5vw, 1.8rem);
+	}
+	.directory-section-heading {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 0.65rem 1.5rem;
+	}
+	.directory-heading-copy {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.35rem 0.7rem;
 	}
 	.directory-section-heading h2 {
 		font-size: 1.1rem;
 		font-weight: 650;
 	}
 	.directory-total {
-		margin-top: 0.3rem;
 		color: var(--muted-foreground);
 		font-size: 0.86rem;
 	}
 	.directory-section-heading :global(.directory-search) {
-		margin-top: 1.15rem;
+		flex: 0 1 22rem;
 	}
 	.module-directory,
 	.directory-module,
@@ -203,22 +219,6 @@
 		.directory-description {
 			max-width: 65ch;
 		}
-		.directory-content {
-			grid-template-columns: 1fr;
-		}
-		.directory-section-heading {
-			display: grid;
-			grid-template-columns: minmax(0, 1fr) auto;
-			align-items: center;
-			gap: 0.3rem 1rem;
-		}
-		.directory-total {
-			margin: 0;
-		}
-		.directory-section-heading :global(.directory-search) {
-			grid-column: 1/-1;
-			margin-top: 0.4rem;
-		}
 	}
 	@media (max-width: 32rem) {
 		.directory-module {
@@ -259,6 +259,9 @@
 		height: auto;
 	}
 	@media (max-width: 39.99rem) {
+		.directory-section-heading :global(.directory-search) {
+			flex-basis: 100%;
+		}
 		.directory-module,
 		.directory-module:first-child {
 			grid-template-columns: 2.25rem minmax(0, 1fr);

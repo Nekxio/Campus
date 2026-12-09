@@ -56,13 +56,21 @@ test('annual history can be consulted without choosing an annual mutation', asyn
 	await page.screenshot({ path: info.outputPath('account.png'), fullPage: true });
 });
 
-test('the class introduction appears above the module directory', async ({ app, page }) => {
+test('the class introduction appears above the module directory and its controls', async ({ app, page }) => {
 	await page.goto(`${app.origin}/classes/${app.ids.currentClass}`);
 	const introduction = await page.locator('.directory-introduction').boundingBox();
 	const directory = await page.locator('.directory-content').boundingBox();
 	expect(introduction).not.toBeNull();
 	expect(directory).not.toBeNull();
 	expect(introduction!.y + introduction!.height).toBeLessThanOrEqual(directory!.y);
+	const firstCourse = await page.getByRole('article').first().boundingBox();
+	const search = await page.getByRole('searchbox', { name: 'Rechercher un cours' }).boundingBox();
+	const count = await page.getByText(/^\d+ publiés?$/).boundingBox();
+	expect(firstCourse).not.toBeNull();
+	expect(search).not.toBeNull();
+	expect(count).not.toBeNull();
+	expect(search!.y + search!.height).toBeLessThanOrEqual(firstCourse!.y);
+	expect(count!.y + count!.height).toBeLessThanOrEqual(firstCourse!.y);
 });
 
 test('students can filter published modules and recover an empty search', async ({ app, page }, info) => {
