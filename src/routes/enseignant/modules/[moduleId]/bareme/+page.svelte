@@ -9,4 +9,4 @@
 	title="Barème · {data.rubric.module.title}"
 	description="Définir les évaluations, les critères et les règles de calcul du module."
 />
-{#key data.rubric.module.id}<RubricEditor data={data.rubric} />{/key}
+{#key data.rubric.module.id}<RubricEditor data={data.rubric} scoreRanges={data.scoreRanges} />{/key}

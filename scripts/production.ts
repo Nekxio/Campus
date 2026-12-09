@@ -76,9 +76,6 @@ export function validateRelease(settings: ProductionEnvironment, checkedOutSha: 
 	if (settings.COURSELY_QUALITY_RESULT !== 'success') {
 		throw new Error('Production : les vérifications du même commit doivent réussir.');
 	}
-	if (settings.COURSELY_PRODUCTION_ENABLED !== 'true') {
-		throw new Error('Production désactivée : renseigner COURSELY_PRODUCTION_ENABLED après préparation.');
-	}
 }
 
 export async function checkCurrentMain(settings: ProductionEnvironment, request = fetch) {

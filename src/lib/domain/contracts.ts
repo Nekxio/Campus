@@ -32,6 +32,7 @@ export const resourceSchema = z.strictObject({
 export type Resource = z.infer<typeof resourceSchema>;
 
 export const preparationSchema = z.strictObject({
+	// Legacy import keys are kept for exact retries. Only source links are saved.
 	framing: z.string().max(20000).default(''),
 	nextSteps: z.string().max(20000).default(''),
 	sourceLinks: z
@@ -40,6 +41,11 @@ export const preparationSchema = z.strictObject({
 		.default([])
 });
 export type Preparation = z.infer<typeof preparationSchema>;
+export const preparationReferences = (sourceLinks: Preparation['sourceLinks']): Preparation => ({
+	framing: '',
+	nextSteps: '',
+	sourceLinks
+});
 
 // Formulas are structured data. No expressions or executable strings are accepted.
 const componentSchema = z.strictObject({

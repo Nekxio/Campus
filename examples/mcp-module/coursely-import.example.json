@@ -3,8 +3,6 @@
 	"description": "Fictional material for local import validation.",
 	"objectives": ["Build a small application"],
 	"preparation": {
-		"framing": "Approved fictional framing",
-		"nextSteps": "Review",
 		"sourceLinks": []
 	},
 	"resources": [

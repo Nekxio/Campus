@@ -3,7 +3,15 @@ import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readFormActionReceipt } from './support/form-actions.js';
 import { readPdfText } from './support/pdf.js';
-import { gradingRows, returnToGradingClass, setGradingFilters, showGradingContext } from './support/grading.js';
+import {
+	classPdfPanel,
+	classPdfTrigger,
+	closeClassPdf,
+	gradingRows,
+	returnToGradingClass,
+	setGradingFilters,
+	showGradingContext
+} from './support/grading.js';
 import type { RubricData } from '../../src/lib/domain/grading.js';
 
 test('a saved section rubric opens its class grid, computes the total and exports the whole class', async ({
@@ -67,11 +75,13 @@ test('a saved section rubric opens its class grid, computes the total and export
 	await expect(page.getByLabel('Classe', { exact: true })).toHaveValue(app.ids.currentClass);
 	await expect(page.getByLabel('Module', { exact: true })).toHaveValue(module.id);
 	const exportPanel = page.getByRole('region', { name: 'Export PDF du module', exact: true });
-	const exportSummary = exportPanel.locator('summary');
+	const exportSummary = classPdfTrigger(page);
 	const downloadPdf = exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true });
+	const blockedDownload = classPdfPanel(page).getByRole('button', { name: 'Télécharger le PDF', exact: true });
 	await expect(exportPanel).toContainText('0/12 étudiants');
 	await exportSummary.click();
-	await expect(downloadPdf).toBeDisabled();
+	await expect(blockedDownload).toBeDisabled();
+	await closeClassPdf(page);
 	for (const [index, studentId] of app.ids.students.entries()) {
 		for (const [assessmentIndex, assessment] of rubric.assessments.entries()) {
 			const saved = await context.request.patch(
@@ -98,7 +108,8 @@ test('a saved section rubric opens its class grid, computes the total and export
 			await page.reload();
 			await expect(exportPanel).toContainText('1/12 étudiants');
 			await exportSummary.click();
-			await expect(downloadPdf).toBeDisabled();
+			await expect(blockedDownload).toBeDisabled();
+			await closeClassPdf(page);
 			if (info.project.name === 'mobile') {
 				await expect(async () => {
 					await gradingRows(page).first().getByRole('button').click();

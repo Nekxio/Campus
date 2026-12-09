@@ -1,3 +1,4 @@
+import { personalQuizCode } from './support/quiz-admission.js';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
 import { eq } from 'drizzle-orm';
@@ -34,6 +35,7 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 	try {
 		const db = createDatabase(client);
 		const [draft] = await db.select().from(quizDrafts).where(eq(quizDrafts.id, fixture.quizId));
+		if (!draft.lineId) throw new Error('Expected the published quiz fixture to have a scoring line.');
 		const [line] = await db.select().from(rubricLines).where(eq(rubricLines.id, draft.lineId));
 		await db.insert(rubricLines).values({
 			id: crypto.randomUUID(),
@@ -76,18 +78,17 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 		id: fixture.runId,
 		title: fixture.content.title,
 		status: 'lobby',
-		roster: fixture.roster,
-		joined: false,
-		preparedParticipantId: null
+		joined: false
 	});
+	const code = await personalQuizCode(context.request, app.origin, fixture.runId, fixture.roster[0].id);
 	const prepared = await context.request.put(app.origin + publicPath, {
 		headers: { Origin: app.origin },
-		data: { participantId: fixture.roster[0].id, fullscreenConfirmed: true }
+		data: { code, fullscreenConfirmed: true }
 	});
 	expect(prepared.status()).toBe(200);
 	const joined = await context.request.post(app.origin + publicPath, {
 		headers: { Origin: app.origin },
-		data: { participantId: fixture.roster[0].id, fullscreenConfirmed: true }
+		data: { code, fullscreenConfirmed: true }
 	});
 	expect(joined.status()).toBe(200);
 	const cookie = (await context.cookies(app.origin + publicPath)).find((entry) => entry.name === 'coursely_quiz');

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { formatLessonDate } from '#lib/teaching/calendar.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -18,7 +17,13 @@
 	const students = $derived(
 		(grid?.students ?? []).map((student) => ({
 			student,
-			calculation: calculateStudent(rubric?.assessments ?? [], rubric?.results ?? [], student, context?.deadlines)
+			calculation: calculateStudent(
+				rubric?.assessments ?? [],
+				rubric?.results ?? [],
+				student,
+				context?.deadlines,
+				context?.latenessPolicy
+			)
 		}))
 	);
 
@@ -32,72 +37,47 @@
 </script>
 
 <div class="annual-history min-w-0">
-	<div class="flex flex-wrap items-center justify-between gap-2">
-		<h3 class="min-w-0 item-title">
-			Historique · {data.moduleTitle} · {data.className} · {data.academicYear}
-		</h3>
-		<Badge variant="secondary">Lecture seule</Badge>
-	</div>
-	<section aria-label="Préparation conservée" class="flex min-w-0 flex-col gap-3">
-		<h4 class="text-sm font-semibold">Préparation</h4>
-		{#if data.preparation.framing.trim() || data.preparation.nextSteps.trim() || data.preparation.sourceLinks.length}
-			{#if data.preparation.framing.trim()}<div>
-					<h5 class="text-sm font-medium">Cadrage</h5>
-					<p class="mt-1 max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-						{data.preparation.framing}
-					</p>
-				</div>{/if}
-			{#if data.preparation.nextSteps.trim()}<div>
-					<h5 class="text-sm font-medium">Suite à préparer</h5>
-					<p class="mt-1 max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-						{data.preparation.nextSteps}
-					</p>
-				</div>{/if}
-			{#if data.preparation.sourceLinks.length}<ul class="flex flex-col gap-1">
-					{#each data.preparation.sourceLinks as source, index (index + source.url + source.label)}<li class="min-w-0">
-							<Button
-								href={source.url}
-								target="_blank"
-								rel="noopener noreferrer"
-								variant="link"
-								class="min-h-11 max-w-full"
-								><span class="min-w-0 wrap-anywhere whitespace-normal">{source.label}</span><ExternalLinkIcon
-									data-icon="inline-end"
-								/></Button
-							>
-						</li>{/each}
-				</ul>{/if}
-		{:else}<p class="text-sm text-muted-foreground">Aucune préparation enregistrée.</p>{/if}
+	<section aria-label="Références conservées" class="flex min-w-0 flex-col gap-3">
+		<h3 class="text-sm font-semibold">Références privées</h3>
+		{#if data.preparation.sourceLinks.length}<ul class="flex flex-col gap-1">
+				{#each data.preparation.sourceLinks as source, index (index + source.url + source.label)}<li class="min-w-0">
+						<Button
+							href={source.url}
+							target="_blank"
+							rel="noopener noreferrer"
+							variant="link"
+							class="min-h-11 max-w-full"
+							><span class="min-w-0 wrap-anywhere whitespace-normal">{source.label}</span><ExternalLinkIcon
+								data-icon="inline-end"
+							/></Button
+						>
+					</li>{/each}
+			</ul>
+		{:else}<p class="text-sm text-muted-foreground">Aucune référence enregistrée.</p>{/if}
 	</section>
 	<section aria-label="Calendrier conservé" class="flex min-w-0 flex-col gap-3">
-		<h4 class="text-sm font-semibold">Calendrier · {data.lessons.length} séances</h4>
+		<h3 class="text-sm font-semibold">Calendrier · {data.lessons.length} séances</h3>
 		{#if data.lessons.length}
-			<ul class="divide-y border-y">
+			<ul class="divide-y">
 				{#each data.lessons as lesson (lesson.id)}
-					<li class="flex min-w-0 flex-col gap-2 py-3">
-						<div class="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-							<h5 class="min-w-0 text-sm font-medium wrap-anywhere">{lesson.title}</h5>
-							<p class="text-sm text-muted-foreground">
-								{formatLessonDate(lesson.startsAt)} – {formatLessonDate(lesson.endsAt)}
-							</p>
-						</div>
-						{#if lesson.recap.trim()}<p class="max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-								<span class="font-medium">Bilan : </span>{lesson.recap}
-							</p>{/if}
-						{#if lesson.toDo.trim()}<p class="max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
-								<span class="font-medium">À faire : </span>{lesson.toDo}
-							</p>{/if}
+					<li class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-5 gap-y-1 py-3 first:pt-0 last:pb-0">
+						<h4 class="min-w-0 text-sm font-medium wrap-anywhere">{lesson.title}</h4>
+						<p class="text-sm text-muted-foreground">
+							{formatLessonDate(lesson.startsAt)} – {formatLessonDate(lesson.endsAt)}
+						</p>
 					</li>
 				{/each}
 			</ul>
 		{:else}<p class="text-sm text-muted-foreground">Aucune séance enregistrée.</p>{/if}
 	</section>
 	<section aria-label="Échéances conservées" class="flex min-w-0 flex-col gap-3">
-		<h4 class="text-sm font-semibold">Échéances · {data.deadlines.length}</h4>
-		{#if data.deadlines.length}<ul class="divide-y border-y">
-				{#each data.deadlines as deadline (deadline.id)}<li class="flex min-w-0 flex-col gap-2 py-3">
+		<h3 class="text-sm font-semibold">Échéances · {data.deadlines.length}</h3>
+		{#if data.deadlines.length}<ul class="divide-y">
+				{#each data.deadlines as deadline (deadline.id)}<li
+						class="flex min-w-0 flex-col gap-2 py-3 first:pt-0 last:pb-0"
+					>
 						<div class="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-							<h5 class="min-w-0 text-sm font-medium wrap-anywhere">{deadline.title}</h5>
+							<h4 class="min-w-0 text-sm font-medium wrap-anywhere">{deadline.title}</h4>
 							<p class="text-sm text-muted-foreground">{formatLessonDate(deadline.dueAt)}</p>
 						</div>
 						{#if deadline.submissionInstructions.trim()}<p
@@ -109,10 +89,10 @@
 			</ul>{:else}<p class="text-sm text-muted-foreground">Aucune échéance enregistrée.</p>{/if}
 	</section>
 	<section aria-label="Résultats enregistrés" class="flex min-w-0 flex-col gap-3">
-		<h4 class="text-sm font-semibold">Résultats et corrections</h4>
+		<h3 class="text-sm font-semibold">Résultats et corrections</h3>
 		{#if grid === null}
 			<p class="text-sm text-muted-foreground">
-				Les données étudiantes ont été purgées. Le calendrier et la préparation restent consultables.
+				Les données étudiantes ont été purgées. Le calendrier et les références restent consultables.
 			</p>
 		{:else if !students.length}
 			<Empty.Root
@@ -124,8 +104,10 @@
 			>
 		{:else}
 			<p class="max-w-prose text-sm text-muted-foreground">
-				La grille reprend les données enregistrées. Les résultats sont recalculés avec le barème actuel du module, qui
-				peut avoir changé ; les points bruts et les commentaires restent consultables ci-dessous.
+				{#if grid.finalization?.finalizedAt}Résultats finalisés le {formatLessonDate(grid.finalization.finalizedAt)} avec
+					le barème et la politique conservés au moment de la décision.
+				{:else}Résultats en cours de calcul avec le barème disponible. Les points bruts sont conservés. Une note
+					historique peut différer si le barème a changé.{/if}
 			</p>
 			{#if rubric?.results.length}
 				<Table.Root>
@@ -147,7 +129,7 @@
 					>
 				</Table.Root>
 			{:else}<p class="text-sm text-muted-foreground">Aucun résultat défini dans le barème.</p>{/if}
-			<div class="divide-y border-y">
+			<div class="divide-y">
 				{#each students as item (item.student.id)}
 					<details class="group min-w-0 py-1" open={expandedStudent === item.student.id}>
 						<summary
@@ -169,9 +151,9 @@
 									{@const grade = item.calculation.assessments[assessment.id]}
 									<div class="flex min-w-0 flex-col gap-2">
 										<div class="flex flex-wrap justify-between gap-2">
-											<h5 class="min-w-0 text-sm font-semibold wrap-anywhere">
+											<h4 class="min-w-0 text-sm font-semibold wrap-anywhere">
 												{assessment.title}
-											</h5>
+											</h4>
 											<p class="text-sm">{mark(grade)}</p>
 										</div>
 										<p class="text-sm text-muted-foreground">
@@ -220,7 +202,7 @@
 									</div>
 								{/each}
 								{#if item.student.retiredScores.length}<div>
-										<h5 class="text-sm font-semibold">Critères retirés du barème</h5>
+										<h4 class="text-sm font-semibold">Critères retirés du barème</h4>
 										<ul class="mt-2 flex flex-col gap-2 text-sm">
 											{#each item.student.retiredScores as score, index (index + score.assessmentTitle + score.label)}<li
 													class="wrap-anywhere"
@@ -231,7 +213,7 @@
 										</ul>
 									</div>{/if}
 								<div>
-									<h5 class="text-sm font-semibold">Commentaire privé de semestre</h5>
+									<h4 class="text-sm font-semibold">Commentaire privé de semestre</h4>
 									<p class="mt-2 max-w-prose text-sm wrap-anywhere whitespace-pre-wrap">
 										{item.student.comment.content.trim()
 											? item.student.comment.content
@@ -251,19 +233,6 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 1.5rem;
-		border-top: 1px solid var(--border);
-		padding-block: 1.25rem 0.5rem;
-	}
-	.annual-history > div:first-child,
-	.annual-history > section:last-child {
-		grid-column: 1 / -1;
-	}
-	.annual-history > section {
-		padding-block-start: 0.75rem;
-	}
-	.annual-history > section:last-child {
-		border-top: 1px solid var(--border);
-		padding-block-start: 1.25rem;
 	}
 	.annual-history :global([data-slot='table-head']) {
 		background: var(--muted);
@@ -276,16 +245,18 @@
 			background: var(--muted);
 		}
 	}
-	@media (min-width: 80rem) {
+	@container (min-width: 45rem) {
 		.annual-history {
 			grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
 			gap: 1.5rem 2rem;
 		}
-	}
-	.annual-history > section[aria-label='Préparation conservée'] {
-		grid-row: span 2;
+		.annual-history > section[aria-label='Références conservées'] {
+			grid-row: span 2;
+		}
 	}
 	.annual-history > section[aria-label='Résultats enregistrés'] {
 		grid-column: 1 / -1;
+		border-top: 1px solid var(--border);
+		padding-block-start: 1rem;
 	}
 </style>

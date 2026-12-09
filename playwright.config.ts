@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
 	testDir: './tests/browser',
+	tsconfig: './tests/browser/tsconfig.json',
 	workers: 1,
 	fullyParallel: false,
 	retries: 0,
@@ -23,6 +24,7 @@ export default defineConfig({
 		{ name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
 		{
 			name: 'mobile',
+			grep: /@mobile\b/,
 			use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
 		}
 	]

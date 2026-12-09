@@ -11,7 +11,6 @@
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
 	import LinkIcon from '@lucide/svelte/icons/link';
-	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -31,6 +30,8 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
+	import CourseSearch from './CourseSearch.svelte';
+	import CopyLink from '#lib/components/shared/CopyLink.svelte';
 	import LegalFooter from '#lib/components/legal/LegalFooter.svelte';
 	import ModuleCourseContent from '#lib/components/publication/ModuleCourseContent.svelte';
 	import QuizCourseRooms from '#lib/components/quizzes/QuizCourseRooms.svelte';
@@ -67,8 +68,7 @@
 		supports: BookOpenIcon,
 		quiz: CircleHelpIcon,
 		dossiers: ListChecksIcon,
-		ressources: LinkIcon,
-		suivi: NotebookPenIcon
+		ressources: LinkIcon
 	};
 	let hydrated = $state(false);
 	const compactReader = $derived(!hydrated || (!preview && !wideReader.current));
@@ -149,7 +149,7 @@
 		if (path === coursePath(currentUrl)) return;
 		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });
 	};
-	const focusTarget = async (...ids: (string | undefined)[]) => {
+	const focusTarget = async (ids: (string | undefined)[], block: ScrollLogicalPosition = 'start') => {
 		await tick();
 		for (const id of ids) {
 			const target = id && document.getElementById(id);
@@ -161,32 +161,34 @@
 			)
 				disclosure.open = true;
 			target.focus({ preventScroll: true });
-			target.scrollIntoView({ block: 'start', behavior: 'instant' });
+			target.scrollIntoView({ block, behavior: 'instant' });
 			return;
 		}
 	};
-	const focusSection = (tab: string) => focusTarget(`${idPrefix}-${tab}`);
+	const focusSection = (tab: string) => focusTarget([`${idPrefix}-${tab}`]);
 	const view = $derived({
 		tab: selectedSection.id,
 		exercise: selectedSection.id === 'supports' ? location.exercise : undefined,
 		document: selectedSection.id === 'supports' ? location.document : undefined,
-		lesson: selectedSection.id === 'suivi' ? location.lesson : undefined,
 		dossier: selectedSection.id === 'dossiers' ? location.dossier : undefined,
 		section: selectedSection.id === 'dossiers' ? location.section : undefined,
 		anchor: location.anchor
 	});
 	type View = typeof view;
-	const exactTarget = ({ exercise, document, lesson, dossier, section, anchor }: View): string | undefined => {
+	const exactTarget = ({ exercise, document, dossier, section, anchor }: View): string | undefined => {
 		if (anchor) return anchor === referenceReturnAnchor ? anchor : anchorId(anchor);
 		if (exercise) return `${idPrefix}-exercise-title`;
 		if (document) return `${idPrefix}-reference-title`;
-		if (lesson) return `${idPrefix}-lesson-detail-title`;
 		return dossier ? `${idPrefix}-dossier-${section ?? 'title'}` : undefined;
 	};
+	// A native fragment can change while SvelteKit loads the initial reader.
+	const nativeAnchor = () =>
+		!preview && window.location.hash !== currentUrl.hash
+			? courseLocation(new URL(window.location.href)).anchor
+			: undefined;
 	const returnTarget = (previous?: View): string | undefined => {
 		if (previous?.exercise) return `${idPrefix}-exercise-${previous.exercise}`;
 		if (previous?.document) return courseReferenceRowId(idPrefix, previous.document);
-		if (previous?.lesson) return `${idPrefix}-lesson-card-${previous.lesson}`;
 		return previous?.dossier ? `${idPrefix}-dossier-${previous.dossier}` : undefined;
 	};
 	let previousView: View | undefined;
@@ -208,20 +210,36 @@
 					Object.keys(next).every((key) => next[key as keyof View] === previous[key as keyof View]))
 			)
 				return;
-			// A native fragment can change while SvelteKit loads the initial reader.
-			const initialAnchor =
-				!previous && !preview && window.location.hash !== currentUrl.hash
-					? courseLocation(new URL(window.location.href)).anchor
-					: undefined;
+			const initialAnchor = previous ? undefined : nativeAnchor();
 			const target = exactTarget(
 				initialAnchor && initialAnchor !== idPrefix ? { ...next, anchor: initialAnchor } : next
 			);
 			if (target || focusRequested || (previous && exactTarget(previous))) {
 				const returning = previous?.tab === next.tab && !target ? returnTarget(previous) : undefined;
-				void focusTarget(target, returning, `${idPrefix}-${next.tab}-title`, `${idPrefix}-${next.tab}`);
+				const closingSupport =
+					previous?.tab === 'supports' &&
+					next.tab === 'supports' &&
+					(previous.exercise || previous.document) &&
+					!next.exercise &&
+					!next.document;
+				void focusTarget(
+					[target, returning, `${idPrefix}-${next.tab}-title`, `${idPrefix}-${next.tab}`],
+					closingSupport ? 'nearest' : 'start'
+				);
 			}
 		});
 	});
+	const navigateWithFocus = (path: string) => {
+		focusPath = path;
+		void navigate(path);
+	};
+	const focusSupport = (event: Event) => {
+		event.preventDefault();
+		void focusTarget([
+			exactTarget({ ...view, anchor: nativeAnchor() ?? view.anchor }),
+			`${idPrefix}-${view.document ? 'reference' : 'exercise'}-title`
+		]);
+	};
 	const onCourseLink: CourseLinkClick = (event) => {
 		if (
 			event.button !== 0 ||
@@ -237,12 +255,11 @@
 		const path = coursePath(destination);
 		event.preventDefault();
 		if (path === coursePath(currentUrl)) {
-			void focusTarget(exactTarget(view), `${idPrefix}-${selectedSection.id}-title`);
+			void focusTarget([exactTarget(view), `${idPrefix}-${selectedSection.id}-title`]);
 			return;
 		}
 		if (courseLocation(destination, previewPrefix).tab !== selectedSection.id) hasNavigated = true;
-		focusPath = path;
-		void navigate(path);
+		navigateWithFocus(path);
 	};
 	const updateSupports = (selection: CourseSupportSelection, replace: boolean) =>
 		navigate(courseSupportsUrl(supportsFallbackUrl ?? currentUrl, selection), replace);
@@ -263,7 +280,7 @@
 	};
 	const invalidDestination = $derived(
 		!referenceReturnAnchor &&
-			(location.dossier || location.exercise || location.document || location.lesson || location.anchor) &&
+			(location.dossier || location.exercise || location.document || location.anchor) &&
 			!resolveCourseReference({ ...location, tab: selectedSection.id }, course, data.snapshot)
 	);
 	const closeSectionsFocus = (event: Event) => {
@@ -310,7 +327,6 @@
 		<ModuleCourseContent
 			snapshot={data.snapshot}
 			{idPrefix}
-			{renderedAt}
 			onlySection={sectionId}
 			{course}
 			{references}
@@ -319,6 +335,9 @@
 			{anchorId}
 			{onCourseLink}
 			{updateSupports}
+			showSupportPanel={hydrated}
+			onSupportOpenAutoFocus={focusSupport}
+			onSupportClose={navigateWithFocus}
 		/>
 	{/if}
 {/snippet}
@@ -342,6 +361,39 @@
 	</div>
 {/snippet}
 
+{#snippet deadlineReminder()}
+	{#if railDeadline && !(location.dossier === railDossier?.id && location.section === 'remise')}
+		<section class="deadline-reminder" aria-label={upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'}>
+			<div class="deadline-copy">
+				<p class="deadline-date">
+					<CalendarDaysIcon aria-hidden="true" />
+					<time datetime={railDeadline.dueAt}>
+						{formatCourseDeadline(railDeadline.dueAt)}
+					</time>
+				</p>
+				<p class="deadline-detail">
+					{upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'} · {railDeadline.label}{!upcomingDeadline
+						? ' · échéance passée'
+						: ''}
+				</p>
+			</div>
+			<Button
+				href={href(
+					railDossier
+						? { tab: 'dossiers', dossier: railDossier.id, section: 'remise' }
+						: { tab: 'dossiers', anchor: otherDeadlinesAnchor }
+				)}
+				onclick={onCourseLink}
+				variant="ghost"
+				class="min-h-11"
+			>
+				<FileTextIcon aria-hidden="true" />
+				Voir les modalités de remise
+			</Button>
+		</section>
+	{/if}
+{/snippet}
+
 {#snippet content()}
 	<svelte:element
 		this={preview ? 'section' : 'main'}
@@ -349,12 +401,29 @@
 		tabindex="-1"
 		class={['public-course mx-auto', { preview }]}
 	>
-		{#if data.classPath && !preview}
-			<Button href={data.classPath} variant="link" class="mb-4 min-h-11 px-0"
-				><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />Retour à la classe</Button
-			>
-		{/if}
 		<header class="course-introduction">
+			{#if !preview && data.classPath}
+				<Button
+					href={data.classPath}
+					variant="ghost"
+					class="col-span-full -ml-2 min-h-11 justify-start justify-self-start px-2 text-left text-muted-foreground"
+				>
+					<ArrowLeftIcon aria-hidden="true" />Retour à la classe
+				</Button>
+			{/if}
+			{#snippet dossierLinks()}
+				{#each course.dossiers as dossier (dossier.id)}
+					<Button
+						href={href({ tab: 'dossiers', dossier: dossier.id, section: 'consignes' })}
+						onclick={onCourseLink}
+						variant={preview ? 'link' : 'ghost'}
+						class={preview ? 'min-h-11 px-0 underline underline-offset-4' : 'min-h-11 px-2'}
+					>
+						{#if !preview}<FileTextIcon aria-hidden="true" data-icon="inline-start" />{/if}
+						Ouvrir {dossier.semester ? `le ${dossier.shortTitle}` : dossier.title}
+					</Button>
+				{/each}
+			{/snippet}
 			<div class="course-heading">
 				<svelte:element
 					this={preview ? 'h2' : 'h1'}
@@ -369,51 +438,18 @@
 				{#each description as paragraph, index (index)}
 					<p class="course-description whitespace-pre-line text-muted-foreground">{paragraph}</p>
 				{/each}
-				{#if course.dossiers.length}
-					<div class="flex flex-wrap gap-x-5">
-						{#each course.dossiers as dossier (dossier.id)}
-							<Button
-								href={href({ tab: 'dossiers', dossier: dossier.id, section: 'consignes' })}
-								onclick={onCourseLink}
-								variant="link"
-								class="min-h-11 px-0 underline underline-offset-4"
-								>Ouvrir {dossier.semester ? `le ${dossier.shortTitle}` : dossier.title}</Button
-							>
-						{/each}
-					</div>
+				{#if preview && course.dossiers.length}
+					<div class="flex flex-wrap gap-x-5">{@render dossierLinks()}</div>
 				{/if}
 			</div>
-		</header>
-		{#if railDeadline && !(location.dossier === railDossier?.id && location.section === 'remise')}
-			<section class="deadline-reminder" aria-label={upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'}>
-				<div class="deadline-copy">
-					<p class="deadline-date">
-						<CalendarDaysIcon aria-hidden="true" />
-						<time datetime={railDeadline.dueAt}>
-							{formatCourseDeadline(railDeadline.dueAt)}
-						</time>
-					</p>
-					<p class="deadline-detail">
-						{upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'} · {railDeadline.label}{!upcomingDeadline
-							? ' · échéance passée'
-							: ''}
-					</p>
+			{#if !preview}
+				<div class="course-utilities">
+					{@render dossierLinks()}
+					<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
 				</div>
-				<Button
-					href={href(
-						railDossier
-							? { tab: 'dossiers', dossier: railDossier.id, section: 'remise' }
-							: { tab: 'dossiers', anchor: otherDeadlinesAnchor }
-					)}
-					onclick={onCourseLink}
-					variant="ghost"
-					class="min-h-11"
-				>
-					<FileTextIcon aria-hidden="true" />
-					Voir les modalités de remise
-				</Button>
-			</section>
-		{/if}
+			{/if}
+		</header>
+
 		{#if invalidDestination}
 			<div class="mb-3 text-sm text-muted-foreground">
 				<p>Ce lien ne mène plus à une fiche du module.</p>
@@ -426,6 +462,7 @@
 			</div>
 		{/if}
 		{#if externalNavigation}
+			{@render deadlineReminder()}
 			{@render courseLayout()}
 		{:else}
 			{#if !hydrated}
@@ -492,6 +529,7 @@
 				</div>
 			{/if}
 			{#if compactReader}
+				{@render deadlineReminder()}
 				<div class="student-tabs min-w-0">{@render courseLayout()}</div>
 			{:else}
 				<Tabs.Root
@@ -499,14 +537,18 @@
 					orientation={wideReader.current && !preview ? 'vertical' : 'horizontal'}
 					class="student-tabs min-w-0 gap-0"
 				>
-					<Tabs.List class="course-tabs-list" aria-label="Contenu du module">
-						{#each courseSections as section (section.id)}
-							{@const Icon = sectionIcons[section.id]}
-							<Tabs.Trigger value={section.id} class="min-h-11 whitespace-normal"
-								><Icon data-icon="inline-start" aria-hidden="true" />{section.label}</Tabs.Trigger
-							>
-						{/each}
-					</Tabs.List>
+					<div class="reader-index">
+						<p class="reader-index-title">Dans ce cours</p>
+						<Tabs.List class="course-tabs-list" aria-label="Contenu du module">
+							{#each courseSections as section (section.id)}
+								{@const Icon = sectionIcons[section.id]}
+								<Tabs.Trigger value={section.id} class="min-h-11 whitespace-normal"
+									><Icon data-icon="inline-start" aria-hidden="true" />{section.label}</Tabs.Trigger
+								>
+							{/each}
+						</Tabs.List>
+						{@render deadlineReminder()}
+					</div>
 					{@render courseLayout()}
 				</Tabs.Root>
 			{/if}
@@ -518,7 +560,11 @@
 	{@render content()}
 {:else}
 	<div class="public-reading-shell min-h-screen">
-		<PublicHeader mainId={idPrefix} />
+		<PublicHeader mainId={idPrefix} className={data.snapshot.className} academicYear={data.snapshot.academicYear}>
+			{#snippet actions()}
+				<CourseSearch snapshot={data.snapshot} {href} {onCourseLink} />
+			{/snippet}
+		</PublicHeader>
 		{@render content()}
 		<LegalFooter />
 	</div>
@@ -527,226 +573,257 @@
 <style>
 	.public-course {
 		container: course / inline-size;
-		width: min(100%, 80rem);
-		padding: 1.5rem max(1.25rem, env(safe-area-inset-right, 0px)) calc(4rem + env(safe-area-inset-bottom, 0px))
-			max(1.25rem, env(safe-area-inset-left, 0px));
+		width: min(100%, 84rem);
+		padding: clamp(1.3rem, 3.8vw, 3.6rem) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left))
+			max(4rem, env(safe-area-inset-bottom));
 		overflow-wrap: anywhere;
 	}
 	.course-introduction {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		margin-bottom: 1rem;
+		grid-template-columns: minmax(0, 1.9fr) minmax(15rem, 0.85fr);
+		align-items: start;
+		gap: 0.75rem clamp(1rem, 5vw, 5rem);
+		padding-bottom: clamp(1.15rem, 2.4vw, 2rem);
+		margin-bottom: clamp(1.2rem, 2.5vw, 2.25rem);
+		border-bottom: 1px solid var(--border);
 	}
-	.course-heading {
+	.course-heading,
+	.course-utilities {
 		min-width: 0;
 	}
 	.course-title {
-		max-width: 100%;
-		font-size: clamp(2rem, 2.6vw, 2.5rem);
-		line-height: 1.4;
+		font: 565 clamp(2rem, 4vw, 3.8rem)/1.01 var(--font-display, var(--font-ui));
 		letter-spacing: -0.035em;
 		text-wrap: balance;
 	}
 	.course-heading > p {
-		margin-top: 1rem;
+		margin-top: 0.7rem;
 	}
 	.course-description {
-		max-width: var(--reading-measure);
-		font-size: 1rem;
-		line-height: 1.65;
+		max-width: 62ch;
+		font: 400 clamp(1rem, 1.22vw, 1.1rem)/1.5 var(--font-ui, Inter, sans-serif);
 		text-wrap: pretty;
 	}
-	.course-heading .course-description {
-		margin-top: 0.5rem;
+	.course-utilities {
+		display: grid;
+		justify-items: start;
+		gap: 0.25rem;
+	}
+	.course-utilities :global([data-slot='button']) {
+		justify-content: flex-start;
+		text-align: start;
 	}
 	.deadline-reminder {
-		display: flex;
-		min-width: 0;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem 1.5rem;
-		padding: 1rem 1.25rem;
-		margin-bottom: 1rem;
-		background: var(--deadline);
-		color: var(--deadline-foreground);
-		border-radius: var(--radius-lg);
-	}
-	.deadline-copy {
-		min-width: 0;
+		display: grid;
+		align-content: start;
+		grid-template-columns: minmax(0, 1fr);
+		justify-items: start;
+		gap: 0.4rem;
+		border-top: 1px solid var(--border);
+		padding-top: 1rem;
+		margin-top: 1.55rem;
+		font-size: 0.85rem;
 	}
 	.deadline-date {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 0.75rem;
-		font-variant-numeric: tabular-nums;
-		font-size: 1.125rem;
-		font-weight: 600;
-		line-height: 1.3;
-		overflow-wrap: anywhere;
+		font: 500 clamp(1.3rem, 2vw, 1.6rem)/1.18 var(--font-display, var(--font-ui));
+		font-variant-numeric: lining-nums tabular-nums;
 	}
-	.deadline-date time {
-		flex: 1 1 10ch;
-		min-width: 0;
+	.deadline-date :global(svg) {
+		display: none;
 	}
 	.deadline-detail {
-		margin-top: 0.5rem;
-		font-size: 0.875rem;
-		overflow-wrap: anywhere;
+		margin-top: 0.35rem;
+		color: var(--muted-foreground);
 	}
-	.course-columns {
-		display: grid;
-		min-width: 0;
-		gap: 1.5rem;
-		margin-top: 1.5rem;
+	.deadline-reminder :global(a) {
+		padding-inline: 0;
+		color: var(--primary);
+		justify-content: flex-start;
+		max-width: 100%;
+		height: auto;
+		white-space: normal;
+		text-align: start;
 	}
+	.course-columns,
 	.course-panels {
 		min-width: 0;
-		padding: 1rem;
-		background: var(--card);
-		border-radius: var(--radius-container);
 	}
-	:global(.course-sections-sheet) {
-		padding-bottom: env(safe-area-inset-bottom, 0px);
-	}
-	.public-course :global(.course-tabs-list) {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0.25rem;
+	.course-columns {
+		max-width: 72ch;
 		width: 100%;
-		min-width: 0;
-		height: auto;
 	}
-	.public-course :global(.course-tabs-list > [data-slot='tabs-trigger']) {
-		min-height: 2.75rem;
-		min-width: 0;
-		height: auto;
-		padding: 0.75rem 0.75rem;
-		line-height: 1.4;
-		touch-action: manipulation;
-	}
-	.public-course :global(.course-tabs-list > [data-slot='tabs-trigger']:last-child) {
-		grid-column: 1 / -1;
-	}
-	.preview {
-		min-height: auto;
-		padding: 0;
-	}
-	.preview .course-panels {
-		padding: 0;
+	.course-panels {
 		border: 0;
 		background: transparent;
+		padding: 0;
 	}
-	@container course (min-width: 44rem) {
-		.public-course :global(.course-tabs-list) {
-			grid-template-columns: repeat(5, minmax(0, 1fr));
-		}
-		.public-course :global(.course-tabs-list > [data-slot='tabs-trigger']:last-child) {
-			grid-column: auto;
-		}
-		.public-course:not(.preview) .course-panels {
-			padding: 1.5rem;
-		}
+	.reader-index-title {
+		margin: 0 0 0.65rem;
+		font-weight: 650;
+		font-size: 0.97rem;
+	}
+	.reader-index {
+		min-width: 0;
+	}
+	.reader-index :global(.course-tabs-list) {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		width: 100%;
+		height: auto;
+		gap: 0.12rem;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: none;
+	}
+	.reader-index :global([data-slot='tabs-trigger']) {
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		align-self: stretch;
+		width: 100%;
+		min-height: 44px;
+		height: auto;
+		flex: none;
+		padding: 0.55rem 0.65rem;
+		text-align: start;
+		font-size: 0.9rem;
+		font-weight: 480;
+		line-height: 1.35;
+		border: 0;
+		border-radius: var(--radius-control);
+		box-shadow: none;
+		background: transparent;
+		color: var(--muted-foreground);
+		touch-action: manipulation;
+	}
+	.reader-index :global([data-slot='tabs-trigger'][data-state='active']),
+	.reader-index :global([data-slot='tabs-trigger'][data-active]) {
+		background: var(--muted);
+		color: var(--foreground);
+		font-weight: 650;
+	}
+	.reader-index :global([data-slot='tabs-trigger']:hover) {
+		color: var(--foreground);
+		background: var(--muted);
+	}
+	.reader-index :global([data-slot='tabs-trigger'] svg) {
+		width: 1rem;
+		height: 1rem;
+		color: var(--muted-foreground);
+	}
+	.public-course :global(.student-tabs[data-slot='tabs']) {
+		display: grid;
+		grid-template-columns: minmax(12rem, 0.85fr) minmax(0, 2.2fr);
+		gap: clamp(2rem, 6vw, 6.5rem);
+		align-items: start;
 	}
 	@media (min-width: 64rem) {
 		.compact-course-navigation {
 			display: none;
 		}
-		.public-course:not(.preview) :global(.student-tabs[data-slot='tabs']) {
-			display: grid;
-			grid-template-columns: 13rem minmax(0, 1fr);
-			gap: 2rem;
-			align-items: start;
-		}
-		.public-course:not(.preview) :global(.course-tabs-list) {
+		.reader-index {
 			position: sticky;
-			top: 2rem;
-			grid-template-columns: minmax(0, 1fr);
-			align-items: stretch;
-			border: 0;
-			height: auto;
-		}
-		.public-course:not(.preview) :global(.course-tabs-list [data-slot='tabs-trigger']) {
-			width: 100%;
-			justify-content: start;
-			text-align: start;
-			padding: 1rem 1rem;
-		}
-		.public-course:not(.preview) .course-columns {
-			margin-top: 0;
-			grid-template-columns: minmax(0, 1fr);
-			gap: 2rem;
-		}
-		.public-course:not(.preview) {
-			padding-top: 2rem;
+			top: 1.5rem;
+			max-height: calc(100dvh - 3rem);
+			overflow: auto;
+			overscroll-behavior: contain;
 		}
 	}
-	@media (max-width: 30rem) {
-		.deadline-reminder {
-			align-items: flex-start;
-		}
+	.preview {
+		width: 100%;
+		padding: 0;
 	}
-
-	.objectives-view {
-		font-size: 1rem;
-		line-height: 1.65;
+	.preview .course-introduction {
+		display: block;
 	}
-	.objectives-view h2 {
-		display: flex;
-		align-items: baseline;
-		gap: 0.75rem;
-		font-size: 1.25rem;
-		line-height: 1.333;
-		font-weight: 600;
-		margin-bottom: 1.25rem;
+	.preview .course-title {
+		font-size: clamp(1.8rem, 3vw, 2.8rem);
 	}
-	.objective-rows li {
-		display: flex;
-		align-items: start;
-		gap: 1rem;
-		padding: 1.25rem 0;
-		border-bottom: 1px solid var(--border);
+	.preview .deadline-reminder {
+		margin: 0 0 1.3rem;
 	}
-	.objective-rows li span {
-		max-width: var(--reading-measure);
+	:global(.course-sections-sheet) {
+		padding-bottom: env(safe-area-inset-bottom, 0px);
 	}
-	.objective-rows :global(svg) {
-		color: var(--primary);
-		width: var(--icon-size);
-		margin-block-start: 0.25rem;
-		flex-shrink: 0;
-	}
-	.objective-rows li:first-child {
-		padding-top: 0;
-	}
-	.objective-rows li:last-child {
-		padding-bottom: 0;
-		border-bottom: 0;
-	}
-
 	.section-label {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: 0.7rem;
 		min-width: 0;
 	}
-	.deadline-date :global(svg) {
-		width: var(--icon-size);
-		height: var(--icon-size);
-		margin-block-start: 0.25rem;
+	.section-label :global(svg) {
+		width: 1rem;
+		height: 1rem;
 		flex-shrink: 0;
 	}
+	.objectives-view {
+		font-size: 1.05rem;
+		line-height: 1.65;
+	}
+	.objectives-view h2 {
+		font: 565 clamp(1.7rem, 2.6vw, 2.6rem)/1.13 var(--font-display, var(--font-ui));
+		margin-bottom: 1.25rem;
+	}
 	.objectives-view h2 :global(svg) {
-		width: var(--icon-size);
-		height: var(--icon-size);
-		color: var(--primary);
+		display: none;
+	}
+	.objective-rows li {
+		display: flex;
+		align-items: baseline;
+		gap: 0.7rem;
+		padding: 0.75rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.objective-rows :global(svg) {
+		width: 1rem;
+		height: 1rem;
 		flex-shrink: 0;
-		align-self: flex-start;
-		margin-top: 0.25rem;
+		color: var(--primary);
+	}
+	.objective-rows li span {
+		max-width: 65ch;
 	}
 	.course-panels :global([role='tabpanel']) {
 		animation: none;
+	}
+	@media (max-width: 63.99rem) {
+		.deadline-reminder {
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			gap: 0.3rem 0.8rem;
+			margin: 0 0 1rem;
+			padding: 0.65rem 0;
+			border-top: 0;
+			border-bottom: 1px solid var(--border);
+		}
+		.compact-course-navigation {
+			margin: 0.5rem 0 1.25rem;
+		}
+		.course-columns {
+			margin-top: 1rem;
+			margin-inline: auto;
+		}
+	}
+	@media (max-width: 46rem) {
+		.course-introduction {
+			grid-template-columns: 1fr;
+			row-gap: 1rem;
+		}
+		.course-description {
+			line-height: 1.4;
+		}
+	}
+	@media (max-width: 27rem) {
+		.deadline-reminder {
+			grid-template-columns: 1fr;
+			gap: 0;
+		}
+		.deadline-reminder :global(a) {
+			min-height: 44px;
+			font-size: 0.84rem;
+		}
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		.course-panels[data-navigated='true'] :global(.course-section),
@@ -755,6 +832,41 @@
 			@starting-style {
 				opacity: 0.65;
 			}
+		}
+	}
+
+	.reader-index-title {
+		padding-inline: 0.6rem;
+	}
+	.reader-index :global([data-slot='tabs-trigger'][data-active] svg) {
+		color: var(--primary);
+	}
+	.reader-index :global(.course-tabs-list) {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-container);
+		padding: 0.35rem;
+		background: var(--card);
+	}
+	.deadline-reminder {
+		background: var(--deadline);
+		color: var(--deadline-foreground);
+		border: 0;
+		border-radius: var(--radius-container);
+		padding: 0.85rem 1rem;
+	}
+	.deadline-detail {
+		color: inherit;
+	}
+	.deadline-reminder :global(a) {
+		color: inherit;
+		font-size: 0.81rem;
+	}
+	.deadline-date {
+		font: 650 1.02rem/1.35 var(--font-ui, Inter, sans-serif);
+	}
+	@media (max-width: 63.99rem) {
+		.deadline-reminder {
+			padding: 0.65rem 0.85rem;
 		}
 	}
 </style>

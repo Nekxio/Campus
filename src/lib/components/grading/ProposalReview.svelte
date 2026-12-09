@@ -184,12 +184,11 @@
 	>{/if}
 
 {#if selection && available && page.url.searchParams.has('proposition')}
-	<Button href={resolve('/enseignant/propositions')} onclick={resetFilters} variant="ghost" class="mb-4"
-		>Toutes les propositions</Button
-	>
-	{#key selection.proposal.id}<ProposalReviewDraft {selection} queue={data.queue} onrefresh={refresh} />{/key}
+	{#key selection.proposal.id}
+		<ProposalReviewDraft {selection} queue={data.queue} onrefresh={refresh} onresetfilters={resetFilters} />
+	{/key}
 {:else}
-	<div class="page-sections" aria-busy={loading || refreshing || deciding}>
+	<div class="proposal-inbox page-sections" aria-busy={loading || refreshing || deciding}>
 		<div class="flex flex-col items-start gap-3">
 			<Button href={gradingPath} variant="outline" class="min-h-11">Retour à la grille</Button>
 			<div class="flex flex-col gap-2">
@@ -241,102 +240,110 @@
 					</div></Alert.Description
 				></Alert.Root
 			>{/if}
-		{#if data.queue.length}
-			<div class="queue-toolbar">
-				<Field.FieldGroup
-					><Field.Field>
-						<Field.FieldLabel for="proposal-search">Rechercher une proposition</Field.FieldLabel>
-						<Input id="proposal-search" type="search" bind:value={query} placeholder="Étudiant, classe, module…" />
-					</Field.Field></Field.FieldGroup
-				>
-				<ToggleGroup.Root
-					type="single"
-					variant="outline"
-					spacing={1}
-					class="max-w-full min-w-0"
-					value={queueFilter}
-					onValueChange={(value) => (queueFilter = value || 'all')}
-					aria-label="Filtrer les propositions"
-				>
-					<ToggleGroup.Item value="all" class="max-w-full min-w-0 whitespace-normal">Toutes</ToggleGroup.Item>
-					<ToggleGroup.Item value="points" class="max-w-full min-w-0 whitespace-normal"
-						>Points à examiner</ToggleGroup.Item
+		<div class="proposal-register">
+			{#if data.queue.length}
+				<div class="queue-toolbar">
+					<Field.FieldGroup
+						><Field.Field>
+							<Field.FieldLabel for="proposal-search">Rechercher une proposition</Field.FieldLabel>
+							<Input id="proposal-search" type="search" bind:value={query} placeholder="Étudiant, classe, module…" />
+						</Field.Field></Field.FieldGroup
 					>
-					<ToggleGroup.Item value="comments" class="max-w-full min-w-0 whitespace-normal"
-						>Commentaires à examiner</ToggleGroup.Item
+					<ToggleGroup.Root
+						type="single"
+						variant="outline"
+						spacing={1}
+						class="max-w-full min-w-0"
+						value={queueFilter}
+						onValueChange={(value) => (queueFilter = value || 'all')}
+						aria-label="Filtrer les propositions"
 					>
-				</ToggleGroup.Root>
-				<p role="status" class="text-sm text-muted-foreground">
-					{filteredQueue.length} proposition{filteredQueue.length > 1 ? 's' : ''}
-				</p>
-			</div>
-		{/if}
-		{#if !data.queue.length}<Empty.Root variant="surface"
-				><Empty.Header
-					><Empty.Media variant="icon"><ClipboardCheckIcon aria-hidden="true" /></Empty.Media><Empty.Title
-						>Aucune proposition à examiner</Empty.Title
-					><Empty.Description
-						>Une application autorisée peut vous soumettre des points et un commentaire privé à examiner. Vous pouvez
-						aussi corriger directement depuis la notation.</Empty.Description
-					></Empty.Header
-				><Empty.Content class="gap-3"
-					><Button href={gradingPath}>Corriger depuis la notation</Button>
-					<Button href={resolve('/enseignant/applications')} variant="outline">Voir les applications connectées</Button>
-					<Button type="button" variant="ghost" class="min-h-11" disabled={refreshing || deciding} onclick={retry}
-						>Actualiser</Button
-					></Empty.Content
-				></Empty.Root
-			>
-		{:else if !filteredQueue.length}<Empty.Root variant="surface">
-				<Empty.Header
-					><Empty.Media variant="icon"><SearchXIcon aria-hidden="true" /></Empty.Media><Empty.Title
-						>Aucune proposition pour ces filtres</Empty.Title
-					><Empty.Description>Modifiez le nom recherché ou affichez toutes les propositions.</Empty.Description
-					></Empty.Header
+						<ToggleGroup.Item value="all" class="max-w-full min-w-0 whitespace-normal">Toutes</ToggleGroup.Item>
+						<ToggleGroup.Item value="points" class="max-w-full min-w-0 whitespace-normal"
+							>Points à examiner</ToggleGroup.Item
+						>
+						<ToggleGroup.Item value="comments" class="max-w-full min-w-0 whitespace-normal"
+							>Commentaires à examiner</ToggleGroup.Item
+						>
+					</ToggleGroup.Root>
+					<p role="status" class="text-sm text-muted-foreground">
+						{filteredQueue.length} proposition{filteredQueue.length > 1 ? 's' : ''}
+					</p>
+				</div>
+			{/if}
+			{#if !data.queue.length}<Empty.Root variant="surface"
+					><Empty.Header
+						><Empty.Media variant="icon"><ClipboardCheckIcon aria-hidden="true" /></Empty.Media><Empty.Title
+							>Aucune proposition à examiner</Empty.Title
+						><Empty.Description
+							>Une application autorisée peut vous soumettre des points et un commentaire privé à examiner. Vous pouvez
+							aussi corriger directement depuis la notation.</Empty.Description
+						></Empty.Header
+					><Empty.Content class="gap-3"
+						><Button href={gradingPath}>Corriger depuis la notation</Button>
+						<Button href={resolve('/enseignant/applications')} variant="outline"
+							>Voir les applications connectées</Button
+						>
+						<Button type="button" variant="ghost" class="min-h-11" disabled={refreshing || deciding} onclick={retry}
+							>Actualiser</Button
+						></Empty.Content
+					></Empty.Root
 				>
-				<Empty.Content
-					><Button variant="outline" onclick={resetFilters}>Réinitialiser les filtres</Button></Empty.Content
-				>
-			</Empty.Root>
-		{:else}<section aria-label="Liste des propositions" class="proposal-queue min-w-0">
-				<Table.Root
-					><Table.Caption class="sr-only">Propositions de correction par étudiant et évaluation</Table.Caption
-					><Table.Header
-						><Table.Row
-							><Table.Head>Étudiant</Table.Head><Table.Head>Classe et module</Table.Head><Table.Head
-								>Évaluation</Table.Head
-							><Table.Head>Décision</Table.Head><Table.Head><span class="sr-only">Ouvrir</span></Table.Head></Table.Row
-						></Table.Header
-					><Table.Body
-						>{#each filteredQueue as item (item.id)}<Table.Row
-								class="cursor-pointer focus-within:bg-muted"
-								onclick={followRowLink}
-								><Table.Cell class="proposal-student wrap-anywhere whitespace-normal">{item.studentName}</Table.Cell
-								><Table.Cell class="wrap-anywhere whitespace-normal"
-									>{item.className} · {item.academicYear}<br />{item.moduleTitle}</Table.Cell
-								><Table.Cell class="wrap-anywhere whitespace-normal">{item.assessmentTitle}</Table.Cell><Table.Cell
-									><Badge
-										variant={item.state === 'pending' || item.commentState === 'pending' ? 'secondary' : 'outline'}
-										>{stateLabel(item)}</Badge
-									></Table.Cell
-								><Table.Cell
-									><Button
-										href={resolve('/enseignant/propositions') + `?proposition=${item.id}&contexte=${item.contextId}`}
-										variant="outline"
-										data-row-link
-										class="min-h-11"
-										aria-label={`Examiner la proposition pour ${item.studentName}, ${item.assessmentTitle}`}
-										>Examiner</Button
-									></Table.Cell
+			{:else if !filteredQueue.length}<Empty.Root variant="surface">
+					<Empty.Header
+						><Empty.Media variant="icon"><SearchXIcon aria-hidden="true" /></Empty.Media><Empty.Title
+							>Aucune proposition pour ces filtres</Empty.Title
+						><Empty.Description>Modifiez le nom recherché ou affichez toutes les propositions.</Empty.Description
+						></Empty.Header
+					>
+					<Empty.Content
+						><Button variant="outline" onclick={resetFilters}>Réinitialiser les filtres</Button></Empty.Content
+					>
+				</Empty.Root>
+			{:else}<section aria-label="Liste des propositions" class="proposal-queue min-w-0">
+					<Table.Root
+						><Table.Caption class="sr-only">Propositions de correction par étudiant et évaluation</Table.Caption
+						><Table.Header
+							><Table.Row
+								><Table.Head>Étudiant</Table.Head><Table.Head>Classe et module</Table.Head><Table.Head
+									>Évaluation</Table.Head
+								><Table.Head>Décision</Table.Head><Table.Head><span class="sr-only">Ouvrir</span></Table.Head
 								></Table.Row
-							>{/each}</Table.Body
-					></Table.Root
-				>
-			</section>{/if}
+							></Table.Header
+						><Table.Body
+							>{#each filteredQueue as item (item.id)}<Table.Row
+									class="cursor-pointer focus-within:bg-muted"
+									onclick={followRowLink}
+									><Table.Cell class="proposal-student wrap-anywhere whitespace-normal">{item.studentName}</Table.Cell
+									><Table.Cell class="wrap-anywhere whitespace-normal"
+										>{item.className} · {item.academicYear}<br />{item.moduleTitle}</Table.Cell
+									><Table.Cell class="wrap-anywhere whitespace-normal">{item.assessmentTitle}</Table.Cell><Table.Cell
+										><Badge
+											variant={item.state === 'pending' || item.commentState === 'pending' ? 'secondary' : 'outline'}
+											>{stateLabel(item)}</Badge
+										></Table.Cell
+									><Table.Cell
+										><Button
+											href={resolve('/enseignant/propositions') + `?proposition=${item.id}&contexte=${item.contextId}`}
+											variant="outline"
+											data-row-link
+											class="min-h-11"
+											aria-label={`Examiner la proposition pour ${item.studentName}, ${item.assessmentTitle}`}
+											>Examiner</Button
+										></Table.Cell
+									></Table.Row
+								>{/each}</Table.Body
+						></Table.Root
+					>
+				</section>{/if}
+		</div>
 	</div>
 {/if}
 
 <style>
+	.proposal-inbox {
+		container: proposal-inbox / inline-size;
+	}
 	.queue-toolbar {
 		display: flex;
 		flex-wrap: wrap;
@@ -353,14 +360,13 @@
 	}
 
 	.proposal-queue {
-		border-radius: var(--radius);
-		background: var(--card);
+		container: proposal-table / inline-size;
 		overflow: hidden;
 	}
 	.proposal-queue :global(.proposal-student) {
 		font-weight: 600;
 	}
-	@media (max-width: 47.99rem) {
+	@container proposal-table (max-width: 36rem) {
 		.proposal-queue :global([data-slot='table-container']) {
 			overflow: visible;
 		}
@@ -394,5 +400,48 @@
 		.proposal-queue :global(td:nth-child(3)) {
 			color: var(--muted-foreground);
 		}
+	}
+
+	.proposal-register {
+		display: grid;
+		min-width: 0;
+		gap: 1rem;
+	}
+	.proposal-queue {
+		border-top: 1px solid var(--border);
+	}
+	.queue-toolbar {
+		border-top: 1px solid var(--border);
+		border-bottom: 0;
+	}
+	@container proposal-inbox (min-width: 57rem) {
+		.proposal-register:has(.queue-toolbar) {
+			grid-template-columns: minmax(12rem, 0.48fr) minmax(0, 2fr);
+			gap: clamp(2rem, 4vw, 5rem);
+			align-items: start;
+		}
+		.queue-toolbar {
+			align-items: stretch;
+			flex-direction: column;
+			position: sticky;
+			top: 5rem;
+		}
+		.queue-toolbar :global([data-slot='field-group']) {
+			flex: 0 0 auto;
+		}
+		.queue-toolbar :global([data-slot='toggle-group']) {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.queue-toolbar :global([data-slot='toggle-group-item']) {
+			justify-content: flex-start;
+			text-align: left;
+			width: 100%;
+		}
+	}
+	.proposal-queue {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--card);
 	}
 </style>

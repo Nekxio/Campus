@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import type { Snippet } from 'svelte';
+	import BrandMark from '#lib/components/shared/BrandMark.svelte';
 	import ThemeSwitcher from '#lib/components/teacher/ThemeSwitcher.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	let {
@@ -7,13 +9,15 @@
 		academicYear = null,
 		mainId = 'cours',
 		showSkipLink = true,
-		homeLink = false
+		homeLink = false,
+		actions
 	}: {
 		className?: string | null;
 		academicYear?: string | null;
 		mainId?: string;
 		showSkipLink?: boolean;
 		homeLink?: boolean;
+		actions?: Snippet;
 	} = $props();
 </script>
 
@@ -25,9 +29,9 @@
 <header class="public-header">
 	<div class="header-inner">
 		{#if homeLink}
-			<a class="campus-wordmark" href={resolve('/')}>Campus</a>
+			<a class="inline-flex items-center gap-2 campus-wordmark" href={resolve('/')}><BrandMark />Campus</a>
 		{:else}
-			<span class="campus-wordmark">Campus</span>
+			<span class="inline-flex items-center gap-2 campus-wordmark"><BrandMark />Campus</span>
 		{/if}
 		{#if className}
 			<p class="public-context min-w-0 text-sm text-muted-foreground">
@@ -35,7 +39,8 @@
 					<span class="context-year">· {academicYear}</span>{/if}
 			</p>
 		{/if}
-		<div class="ml-auto w-fit shrink-0">
+		<div class="ml-auto flex shrink-0 items-center gap-1">
+			{@render actions?.()}
 			<Tooltip.Provider><ThemeSwitcher /></Tooltip.Provider>
 		</div>
 	</div>
@@ -43,43 +48,60 @@
 
 <style>
 	.public-header {
+		color: var(--foreground);
 		background: var(--card);
 		border-bottom: 1px solid var(--border);
-		padding: calc(0.75rem + env(safe-area-inset-top, 0px)) max(1.25rem, env(safe-area-inset-right, 0px)) 0.75rem
-			max(1.25rem, env(safe-area-inset-left, 0px));
+		padding: calc(0.45rem + env(safe-area-inset-top, 0px)) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-right))
+			0.45rem max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left));
 	}
 	.header-inner {
+		container: toolbar / inline-size;
 		display: flex;
-		max-width: 77.5rem;
-		margin-inline: auto;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.75rem 1.5rem;
+		width: min(100%, 76rem);
+		margin-inline: auto;
 		min-height: 3rem;
+		gap: 0.25rem clamp(0.8rem, 3vw, 2.5rem);
 	}
-	.campus-wordmark:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: 4px;
+	.campus-wordmark {
+		display: inline-flex;
+		align-items: center;
+		font: 700 1.35rem/1 var(--font-ui, Inter, sans-serif);
+		color: inherit;
+		letter-spacing: -0.035em;
 	}
 	.public-context {
+		color: var(--muted-foreground);
+		flex: 1;
+		min-width: 0;
 		display: flex;
+		align-items: baseline;
 		flex-wrap: wrap;
-		gap: 0.25rem 0.5rem;
+		gap: 0 0.45rem;
+		font-size: 0.83rem;
 		overflow-wrap: anywhere;
+		line-height: 1.35;
+	}
+	.header-inner :global(.theme-switcher button) {
+		color: inherit;
+	}
+	.header-inner :global(.theme-switcher button:hover) {
+		color: var(--foreground);
+		background: var(--card);
 	}
 	.context-year {
 		white-space: nowrap;
 	}
-	@media (min-width: 48rem) {
-		.public-context {
-			border-left: 1px solid var(--border);
-			padding-left: 1.5rem;
-		}
+	.campus-wordmark:focus-visible {
+		outline: 2px solid currentColor;
+		outline-offset: 3px;
 	}
-	@media (max-width: 35rem) {
+	@media (max-width: 24rem) {
+		.campus-wordmark {
+			font-size: 1.2rem;
+		}
 		.public-context {
-			order: 3;
-			flex-basis: 100%;
+			font-size: 0.75rem;
 		}
 	}
 </style>

@@ -3,6 +3,7 @@
 	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
 	import { flushSync, onMount, tick } from 'svelte';
 	import { SvelteSet, SvelteURL } from 'svelte/reactivity';
+	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -23,7 +24,10 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
-	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { quizAccessCodeSchema, formatQuizAccessCode } from '#lib/domain/quiz-admission.js';
+	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import QuizPersonalReview from './QuizPersonalReview.svelte';
 	import {
@@ -53,9 +57,9 @@
 	let draft = $state.raw<QuizAnswerDraft | null>(null);
 	let review = $state.raw<QuizSessionReview | null>(null);
 	const joinSchema = z.strictObject({
-		participantId: z.uuid('Sélectionnez votre prénom et nom.')
+		code: quizAccessCodeSchema
 	});
-	const joinForm = superForm(defaults({ participantId: '' }, zod4Client(joinSchema)), {
+	const joinForm = superForm(defaults({ code: '' }, zod4Client(joinSchema)), {
 		SPA: true,
 		validators: zod4Client(joinSchema),
 		applyAction: 'never',
@@ -64,7 +68,7 @@
 		taintedMessage: false,
 		validationMethod: 'submit-only'
 	});
-	const { form: joinData } = joinForm;
+	const { form: joinData, errors: joinErrors } = joinForm;
 	let loading = $state(true);
 	let joining = $state(false);
 	let problem = $state('');
@@ -291,7 +295,7 @@
 			if (code === 1008 && reason === 'Participation removed') {
 				clearSession();
 				room = null;
-				$joinData.participantId = '';
+				$joinData.code = '';
 				participationErased = true;
 				problem = 'Votre participation à ce quiz a été effacée. Prévenez l’enseignant si nécessaire.';
 				return;
@@ -316,7 +320,6 @@
 			const loaded = await readQuizRoom(endpoint);
 			if (disposed) return;
 			room = loaded;
-			if (loaded.preparedParticipantId) $joinData.participantId = loaded.preparedParticipantId;
 			if (loaded.joined) connect();
 		} catch (cause) {
 			if (!disposed) problem = cause instanceof Error ? cause.message : 'La salle est indisponible. Réessayez.';
@@ -339,7 +342,7 @@
 		const element = event.currentTarget;
 		const validated = await joinForm.validateForm({ update: true, focusOnError: false });
 		if (!validated.valid) {
-			notify('Sélectionnez votre prénom et nom.', 'error');
+			notify('Vérifiez votre code individuel.', 'error');
 			await focusFirstInvalidField(element);
 			return;
 		}
@@ -347,8 +350,9 @@
 		problem = '';
 		try {
 			if (fullscreenSupported) await enterFullscreen();
-			await joinQuizRoom(endpoint, validated.data.participantId, fullscreen);
+			await joinQuizRoom(endpoint, validated.data.code, fullscreen);
 			if (!disposed) {
+				$joinData.code = '';
 				notify('Vous avez rejoint la salle.');
 				room = room ? { ...room, joined: true } : null;
 				connect();
@@ -454,6 +458,15 @@
 		}
 	};
 	onMount(() => {
+		const url = new SvelteURL(window.location.href);
+		if (url.hash.startsWith('#code=')) {
+			const shared = quizAccessCodeSchema.safeParse(url.hash.slice(6));
+			if (shared.success) $joinData.code = formatQuizAccessCode(shared.data);
+			replaceState(
+				(resolve('/modules/[contextId]/quiz/[runId]', { contextId, runId }) + url.search) as ResolvedPathname,
+				page.state
+			);
+		}
 		fullscreenSupported = !!document.fullscreenEnabled && !!document.documentElement.requestFullscreen;
 		fullscreen = !!document.fullscreenElement;
 		void loadRoom();
@@ -486,105 +499,21 @@
 	}}
 />
 
-<div class="quiz-student min-w-0">
+<div class={['quiz-student', { answering: active }]}>
 	<p role="status" aria-label="État du quiz" class="sr-only">{lifecycleAnnouncement}</p>
-	<header class="mb-6 border-b pb-5">
+	<header class="student-mast">
 		{#if !active}<Button href={resolve('/modules/[contextId]', { contextId })} variant="link" class="mb-3 min-h-11 px-0"
 				><ArrowLeftIcon data-icon="inline-start" />Retour au cours</Button
 			>{/if}
-		<h1 class="page-title wrap-anywhere">
+		<h1>
 			{view?.title ?? room?.title ?? 'Rejoindre le quiz'}
 		</h1>
 		{#if view}<p class="mt-2 text-sm text-muted-foreground">
 				{view.participant.name} · repère {studentRosterMarker(view.participant.id)}
 			</p>{/if}
 	</header>
-	<ActionNotice message={displayedProblem} kind="error" dismissOnClear />
-	{#if displayedProblem}<Alert.Root variant="destructive" appearance="inline" class="mb-5"
-			><CircleAlertIcon aria-hidden="true" /><Alert.Title
-				>{problem ? 'Vérifiez votre accès' : 'Sauvegarde à vérifier'}</Alert.Title
-			><Alert.Description>{displayedProblem}</Alert.Description></Alert.Root
-		>{/if}
-	{#if loading}<p role="status" class="py-8 text-muted-foreground">Ouverture de la salle…</p>
-	{:else if !room}
-		{#if !participationErased}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>{/if}
-	{:else if review}<QuizPersonalReview {review} onexpire={expireReview} />
-	{:else if !view && !room.joined && room.status !== 'closed'}
-		<section class="mx-auto max-w-xl py-3" aria-labelledby="quiz-join-title">
-			<h2 id="quiz-join-title" class="text-lg font-semibold">Choisissez votre nom</h2>
-			<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-				L’enseignant vérifiera votre présence avant de vous autoriser à répondre.
-			</p>
-			{#if !fullscreenSupported}<p class="mt-4 text-sm text-muted-foreground">
-					Vous pouvez rejoindre le quiz sans plein écran sur ce navigateur. Gardez cette page ouverte pendant le quiz.
-				</p>{/if}
-			<form method="POST" class="mt-6 flex flex-col gap-5" onsubmit={join} novalidate aria-busy={joining}>
-				<Form.Field form={joinForm} name="participantId">
-					<Form.Control id="quiz-student-name">
-						{#snippet children({ props })}
-							<Form.Label>Votre prénom et nom</Form.Label>
-							<NativeSelect.Root
-								{...props}
-								bind:value={$joinData.participantId}
-								onchange={() => joinForm.validate('participantId', { update: 'errors' })}
-								required
-								disabled={joining}
-								class="w-full border"
-							>
-								<NativeSelect.Option value="">Sélectionner mon nom</NativeSelect.Option>
-								{#each room?.roster ?? [] as student (student.id)}
-									<NativeSelect.Option value={student.id}
-										>{student.name} · repère {studentRosterMarker(student.id)}</NativeSelect.Option
-									>
-								{/each}
-							</NativeSelect.Root>
-						{/snippet}
-					</Form.Control>
-					<Form.Description>Si votre nom manque, prévenez l’enseignant.</Form.Description>
-					<Form.FieldErrors />
-				</Form.Field>
-				<PrivacyNotice>
-					Votre nom, vos réponses et les horaires de participation sont enregistrés pour ce quiz. Les changements de
-					fenêtre, d’onglet ou d’application sont signalés à l’enseignant.
-					{#if fullscreenSupported}Les sorties du plein écran sont également signalées.{/if}
-					Aucun enregistrement audio, vidéo ou de votre écran n’est effectué.
-				</PrivacyNotice>
-				<Button type="submit" disabled={joining} class="min-h-11 w-fit">
-					{#if fullscreenSupported}<ExpandIcon data-icon="inline-start" />{/if}{joining
-						? 'Connexion…'
-						: fullscreenSupported
-							? 'Passer en plein écran et rejoindre'
-							: 'Rejoindre la salle'}
-				</Button>
-			</form>
-		</section>
-	{:else if !view && room.status === 'closed'}
-		<h2 class="text-lg font-semibold">Ce quiz est clôturé</h2>
-		<p class="mt-2 text-muted-foreground">La consultation personnelle n’est plus disponible.</p>
-	{:else if !view}
-		<p role="status" class="py-8 text-muted-foreground">
-			{connecting ? 'Connexion à la salle…' : 'La connexion à la salle est interrompue.'}
-		</p>
-		{#if !connecting}<Button variant="outline" onclick={connect}>Reprendre la connexion</Button>{/if}
-	{:else if view.status === 'closed'}
-		<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">{lifecycleTitle}</h2>
-		<p role="status" class="mt-2 text-muted-foreground">
-			{view.reviewAvailable && reviewRequested
-				? 'Ouverture de votre correction…'
-				: 'La consultation personnelle n’est plus disponible sur cet accès.'}
-		</p>
-	{:else if participantStatus === 'lobby' || participantStatus === 'awaiting_admission'}
-		<h2 class="text-lg font-semibold">
-			{participantStatus === 'lobby' ? 'Vous êtes dans la salle' : 'Admission en attente'}
-		</h2>
-		<p class="mt-2 text-muted-foreground">
-			{participantStatus === 'lobby'
-				? 'Gardez cet écran ouvert. L’enseignant va lancer le quiz.'
-				: 'L’enseignant doit autoriser votre arrivée avant que vous puissiez répondre.'}
-		</p>
-		{@render fullscreenWarning()}
-	{:else if active}
-		<div class="quiz-status mb-5 flex flex-wrap items-center justify-between gap-3 border-b bg-card py-3 text-sm">
+	{#if active && view}
+		<div class="quiz-status">
 			<div>
 				<p class="font-medium">
 					Temps restant <span
@@ -610,161 +539,251 @@
 					overviewOpen = true;
 				}}><ListIcon data-icon="inline-start" />Questions · {answeredCount}/{view.questions.length}</Button
 			>
-		</div>
-		{#if !connected}<div class="mb-5 flex flex-wrap items-center gap-3">
-				<p class="text-sm text-destructive">Le temps continue pendant la coupure. Ne rechargez pas la page.</p>
-				<Button variant="outline" class="min-h-11" onclick={connect} disabled={connecting}
-					>{connecting ? 'Reconnexion…' : 'Reprendre la connexion'}</Button
-				>
-			</div>{/if}
-		{@render fullscreenWarning()}
-		{#if remaining === 0}<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">
-				{lifecycleTitle}
-			</h2>
-			<p role="status" class="mt-2 text-muted-foreground">
-				Les réponses enregistrées sont figées. Les questions sans réponse valent zéro. Attendez la clôture par
-				l’enseignant.
-			</p>
-		{:else if summaryOpen}
-			<section class="mx-auto max-w-3xl min-w-0 py-3" aria-labelledby="quiz-summary-title">
-				<h2 id="quiz-summary-title" tabindex="-1" class="question-title text-xl leading-snug font-medium">
-					Vérifiez vos réponses
-				</h2>
-				<p class="mt-4 tabular-nums">
-					{answeredCount} question{answeredCount > 1 ? 's' : ''} répondue{answeredCount > 1 ? 's' : ''} sur {view
-						.questions.length}.
+		</div>{/if}
+	<div class="exam-content">
+		<ActionNotice message={displayedProblem} kind="error" dismissOnClear />
+		{#if displayedProblem}<Alert.Root variant="destructive" appearance="inline" class="mb-5"
+				><CircleAlertIcon aria-hidden="true" /><Alert.Title
+					>{problem ? 'Vérifiez votre accès' : 'Sauvegarde à vérifier'}</Alert.Title
+				><Alert.Description>{displayedProblem}</Alert.Description></Alert.Root
+			>{/if}
+		{#if loading}<p role="status" class="py-8 text-muted-foreground">Ouverture de la salle…</p>
+		{:else if !room}
+			{#if !participationErased}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>{/if}
+		{:else if review}<QuizPersonalReview {review} onexpire={expireReview} />
+		{:else if !view && !room.joined && room.status !== 'closed'}
+			<section class="quiz-admission" aria-labelledby="quiz-join-title">
+				<h2 id="quiz-join-title" class="text-lg font-semibold">Rejoindre la salle</h2>
+				<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
+					Saisissez le code que l’enseignant vous a remis pour ce quiz. Il vérifiera votre présence avant le démarrage.
 				</p>
-				{#if unansweredQuestions.length}
-					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-						Les questions sans réponse valent zéro. Vous pouvez encore y répondre avant de remettre le quiz.
-					</p>
-					<nav class="mt-6" aria-label="Questions sans réponse">
-						<h3 class="mb-3 font-medium">Questions sans réponse</h3>
-						<ol class="flex flex-col gap-2">
-							{#each unansweredQuestions as item (item.id)}
-								<li>
-									<Button
-										variant="outline"
-										class="min-h-11 w-full justify-between gap-3"
-										disabled={submitting}
-										onclick={() => navigateQuestion(item.index)}
-										><span>Question {item.index + 1}</span><span class="text-xs text-muted-foreground"
-											>Sans réponse</span
-										></Button
-									>
-								</li>
-							{/each}
-						</ol>
-					</nav>
-				{:else}
-					<p class="mt-2 text-sm text-muted-foreground">Vous avez répondu à toutes les questions.</p>
-				{/if}
-				<div class="mt-8 flex flex-wrap justify-between gap-3 border-t pt-5">
-					<Button
-						variant="outline"
-						class="min-h-11"
-						disabled={submitting}
-						onclick={() => navigateQuestion(questionIndex)}
-						><ArrowLeftIcon data-icon="inline-start" />Revenir aux questions</Button
-					>
-					<Button
-						class="min-h-11"
-						disabled={!saved || !connected || !canAnswer}
-						onclick={() => {
-							confirmSubmit = true;
-						}}>{submitting ? 'Remise en cours…' : 'Remettre définitivement'}</Button
-					>
-				</div>
-			</section>
-		{:else if question}
-			<section class="question-work mx-auto max-w-3xl min-w-0 py-3" aria-labelledby="quiz-question-title">
-				<p class="mb-3 text-sm text-muted-foreground">
-					Question {questionIndex + 1} sur {view.questions.length} · 1 point
-				</p>
-				<h2
-					id="quiz-question-title"
-					tabindex="-1"
-					class="question-title text-xl leading-snug font-medium wrap-anywhere whitespace-pre-wrap"
-				>
-					{question.prompt}
-				</h2>
-				{#if question.code}
-					<div class="my-5">
-						<CodeBlock label="Code de la question">{question.code}</CodeBlock>
-					</div>{/if}
-				<Field.Set class="mt-6 gap-3"
-					><Field.Legend class="sr-only"
-						>Choisissez {question.type === 'multiple' ? 'les réponses' : 'une réponse'}</Field.Legend
-					>
-					<Field.Description
-						>{question.type === 'multiple'
-							? 'Plusieurs réponses possibles. Sélectionnez toutes les bonnes réponses pour obtenir le point.'
-							: 'Une seule réponse possible.'}</Field.Description
-					>
-					{#each question.options as option (option.id)}
-						{@const selected =
-							draft?.answers.find((answer) => answer.questionId === question.id)?.optionIds.includes(option.id) ??
-							false}
-						<label
-							class={[
-								'quiz-choice flex min-h-14 min-w-0 items-start gap-3 rounded-control border bg-card px-4 py-3 has-checked:border-primary has-checked:bg-accent has-focus-visible:ring-2 has-focus-visible:ring-ring',
-								{ 'cursor-pointer': canAnswer, 'cursor-not-allowed opacity-60': !canAnswer }
-							]}
+				{#if !fullscreenSupported}<p class="mt-4 text-sm text-muted-foreground">
+						Vous pouvez rejoindre le quiz sans plein écran sur ce navigateur. Gardez cette page ouverte pendant le quiz.
+					</p>{/if}
+				<form method="POST" class="mt-6 flex flex-col gap-5" onsubmit={join} novalidate aria-busy={joining}>
+					<Form.Field form={joinForm} name="code">
+						<Form.Control id="quiz-access-code">
+							{#snippet children({ props })}
+								<Form.Label>Code individuel</Form.Label>
+								<Input
+									{...props}
+									bind:value={$joinData.code}
+									oninput={(event) => {
+										if ($joinErrors.code)
+											void joinForm.validate('code', { value: event.currentTarget.value, update: 'errors' });
+									}}
+									required
+									disabled={joining}
+									autocomplete="off"
+									autocapitalize="characters"
+									spellcheck={false}
+									maxlength={40}
+									placeholder="XXXX-XXXX-XXXX"
+									class="quiz-code font-mono tracking-wider"
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.Description
+							>12 caractères. Si vous avez perdu votre code, demandez-le à l’enseignant.</Form.Description
 						>
-							<input
-								type={question.type === 'multiple' ? 'checkbox' : 'radio'}
-								name={`question-${question.id}`}
-								value={option.id}
-								checked={selected}
-								disabled={!canAnswer}
-								onchange={(event) => choose(option.id, event.currentTarget.checked)}
-								class="mt-1 size-4 shrink-0 accent-primary"
-							/>
-							<span class="min-w-0 wrap-anywhere whitespace-pre-wrap">{option.text}</span>
-						</label>
-					{/each}
-				</Field.Set>
-				{#if draft?.answers.some((answer) => answer.questionId === question.id)}<Button
-						variant="ghost"
-						class="mt-2 min-h-11"
-						disabled={!canAnswer}
-						onclick={() => {
-							if (draft && question) {
-								draft = setQuizAnswer(draft, question.id, []);
-								flushAnswers();
-							}
-						}}>Effacer ma réponse</Button
-					>{/if}
-				<nav
-					class="mt-8 flex flex-wrap justify-between gap-3 border-t pt-5"
-					aria-label="Navigation entre les questions"
-				>
-					<Button
-						variant="outline"
-						class="min-h-11"
-						disabled={questionIndex === 0}
-						onclick={() => navigateQuestion(questionIndex - 1)}
-						><ArrowLeftIcon data-icon="inline-start" />Précédente</Button
-					>
-					{#if questionIndex < view.questions.length - 1}<Button
-							class="min-h-11"
-							onclick={() => navigateQuestion(questionIndex + 1)}
-							>Suivante<ArrowRightIcon data-icon="inline-end" /></Button
-						>{:else}<Button class="min-h-11" disabled={submitting} onclick={showSummary}
-							>Vérifier mes réponses<ArrowRightIcon data-icon="inline-end" /></Button
-						>{/if}
-				</nav>
+						<Form.FieldErrors />
+					</Form.Field>
+					<PrivacyNotice>
+						Votre nom, vos réponses et les horaires de participation sont enregistrés pour ce quiz. Les changements de
+						fenêtre, d’onglet ou d’application sont signalés à l’enseignant.
+						{#if fullscreenSupported}Les sorties du plein écran sont également signalées.{/if}
+						Aucun enregistrement audio, vidéo ou de votre écran n’est effectué.
+					</PrivacyNotice>
+					<Button type="submit" disabled={joining} class="min-h-11 w-fit">
+						{#if fullscreenSupported}<ExpandIcon data-icon="inline-start" />{/if}{joining
+							? 'Connexion…'
+							: fullscreenSupported
+								? 'Passer en plein écran et rejoindre'
+								: 'Rejoindre la salle'}
+					</Button>
+				</form>
 			</section>
+		{:else if !view && room.status === 'closed'}
+			<h2 class="text-lg font-semibold">Ce quiz est clôturé</h2>
+			<p class="mt-2 text-muted-foreground">La consultation personnelle n’est plus disponible.</p>
+		{:else if !view}
+			<p role="status" class="py-8 text-muted-foreground">
+				{connecting ? 'Connexion à la salle…' : 'La connexion à la salle est interrompue.'}
+			</p>
+			{#if !connecting}<Button variant="outline" onclick={connect}>Reprendre la connexion</Button>{/if}
+		{:else if view.status === 'closed'}
+			<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">{lifecycleTitle}</h2>
+			<p role="status" class="mt-2 text-muted-foreground">
+				{view.reviewAvailable && reviewRequested
+					? 'Ouverture de votre correction…'
+					: 'La consultation personnelle n’est plus disponible sur cet accès.'}
+			</p>
+		{:else if participantStatus === 'lobby' || participantStatus === 'awaiting_admission'}
+			<h2 class="text-lg font-semibold">
+				{participantStatus === 'lobby' ? 'Vous êtes dans la salle' : 'Admission en attente'}
+			</h2>
+			<p class="mt-2 text-muted-foreground">
+				{participantStatus === 'lobby'
+					? 'Gardez cet écran ouvert. L’enseignant va lancer le quiz.'
+					: 'L’enseignant doit autoriser votre arrivée avant que vous puissiez répondre.'}
+			</p>
+			{@render fullscreenWarning()}
+		{:else if active}
+			{#if !connected}<div class="mb-5 flex flex-wrap items-center gap-3">
+					<p class="text-sm text-destructive">Le temps continue pendant la coupure. Ne rechargez pas la page.</p>
+					<Button variant="outline" class="min-h-11" onclick={connect} disabled={connecting}
+						>{connecting ? 'Reconnexion…' : 'Reprendre la connexion'}</Button
+					>
+				</div>{/if}
+			{@render fullscreenWarning()}
+			{#if remaining === 0}<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">
+					{lifecycleTitle}
+				</h2>
+				<p role="status" class="mt-2 text-muted-foreground">
+					Les réponses enregistrées sont figées. Les questions sans réponse valent zéro. Attendez la clôture par
+					l’enseignant.
+				</p>
+			{:else if summaryOpen}
+				<section class="answer-summary" aria-labelledby="quiz-summary-title">
+					<h2 id="quiz-summary-title" tabindex="-1" class="question-title text-xl leading-snug font-medium">
+						Vérifiez vos réponses
+					</h2>
+					<p class="mt-4 tabular-nums">
+						{answeredCount} question{answeredCount > 1 ? 's' : ''} répondue{answeredCount > 1 ? 's' : ''} sur {view
+							.questions.length}.
+					</p>
+					{#if unansweredQuestions.length}
+						<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
+							Les questions sans réponse valent zéro. Vous pouvez encore y répondre avant de remettre le quiz.
+						</p>
+						<nav class="mt-6" aria-label="Questions sans réponse">
+							<h3 class="mb-3 font-medium">Questions sans réponse</h3>
+							<ol class="flex flex-col gap-2">
+								{#each unansweredQuestions as item (item.id)}
+									<li>
+										<Button
+											variant="outline"
+											class="min-h-11 w-full justify-between gap-3"
+											disabled={submitting}
+											onclick={() => navigateQuestion(item.index)}
+											><span>Question {item.index + 1}</span><span class="text-xs text-muted-foreground"
+												>Sans réponse</span
+											></Button
+										>
+									</li>
+								{/each}
+							</ol>
+						</nav>
+					{:else}
+						<p class="mt-2 text-sm text-muted-foreground">Vous avez répondu à toutes les questions.</p>
+					{/if}
+					<div class="mt-8 flex flex-wrap justify-between gap-3 border-t pt-5">
+						<Button
+							variant="outline"
+							class="min-h-11"
+							disabled={submitting}
+							onclick={() => navigateQuestion(questionIndex)}
+							><ArrowLeftIcon data-icon="inline-start" />Revenir aux questions</Button
+						>
+						<Button
+							class="min-h-11"
+							disabled={!saved || !connected || !canAnswer}
+							onclick={() => {
+								confirmSubmit = true;
+							}}>{submitting ? 'Remise en cours…' : 'Remettre définitivement'}</Button
+						>
+					</div>
+				</section>
+			{:else if question}
+				<section class="question-work" aria-labelledby="quiz-question-title">
+					<p class="mb-3 text-sm text-muted-foreground">
+						Question {questionIndex + 1} sur {view.questions.length} · 1 point
+					</p>
+					<h2
+						id="quiz-question-title"
+						tabindex="-1"
+						class="question-title text-xl leading-snug font-medium wrap-anywhere whitespace-pre-wrap"
+					>
+						{question.prompt}
+					</h2>
+					{#if question.code}
+						<div class="my-5">
+							<CodeBlock label="Code de la question">{question.code}</CodeBlock>
+						</div>{/if}
+					<Field.Set class="mt-6 gap-3"
+						><Field.Legend class="sr-only"
+							>Choisissez {question.type === 'multiple' ? 'les réponses' : 'une réponse'}</Field.Legend
+						>
+						<Field.Description
+							>{question.type === 'multiple'
+								? 'Plusieurs réponses possibles. Sélectionnez toutes les bonnes réponses pour obtenir le point.'
+								: 'Une seule réponse possible.'}</Field.Description
+						>
+						{#each question.options as option (option.id)}
+							{@const selected =
+								draft?.answers.find((answer) => answer.questionId === question.id)?.optionIds.includes(option.id) ??
+								false}
+							<label
+								class={[
+									'quiz-choice has-focus-visible:ring-2 has-focus-visible:ring-ring',
+									{ 'cursor-pointer': canAnswer, 'cursor-not-allowed opacity-60': !canAnswer }
+								]}
+							>
+								<input
+									type={question.type === 'multiple' ? 'checkbox' : 'radio'}
+									name={`question-${question.id}`}
+									value={option.id}
+									checked={selected}
+									disabled={!canAnswer}
+									onchange={(event) => choose(option.id, event.currentTarget.checked)}
+									class="mt-1 size-4 shrink-0 accent-primary"
+								/>
+								<span class="min-w-0 wrap-anywhere whitespace-pre-wrap">{option.text}</span>
+							</label>
+						{/each}
+					</Field.Set>
+					{#if draft?.answers.some((answer) => answer.questionId === question.id)}<Button
+							variant="ghost"
+							class="mt-2 min-h-11"
+							disabled={!canAnswer}
+							onclick={() => {
+								if (draft && question) {
+									draft = setQuizAnswer(draft, question.id, []);
+									flushAnswers();
+								}
+							}}>Effacer ma réponse</Button
+						>{/if}
+					<nav
+						class="mt-8 flex flex-wrap justify-between gap-3 border-t pt-5"
+						aria-label="Navigation entre les questions"
+					>
+						<Button
+							variant="outline"
+							class="min-h-11"
+							disabled={questionIndex === 0}
+							onclick={() => navigateQuestion(questionIndex - 1)}
+							><ArrowLeftIcon data-icon="inline-start" />Précédente</Button
+						>
+						{#if questionIndex < view.questions.length - 1}<Button
+								class="min-h-11"
+								onclick={() => navigateQuestion(questionIndex + 1)}
+								>Suivante<ArrowRightIcon data-icon="inline-end" /></Button
+							>{:else}<Button class="min-h-11" disabled={submitting} onclick={showSummary}
+								>Vérifier mes réponses<ArrowRightIcon data-icon="inline-end" /></Button
+							>{/if}
+					</nav>
+				</section>
+			{/if}
+		{:else}
+			<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">{lifecycleTitle}</h2>
+			<p class="mt-2 leading-relaxed text-muted-foreground">
+				{participantStatus === 'interrupted'
+					? 'L’enseignant a arrêté votre participation. La note de ce quiz est zéro.'
+					: 'Vous ne pouvez plus modifier vos réponses.'} Gardez cet écran ouvert jusqu’à la clôture par l’enseignant pour
+				consulter votre correction.
+			</p>
 		{/if}
-	{:else}
-		<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">{lifecycleTitle}</h2>
-		<p class="mt-2 leading-relaxed text-muted-foreground">
-			{participantStatus === 'interrupted'
-				? 'L’enseignant a arrêté votre participation. La note de ce quiz est zéro.'
-				: 'Vous ne pouvez plus modifier vos réponses.'} Gardez cet écran ouvert jusqu’à la clôture par l’enseignant pour consulter
-			votre correction.
-		</p>
-	{/if}
+	</div>
 </div>
 
 {#snippet fullscreenWarning()}
@@ -843,34 +862,140 @@
 
 <style>
 	.quiz-student {
-		padding: 1.25rem 1.25rem max(2rem, env(safe-area-inset-bottom, 0px));
-		border-radius: var(--radius-container);
-		background: var(--card);
+		display: grid;
+		grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr);
+		grid-template-areas: 'mast work' 'status work';
+		grid-template-rows: auto 1fr;
+		gap: 1.55rem clamp(2.5rem, 7vw, 7.5rem);
+		max-width: 76rem;
+		margin-inline: auto;
+		align-items: start;
+		padding-block: clamp(1.4rem, 4.5vw, 4rem) max(2rem, env(safe-area-inset-bottom, 0px));
+	}
+	.student-mast {
+		grid-area: mast;
+		min-width: 0;
+	}
+	.student-mast h1 {
+		font: 500 clamp(2.2rem, 4.5vw, 4.6rem)/1.07 var(--font-reading);
+		letter-spacing: -0.034em;
+		overflow-wrap: anywhere;
+	}
+	.answering .student-mast h1 {
+		font-size: clamp(1.5rem, 2.4vw, 2.5rem);
+	}
+	.exam-content {
+		grid-area: work;
+		min-width: 0;
+		border-top: 2px solid var(--workspace-divider);
+		padding-top: 1.35rem;
+	}
+	.quiz-admission,
+	.question-work,
+	.answer-summary {
+		max-width: 45rem;
+		min-width: 0;
+	}
+	.quiz-admission h2,
+	.question-title,
+	.lifecycle-title {
+		font: 500 clamp(1.65rem, 2.55vw, 2.75rem)/1.17 var(--font-reading);
+		letter-spacing: -0.019em;
+	}
+	.quiz-admission :global(.quiz-code) {
+		min-height: 3.1rem;
+		width: min(100%, 24rem);
+		font-size: 1.05rem;
 	}
 	.quiz-status {
-		position: sticky;
-		top: 0;
-		z-index: 10;
+		grid-area: status;
+		display: grid;
+		gap: 0.9rem;
+		justify-items: start;
+		min-width: 0;
+		padding: 1rem 0;
+		border-block: 1px solid var(--border);
+		font-size: 0.875rem;
 	}
-	.question-title {
-		scroll-margin-top: 8rem;
+	.quiz-status :global([role='timer']) {
+		display: block;
+		font: 550 clamp(1.7rem, 3.8vw, 3rem)/1.15 var(--font-ui, inherit);
+		margin: 0.25rem 0;
+		font-variant-numeric: tabular-nums;
 	}
 	.question-title:focus-visible,
 	.lifecycle-title:focus-visible {
 		outline: 2px solid var(--ring);
-		outline-offset: 0.5rem;
+		outline-offset: 0.4rem;
 	}
 	.quiz-choice {
+		display: flex;
+		align-items: baseline;
+		gap: 0.85rem;
+		min-height: 3rem;
+		padding: 0.7rem 0.55rem;
+		border-bottom: 1px solid var(--border);
 		touch-action: manipulation;
 	}
-	@media (min-width: 48rem) {
+	.quiz-choice:has(:checked) {
+		background: var(--accent);
+		color: var(--accent-foreground);
+		font-weight: 550;
+	}
+	@media (min-width: 55rem) and (min-height: 38rem) {
+		.quiz-status {
+			position: sticky;
+			top: 1rem;
+		}
+	}
+	@media (max-width: 54.99rem) {
 		.quiz-student {
-			padding: 2rem;
+			display: block;
+			max-width: 45rem;
+		}
+		.student-mast {
+			padding-bottom: 1.3rem;
+		}
+		.student-mast h1 {
+			max-width: 22ch;
+		}
+		.quiz-status {
+			position: sticky;
+			top: 0;
+			z-index: 5;
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: space-between;
+			align-items: center;
+			gap: 0.45rem;
+			background: var(--background);
+			padding: 0.6rem 0;
+			border-top: 1px solid var(--workspace-divider);
+			margin-bottom: 1rem;
+		}
+		.quiz-status :global([role='timer']) {
+			display: inline;
+			margin-left: 0.4rem;
+			font-size: 1.2rem;
+		}
+		.question-title {
+			scroll-margin-block-start: 9rem;
+		}
+	}
+	@media (max-width: 26rem) {
+		.quiz-status {
+			position: static;
+		}
+		.student-mast h1 {
+			font-size: 2.1rem;
+		}
+		.answering .student-mast h1 {
+			font-size: 1.45rem;
 		}
 	}
 	@media (hover: hover) and (pointer: fine) {
-		.quiz-choice:not(:has(input:disabled)):hover {
-			background: var(--accent);
+		.quiz-choice:not(:has(input:disabled, :checked)):hover {
+			background: var(--muted);
 		}
 	}
 </style>

@@ -1,6 +1,7 @@
 import type { PublicationSnapshot } from '#lib/domain/publication.js';
 import type { Resource } from '#lib/domain/contracts.js';
 import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
+import { normalizeSearch } from '#lib/teaching/workspace-search.js';
 
 type Deadline = PublicationSnapshot['deadlines'][number];
 type Exercise = PublicationSnapshot['studentContent']['exercises'][number];
@@ -27,11 +28,6 @@ const supportsPerPage = 6;
 
 export const formatCourseDeadline = (value: string) =>
 	`${formatTeachingDate(value).replace(/^1 /, '1er ')}, ${formatTeachingTime(value)}`;
-
-export const isUpcomingLesson = (lesson: { startsAt?: string; endsAt?: string }, now: number) => {
-	const time = lesson.endsAt ?? lesson.startsAt;
-	return Boolean(time && Date.parse(time) > now);
-};
 
 export const publicRubricTotals = (assessment: PublicationSnapshot['rubric'][number]) => {
 	const lines = assessment.groups.flatMap((group) => group.lines);
@@ -94,12 +90,6 @@ export const courseSupportFilters = (supports: readonly CourseSupport[]) => {
 		lessons: [...lessons.values()].sort(compareLessons)
 	};
 };
-
-const normalizeSearch = (text: string) =>
-	text
-		.normalize('NFD')
-		.replace(/\p{Diacritic}/gu, '')
-		.toLocaleLowerCase('fr');
 
 const matchesScope = (support: CourseSupport, scope: CourseSupportScope) => {
 	if (scope === 'all') return true;

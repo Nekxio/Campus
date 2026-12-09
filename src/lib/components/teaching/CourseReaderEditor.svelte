@@ -3,6 +3,7 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import * as Form from '#lib/components/ui/form/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { publicationSections } from '#lib/domain/publication.js';
 	import type { EditorData } from '#lib/teaching/types.js';
 	import EditorFields from './EditorFields.svelte';
 	import StudentResourceChoices from './StudentResourceChoices.svelte';
@@ -16,16 +17,19 @@
 		$props();
 	const { form: data } = untrack(() => form);
 	const choices = $derived(readerEditorChoices($data, assessments));
-	const sourceOptions = $derived([{ value: '', label: 'Choisir un élément' }, ...choices.sources]);
+	const legacyLesson = (value: string) => value.startsWith('lesson:') || value === 'tab:suivi';
+	const retiredOption = (value: string) =>
+		legacyLesson(value) ? [{ value, label: 'Ancien renvoi de séance (indisponible)' }] : [];
+	const sourceOptions = $derived([
+		{ value: '', label: 'Choisir un élément' },
+		...choices.sources.filter(({ value }) => !legacyLesson(value))
+	]);
 	const destinationOptions = $derived([
 		{ value: '', label: 'Choisir une destination' },
-		{ value: 'tab:supports', label: 'Supports du cours' },
-		{ value: 'tab:dossiers', label: 'Dossiers et remises' },
-		{ value: 'tab:ressources', label: 'Ressources complémentaires' },
-		{ value: 'tab:suivi', label: 'Vu en cours / à faire' },
+		...publicationSections.map(({ id, label }) => ({ value: `tab:${id}`, label })),
 		{ value: 'tab:objectives', label: 'Objectifs du module' },
 		{ value: 'exerciseAnchor', label: 'Exercice identifié par une ancre' },
-		...choices.targets
+		...choices.targets.filter(({ value }) => !legacyLesson(value))
 	]);
 	const dossierSections = [
 		{ value: '', label: 'Ouverture du dossier' },
@@ -65,8 +69,8 @@
 	/>
 	<Form.Fieldset {form} name="readerSettings.links" class="flex min-w-0 flex-col gap-4">
 		<Form.Legend>Renvois dans le cours</Form.Legend>
-		{#if !choices.sources.length}
-			<Form.Description>Ajoutez un exercice, un dossier ou une séance pour y placer un renvoi.</Form.Description>
+		{#if sourceOptions.length === 1}
+			<Form.Description>Ajoutez un exercice ou un dossier pour y placer un renvoi.</Form.Description>
 		{/if}
 		{#each $data.readerSettings.links as row, index (row.id)}
 			<Form.Fieldset {form} name={`readerSettings.links[${index}]`} class="flex min-w-0 flex-col gap-4 border-t pt-4">
@@ -77,7 +81,7 @@
 						name={`readerSettings.links[${index}].source`}
 						id={`reader-link-${row.id}-source`}
 						label="Afficher dans"
-						options={sourceOptions}
+						options={[...sourceOptions, ...retiredOption(row.source)]}
 						required
 					/>
 					<EditorFields
@@ -104,9 +108,7 @@
 						name={`readerSettings.links[${index}].destination`}
 						id={`reader-link-${row.id}-destination`}
 						label="Destination"
-						options={row.destination === 'lesson:general'
-							? [...destinationOptions, { value: 'lesson:general', label: 'Récapitulatif général (indisponible)' }]
-							: destinationOptions}
+						options={[...destinationOptions, ...retiredOption(row.destination)]}
 						required
 					/>
 					{#if row.destination.startsWith('dossier:')}
@@ -141,7 +143,7 @@
 			variant="outline"
 			class="min-h-11 self-start"
 			bind:ref={addButton}
-			disabled={!choices.sources.length}
+			disabled={sourceOptions.length === 1}
 			onclick={add}
 		>
 			Ajouter un renvoi

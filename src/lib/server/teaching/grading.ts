@@ -1,3 +1,11 @@
+import { prepareCourseDelivery, type CourseDelivery } from './publications.js';
+import {
+	annualGradePolicies,
+	finalizedStudentGrades,
+	gradeFinalizations,
+	gradingDraftReceipts
+} from '../db/grading-finalization.schema.js';
+import { readFrozenGrades } from './grade-finalization-read.js';
 import { recordBrowserTeacherActivity, recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { dossierGroupsMatch } from '../../domain/pedagogy.js';
@@ -28,6 +36,7 @@ import {
 	type CorrectionWrite
 } from '../../domain/grading.js';
 import { calculateAssessment } from '../../domain/grade-calculation.js';
+import { blockingCorrectionQueue, gradeExportStatus } from '../../domain/grade-export.js';
 import { requireRosterEntry } from './roster.js';
 import type { z } from 'zod';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
@@ -77,8 +86,19 @@ const readRubric = async (
 			.where(eq(resultDefinitions.moduleId, moduleId))
 			.orderBy(asc(resultDefinitions.position)),
 		db
-			.select()
+			.select({
+				id: teachingContexts.id,
+				classId: teachingContexts.classId,
+				className: teachingContexts.className,
+				academicYear: teachingContexts.academicYear,
+				revision: teachingContexts.revision,
+				policy: annualGradePolicies.policy,
+				policyRevision: annualGradePolicies.revision,
+				finalizedAt: gradeFinalizations.finalizedAt
+			})
 			.from(teachingContexts)
+			.leftJoin(annualGradePolicies, eq(annualGradePolicies.academicYear, teachingContexts.academicYear))
+			.leftJoin(gradeFinalizations, eq(gradeFinalizations.contextId, teachingContexts.id))
 			.where(
 				and(
 					eq(teachingContexts.moduleId, moduleId),
@@ -132,7 +152,9 @@ const readRubric = async (
 		results: outputs.map(({ id, title, rule }) => ({ id, title, rule })),
 		contexts: contextRows
 			.filter((v) => v.classId)
-			.map(({ id, classId, className, academicYear, revision }) => ({
+			.map(({ id, classId, className, academicYear, revision, policy, policyRevision, finalizedAt }) => ({
+				...(policy && policyRevision ? { latenessPolicy: { ...policy, revision: policyRevision } } : {}),
+				...(finalizedAt ? { gradeFinalizedAt: finalizedAt.toISOString() } : {}),
 				id,
 				classId,
 				className,
@@ -151,6 +173,28 @@ const readRubric = async (
 
 export const getRubric = (db: Pick<Store, 'select'>, moduleId: string, includeArchived = false, contextId?: string) =>
 	readRubric(db, moduleId, includeArchived, contextId);
+
+export const getRubricScoreRanges = async (
+	db: Pick<Store, 'select'>,
+	moduleId: string
+): Promise<Record<string, number>> => {
+	const rows = await db
+		.select({ lineId: scores.lineId, highest: sql<number>`max(${scores.points})` })
+		.from(corrections)
+		.innerJoin(scores, eq(scores.correctionId, corrections.id))
+		.innerJoin(teachingContexts, eq(teachingContexts.id, corrections.contextId))
+		.leftJoin(gradeFinalizations, eq(gradeFinalizations.contextId, corrections.contextId))
+		.where(
+			and(
+				eq(corrections.moduleId, moduleId),
+				isNull(teachingContexts.archivedAt),
+				isNull(gradeFinalizations.finalizedAt),
+				isNotNull(scores.points)
+			)
+		)
+		.groupBy(scores.lineId);
+	return Object.fromEntries(rows.map((row) => [row.lineId, row.highest]));
+};
 
 export const getRubricForWrite = (
 	transaction: Parameters<Parameters<Database['transaction']>[0]>[0],
@@ -266,12 +310,14 @@ const replaceRubricDeadlines = async (
 export async function replaceRubric(
 	db: Pick<Database, 'transaction'>,
 	moduleId: string,
-	value: RubricDraft & { expectedRevision: number }
+	value: RubricDraft & { expectedRevision: number },
+	delivery: CourseDelivery = 'authorized'
 ) {
 	const draft = validated(rubricUpdateSchema, value);
 	return db.transaction(async (transaction) => {
 		const tx = batchTransaction(transaction);
 		const previous = await getRubricForWrite(tx, moduleId);
+		const finishDelivery = await prepareCourseDelivery(tx, moduleId, delivery);
 		const numericShape = (assessment: RubricDraft['assessments'][number], rubric: RubricDraft) =>
 			JSON.stringify({
 				kind: assessment.kind,
@@ -430,6 +476,7 @@ export async function replaceRubric(
 			)
 		]);
 		await replaceRubricDeadlines(tx, moduleId, draft.contexts);
+		await finishDelivery?.();
 		await recordBrowserTeacherActivity(tx, 'save_rubric');
 		return {
 			...(await getRubricForWrite(tx, moduleId)),
@@ -442,7 +489,7 @@ const readRosterGrades = async (
 	db: Pick<Store, 'select'>,
 	contextId: string,
 	roster: Pick<StudentGrading, 'id' | 'name'>[],
-	exportScope?: { activeAssessmentIds: string[] }
+	{ activeAssessmentIds, commentStudentId }: { activeAssessmentIds?: string[]; commentStudentId?: string } = {}
 ): Promise<StudentGrading[]> => {
 	if (!roster.length) return [];
 	const ids = roster.map((v) => v.id);
@@ -453,17 +500,24 @@ const readRosterGrades = async (
 			.where(
 				and(
 					eq(corrections.contextId, contextId),
-					inArray(corrections.studentId, ids),
-					exportScope ? inArray(corrections.assessmentId, exportScope.activeAssessmentIds) : undefined
+					inArray(corrections.studentId, jsonIdSet(ids)),
+					activeAssessmentIds ? inArray(corrections.assessmentId, activeAssessmentIds) : undefined
 				)
 			)
 			.orderBy(asc(corrections.assessmentId), asc(corrections.id)),
-		exportScope
+		activeAssessmentIds
 			? []
 			: db
 					.select()
 					.from(semesterComments)
-					.where(and(eq(semesterComments.contextId, contextId), inArray(semesterComments.studentId, ids)))
+					.where(
+						and(
+							eq(semesterComments.contextId, contextId),
+							commentStudentId
+								? eq(semesterComments.studentId, commentStudentId)
+								: inArray(semesterComments.studentId, jsonIdSet(ids))
+						)
+					)
 	]);
 	const correctionIds = records.map((v) => v.id);
 	const allScores = correctionIds.length
@@ -475,7 +529,7 @@ const readRosterGrades = async (
 				.where(
 					and(
 						inArray(scores.correctionId, jsonIdSet(correctionIds)),
-						exportScope ? and(isNull(rubricLines.retiredAt), isNull(assessments.retiredAt)) : undefined
+						activeAssessmentIds ? and(isNull(rubricLines.retiredAt), isNull(assessments.retiredAt)) : undefined
 					)
 				)
 				.orderBy(asc(scores.assessmentId), asc(scores.lineId))
@@ -538,13 +592,28 @@ const readRosterGrades = async (
 	return members;
 };
 
+const readClassRoster = (db: Pick<Store, 'select'>, classId: string, frozenContextId?: string) => {
+	const roster = db
+		.select({
+			id: students.id,
+			name: frozenContextId ? sql<string>`coalesce(${finalizedStudentGrades.name}, ${students.name})` : students.name
+		})
+		.from(students);
+	return (
+		frozenContextId
+			? roster.leftJoin(
+					finalizedStudentGrades,
+					and(eq(finalizedStudentGrades.contextId, frozenContextId), eq(finalizedStudentGrades.studentId, students.id))
+				)
+			: roster
+	)
+		.where(eq(students.classId, classId))
+		.orderBy(asc(students.position), asc(students.name));
+};
+
 const readStudents = async (db: Store, contextId: string, includeArchived = false) => {
 	const context = await activeContext(db, contextId, includeArchived);
-	const roster = await db
-		.select({ id: students.id, name: students.name })
-		.from(students)
-		.where(eq(students.classId, context.classId!))
-		.orderBy(asc(students.position), asc(students.name));
+	const roster = await readClassRoster(db, context.classId!);
 	return readRosterGrades(db, contextId, roster);
 };
 
@@ -562,6 +631,7 @@ export const getSelectedStudentGrading = async (
 
 export const getStudentGradeExportData = async (db: Pick<Store, 'select'>, contextId: string, studentId: string) => {
 	const member = await requireRosterEntry(db, contextId, studentId);
+	if (member.finalizedAt) return readFrozenGrades(db, contextId, studentId);
 	const rubric = await getRubric(db, member.moduleId, true, contextId);
 	const students = await readRosterGrades(db, contextId, [{ id: member.studentId, name: member.name }], {
 		activeAssessmentIds: rubric.assessments.map((assessment) => assessment.id)
@@ -600,11 +670,16 @@ export const getMcpGradeGrid = async (
 			academicYear: teachingContexts.academicYear,
 			contextRevision: teachingContexts.revision,
 			moduleTitle: modules.title,
-			moduleRevision: modules.revision
+			moduleRevision: modules.revision,
+			policyRevision: annualGradePolicies.revision,
+			decisionRevision: gradeFinalizations.revision,
+			finalizedAt: gradeFinalizations.finalizedAt
 		})
 		.from(teachingContexts)
 		.innerJoin(classes, eq(classes.id, teachingContexts.classId))
 		.innerJoin(modules, eq(modules.id, teachingContexts.moduleId))
+		.leftJoin(annualGradePolicies, eq(annualGradePolicies.academicYear, teachingContexts.academicYear))
+		.leftJoin(gradeFinalizations, eq(gradeFinalizations.contextId, teachingContexts.id))
 		.where(
 			and(
 				eq(teachingContexts.id, contextId),
@@ -648,12 +723,20 @@ export const getMcpGradeGrid = async (
 	if (cursor && (cursorSnapshot !== snapshot || !Number.isSafeInteger(position))) conflict();
 
 	const { moduleTitle, moduleRevision, classId, className, academicYear } = selection;
+	const frozen = selection.finalizedAt ? await readFrozenGrades(db, contextId, []) : null;
 	const summary = {
-		module: { id: moduleId, title: moduleTitle, revision: moduleRevision },
-		context: { id: contextId, classId, className, academicYear, revision: selection.contextRevision },
+		module: frozen?.rubric.module ?? { id: moduleId, title: moduleTitle, revision: moduleRevision },
+		...(frozen ? { finalization: frozen.finalization } : {}),
+		context: {
+			id: contextId,
+			classId,
+			className: frozen?.rubric.contexts[0]?.className ?? className,
+			academicYear: frozen?.rubric.contexts[0]?.academicYear ?? academicYear,
+			revision: selection.contextRevision
+		},
 		studentCount,
 		snapshot,
-		...(includeRubric ? { rubric: await getRubric(db, moduleId, includeArchived, contextId) } : {})
+		...(includeRubric ? { rubric: frozen?.rubric ?? (await getRubric(db, moduleId, includeArchived, contextId)) } : {})
 	};
 	if (mode === 'summary') return summary;
 
@@ -671,9 +754,18 @@ export const getMcpGradeGrid = async (
 		.orderBy(asc(students.position), asc(students.id))
 		.limit(limit + 1);
 	const page = roster.slice(0, limit);
-	const members = await readRosterGrades(db, contextId, page);
+	const members = frozen
+		? (
+				await readFrozenGrades(
+					db,
+					contextId,
+					page.map((member) => member.id),
+					true
+				)
+			).students
+		: await readRosterGrades(db, contextId, page);
 	for (const student of members)
-		for (const correction of student.corrections) correction.rubricRevision = moduleRevision;
+		for (const correction of student.corrections) correction.rubricRevision = summary.module.revision;
 	const last = page.at(-1);
 	const nextCursor = roster.length > limit && last ? `${snapshot}.${last.position}.${last.id}` : null;
 	return { ...summary, students: members, nextCursor };
@@ -683,7 +775,8 @@ export async function getGradeGrid(
 	db: Store,
 	moduleId?: string,
 	contextId?: string,
-	includeArchived = false
+	includeArchived = false,
+	includePrivateComments = true
 ): Promise<GradeGridData> {
 	const [moduleList, contextList] = await Promise.all([
 		db.select({ id: modules.id, title: modules.title }).from(modules).orderBy(asc(modules.title)),
@@ -692,13 +785,22 @@ export async function getGradeGrid(
 				id: teachingContexts.id,
 				moduleId: teachingContexts.moduleId,
 				className: teachingContexts.className,
-				academicYear: teachingContexts.academicYear
+				academicYear: teachingContexts.academicYear,
+				decisionRevision: gradeFinalizations.revision,
+				finalizedAt: gradeFinalizations.finalizedAt
 			})
 			.from(teachingContexts)
 			.innerJoin(classes, eq(teachingContexts.classId, classes.id))
+			.leftJoin(gradeFinalizations, eq(gradeFinalizations.contextId, teachingContexts.id))
 			.where(includeArchived ? undefined : isNull(teachingContexts.archivedAt))
 			.orderBy(desc(teachingContexts.academicYear), asc(teachingContexts.className))
 	]);
+	const contexts = contextList.map(({ id, moduleId, className, academicYear }) => ({
+		id,
+		moduleId,
+		className,
+		academicYear
+	}));
 	const chosen = moduleId
 		? moduleList.find((v) => v.id === moduleId)
 		: (moduleList.find((v) => contextList.some((c) => c.moduleId === v.id)) ?? moduleList[0]);
@@ -706,7 +808,7 @@ export async function getGradeGrid(
 	if (!chosen)
 		return {
 			modules: moduleList,
-			contexts: contextList,
+			contexts,
 			rubric: null,
 			contextId: null,
 			students: []
@@ -715,24 +817,61 @@ export async function getGradeGrid(
 		? contextList.find((v) => v.id === contextId && v.moduleId === chosen.id)
 		: contextList.find((v) => v.moduleId === chosen.id);
 	if (contextId && !context) unavailable();
+	if (context?.finalizedAt)
+		return {
+			modules: moduleList,
+			contexts,
+			...(await readFrozenGrades(db, context.id, undefined, includePrivateComments))
+		};
 	const rubric = await getRubric(db, chosen.id, includeArchived);
 	const members = context ? await readStudents(db, context.id, includeArchived) : [];
 	for (const student of members)
 		for (const correction of student.corrections) correction.rubricRevision = rubric.module.revision;
 	return {
 		modules: moduleList,
-		contexts: contextList,
+		contexts,
 		rubric,
 		contextId: context?.id ?? null,
-		students: members
+		students: members,
+		...(context?.decisionRevision ? { finalization: { revision: context.decisionRevision, finalizedAt: null } } : {})
 	};
 }
-export async function getDetailedCorrection(db: Store, contextId: string, studentId: string) {
-	const context = await activeContext(db, contextId);
-	await requireRosterEntry(db, contextId, studentId);
-	const grid = await getGradeGrid(db, context.moduleId, contextId);
-	return { rubric: grid.rubric!, contextId, students: grid.students, studentId };
-}
+export const getDetailedCorrection = async (
+	db: Store,
+	contextId: string,
+	studentId: string,
+	includeBlockers = false
+) => {
+	const member = await requireRosterEntry(db, contextId, studentId);
+	if (member.archivedAt) unavailable();
+	const roster = await readClassRoster(db, member.classId, member.finalizedAt ? contextId : undefined);
+	const blockingQueue: { studentId: string; assessmentId: string }[] = [];
+	if (member.finalizedAt) {
+		const { rubric, finalization, students } = await readFrozenGrades(db, contextId, studentId, true);
+		return { rubric, contextId, roster, student: students[0], finalization, blockingQueue };
+	}
+	const rubric = await getRubric(db, member.moduleId, false, contextId);
+	const students = await readRosterGrades(
+		db,
+		contextId,
+		includeBlockers ? roster : [{ id: studentId, name: member.name }],
+		{
+			commentStudentId: studentId
+		}
+	);
+	const student = students.find((entry) => entry.id === studentId);
+	if (!student) unavailable();
+	for (const correction of student.corrections) correction.rubricRevision = rubric.module.revision;
+	if (includeBlockers) {
+		const grid = { rubric, contextId, students };
+		for (const { studentId, assessmentId } of blockingCorrectionQueue(grid, gradeExportStatus(grid)))
+			blockingQueue.push({ studentId, assessmentId });
+	}
+	const finalization = member.finalizationRevision
+		? { revision: member.finalizationRevision, finalizedAt: null }
+		: undefined;
+	return { rubric, contextId, roster, student, finalization, blockingQueue };
+};
 type CorrectionChanges = Pick<CorrectionWrite, 'status' | 'scores' | 'rubricRevision' | 'expectedRevision'> &
 	Partial<Pick<CorrectionWrite, 'submissionUrl' | 'submittedAt' | 'latenessDecision'>>;
 
@@ -746,6 +885,7 @@ export const writeCorrection = async (
 ) => {
 	const member = await requireRosterEntry(tx, contextId, studentId);
 	if (member.moduleId !== rubric.module.id) return unavailable();
+	if (member.finalizedAt) error(409, 'Rouvrez les résultats finalisés de cette classe avant de modifier les points.');
 	if (rubric.module.revision !== changes.rubricRevision) conflict();
 	const assessment = rubric.assessments.find((item) => item.id === assessmentId);
 	if (!assessment) return unavailable();
@@ -781,7 +921,8 @@ export const writeCorrection = async (
 		const grade = calculateAssessment(
 			assessment,
 			{ ...input, assessmentId, revision: input.expectedRevision },
-			deadline?.dueAt
+			deadline?.dueAt,
+			rubric.contexts.find((item) => item.id === contextId)?.latenessPolicy
 		);
 		if (grade.state !== 'ready')
 			error(422, grade.issues[0] ?? 'Complétez cette correction avant de la marquer comme notée.');
@@ -818,19 +959,67 @@ export const writeCorrection = async (
 	return { id: claimed.id, previous: existing && { status: existing.status, needsReview: existing.needsReview } };
 };
 
+const checkGradingRetry = async (
+	tx: Store,
+	contextId: string,
+	studentId: string,
+	field: string,
+	requestId: string | undefined,
+	input: unknown
+) => {
+	if (!requestId) return null;
+	const identity = { contextId, studentId, field };
+	const fingerprint = await importFingerprint(input);
+	const [last] = await tx
+		.select()
+		.from(gradingDraftReceipts)
+		.where(
+			and(
+				eq(gradingDraftReceipts.contextId, contextId),
+				eq(gradingDraftReceipts.studentId, studentId),
+				eq(gradingDraftReceipts.field, field)
+			)
+		);
+	if (last?.requestId === requestId && last.fingerprint !== fingerprint) conflict();
+	return {
+		replayRevision: last?.requestId === requestId ? last.revision : null,
+		acknowledge: (revision: number) =>
+			tx
+				.insert(gradingDraftReceipts)
+				.values({ ...identity, requestId, fingerprint, revision })
+				.onConflictDoUpdate({
+					target: [gradingDraftReceipts.contextId, gradingDraftReceipts.studentId, gradingDraftReceipts.field],
+					set: { requestId, fingerprint, revision }
+				})
+	};
+};
+
 export const saveCorrection = async (
 	db: Pick<Database, 'transaction'>,
 	contextId: string,
 	studentId: string,
 	assessmentId: string,
 	value: CorrectionWrite,
-	recordActivity = true
+	recordActivity = true,
+	requestId?: string
 ): Promise<StudentGrading> => {
 	const input = validated(correctionWriteSchema, value);
 	return db.transaction(async (tx) => {
 		const context = await activeContext(tx, contextId);
 		const rubric = await getRubric(tx, context.moduleId);
+		const retry = await checkGradingRetry(tx, contextId, studentId, assessmentId, requestId, input);
+		if (retry?.replayRevision != null) {
+			if (rubric.module.revision !== input.rubricRevision) return conflict();
+			const latest = await getSelectedStudentGrading(tx, contextId, studentId, rubric.module.revision);
+			if (
+				latest.corrections.find((item) => item.assessmentId === assessmentId)?.revision !== retry.replayRevision ||
+				rubric.module.revision !== input.rubricRevision
+			)
+				conflict();
+			return latest;
+		}
 		await writeCorrection(tx, contextId, studentId, assessmentId, rubric, input);
+		await retry?.acknowledge(input.expectedRevision + 1);
 		if (recordActivity) await recordTeacherActivity(tx, 'save_correction');
 		return getSelectedStudentGrading(tx, contextId, studentId, rubric.module.revision);
 	});
@@ -840,7 +1029,8 @@ export async function saveSemesterComment(
 	contextId: string,
 	studentId: string,
 	value: { expectedRevision: number; content: string },
-	recordActivity = true
+	recordActivity = true,
+	requestId?: string
 ) {
 	const input = validated(semesterCommentWriteSchema, value);
 	return db.transaction(async (tx) => {
@@ -850,6 +1040,11 @@ export async function saveSemesterComment(
 			.select()
 			.from(semesterComments)
 			.where(and(eq(semesterComments.contextId, contextId), eq(semesterComments.studentId, studentId)));
+		const retry = await checkGradingRetry(tx, contextId, studentId, 'comment', requestId, input);
+		if (retry?.replayRevision != null) {
+			if (existing?.revision !== retry.replayRevision) return conflict();
+			return { content: existing.content, revision: existing.revision };
+		}
 		if ((existing?.revision ?? 0) !== input.expectedRevision) conflict();
 		if (!existing) await tx.insert(semesterComments).values({ contextId, studentId, content: input.content });
 		else {
@@ -860,6 +1055,7 @@ export async function saveSemesterComment(
 				.returning();
 			if (!changed.length) conflict();
 		}
+		await retry?.acknowledge(input.expectedRevision + 1);
 		if (recordActivity) await recordTeacherActivity(tx, 'save_semester_comment');
 		return { content: input.content, revision: input.expectedRevision + 1 };
 	});

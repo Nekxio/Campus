@@ -38,6 +38,28 @@ describe('Rubrics and precise grade calculations', () => {
 		vi.unstubAllEnvs();
 		vi.resetModules();
 	});
+	it('applies the selected annual regime on Paris calendar days while preserving decisions and blank scores', () => {
+		const project = assessment('Project', 20, 'project');
+		const policy = { pointsPerDay: 2, limitDays: 5, afterLimit: 'cap' as const };
+		const due = '2026-03-27T23:30:00Z';
+		const base = correction(project, 17);
+		const mark = (submittedAt: string | null, decision: 'automatic' | 'refused' | 'exempt' = 'automatic') =>
+			calculateAssessment(project, { ...base, submittedAt, latenessDecision: decision }, due, policy);
+		expect(mark('2026-03-28T15:00:00Z').mark).toBe(17);
+		expect(mark('2026-03-28T23:10:00Z').mark).toBe(15);
+		expect(mark('2026-04-02T12:00:00Z').mark).toBe(7);
+		expect(mark('2026-04-03T12:00:00Z').mark).toBe(7);
+		expect(mark('2026-04-03T12:00:00Z', 'exempt').mark).toBe(17);
+		expect(mark(null, 'refused').mark).toBe(0);
+		expect(mark(null).state).toBe('pending');
+		expect(
+			calculateAssessment(project, { ...correction(project, 1), submittedAt: '2026-04-02T12:00:00Z' }, due, policy).mark
+		).toBe(0);
+		expect(
+			calculateAssessment(project, { ...correction(project, null), submittedAt: due }, due, policy).mark
+		).toBeNull();
+		expect(calculateAssessment(project, { ...base, submittedAt: '2026-04-03T12:00:00Z' }, due).mark).toBe(0);
+	});
 	it.each(['UTC', 'America/Los_Angeles', 'Asia/Tokyo'])(
 		'counts lateness by the Paris date when the runtime time zone is %s',
 		async (timeZone) => {

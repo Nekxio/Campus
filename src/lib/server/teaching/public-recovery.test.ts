@@ -84,8 +84,15 @@ describe('Recovery requires current public module and directory evidence', () =>
 			}))
 		});
 		const continued = await getPublicModule(db, ids.currentContext);
-		expect(continued.snapshot).toEqual(before.snapshot);
-		expect(continued.snapshot.academicYear).toBe('2026-2027');
+		expect(continued.snapshot).toMatchObject({
+			title: before.snapshot.title,
+			resources: before.snapshot.resources,
+			academicYear: '2027-2028',
+			deadlines: [],
+			lessonNotes: [],
+			toDo: '',
+			recap: ''
+		});
 		expect(await recover()).toBe(ids.currentClass);
 		expect((await getPublicClass(db, ids.currentClass)).modules.map((module) => module.publicPath)).toContain(
 			'/modules/' + ids.currentContext

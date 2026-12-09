@@ -304,12 +304,6 @@ const modulePartsImpact = (module: ModuleDetail, command: ModulePatchImport) => 
 	const { patch, remove = {} } = command;
 	const target = { id: module.id, name: module.title };
 	const items = clearedFields(target, module, patch, { description: 'Description', sourcePath: 'Chemin source' });
-	items.push(
-		...clearedFields({ ...target, id: `${target.id}/preparation` }, module.preparation, patch.preparation, {
-			framing: 'Cadrage pédagogique',
-			nextSteps: 'Prochaines étapes'
-		})
-	);
 	const objectiveEntry = (objective: string, index: number) => ({ objective, index });
 	for (const { objective, index } of scopedRemoval(
 		module.objectives.map(objectiveEntry),
@@ -641,7 +635,7 @@ export const reviewQuizDraft = async (db: ImpactStore, value: QuizImpactCommand)
 	const current = await getQuizDraft(db, command.id);
 	if (value.kind === 'patch' && value.moduleId !== undefined && current.moduleId !== value.moduleId)
 		error(404, 'Ce quiz est indisponible.');
-	if (current.revision !== command.expectedRevision || current.archived || (patch && !current.lessonId)) staleImpact();
+	if (current.revision !== command.expectedRevision || current.archived) staleImpact();
 	const [run] = await db.select({ id: quizRuns.id }).from(quizRuns).where(eq(quizRuns.quizId, current.id)).limit(1);
 	if (run) staleImpact();
 	const next =

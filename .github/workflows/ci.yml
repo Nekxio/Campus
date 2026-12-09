@@ -246,7 +246,7 @@ jobs:
   deploy:
     name: Deploy production
     needs: quality
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Nekxio/Campus' && needs.quality.result == 'success' && vars.COURSELY_PRODUCTION_ENABLED == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Nekxio/Campus' && needs.quality.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Deployment uses repository variables and secrets, without a GitHub environment.
@@ -283,7 +283,6 @@ jobs:
         env:
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
           COURSELY_QUALITY_RESULT: ${{ needs.quality.result }}
-          COURSELY_PRODUCTION_ENABLED: ${{ vars.COURSELY_PRODUCTION_ENABLED }}
 
       - name: Build without production secrets
         run: pnpm build
@@ -316,7 +315,6 @@ jobs:
         env:
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
           COURSELY_QUALITY_RESULT: ${{ needs.quality.result }}
-          COURSELY_PRODUCTION_ENABLED: ${{ vars.COURSELY_PRODUCTION_ENABLED }}
           CAMPUS_PRODUCTION_DATABASE_URL: ${{ vars.CAMPUS_PRODUCTION_DATABASE_URL }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
@@ -346,7 +344,6 @@ jobs:
         env:
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
           COURSELY_QUALITY_RESULT: ${{ needs.quality.result }}
-          COURSELY_PRODUCTION_ENABLED: ${{ vars.COURSELY_PRODUCTION_ENABLED }}
           CAMPUS_PRODUCTION_DATABASE_URL: ${{ vars.CAMPUS_PRODUCTION_DATABASE_URL }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}

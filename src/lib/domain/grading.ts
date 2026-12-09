@@ -1,3 +1,5 @@
+import type { GradePolicy, GradeDecisionReceipt } from './grade-policy.js';
+import type { StudentCalculation } from './grade-calculation.js';
 import { z } from 'zod';
 import {
 	assessmentKindSchema,
@@ -148,6 +150,8 @@ export type RubricData = Omit<RubricDraft, 'contexts'> & {
 		classId: string | null;
 		className: string;
 		academicYear: string;
+		gradeFinalizedAt?: string;
+		latenessPolicy?: GradePolicy & { revision: number };
 	})[];
 };
 
@@ -181,6 +185,7 @@ export const semesterCommentWriteSchema = z.strictObject({
 	content: z.string().max(10000)
 });
 export type StudentGrading = {
+	finalCalculation?: StudentCalculation;
 	id: string;
 	name: string;
 	corrections: CorrectionRecord[];
@@ -193,6 +198,8 @@ export type StudentGrading = {
 	}[];
 };
 export type GradeGridData = {
+	finalization?: GradeDecisionReceipt;
+	reviewToken?: string;
 	modules: { id: string; title: string }[];
 	contexts: { id: string; moduleId: string; className: string; academicYear: string }[];
 	rubric: RubricData | null;

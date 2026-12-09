@@ -97,6 +97,7 @@ const oralStudentSchema = rosterEntry.extend({
 	needsReview: z.boolean()
 });
 export const oralWorkspaceDataSchema = z.strictObject({
+	finalizedAt: z.iso.datetime().optional(),
 	contextId: idSchema,
 	contextRevision: revisionSchema,
 	rubricRevision: revisionSchema,

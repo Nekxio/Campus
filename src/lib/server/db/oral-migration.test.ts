@@ -103,18 +103,18 @@ it('upgrades an existing oral correction without changing its recorded points or
 		const lessonDates = await readLessonDates();
 		const readMark = (grid: Awaited<ReturnType<typeof readGrid>>) =>
 			calculateAssessment(grid.rubric!.assessments[0], grid.students[0].corrections[0]).mark;
-		const before = await readGrid();
-		expect(readMark(before)).toBe(3);
+		const recordedRoster = (await client.execute('SELECT id, name FROM student ORDER BY position')).rows;
+		expect(recordedRoster).toEqual(roster);
 		const recordedPoints = await readRecordedPoints();
 		expect(recordedPoints).toHaveLength(3);
-		expect(before.students.map(({ id, name }) => ({ id, name }))).toEqual(roster);
-		expect(before.students[0].corrections).toMatchObject([
-			{ assessmentId: 'demo-oral', status: 'graded', revision: 1, scores: recordedScores }
-		]);
-		expect(before.rubric?.contexts[0].deadlines).toMatchObject([{ assessmentId: 'demo-oral', dueAt: lessonEnd }]);
+		expect(recordedPoints.map(({ line_id, points }) => ({ lineId: line_id, points }))).toEqual(recordedScores);
 		await migrate(db, { migrationsFolder: './drizzle' });
 		const after = await readGrid();
-		expect(after).toEqual(before);
+		expect(after.students.map(({ id, name }) => ({ id, name }))).toEqual(recordedRoster);
+		expect(after.students[0].corrections).toMatchObject([
+			{ assessmentId: 'demo-oral', status: 'graded', revision: 1, scores: recordedScores }
+		]);
+		expect(after.rubric?.contexts[0].deadlines).toMatchObject([{ assessmentId: 'demo-oral', dueAt: lessonEnd }]);
 		expect(readMark(after)).toBe(3);
 		expect(await readRecordedPoints()).toEqual(recordedPoints);
 		expect(await readLessonDates()).toEqual(lessonDates);

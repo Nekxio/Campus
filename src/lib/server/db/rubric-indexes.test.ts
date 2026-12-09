@@ -1,3 +1,7 @@
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createClient, type InStatement } from '@libsql/client';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { expect, it, vi } from 'vitest';
@@ -81,7 +85,10 @@ const seedRubrics = (client: ReturnType<typeof createClient>) =>
 	);
 
 it('uses partial indexes for an active rubric without changing historical records', async () => {
-	const client = createClient({ url: ':memory:' });
+	await using directory = await mkdtempDisposable(join(tmpdir(), 'campus-rubric-plan-'));
+	const url = pathToFileURL(join(directory.path, 'history.db')).href;
+	const client = createClient({ url });
+	const querySource = createClient({ url: ':memory:' });
 	try {
 		const migrations = readMigrationFiles({ migrationsFolder: migrationFolder });
 		await client.migrate(migrations.slice(0, 18).flatMap((migration) => migration.sql));
@@ -99,8 +106,9 @@ it('uses partial indexes for an active rubric without changing historical record
 			return { grid, mark: calculateAssessment(assessment, correction, deadline?.dueAt).mark };
 		};
 		const readHistoricalRecords = async () => ({
-			project: await readGrade('demo-old-context', 'demo-project', true),
-			quiz: await readGrade('demo-context', 'demo-quiz-assessment'),
+			assessments: await readRows(
+				"SELECT id, module_id, title, kind, position, retired_at FROM assessment WHERE module_id = 'demo-module' ORDER BY id"
+			),
 			students: await readRows('SELECT id, class_id, name, position, revision FROM student ORDER BY id'),
 			contexts: await readRows(
 				'SELECT id, module_id, class_id, class_name, academic_year, preparation, revision, created_at, archived_at FROM teaching_context ORDER BY id'
@@ -123,27 +131,12 @@ it('uses partial indexes for an active rubric without changing historical record
 			)
 		});
 		const history = await readHistoricalRecords();
-		expect(history.project.mark).toBe(11);
-		expect(history.project.grid.students).toMatchObject([
-			{
-				id: 'demo-old-student',
-				corrections: [
-					{
-						scores: [
-							{ lineId: 'demo-first-line', points: 7 },
-							{ lineId: 'demo-second-line', points: 4 }
-						]
-					}
-				]
-			}
-		]);
-		expect(history.quiz.mark).toBe(0);
-		expect(history.quiz.grid.students).toMatchObject([
-			{ id: 'demo-student', corrections: [{ scores: [{ lineId: 'demo-quiz-line', points: 0 }] }] }
-		]);
 		expect(history.quizResults).toMatchObject([{ correction_id: 'demo-quiz-correction', points: 0 }]);
-		const execute = vi.spyOn(client, 'execute');
-		const rubric = await getRubric(db, targetModule);
+		// Capture today's actual rubric queries on the current schema, then explain them against each historical index set.
+		await querySource.migrate(migrations.flatMap((migration) => migration.sql));
+		await seedRubrics(querySource);
+		const execute = vi.spyOn(querySource, 'execute');
+		const rubric = await getRubric(createDatabase(querySource), targetModule);
 		const statements = execute.mock.calls.map(([statement]): InStatement => statement);
 		execute.mockRestore();
 		const queries = ['assessment', 'rubric_group', 'rubric_line'].map((table) =>
@@ -152,14 +145,20 @@ it('uses partial indexes for an active rubric without changing historical record
 					typeof statement !== 'string' && statement.sql.includes(`from "${table}"`)
 			)!
 		);
-		const explain = async () =>
-			Promise.all(
-				queries.map(async ({ sql, args }) =>
-					(await client.execute({ sql: `EXPLAIN QUERY PLAN ${sql}`, args })).rows
-						.map((row) => String(row.detail))
-						.join('\n')
-				)
-			);
+		const explain = async () => {
+			const planner = createClient({ url });
+			try {
+				return await Promise.all(
+					queries.map(async ({ sql, args }) =>
+						(await planner.execute({ sql: `EXPLAIN QUERY PLAN ${sql}`, args })).rows
+							.map((row) => String(row.detail))
+							.join('\n')
+					)
+				);
+			} finally {
+				planner.close();
+			}
+		};
 		expect(rubric.assessments).toHaveLength(8);
 		const before = await explain();
 		expect(before).toEqual([
@@ -185,14 +184,34 @@ it('uses partial indexes for an active rubric without changing historical record
 			expect.stringContaining('SEARCH rubric_line USING INDEX rubric_line_active_assessment_position_idx')
 		]);
 		expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([]);
-		expect(await getRubric(db, targetModule)).toEqual(rubric);
 		expect(await readHistoricalRecords()).toEqual(history);
 
 		await client.migrate(migrations.slice(19).flatMap((migration) => migration.sql));
+		const projectGrade = await readGrade('demo-old-context', 'demo-project', true);
+		const quizGrade = await readGrade('demo-context', 'demo-quiz-assessment');
+		expect(projectGrade.mark).toBe(11);
+		expect(projectGrade.grid.students).toMatchObject([
+			{
+				id: 'demo-old-student',
+				corrections: [
+					{
+						scores: [
+							{ lineId: 'demo-first-line', points: 7 },
+							{ lineId: 'demo-second-line', points: 4 }
+						]
+					}
+				]
+			}
+		]);
+		expect(quizGrade.mark).toBe(0);
+		expect(quizGrade.grid.students).toMatchObject([
+			{ id: 'demo-student', corrections: [{ scores: [{ lineId: 'demo-quiz-line', points: 0 }] }] }
+		]);
 		expect(await getRubric(db, targetModule)).toEqual(rubric);
 		expect(await readHistoricalRecords()).toEqual(history);
 		expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([]);
 	} finally {
+		querySource.close();
 		client.close();
 	}
 });

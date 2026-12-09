@@ -33,7 +33,7 @@ export const load: PageServerLoad = async ({ url, locals, request }) => {
 			application: null,
 			issue:
 				cause.status === 400
-					? 'La demande a expiré ou a été modifiée. Relancez la connexion depuis Codex.'
+					? 'La demande a expiré ou a été modifiée. Relancez la connexion depuis l’application à l’origine de la demande.'
 					: 'La connexion de l’application est momentanément indisponible. Réessayez plus tard.'
 		};
 	}

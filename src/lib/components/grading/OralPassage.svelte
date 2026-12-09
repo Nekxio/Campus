@@ -8,6 +8,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { assessmentStatusLabels } from '#lib/domain/grading.js';
 	import {
@@ -30,18 +31,26 @@
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import OralScoring from './OralScoring.svelte';
+	import type { oralSequence } from '#lib/grading/oral-sequence.js';
+	import OralPostpone from './OralPostpone.svelte';
 	import OralTimer from './OralTimer.svelte';
 
 	let {
 		data,
 		durationMinutes,
 		chooser,
+		order,
+		onnext,
+		onpostponed,
 		onfinish
 	}: {
 		data: OralWorkspaceData;
 		durationMinutes?: number;
 		chooser: Snippet;
-		onfinish: (receipt: OralGradeReceipt) => Promise<void>;
+		order: ReturnType<typeof oralSequence>;
+		onnext: () => Promise<unknown>;
+		onpostponed: () => Promise<void>;
+		onfinish: (receipt: OralGradeReceipt, advance?: boolean) => Promise<void>;
 	} = $props();
 	const initial = untrack(() => data);
 	let source = $state.raw(initial);
@@ -94,9 +103,7 @@
 	let destination = $state<ResolvedPathname>(resolve('/enseignant/notation'));
 	let leaveOpen = $state(false);
 	let leaving = false;
-	let rosterOpen = $state(false);
-	let rosterTrigger = $state<HTMLButtonElement | null>(null);
-	let rosterHeading = $state<HTMLHeadingElement>();
+	let advanceAfterSave = false;
 	let ready = $state(false);
 	onMount(() => {
 		ready = true;
@@ -127,12 +134,6 @@
 			window.removeEventListener('resize', measure);
 		};
 	};
-	const showRoster = async () => {
-		rosterOpen = !rosterOpen;
-		await tick();
-		if (rosterOpen) rosterHeading?.focus();
-		else rosterTrigger?.focus();
-	};
 	beforeNavigate((navigation) => {
 		if (leaving || (!dirty && !pending && !captured && !conflict)) return;
 		navigation.cancel();
@@ -157,7 +158,7 @@
 	const finish = async (receipt: OralGradeReceipt) => {
 		leaving = true;
 		try {
-			await onfinish(receipt);
+			await onfinish(receipt, advanceAfterSave);
 		} catch {
 			message = 'Passage enregistré. Rouvrez la liste des passages pour continuer.';
 			await focusError();
@@ -186,6 +187,7 @@
 		reviewNotice = '';
 		try {
 			if (!captured) {
+				advanceAfterSave = event.submitter instanceof HTMLButtonElement && event.submitter.value === 'next';
 				const result = await form.validateForm({ update: true, focusOnError: false });
 				if (!result.valid) {
 					message = 'Vérifiez les critères signalés. Les saisies de tout le passage sont conservées.';
@@ -275,35 +277,35 @@
 </script>
 
 <div class="passage min-w-0" {@attach fitDesktopPassage}>
-	<header class="passage-heading flex min-w-0 flex-wrap items-center justify-between gap-2">
+	<header class="passage-heading min-w-0">
 		<div class="min-w-0">
-			<p class="text-sm text-muted-foreground">Passage en cours</p>
+			<p class="text-sm text-muted-foreground">
+				Passage en cours{order.position ? ` · ${order.position} / ${order.total}` : ''}
+			</p>
 			<h2 class="panel-title wrap-anywhere">{names}</h2>
 		</div>
-		<Button
-			bind:ref={rosterTrigger}
-			type="button"
-			variant="outline"
-			class="change-passage"
-			aria-expanded={rosterOpen}
-			aria-controls="oral-roster"
-			onclick={showRoster}>Changer de passage</Button
-		>
+		<Sheet.Root>
+			<Sheet.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} type="button" variant="outline" class="change-passage" disabled={!ready}>
+						Changer de passage
+					</Button>
+				{/snippet}
+			</Sheet.Trigger>
+			<Sheet.Content
+				class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+			>
+				<Sheet.Header class="shrink-0 pr-16">
+					<Sheet.Title>Choisir un autre passage</Sheet.Title>
+					<Sheet.Description>Sélectionnez une personne ou un groupe dans la classe.</Sheet.Description>
+				</Sheet.Header>
+				<div class="min-h-0 min-w-0 overflow-y-auto overscroll-contain border-t p-4 sm:px-6">
+					{@render chooser()}
+				</div>
+			</Sheet.Content>
+		</Sheet.Root>
+		<div class="timer-panel min-w-0"><OralTimer {durationMinutes} /></div>
 	</header>
-	<div class="rail">
-		<div class="timer-panel min-w-0 rounded-lg bg-card px-4 py-3"><OralTimer {durationMinutes} /></div>
-		<aside
-			id="oral-roster"
-			class={['roster min-w-0 rounded-lg bg-card p-4', { open: rosterOpen }]}
-			aria-labelledby="oral-roster-heading"
-		>
-			<h2 bind:this={rosterHeading} id="oral-roster-heading" tabindex="-1" class="mb-3 text-base font-semibold">
-				Choisir un autre passage
-			</h2>
-			{@render chooser()}
-			<Button type="button" variant="ghost" class="change-passage mt-2" onclick={showRoster}>Fermer le choix</Button>
-		</aside>
-	</div>
 
 	<form
 		id="oral-passage-form"
@@ -313,7 +315,7 @@
 		novalidate
 		onsubmit={transport.handleSubmit(save)}
 		aria-busy={pending}
-		class="scoring-panel min-w-0 rounded-lg bg-card p-4 sm:p-5"
+		class="scoring-panel min-w-0"
 	>
 		{#if message}
 			<div
@@ -393,10 +395,7 @@
 		{#if reviewNotice}<p role="status" class="mb-3 text-sm">{reviewNotice}</p>{/if}
 		<OralScoring data={source} {form} disabled={locked} />
 	</form>
-	<section
-		class="summary flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg bg-muted p-4"
-		aria-labelledby="oral-summary-heading"
-	>
+	<section class="summary min-w-0" aria-labelledby="oral-summary-heading">
 		<div class="min-w-0">
 			<h3 id="oral-summary-heading" class="text-base font-semibold">Bilan du passage</h3>
 			<div class="text-sm wrap-anywhere text-muted-foreground" role="status">
@@ -410,6 +409,19 @@
 				{:else}<p>Aucune modification en attente.</p>{/if}
 			</div>
 		</div>
+		{#if order.slot && !order.slot.postponed}
+			<OralPostpone data={source} slotId={order.slot.id} disabled={dirty || locked} ondone={onpostponed} />
+		{/if}
+		{#if order.next && !acknowledged}
+			{#if changed.length}<Button
+					type="submit"
+					form="oral-passage-form"
+					value="next"
+					variant="outline"
+					disabled={locked}>Enregistrer et passer au suivant</Button
+				>
+			{:else}<Button type="button" variant="outline" disabled={locked} onclick={onnext}>Passage suivant</Button>{/if}
+		{/if}
 		{#if acknowledged}
 			<Button type="button" onclick={() => acknowledged && finish(acknowledged)}>Revenir au choix des passages</Button>
 		{:else}
@@ -443,70 +455,88 @@
 <style>
 	.passage {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-areas: 'heading' 'rail' 'scoring' 'summary';
+		min-width: 0;
 		gap: 0.75rem;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: 'heading' 'scoring' 'summary';
 		align-items: start;
 		padding-bottom: env(safe-area-inset-bottom);
 	}
 	.passage-heading {
 		grid-area: heading;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 8rem);
+		gap: 0.5rem;
+		align-items: center;
 	}
-	.rail {
-		grid-area: rail;
-		display: flex;
+	.passage-heading h2 {
+		font: 650 clamp(1.8rem, 3.2vw, 3rem)/1.07 var(--font-ui);
+		letter-spacing: -0.034em;
+		margin: 0.2rem 0 0.4rem;
+	}
+	.passage-heading :global(.change-passage) {
+		justify-self: end;
+		height: auto;
+		min-height: 2.75rem;
 		min-width: 0;
-		flex-direction: column;
-		gap: 0.75rem;
+		white-space: normal;
 	}
-	.roster {
-		display: none;
-	}
-	.roster.open {
-		display: block;
+	.timer-panel {
+		grid-column: 1 / -1;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--border);
 	}
 	.scoring-panel {
 		grid-area: scoring;
 	}
 	.summary {
 		grid-area: summary;
+		padding: 1rem;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 1rem;
 	}
-	@media (min-width: 64rem) {
+	.summary h3 {
+		font: 620 clamp(1.15rem, 2vw, 1.55rem)/1.2 var(--font-ui);
+		margin-bottom: 0.4rem;
+	}
+	.summary :global(button) {
+		min-height: 44px;
+		min-width: 0;
+		height: auto;
+		white-space: normal;
+	}
+	@container assessment-live (min-width: 44rem) {
+		.passage-heading {
+			grid-template-columns: minmax(0, 1fr) auto minmax(15rem, 0.86fr);
+			gap: clamp(1.2rem, 3vw, 3rem);
+		}
+		.timer-panel {
+			grid-column: auto;
+			padding: 0;
+			border-top: 0;
+		}
+	}
+	@container assessment-live (min-width: 53rem) {
 		.passage {
-			grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
-			grid-template-rows: auto minmax(0, 1fr) auto;
-			grid-template-areas: 'heading heading' 'rail scoring' 'rail summary';
-			gap: 1rem;
+			grid-template-columns: minmax(0, 2.4fr) minmax(15rem, 0.8fr);
+			grid-template-areas: 'heading heading' 'scoring summary';
+			gap: 1.2rem clamp(1.5rem, 4vw, 4rem);
 		}
-		.roster {
-			display: block;
-		}
-		.rail {
-			position: sticky;
-			top: 4.75rem;
-			max-height: calc(100dvh - 5.5rem);
-			overflow: auto;
-			scrollbar-width: thin;
-		}
-		.passage :global(.change-passage) {
-			display: none;
-		}
-	}
-	@media (min-width: 64rem) and (min-height: 36rem) and (pointer: fine) {
 		.summary {
 			position: sticky;
-			bottom: 0.5rem;
-			z-index: 2;
+			top: 5rem;
 		}
 	}
 	@media (min-width: 80rem) and (min-height: 40rem) and (pointer: fine) {
 		.passage {
 			height: var(--oral-passage-height, calc(100dvh - 15rem));
-			min-height: 25rem;
+			min-height: 24rem;
+			grid-template-rows: auto minmax(0, 1fr);
 		}
-		.rail,
-		.scoring-panel {
-			position: static;
+		.scoring-panel,
+		.summary {
 			max-height: 100%;
 			min-height: 0;
 			overflow: auto;
@@ -519,14 +549,22 @@
 		.summary {
 			position: static;
 		}
-		.summary > div {
-			max-height: 7rem;
-			overflow: auto;
-		}
 	}
-	@media (max-width: 35rem) {
-		.summary :global(button) {
-			width: 100%;
-		}
+	.passage-heading {
+		padding: 1rem clamp(1rem, 2vw, 1.9rem);
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.scoring-panel {
+		padding: 0.85rem clamp(0.8rem, 2vw, 1.5rem);
+		border: 1px solid var(--border);
+		background: var(--card);
+		border-radius: var(--radius-lg);
+	}
+	.summary {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--muted);
 	}
 </style>

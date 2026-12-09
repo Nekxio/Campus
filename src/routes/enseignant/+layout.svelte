@@ -16,11 +16,22 @@
 					: page.url.pathname.startsWith('/enseignant/notation') ||
 						  page.url.pathname.startsWith('/enseignant/propositions')
 						? 'grading'
-						: page.url.pathname.startsWith('/enseignant/classes')
-							? 'classes'
-							: 'modules'
+						: page.url.pathname.startsWith('/enseignant/quiz')
+							? 'quiz'
+							: page.url.pathname.startsWith('/enseignant/classes')
+								? 'classes'
+								: 'modules'
 	);
 	const annual = $derived(page.route.id === '/enseignant/classes/annees');
+	const coursePages: Record<string, string> = {
+		atelier: 'Atelier du cours',
+		quiz: 'Quiz du cours',
+		bareme: 'Barème',
+		publication: 'Partage étudiant'
+	};
+	const coursePage = $derived(
+		page.params.moduleId ? (coursePages[page.url.pathname.split('/').at(-1) ?? ''] ?? 'Préparation') : 'Mes cours'
+	);
 	const accountView = $derived(active === 'account' || active === 'applications' ? active : null);
 	const quizRoom = $derived(page.route.id === '/enseignant/quiz/[runId]');
 	const boundedCorrection = $derived(
@@ -34,20 +45,26 @@
 	{active}
 	{boundedCorrection}
 	{quizRoom}
-	parentLink={annual ? { href: resolve('/enseignant/classes'), label: 'Mes classes' } : undefined}
+	parentLink={annual
+		? { href: resolve('/enseignant/classes'), label: 'Mes classes' }
+		: page.params.moduleId
+			? { href: resolve('/enseignant/modules'), label: 'Mes cours' }
+			: undefined}
 	title={annual
 		? 'Fin d’année'
 		: accountView
 			? 'Compte'
 			: active === 'student-view'
-				? 'Pages publiées'
+				? 'Liens étudiants'
 				: active === 'grading'
 					? page.route.id === '/enseignant/propositions'
 						? 'Propositions'
 						: 'Notation'
-					: active === 'classes'
-						? 'Classes'
-						: 'Modules'}
+					: active === 'quiz'
+						? 'Quiz'
+						: active === 'classes'
+							? 'Classes'
+							: coursePage}
 >
 	{#key data.calendarSession}<DailyCalendarSync session={data.calendarSession} />{/key}
 	{#if accountView}

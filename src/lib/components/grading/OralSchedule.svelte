@@ -7,6 +7,7 @@
 	import { z } from 'zod';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import {
 		oralScheduleCommandSchema,
 		oralScheduleReceiptSchema,
@@ -31,8 +32,10 @@
 	} from './OralScheduleDraft.js';
 	import OralScheduleFields from './OralScheduleFields.svelte';
 
-	let { data, onopen }: { data: OralWorkspaceData; onopen: (ids: string[], durationMinutes?: number) => void } =
-		$props();
+	let {
+		data,
+		onopen
+	}: { data: OralWorkspaceData; onopen: (ids: string[], durationMinutes?: number, slotId?: string) => void } = $props();
 	const initial = untrack(() => data);
 	let saved = $state.raw(initial.schedule);
 	let roster = $state.raw(initial.roster);
@@ -94,7 +97,7 @@
 	let problem = $state('');
 	let status = $state('');
 	let formElement = $state<HTMLFormElement>();
-	let summary = $state<HTMLElement>();
+	let editButton = $state<HTMLButtonElement | null>(null);
 	let confirmation = $state<{ title: string; description: string; label: string; action: () => void } | null>(null);
 	let confirmOpen = $state(false);
 	let allowNavigation = false;
@@ -116,7 +119,7 @@
 	const finishEditing = async () => {
 		editing = false;
 		await tick();
-		summary?.focus();
+		editButton?.focus();
 	};
 
 	const cancel = () => {
@@ -311,7 +314,7 @@
 									class="min-h-11"
 									aria-describedby={`oral-read-${slot.id}`}
 									disabled={!hydrated}
-									onclick={() => onopen([...slot.studentIds], slot.durationMinutes)}>Ouvrir le passage</Button
+									onclick={() => onopen([...slot.studentIds], slot.durationMinutes, slot.id)}>Ouvrir le passage</Button
 								>
 							{/if}
 						</li>
@@ -326,98 +329,118 @@
 	{/each}
 {/snippet}
 
-<details class="min-w-0 rounded-container bg-card">
-	<summary bind:this={summary} class="min-h-11 cursor-pointer rounded-control px-4 py-3 font-semibold"
-		>Planning indicatif{#if dirty}<span class="ms-2 text-sm font-normal text-muted-foreground">Brouillon modifié</span
-			>{/if}</summary
-	>
-	<div class="min-w-0 space-y-4 px-4 pb-4">
-		<p class="text-sm text-muted-foreground">
-			Ce planning privé utilise l’heure de Paris. Vous pouvez évaluer les étudiants dans l’ordre de votre choix.
-		</p>
-		{#if status}<p role="status" class="text-sm">{status}</p>{/if}
-		{#if editing}
-			<form
-				method="POST"
-				{action}
-				bind:this={formElement}
-				use:transport.enhance
-				onsubmit={transport.handleSubmit(save)}
-				novalidate
-				class="min-w-0 space-y-4"
+<Sheet.Root>
+	<Sheet.Trigger>
+		{#snippet child({ props })}
+			<Button
+				{...props}
+				type="button"
+				variant="outline"
+				disabled={!hydrated}
+				class="h-auto min-h-11 w-full justify-start text-start whitespace-normal"
+				>Planning indicatif{#if dirty}<span class="text-sm font-normal text-muted-foreground">Brouillon modifié</span
+					>{/if}</Button
 			>
-				{#if problem}
-					<p role="alert" tabindex="-1" class="text-sm text-destructive">{problem}</p>
-				{/if}
-				{#if conflict}
-					<div class="min-w-0 space-y-3 rounded-control border border-border p-3">
-						{#if comparison}
-							<h3 class="font-semibold">Planning actuellement enregistré</h3>
-							{@render scheduleList(comparison.schedule.sessions, rosterNames(comparison.roster))}
-							<p class="text-sm text-muted-foreground">
-								Reprendre votre brouillon conserve les séances que vous avez modifiées. Les autres séances suivent la
-								version enregistrée.
-							</p>
-							<div class="flex flex-wrap gap-2">
-								<Button type="button" variant="outline" class="min-h-11" onclick={() => reconcile(true)}
-									>Reprendre mon brouillon</Button
-								>
+		{/snippet}
+	</Sheet.Trigger>
+	<Sheet.Content
+		showCloseButton={!pending}
+		escapeKeydownBehavior={pending ? 'ignore' : 'close'}
+		interactOutsideBehavior={pending ? 'ignore' : 'close'}
+		class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+	>
+		<Sheet.Header class="shrink-0 pr-16">
+			<Sheet.Title>Planning indicatif</Sheet.Title>
+			<Sheet.Description>
+				Planning privé à l’heure de Paris. Évaluez les étudiants dans l’ordre de votre choix.
+			</Sheet.Description>
+		</Sheet.Header>
+		<div class="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain border-t px-4 py-4 sm:px-6">
+			{#if status}<p role="status" class="text-sm">{status}</p>{/if}
+			{#if editing}
+				<form
+					method="POST"
+					{action}
+					bind:this={formElement}
+					use:transport.enhance
+					onsubmit={transport.handleSubmit(save)}
+					novalidate
+					aria-busy={pending}
+					class="min-w-0 space-y-4"
+				>
+					{#if problem}
+						<p role="alert" tabindex="-1" class="text-sm text-destructive">{problem}</p>
+					{/if}
+					{#if conflict}
+						<div class="min-w-0 space-y-3 rounded-control border border-border p-3">
+							{#if comparison}
+								<h3 class="font-semibold">Planning actuellement enregistré</h3>
+								{@render scheduleList(comparison.schedule.sessions, rosterNames(comparison.roster))}
+								<p class="text-sm text-muted-foreground">
+									Reprendre votre brouillon conserve les séances que vous avez modifiées. Les autres séances suivent la
+									version enregistrée.
+								</p>
+								<div class="flex flex-wrap gap-2">
+									<Button type="button" variant="outline" class="min-h-11" onclick={() => reconcile(true)}
+										>Reprendre mon brouillon</Button
+									>
+									<Button
+										type="button"
+										variant="outline"
+										class="h-auto min-h-11 whitespace-normal"
+										onclick={() =>
+											confirm(
+												'Remplacer le brouillon ?',
+												'La version enregistrée remplacera vos modifications.',
+												'Remplacer le brouillon',
+												() => reconcile(false)
+											)}>Utiliser la version enregistrée</Button
+									>
+								</div>
+							{:else}
 								<Button
 									type="button"
 									variant="outline"
 									class="h-auto min-h-11 whitespace-normal"
-									onclick={() =>
-										confirm(
-											'Remplacer le brouillon ?',
-											'La version enregistrée remplacera vos modifications.',
-											'Remplacer le brouillon',
-											() => reconcile(false)
-										)}>Utiliser la version enregistrée</Button
+									disabled={pending}
+									onclick={compare}>{pending ? 'Chargement…' : 'Comparer avec le planning enregistré'}</Button
 								>
-							</div>
-						{:else}
-							<Button
-								type="button"
-								variant="outline"
-								class="h-auto min-h-11 whitespace-normal"
-								disabled={pending}
-								onclick={compare}>{pending ? 'Chargement…' : 'Comparer avec le planning enregistré'}</Button
-							>
-						{/if}
+							{/if}
+						</div>
+					{/if}
+					<fieldset disabled={pending || !!retry} class="min-w-0 space-y-4">
+						<legend class="sr-only">Séances et créneaux</legend>
+						<OralScheduleFields
+							{form}
+							{roster}
+							saved={saved.sessions}
+							onremove={(description, remove) =>
+								confirm('Retirer du planning ?', description, 'Retirer du brouillon', remove)}
+						/>
+					</fieldset>
+					<div class="flex flex-wrap items-center gap-2">
+						<Button
+							type="submit"
+							disabled={pending || conflict || (!dirty && !retry)}
+							class="h-auto min-h-11 whitespace-normal"
+							>{pending && !conflict
+								? 'Enregistrement…'
+								: retry
+									? 'Réessayer l’enregistrement'
+									: 'Enregistrer le planning'}</Button
+						>
+						<Button type="button" variant="ghost" class="min-h-11" disabled={pending} onclick={cancel}>Annuler</Button>
 					</div>
-				{/if}
-				<fieldset disabled={pending || !!retry} class="min-w-0 space-y-4">
-					<legend class="sr-only">Séances et créneaux</legend>
-					<OralScheduleFields
-						{form}
-						{roster}
-						saved={saved.sessions}
-						onremove={(description, remove) =>
-							confirm('Retirer du planning ?', description, 'Retirer du brouillon', remove)}
-					/>
-				</fieldset>
-				<div class="flex flex-wrap items-center gap-2">
-					<Button
-						type="submit"
-						disabled={pending || conflict || (!dirty && !retry)}
-						class="h-auto min-h-11 whitespace-normal"
-						>{pending && !conflict
-							? 'Enregistrement…'
-							: retry
-								? 'Réessayer l’enregistrement'
-								: 'Enregistrer le planning'}</Button
-					>
-					<Button type="button" variant="ghost" class="min-h-11" disabled={pending} onclick={cancel}>Annuler</Button>
-				</div>
-			</form>
-		{:else}
-			{@render scheduleList(saved.sessions, names, true)}
-			<Button type="button" variant="outline" class="min-h-11" disabled={!hydrated} onclick={edit}
-				>{saved.sessions.length ? 'Modifier le planning' : 'Ajouter une date'}</Button
-			>
-		{/if}
-	</div>
-</details>
+				</form>
+			{:else}
+				{@render scheduleList(saved.sessions, names, true)}
+				<Button bind:ref={editButton} type="button" variant="outline" class="min-h-11" onclick={edit}
+					>{saved.sessions.length ? 'Modifier le planning' : 'Ajouter une date'}</Button
+				>
+			{/if}
+		</div>
+	</Sheet.Content>
+</Sheet.Root>
 
 <AlertDialog.Root bind:open={confirmOpen}>
 	<AlertDialog.Content class="max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] overflow-y-auto">

@@ -11,10 +11,11 @@
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import LayoutListIcon from '@lucide/svelte/icons/layout-list';
 	import TableIcon from '@lucide/svelte/icons/table-2';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 
-	type ModulePage = 'module' | 'quiz' | 'rubric' | 'grading' | 'publication';
+	type ModulePage = 'overview' | 'module' | 'quiz' | 'rubric' | 'grading' | 'publication';
 	let {
 		moduleId,
 		moduleTitle,
@@ -61,6 +62,12 @@
 			studentId
 		});
 		return [
+			{
+				id: 'overview',
+				label: 'Vue d’ensemble',
+				icon: LayoutListIcon,
+				href: scopedPath(resolve('/enseignant/modules/[moduleId]/atelier', { moduleId }), scope)
+			},
 			{ id: 'module', label: 'Préparer', icon: BookOpenIcon, href: modulePath },
 			{
 				id: 'quiz',
@@ -82,7 +89,7 @@
 			},
 			{
 				id: 'publication',
-				label: 'Publication',
+				label: 'Partage',
 				icon: GlobeIcon,
 				href: scopedPath(resolve('/enseignant/modules/[moduleId]/publication', { moduleId }), scope)
 			}
@@ -159,59 +166,49 @@
 <style>
 	.module-page-navigation {
 		display: flex;
-		min-width: 0;
 		flex-direction: column;
-		gap: 1rem;
+		min-width: 0;
+		gap: clamp(0.65rem, 1.8vw, 1.35rem);
 	}
 	.module-page-links {
 		display: flex;
 		min-width: 0;
 		flex-wrap: wrap;
-		gap: 0 1.5rem;
-		border-block-end: 1px solid var(--border);
+		gap: 0 clamp(0.55rem, 2vw, 2.1rem);
+		border-top: 1px solid var(--border);
+		border-bottom: 1px solid var(--border);
 	}
 	.module-page-links a {
 		display: inline-flex;
-		min-width: 0;
-		min-height: 2.75rem;
 		align-items: center;
-		gap: 0.5rem;
-		padding-block: 0.75rem;
-		border-block-end: 2px solid transparent;
-		font-size: 0.875rem;
+		min-height: 44px;
+		gap: 0.45rem;
+		padding: 0.45rem 0.15rem;
+		font-size: 0.86rem;
 		color: var(--muted-foreground);
-		transition:
-			color var(--motion-fast) var(--ease-work),
-			border-color var(--motion-fast) var(--ease-work);
+		text-underline-offset: 0.36rem;
 	}
 	.module-page-links a[aria-current='page'] {
-		font-weight: 600;
-		color: var(--primary);
-		border-block-end-color: var(--primary);
+		color: var(--foreground);
+		font-weight: 650;
+		box-shadow: inset 0 -3px var(--primary);
 	}
 	.module-page-links a:hover:not([aria-disabled='true']) {
 		color: var(--foreground);
-	}
-	.module-page-links a:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: 3px;
-		border-radius: var(--radius-control);
+		text-decoration: underline;
 	}
 	.module-page-links a[aria-disabled='true'] {
-		opacity: 0.5;
+		opacity: 0.55;
 	}
 	.module-page-links :global(svg) {
-		width: 1rem;
-		height: 1rem;
-		flex-shrink: 0;
+		display: none;
 	}
 	.module-page-mobile {
 		display: none;
 	}
 	.module-page-choices {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
+		display: grid;
+		gap: 0.25rem;
 		padding: 0 1rem max(1rem, env(safe-area-inset-bottom));
 	}
 	@media (max-width: 47.99rem) {
@@ -220,6 +217,8 @@
 		}
 		.module-page-mobile {
 			display: block;
+			border-top: 1px solid var(--border);
+			padding-top: 0.6rem;
 		}
 	}
 </style>

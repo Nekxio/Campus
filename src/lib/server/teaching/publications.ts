@@ -7,6 +7,7 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import type { Database } from '../db/index.js';
 import {
 	modules,
+	academicYears,
 	classes,
 	teachingContexts,
 	resources,
@@ -309,6 +310,20 @@ const readSavedSnapshot = (value: unknown, legacyReader: string | null | undefin
 	return legacy.data.publicId === publicId ? projectCourseReader(saved.data, legacy.data.reader) : saved.data;
 };
 
+export const carryPublicCourse = (
+	source: typeof modulePublications.$inferSelect,
+	publicId: string,
+	academicYear: string,
+	className: string
+) => {
+	const saved = readSavedSnapshot(source.snapshot, source.legacyReader, publicId);
+	if (!saved) return null;
+	const next = { ...saved, academicYear, className, deadlines: [], lessonNotes: [], recap: '', toDo: '' };
+	const reader = saved.reader;
+	delete next.reader;
+	return publicationSnapshotSchema.parse(reader ? projectCourseReader(next, reader) : next);
+};
+
 async function sourceContext(db: Store, moduleId: string, contextId: string) {
 	const [module] = await db.select().from(modules).where(eq(modules.id, moduleId));
 	if (!module) missing();
@@ -320,6 +335,83 @@ async function sourceContext(db: Store, moduleId: string, contextId: string) {
 	if (!row) missing();
 	return { module, context: row.teaching_context, annualClass: row.class };
 }
+
+export type CourseDelivery = 'authorized' | 'private' | 'deferred';
+
+// Hold the public and authored baselines in the same transaction as the write.
+// A legacy divergence or an undelegated edit can never ride a later private save into public view.
+export const prepareCourseDelivery = async (
+	tx: Pick<Database, 'select' | 'update'>,
+	moduleId: string,
+	access: CourseDelivery
+) => {
+	if (access === 'deferred') return;
+	const destinations = await tx
+		.select({ publication: modulePublications, publicId: publicModuleLinks.id })
+		.from(modulePublications)
+		.innerJoin(
+			publicModuleLinks,
+			and(
+				eq(publicModuleLinks.publishedContextId, modulePublications.contextId),
+				eq(publicModuleLinks.contextId, modulePublications.contextId),
+				eq(publicModuleLinks.moduleId, moduleId)
+			)
+		)
+		.where(
+			and(
+				eq(modulePublications.continuous, true),
+				isNull(modulePublications.unpublishedAt),
+				eq(publicModuleLinks.enabled, true)
+			)
+		);
+	if (!destinations.length) return;
+	const baselines = await Promise.all(
+		destinations.map(async ({ publication, publicId }) => {
+			const { module, context, annualClass } = await sourceContext(tx, moduleId, publication.contextId);
+			if (!annualClass || context.archivedAt) return null;
+			const published = readSavedSnapshot(publication.snapshot, publication.legacyReader, publicId);
+			if (!published) return null;
+			const before = await projectDraft(tx, module, context, annualClass);
+			const hiddenResources = new Set(module.reader.hiddenResourceIds ?? []);
+			const privateDocuments = new Set(
+				module.studentContent.referenceDocuments?.filter(({ status }) => status === 'draft').map(({ id }) => id)
+			);
+			return { publication, published, before, hiddenResources, privateDocuments };
+		})
+	);
+	return async () => {
+		for (const baseline of baselines) {
+			if (!baseline) continue;
+			const { publication, published, before } = baseline;
+			const { module, context, annualClass } = await sourceContext(tx, moduleId, publication.contextId);
+			if (!annualClass || context.archivedAt) continue;
+			const after = await projectDraft(tx, module, context, annualClass);
+			const [savedHash, beforeHash, afterHash] = await Promise.all([published, before, after].map(importFingerprint));
+			if (beforeHash === afterHash) continue;
+			const widensVisibility =
+				after.resources.some(({ id }) => baseline.hiddenResources.has(id)) ||
+				after.studentContent.referenceDocuments?.some(({ id }) => baseline.privateDocuments.has(id));
+			const direct = access === 'authorized' && beforeHash === savedHash && !widensVisibility;
+			const values = direct
+				? {
+						snapshot: after,
+						previousSnapshot: published,
+						legacyReader: null,
+						publishedAt: new Date(),
+						sourceRevision: module.revision,
+						sourceContextRevision: context.revision,
+						sourceClassRevision: annualClass.revision
+					}
+				: { continuous: false };
+			const [updated] = await tx
+				.update(modulePublications)
+				.set({ ...values, revision: publication.revision + 1 })
+				.where(and(eq(modulePublications.id, publication.id), eq(modulePublications.revision, publication.revision)))
+				.returning({ id: modulePublications.id });
+			if (!updated) conflict();
+		}
+	};
+};
 
 export async function getPublicationReview(
 	db: Store,
@@ -382,6 +474,8 @@ export async function getPublicationReview(
 						: 'published',
 			publishedAt: displayed?.publishedAt.toISOString() ?? null,
 			unpublishedAt: displayed?.unpublishedAt?.toISOString() ?? null,
+			continuous: !!publication?.continuous && !displayed?.unpublishedAt,
+			previous: publication?.previousSnapshot ? readSavedSnapshot(publication.previousSnapshot, null, publicId) : null,
 			changed: !!draft && (!published || (await importFingerprint(draft)) !== (await importFingerprint(published))),
 			publicPath: publicModulePath(publicId),
 			classPath: !context.archived && context.classId ? publicClassPath(classLink?.id ?? context.classId) : null
@@ -442,6 +536,10 @@ export async function decidePublication(
 				.set({ needsReview: false, agentChanges: [], pausedAt: null })
 				.where(eq(modules.id, moduleId));
 			const values = {
+				continuous: true,
+				previousSnapshot: current
+					? readSavedSnapshot(current.snapshot, current.legacyReader, link?.id ?? context.id)
+					: null,
 				snapshot,
 				legacyReader: null,
 				sourceRevision: module.revision,
@@ -597,7 +695,8 @@ const readClassDirectoryRows = (db: Store, classIds: string[]) =>
 			publicModuleLinks,
 			and(eq(publicModuleLinks.contextId, teachingContexts.id), eq(publicModuleLinks.enabled, true))
 		)
-		.where(inArray(classes.id, classIds))
+		.leftJoin(academicYears, eq(academicYears.academicYear, classes.academicYear))
+		.where(and(inArray(classes.id, classIds), isNull(academicYears.purgedAt)))
 		.orderBy(desc(modulePublications.publishedAt));
 
 const directoryModuleIds = (rows: Awaited<ReturnType<typeof readClassDirectoryRows>>) => {
@@ -650,7 +749,10 @@ export const readPublishedClassSummaries = async (db: Store, publicIds: string[]
 				publicPath: publicClassPath(publicId),
 				className: directory.className,
 				academicYear: directory.academicYear,
-				moduleCount: directory.courses.length
+				moduleCount: directory.courses.length,
+				courses: directory.courses
+					.map((course) => ({ title: course.snapshot.title, publicPath: publicModulePath(course.contextId) }))
+					.sort((a, b) => a.title.localeCompare(b.title, 'fr'))
 			}
 		];
 	});

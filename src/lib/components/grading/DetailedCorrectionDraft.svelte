@@ -2,7 +2,7 @@
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import StudentGradeExport from './StudentGradeExport.svelte';
 	import CorrectionCalculationDetails from './CorrectionCalculationDetails.svelte';
@@ -26,8 +26,9 @@
 		assessmentStatusLabels,
 		correctionWriteSchema,
 		semesterCommentWriteSchema,
-		type StudentGrading
+		type CorrectionWrite
 	} from '#lib/domain/grading.js';
+	import { gradePolicyLabel } from '#lib/domain/grade-policy.js';
 	import { calculateStudent } from '#lib/domain/grade-calculation.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
@@ -44,18 +45,15 @@
 	} from '#lib/grading/correction-form.js';
 	import { hasScoreInputError, scoreDraftSummary } from '#lib/grading/score-draft.js';
 	import CorrectionField from './CorrectionField.svelte';
+	import CorrectionIndex from './CorrectionIndex.svelte';
 	import CorrectionCriteria from './CorrectionCriteria.svelte';
 	import { summarizeCorrection } from '#lib/grading/correction-summary.js';
 	import type { DetailedCorrectionData } from './DetailedCorrection.svelte';
-	let {
-		data,
-		student,
-		onreload
-	}: { data: DetailedCorrectionData; student: StudentGrading; onreload: () => Promise<void> } = $props();
+	let { data, onreload }: { data: DetailedCorrectionData; onreload: () => Promise<void> } = $props();
 	// Copy the rubric and initial selection once so a data refresh cannot replace a draft.
 	const initial = untrack(() => ({
 		rubric: data.rubric,
-		student,
+		student: data.student,
 		contextId: data.contextId,
 		requestedAssessmentId: data.requestedAssessmentId
 	}));
@@ -121,6 +119,20 @@
 	let commentBaseline = $state(untrack(() => $commentDraft.content));
 	let pending = $state(false);
 	let savingComment = $state(false);
+	let backgroundSaving = $state(false);
+	let ready = $state(false);
+	onMount(() => {
+		ready = true;
+	});
+	let retryAssessment = $state.raw<{
+		requestId: string;
+		assessmentId: string;
+		correction: CorrectionWrite;
+		input: string;
+	}>();
+	let retryComment = $state.raw<{ requestId: string; expectedRevision: number; content: string }>();
+	let autoBlocked = $state(false);
+	const inputLocked = $derived(pending && !backgroundSaving);
 	let commentOpen = $state(false);
 	let submissionOpen = $state(false);
 	let historyOpen = $state(false);
@@ -158,7 +170,26 @@
 	const dirty = $derived(dirtyCount > 0 || commentDirty);
 	const activeGroup = $derived(groupSelections[assessment.id] ?? assessment.groups[0].id);
 	const deadline = $derived(context?.deadlines.find((item) => item.assessmentId === assessment.id));
-	const position = $derived(data.students.findIndex((item) => item.id === initial.student.id));
+	const sequence = $derived.by(() => {
+		if (data.queueMode === 'blocages') return data.blockingQueue;
+		return data.roster.map((member) => ({ studentId: member.id, assessmentId: assessment.id }));
+	});
+
+	const studentNames = $derived(new Map(data.roster.map((member) => [member.id, member.name])));
+	const indexEntries = $derived(
+		sequence.map((entry, index) => ({
+			key: entry.studentId + entry.assessmentId,
+			label: studentNames.get(entry.studentId) ?? initial.student.name,
+			detail:
+				data.queueMode === 'blocages'
+					? rubric.assessments.find((item) => item.id === entry.assessmentId)?.title
+					: undefined,
+			href: studentLink(index)
+		}))
+	);
+	const position = $derived(
+		sequence.findIndex((item) => item.studentId === initial.student.id && item.assessmentId === assessment.id)
+	);
 	const navigationQuery = gradingSelectionQuery({
 		academicYear: context?.academicYear,
 		classId: context?.classId,
@@ -166,7 +197,15 @@
 		contextId: initial.contextId,
 		studentId: initial.student.id
 	});
-	const gridLink = resolve('/enseignant/notation') + `?${navigationQuery}`;
+	const gridLink = $derived(
+		resolve('/enseignant/notation') +
+			`?${navigationQuery}` +
+			(data.queueMode === 'blocages'
+				? '&vue=blocages'
+				: data.queueMode === 'evaluations'
+					? '&vue=evaluations&evaluation=' + assessment.id
+					: '')
+	);
 	const rubricQuery = `retour=notation&${navigationQuery}`;
 
 	const preview = $derived({
@@ -181,7 +220,9 @@
 		)
 	});
 	const submittedAt = $derived(preview.corrections.find((item) => item.assessmentId === assessment.id)?.submittedAt);
-	const calculated = $derived(calculateStudent(rubric.assessments, rubric.results, preview, context?.deadlines));
+	const calculated = $derived(
+		calculateStudent(rubric.assessments, rubric.results, preview, context?.deadlines, context?.latenessPolicy)
+	);
 	const summary = $derived(summarizeCorrection(rubric, $draft, calculated, invalidScoreIds));
 	const statusOptions = Object.entries(assessmentStatusLabels).map(([value, label]) => ({
 		value,
@@ -205,12 +246,12 @@
 		await tick();
 		errorSummary?.focus();
 	}
-	function applyErrors(fields: Record<string, string>) {
+	function applyErrors(fields: Record<string, string>, index: number) {
 		const snapshot = form.capture();
 		for (const [raw, text] of Object.entries(fields)) {
 			const path = raw.replace(/\.(\d+)(?=\.|$)/g, '[$1]');
 			const scoped = /^(scores|status|submissionUrl|submittedAt|latenessDecision)(\.|\[|$)/.test(path)
-				? `assessments[${selectedIndex}].${path}`
+				? `assessments[${index}].${path}`
 				: '';
 			setError(snapshot, scoped as FormPathLeavesWithErrors<CorrectionDraft> | '', text, {
 				overwrite: true
@@ -218,36 +259,52 @@
 		}
 		errors.set(snapshot.errors);
 	}
-	async function save(event: SubmitEvent) {
-		event.preventDefault();
+	async function save(event?: SubmitEvent, requestedIndex = selectedIndex) {
+		event?.preventDefault();
 		if (pending || conflict) return;
 		pending = true;
 		savingComment = false;
 		errorMessage = '';
 		message = '';
-		const index = selectedIndex;
+		const index = retryAssessment
+			? rubric.assessments.findIndex((entry) => entry.id === retryAssessment?.assessmentId)
+			: requestedIndex;
+		backgroundSaving = !event;
 		try {
-			const validated = await form.validateForm({ update: true, focusOnError: false });
-			if (!validated.valid) {
-				errorMessage = 'Vérifiez les champs indiqués. Toutes vos saisies sont conservées.';
-				await focusError();
-				return;
+			if (!retryAssessment) {
+				const validated = event
+					? await form.validateForm({ update: true, focusOnError: false })
+					: { valid: validAt(index), data: $draft };
+				if (!validated.valid) {
+					errorMessage = 'Vérifiez les champs indiqués. Toutes vos saisies sont conservées.';
+					await focusError();
+					return;
+				}
+				const input = validated.data.assessments[index];
+				const payload = correctionWriteSchema.parse(
+					correctionPayload(
+						input,
+						rubric.module.revision,
+						savedStudent.corrections.find((record) => record.assessmentId === input.assessmentId),
+						savedDates[input.assessmentId]
+					)
+				);
+				retryAssessment = {
+					requestId: crypto.randomUUID(),
+					assessmentId: input.assessmentId,
+					correction: payload,
+					input: JSON.stringify(input)
+				};
 			}
-			const input = validated.data.assessments[index];
-			const payload = correctionWriteSchema.parse(
-				correctionPayload(
-					input,
-					rubric.module.revision,
-					savedStudent.corrections.find((record) => record.assessmentId === input.assessmentId),
-					savedDates[input.assessmentId]
-				)
-			);
+			const command = retryAssessment;
 			const saved = await actionTransport.submit(
 				correctionPath + '?/saveAssessment',
-				{ assessmentId: input.assessmentId, correction: payload },
-				studentGradingResponse(initial.student.id, input.assessmentId)
+				{ assessmentId: command.assessmentId, correction: command.correction, requestId: command.requestId },
+				studentGradingResponse(initial.student.id, command.assessmentId)
 			);
-			savedStudent = mergeSavedAssessment(savedStudent, saved, input.assessmentId);
+			retryAssessment = undefined;
+			autoBlocked = false;
+			savedStudent = mergeSavedAssessment(savedStudent, saved, command.assessmentId);
 			if (!commentDirty) {
 				commentForm.reset({
 					data: { expectedRevision: saved.comment.revision, content: saved.comment.content }
@@ -258,65 +315,112 @@
 			savedDates = submissionMetadata(savedStudent);
 			const fresh = correctionInput(rubric, savedStudent).assessments[index];
 			draft.update((value) => ({
-				assessments: value.assessments.map((item, itemIndex) => (itemIndex === index ? fresh : item))
+				assessments: value.assessments.map((item, itemIndex) =>
+					itemIndex === index && JSON.stringify(item) === command.input ? fresh : item
+				)
 			}));
 			baselines[index] = JSON.stringify(fresh);
 			form.errors.set({});
 			message = `${rubric.assessments[index].title} enregistré.`;
 		} catch (error) {
+			autoBlocked = true;
 			if (error instanceof TeachingRequestError) {
+				if (error.decodedServerError && error.status >= 400 && error.status < 500) retryAssessment = undefined;
 				conflict = error.status === 409;
 				applyErrors(
 					Object.fromEntries(
 						Object.entries(error.fields).map(([path, text]) => [path.replace(/^correction\./, ''), text])
-					)
+					),
+					index
 				);
 				errorMessage = conflict
 					? 'La correction ou le barème a changé depuis son ouverture. Vos saisies sont conservées. Rechargez la version actuelle avant de reprendre.'
 					: error.message;
 			} else errorMessage = 'Enregistrement impossible. Vos saisies sont conservées ; réessayez.';
-			await focusError();
+			if (event || conflict) await focusError();
 		} finally {
 			pending = false;
+			backgroundSaving = false;
 		}
 	}
-	async function saveComment(event: SubmitEvent) {
-		event.preventDefault();
+	async function saveComment(event?: SubmitEvent) {
+		event?.preventDefault();
+
 		if (pending || conflict) return;
 		pending = true;
 		savingComment = true;
+		backgroundSaving = !event;
 		errorMessage = '';
 		message = '';
 		try {
-			const validated = await commentForm.validateForm({ update: true, focusOnError: false });
-			if (!validated.valid) {
-				errorMessage = 'Vérifiez le commentaire. Votre texte est conservé.';
-				await focusError();
-				return;
+			if (!retryComment) {
+				const validated = await commentForm.validateForm({ update: true, focusOnError: false });
+				if (!validated.valid) {
+					errorMessage = 'Vérifiez le commentaire. Votre texte est conservé.';
+					await focusError();
+					return;
+				}
+				retryComment = { ...validated.data, requestId: crypto.randomUUID() };
 			}
+			const command = retryComment;
 			const saved = await commentTransport.submit(
 				correctionPath + '?/saveComment',
-				validated.data,
+				command,
 				commentReceiptSchema.parse
 			);
-			commentForm.reset({ data: { expectedRevision: saved.revision, content: saved.content } });
+			retryComment = undefined;
+			autoBlocked = false;
+			commentDraft.update((value) => ({
+				expectedRevision: saved.revision,
+				content: value.content === command.content ? saved.content : value.content
+			}));
 			commentBaseline = saved.content;
 			savedStudent = { ...savedStudent, comment: saved };
 			message = 'Commentaire privé enregistré.';
 		} catch (error) {
+			autoBlocked = true;
 			if (error instanceof TeachingRequestError) {
+				if (error.decodedServerError && error.status >= 400 && error.status < 500) retryComment = undefined;
 				conflict = error.status === 409;
 				commentErrors.set(error.fields.content ? { content: [error.fields.content] } : {});
 				errorMessage = conflict
 					? 'Le commentaire a changé depuis son ouverture. Votre texte est conservé. Rechargez la version actuelle avant de reprendre.'
 					: error.message;
 			} else errorMessage = 'Enregistrement du commentaire impossible. Votre texte est conservé ; réessayez.';
-			await focusError();
+			if (event || conflict) await focusError();
 		} finally {
 			pending = false;
+			backgroundSaving = false;
 			savingComment = false;
 		}
 	}
+	const schemasByAssessment = rubric.assessments.map((_, index) =>
+		makeCorrectionSchema(
+			rubric,
+			() => index,
+			() => savedDates,
+			initial.contextId
+		)
+	);
+	const validAt = (index: number) => schemasByAssessment[index].safeParse($draft).success;
+	$effect(() => {
+		const comment = $commentDraft.content;
+		if (pending || conflict || autoBlocked || confirmOpen) return;
+		const target = retryAssessment
+			? rubric.assessments.findIndex((entry) => entry.id === retryAssessment?.assessmentId)
+			: $draft.assessments.findIndex(
+					(entry, index) =>
+						JSON.stringify(entry) !== baselines[index] &&
+						!savedStudent.corrections.find((record) => record.assessmentId === entry.assessmentId)?.needsReview &&
+						validAt(index)
+				);
+		if (target < 0 && !commentDirty && !retryComment) return;
+		const timer = setTimeout(() => {
+			if (target >= 0) void save(undefined, target);
+			else if (comment === $commentDraft.content) void saveComment();
+		}, 900);
+		return () => clearTimeout(timer);
+	});
 	async function copyComment() {
 		message = '';
 		errorMessage = '';
@@ -362,10 +466,12 @@
 		}
 	}
 	function studentLink(index: number) {
-		return resolve('/enseignant/notation/[contextId]/[studentId]', {
-			contextId: initial.contextId,
-			studentId: data.students[index].id
-		});
+		return (
+			resolve('/enseignant/notation/[contextId]/[studentId]', {
+				contextId: initial.contextId,
+				studentId: sequence[index].studentId
+			}) + `?evaluation=${sequence[index].assessmentId}&file=${data.queueMode ?? 'etudiants'}`
+		);
 	}
 	async function revealPanel(id: string) {
 		await tick();
@@ -413,82 +519,123 @@
 	}
 </script>
 
+<svelte:window
+	ononline={() => {
+		autoBlocked = false;
+	}}
+/>
 <ActionNotice {message} />
 
-<div class="correction flex min-w-0 flex-col gap-4" data-bounded={true} {@attach reserveDesktopViewport}>
-	<div class="flex flex-wrap items-center justify-between gap-3">
-		<Button href={gridLink} variant="ghost" class="min-h-11" disabled={pending}
-			><ChevronLeftIcon data-icon="inline-start" />Retour à la grille</Button
-		>
-		<Button
-			href={`${resolve('/enseignant/modules/[moduleId]/bareme', { moduleId: rubric.module.id })}?${rubricQuery}`}
-			variant="ghost"
-			class="min-h-11"
-			disabled={pending}>Voir le barème</Button
-		>
-	</div>
-
-	<section class="context-strip flex min-w-0 flex-col gap-3" aria-label="Contexte de la correction">
-		<div class="context-identity">
-			<div class="min-w-0">
-				<h1 class="correction-title">
-					{initial.student.name}
-				</h1>
-				<p class="text-sm wrap-anywhere text-muted-foreground">
-					{context?.className} · {context?.academicYear} · {rubric.module.title}
-				</p>
-			</div>
-			<Field.Field class="gap-1"
-				><Field.FieldLabel for="assessment-choice">Évaluation</Field.FieldLabel><NativeSelect.Root
-					id="assessment-choice"
-					disabled={pending}
-					value={String(selectedIndex)}
-					class="w-full"
-					onchange={(event) => changeAssessment(Number(event.currentTarget.value))}
-					>{#each rubric.assessments as item, index (item.id)}<NativeSelect.Option value={String(index)}
-							>{item.title}</NativeSelect.Option
-						>{/each}</NativeSelect.Root
-				>
-				{#if assessment.title.length > 28}<Field.FieldDescription class="text-xs wrap-anywhere"
-						>{assessment.title}</Field.FieldDescription
-					>{/if}
-			</Field.Field>
-			<CorrectionField
-				{form}
-				id="assessment-status"
-				formId="correction-form"
-				disabled={pending}
-				name={`assessments[${selectedIndex}].status`}
-				label="Statut de l’évaluation"
-				options={statusOptions}
-			/>
-			<nav class="flex items-center justify-end gap-1" aria-label="Étudiants">
-				<Button
-					type="button"
-					variant="outline"
-					class="correction-jump mr-auto min-h-11"
-					aria-controls="correction-summary"
-					onclick={() => jumpTo('correction-summary')}>Bilan</Button
-				>
-				<span class="mr-1 text-sm text-muted-foreground tabular-nums">{position + 1} / {data.students.length}</span
-				><Button
-					href={position > 0 ? studentLink(position - 1) : undefined}
-					disabled={pending || position <= 0}
-					variant="ghost"
-					size="icon"
-					class="min-h-11 min-w-11"
-					aria-label="Étudiant précédent"><ChevronLeftIcon /></Button
-				><Button
-					href={position < data.students.length - 1 ? studentLink(position + 1) : undefined}
-					disabled={pending || position >= data.students.length - 1}
-					variant="ghost"
-					size="icon"
-					class="min-h-11 min-w-11"
-					aria-label="Étudiant suivant"><ChevronRightIcon /></Button
-				>
-			</nav>
+<div class="grading-frame">
+	<div class="correction flex min-w-0 flex-col gap-4" data-bounded={true} {@attach reserveDesktopViewport}>
+		<div class="correction-links flex flex-wrap items-center justify-between gap-1">
+			<Button href={gridLink} variant="ghost" class="min-h-11" disabled={pending}
+				><ChevronLeftIcon data-icon="inline-start" />Retour à la grille</Button
+			>
+			<Button
+				href={`${resolve('/enseignant/modules/[moduleId]/bareme', { moduleId: rubric.module.id })}?${rubricQuery}`}
+				variant="ghost"
+				class="min-h-11"
+				disabled={pending}>Voir le barème</Button
+			>
 		</div>
-		<div class="context-facts flex flex-wrap items-center gap-x-3 gap-y-2">
+
+		<div class="correction-master">
+			<CorrectionIndex
+				id="correction-choice"
+				title={data.queueMode === 'blocages' ? 'Blocages à traiter' : 'Étudiants'}
+				navigationLabel="Index des corrections"
+				choiceLabel="Choisir une correction"
+				entries={indexEntries}
+				current={position}
+				disabled={pending}
+			/>
+		</div>
+		<section class="context-strip flex min-w-0 flex-col gap-3" aria-label="Contexte de la correction">
+			<div class="context-identity">
+				<div class="min-w-0">
+					<h1 class="correction-title">
+						{initial.student.name}
+					</h1>
+					<p class="text-sm wrap-anywhere text-muted-foreground">
+						{context?.className} · {context?.academicYear} · {rubric.module.title}
+					</p>
+				</div>
+				<Field.Field class="gap-1"
+					><Field.FieldLabel for="assessment-choice">Évaluation</Field.FieldLabel><NativeSelect.Root
+						id="assessment-choice"
+						disabled={pending || !!retryAssessment}
+						value={String(selectedIndex)}
+						class="w-full"
+						onchange={(event) => changeAssessment(Number(event.currentTarget.value))}
+						>{#each rubric.assessments as item, index (item.id)}<NativeSelect.Option value={String(index)}
+								>{item.title}</NativeSelect.Option
+							>{/each}</NativeSelect.Root
+					>
+					{#if assessment.title.length > 28}<Field.FieldDescription class="text-xs wrap-anywhere"
+							>{assessment.title}</Field.FieldDescription
+						>{/if}
+				</Field.Field>
+				<CorrectionField
+					{form}
+					id="assessment-status"
+					formId="correction-form"
+					disabled={inputLocked}
+					name={`assessments[${selectedIndex}].status`}
+					label="Statut de l’évaluation"
+					options={statusOptions}
+				/>
+				<nav class="flex flex-wrap items-center justify-end gap-1" aria-label="Étudiants">
+					<Button
+						type="button"
+						variant="outline"
+						class="correction-jump min-h-11"
+						aria-label="Aller aux points"
+						aria-controls="correction-entry"
+						disabled={!ready}
+						onclick={() => {
+							const input = Array.from(
+								document.querySelectorAll<HTMLInputElement>(
+									'#correction-form input[inputmode="numeric"]:not(:disabled)'
+								)
+							).find((field) => field.getClientRects().length);
+							if (input) {
+								input.scrollIntoView({ block: 'center', behavior: 'instant' });
+								input.focus({ preventScroll: true });
+							} else jumpTo('correction-entry');
+						}}>Points</Button
+					>
+					<Button
+						type="button"
+						variant="outline"
+						class="correction-jump mr-auto min-h-11"
+						aria-controls="correction-summary"
+						onclick={() => jumpTo('correction-summary')}>Bilan</Button
+					>
+					<span class="mr-1 text-sm text-muted-foreground tabular-nums"
+						>{data.queueMode === 'blocages' ? 'Blocage ' : ''}{position + 1} / {sequence.length}</span
+					><Button
+						href={position > 0 ? studentLink(position - 1) : undefined}
+						disabled={pending || position <= 0}
+						variant="ghost"
+						size="icon"
+						class="min-h-11 min-w-11"
+						aria-label={data.queueMode === 'blocages' ? 'Blocage précédent' : 'Étudiant précédent'}
+						><ChevronLeftIcon /></Button
+					><Button
+						href={position < sequence.length - 1 ? studentLink(position + 1) : undefined}
+						disabled={pending || position >= sequence.length - 1}
+						variant="ghost"
+						size="icon"
+						class="min-h-11 min-w-11"
+						aria-label={data.queueMode === 'blocages' ? 'Blocage suivant' : 'Étudiant suivant'}
+						><ChevronRightIcon /></Button
+					>
+				</nav>
+			</div>
+		</section>
+		<aside class="context-facts" aria-labelledby="student-submission-heading">
+			<h2 id="student-submission-heading">Remise et suivi</h2>
 			{#if savedStudent.corrections.find((record) => record.assessmentId === assessment.id)?.submissionUrl}<Button
 					href={savedStudent.corrections.find((record) => record.assessmentId === assessment.id)!.submissionUrl!}
 					target="_blank"
@@ -530,272 +677,278 @@
 				disabled={pending}
 				onclick={toggleComment}>Commentaire privé<ChevronRightIcon data-icon="inline-end" /></Button
 			>
-		</div>
-	</section>
-	<div class="correction-body flex min-w-0 flex-col gap-4">
-		<PrivacyNotice>
-			Les notes, absences, liens et dates de remise ainsi que les commentaires sont des données privées utilisées pour
-			l’évaluation et le suivi pédagogique.
-		</PrivacyNotice>
-		{#if errorMessage || $allErrors.length}
-			<Alert.Root
-				variant="destructive"
-				bind:ref={errorSummary}
-				role={$allErrors.length ? 'group' : 'alert'}
-				aria-labelledby="correction-feedback-title"
-				tabindex={-1}
-				class="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+		</aside>
+		<div class="correction-body flex min-w-0 flex-col gap-4">
+			{#if errorMessage || $allErrors.length}
+				<Alert.Root
+					variant="destructive"
+					bind:ref={errorSummary}
+					role={$allErrors.length ? 'group' : 'alert'}
+					aria-labelledby="correction-feedback-title"
+					tabindex={-1}
+					class="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+				>
+					<CircleAlertIcon aria-hidden="true" />
+					<Alert.Title id="correction-feedback-title"
+						>{conflict ? 'Version à actualiser' : 'Vérifiez la correction'}</Alert.Title
+					>
+					<Alert.Description
+						><div class="flex flex-col gap-2">
+							<p>{errorMessage}</p>
+							{#if $allErrors.length}<ul class="flex flex-col gap-1">
+									{#each $allErrors as error (error.path)}<li>
+											{#if error.path === `assessments[${selectedIndex}].submissionUrl`}
+												<Button
+													type="button"
+													variant="link"
+													class="h-auto min-h-11 max-w-full justify-start px-0 text-left whitespace-normal"
+													onclick={focusSubmissionLink}>Lien de la remise · {error.messages[0]}</Button
+												>
+											{:else}{error.messages[0]}{/if}
+										</li>{/each}
+								</ul>{/if}
+							{#if conflict}<Button
+									type="button"
+									variant="outline"
+									class="min-h-11 self-start"
+									disabled={pending}
+									onclick={() => {
+										confirmKind = 'reload';
+										confirmOpen = true;
+									}}>Recharger la version actuelle</Button
+								>{/if}
+						</div></Alert.Description
+					>
+				</Alert.Root>
+			{/if}
+			<form
+				method="POST"
+				id="correction-form"
+				action={correctionPath + '?/saveAssessment'}
+				use:actionTransport.enhance
+				novalidate
+				onsubmit={actionTransport.handleSubmit(save)}
+				aria-busy={pending && !savingComment}
+				class="flex min-w-0 flex-col gap-4"
 			>
-				<CircleAlertIcon aria-hidden="true" />
-				<Alert.Title id="correction-feedback-title"
-					>{conflict ? 'Version à actualiser' : 'Vérifiez la correction'}</Alert.Title
-				>
-				<Alert.Description
-					><div class="flex flex-col gap-2">
-						<p>{errorMessage}</p>
-						{#if $allErrors.length}<ul class="flex flex-col gap-1">
-								{#each $allErrors as error (error.path)}<li>
-										{#if error.path === `assessments[${selectedIndex}].submissionUrl`}
-											<Button
-												type="button"
-												variant="link"
-												class="h-auto min-h-11 max-w-full justify-start px-0 text-left whitespace-normal"
-												onclick={focusSubmissionLink}>Lien de la remise · {error.messages[0]}</Button
-											>
-										{:else}{error.messages[0]}{/if}
-									</li>{/each}
-							</ul>{/if}
-						{#if conflict}<Button
-								type="button"
-								variant="outline"
-								class="min-h-11 self-start"
-								disabled={pending}
-								onclick={() => {
-									confirmKind = 'reload';
-									confirmOpen = true;
-								}}>Recharger la version actuelle</Button
-							>{/if}
-					</div></Alert.Description
-				>
-			</Alert.Root>
-		{/if}
-		<form
-			method="POST"
-			id="correction-form"
-			action={correctionPath + '?/saveAssessment'}
-			use:actionTransport.enhance
-			novalidate
-			onsubmit={actionTransport.handleSubmit(save)}
-			aria-busy={pending && !savingComment}
-			class="flex min-w-0 flex-col gap-4"
-		>
-			<fieldset disabled={pending} class="correction-fields min-w-0" data-submission={submissionOpen}>
-				<CorrectionCriteria
-					{form}
-					{assessment}
-					assessmentIndex={selectedIndex}
-					{current}
-					{pending}
-					{activeGroup}
-					onGroupChange={(value) => (groupSelections[assessment.id] = value)}
-				/>
-				{#if submissionOpen}<Field.FieldGroup id="submission-fields" class="submission-fields gap-4 border-t pt-4">
-						<CorrectionField
-							{form}
-							name={`assessments[${selectedIndex}].submissionUrl`}
-							id="submission-url"
-							label="Lien de la remise"
-							required={false}
-							type="url"
-							description="Lien HTTPS vers GitHub, Teams ou le support reçu."
-						/>
-						<CorrectionField
-							{form}
-							name={`assessments[${selectedIndex}].submittedAt`}
-							id="submission-date"
-							label="Date de remise"
-							required={current.status === 'graded' &&
-								assessment.kind === 'project' &&
-								current.latenessDecision === 'automatic' &&
-								!!deadline}
-							type="datetime-local"
-						/>
-						{#if assessment.kind === 'project'}<CorrectionField
+				<fieldset disabled={inputLocked} class="correction-fields min-w-0" data-submission={submissionOpen}>
+					<CorrectionCriteria
+						{form}
+						{assessment}
+						assessmentIndex={selectedIndex}
+						{current}
+						pending={inputLocked}
+						{activeGroup}
+						onGroupChange={(value) => (groupSelections[assessment.id] = value)}
+					/>
+					{#if submissionOpen}<Field.FieldGroup id="submission-fields" class="submission-fields gap-4 border-t pt-4">
+							<CorrectionField
 								{form}
-								name={`assessments[${selectedIndex}].latenessDecision`}
-								id="submission-delay"
-								label="Décision de retard ou non-remise"
-								options={delayOptions}
-								description="De 1 à 5 jours calendaires : −1 point par jour sur le projet /20 ; au-delà de 5 jours : zéro. Le plancher est zéro."
-							/>{/if}
-						{#if deadline?.submissionInstructions}<p
-								class="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground"
-							>
-								{deadline.submissionInstructions}
-							</p>{/if}
-					</Field.FieldGroup>{/if}
-			</fieldset>
-		</form>
+								name={`assessments[${selectedIndex}].submissionUrl`}
+								id="submission-url"
+								label="Lien de la remise"
+								required={false}
+								type="url"
+								description="Lien HTTPS vers GitHub, Teams ou le support reçu."
+							/>
+							<CorrectionField
+								{form}
+								name={`assessments[${selectedIndex}].submittedAt`}
+								id="submission-date"
+								label="Date de remise"
+								required={current.status === 'graded' &&
+									assessment.kind === 'project' &&
+									current.latenessDecision === 'automatic' &&
+									!!deadline}
+								type="datetime-local"
+							/>
+							{#if assessment.kind === 'project'}<CorrectionField
+									{form}
+									name={`assessments[${selectedIndex}].latenessDecision`}
+									id="submission-delay"
+									label="Décision de retard ou non-remise"
+									options={delayOptions}
+									description={gradePolicyLabel(context?.latenessPolicy)}
+								/>{/if}
+							{#if deadline?.submissionInstructions}<p
+									class="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground"
+								>
+									{deadline.submissionInstructions}
+								</p>{/if}
+						</Field.FieldGroup>{/if}
+				</fieldset>
+			</form>
 
-		{#if commentOpen}<section
-				id="semester-comment"
-				class="flex flex-col gap-3 border-t pt-4"
-				aria-label="Commentaire privé du semestre"
-			>
-				<form
-					method="POST"
-					id="semester-comment-form"
-					action={correctionPath + '?/saveComment'}
-					use:commentTransport.enhance
-					novalidate
-					onsubmit={commentTransport.handleSubmit(saveComment)}
-					aria-busy={savingComment}
+			{#if commentOpen}<section
+					id="semester-comment"
+					class="flex flex-col gap-3 border-t pt-4"
+					aria-label="Commentaire privé du semestre"
 				>
-					<Field.FieldGroup>
-						<CorrectionField
-							form={commentForm}
-							name="content"
-							id="semester-comment-content"
-							label="Commentaire privé du semestre"
-							required={false}
-							multiline
-							maxlength={10000}
-							disabled={pending}
-							description="Conservé pour cet étudiant et ce module, prêt à copier dans le formulaire de l’école."
-						/>
-						<div class="flex flex-wrap items-center gap-3">
-							<Button type="submit" variant="outline" class="min-h-11" disabled={pending || conflict || !commentDirty}
-								>{#if savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer le commentaire</Button
-							><Button
-								type="button"
-								variant="ghost"
-								class="min-h-11"
-								disabled={!$commentDraft.content}
-								onclick={copyComment}><CopyIcon data-icon="inline-start" />Copier</Button
-							>{#if commentDirty}<span class="text-sm text-muted-foreground">Commentaire non enregistré</span>{/if}
-						</div>
-					</Field.FieldGroup>
-				</form>
-			</section>{/if}
-		{#if historyOpen && savedStudent.retiredScores.length}<section
-				id="retired-score-history"
-				class="flex flex-col gap-3 border-t pt-3"
-				aria-label="Points conservés de critères retirés"
-			>
-				<h3 class="text-sm font-medium">Points conservés de critères retirés</h3>
-				<ul class="flex flex-col gap-2 text-sm text-muted-foreground">
-					{#each savedStudent.retiredScores as score, index (`${score.assessmentTitle}:${score.label}:${index}`)}<li
-							class="wrap-anywhere"
-						>
-							{score.assessmentTitle} · {score.label} : {score.points ?? 'N/D'} / {score.maxPoints}
-						</li>{/each}
-				</ul>
-			</section>{/if}
-		<section
-			id="calculation-details"
-			tabindex="-1"
-			hidden={!detailsOpen}
-			aria-label="Détails du bilan"
-			class="calculation-details correction-jump-target flex flex-col gap-4 border-t pt-4"
-		>
-			<h2 class="item-title">Détails du bilan</h2>
-			{#if reviewRequired}<Alert.Root
-					><CircleAlertIcon aria-hidden="true" /><Alert.Title>Barème modifié · correction à revoir</Alert.Title
-					><Alert.Description
-						>Vos points sont conservés. Vérifiez-les puis enregistrez cette évaluation pour confirmer la nouvelle
-						grille.</Alert.Description
-					></Alert.Root
-				>{/if}
-			<StudentGradeExport {rubric} contextId={initial.contextId} student={savedStudent} disabled={dirty || pending} />
-			<p class="text-xs text-muted-foreground">
-				{assessment.groups.map((group) => `${group.title} ${groupTotal(group.id)}`).join(' + ')}
-			</p>
-			<CorrectionCalculationDetails assessments={summary.assessments} results={summary.results} />
-			{#if summary.diagnostics.length}<section
-					id="correction-diagnostics"
-					class="flex flex-col gap-4 border-t pt-4"
-					aria-label="Détails de la correction"
-				>
-					<h3 class="item-title">Détails de la correction</h3>
-					{#each summary.diagnostics as group (group.id)}<div class="flex flex-col gap-2">
-							<h4 class="text-sm font-medium wrap-anywhere">{group.title}</h4>
-							<ul class="flex flex-col gap-1 text-sm text-muted-foreground">
-								{#each group.issues as issue, index (`${group.id}:${index}`)}<li class="wrap-anywhere">
-										{issue}
-									</li>{/each}
-							</ul>
-						</div>{/each}
+					<form
+						method="POST"
+						id="semester-comment-form"
+						action={correctionPath + '?/saveComment'}
+						use:commentTransport.enhance
+						novalidate
+						onsubmit={commentTransport.handleSubmit(saveComment)}
+						aria-busy={savingComment}
+					>
+						<Field.FieldGroup>
+							<CorrectionField
+								form={commentForm}
+								name="content"
+								id="semester-comment-content"
+								label="Commentaire privé du semestre"
+								required={false}
+								multiline
+								maxlength={10000}
+								disabled={pending}
+								description="Conservé pour cet étudiant et ce module, prêt à copier dans le formulaire de l’école."
+							/>
+							<div class="flex flex-wrap items-center gap-3">
+								<Button
+									type="submit"
+									variant="outline"
+									class="min-h-11"
+									disabled={pending || conflict || (!commentDirty && !retryComment)}
+									>{#if savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer le commentaire</Button
+								><Button
+									type="button"
+									variant="ghost"
+									class="min-h-11"
+									disabled={!$commentDraft.content}
+									onclick={copyComment}><CopyIcon data-icon="inline-start" />Copier</Button
+								>{#if commentDirty}<span class="text-sm text-muted-foreground">Commentaire non enregistré</span>{/if}
+							</div>
+						</Field.FieldGroup>
+					</form>
 				</section>{/if}
-		</section>
-	</div>
-	<section
-		id="correction-summary"
-		tabindex="-1"
-		class="bottom-summary correction-jump-target flex min-w-0 flex-wrap items-center justify-between gap-3"
-		aria-label="Bilan des évaluations"
-	>
-		<div class="min-w-0">
-			<h2 class="text-sm font-semibold wrap-anywhere tabular-nums">
-				{assessment.title} · {summary.assessments[selectedIndex].mark}
-			</h2>
-			{#if rubric.results.length === 1}<p class="text-xs wrap-anywhere text-muted-foreground tabular-nums">
-					{rubric.results[0].title} · {summary.results[0].mark}
-				</p>{/if}
-			<Button
-				type="button"
-				variant="ghost"
-				class="min-h-11"
-				aria-expanded={detailsOpen}
-				aria-controls="calculation-details"
-				onclick={toggleCalculationDetails}
-				>{rubric.results.length > 1
-					? `Détails du bilan (${rubric.results.length} résultats)`
-					: 'Détails du bilan'}</Button
+			{#if historyOpen && savedStudent.retiredScores.length}<section
+					id="retired-score-history"
+					class="flex flex-col gap-3 border-t pt-3"
+					aria-label="Points conservés de critères retirés"
+				>
+					<h3 class="text-sm font-medium">Points conservés de critères retirés</h3>
+					<ul class="flex flex-col gap-2 text-sm text-muted-foreground">
+						{#each savedStudent.retiredScores as score, index (`${score.assessmentTitle}:${score.label}:${index}`)}<li
+								class="wrap-anywhere"
+							>
+								{score.assessmentTitle} · {score.label} : {score.points ?? 'N/D'} / {score.maxPoints}
+							</li>{/each}
+					</ul>
+				</section>{/if}
+			<section
+				id="calculation-details"
+				tabindex="-1"
+				hidden={!detailsOpen}
+				aria-label="Détails du bilan"
+				class="calculation-details correction-jump-target flex flex-col gap-4 border-t pt-4"
 			>
+				<h2 class="item-title">Détails du bilan</h2>
+				{#if reviewRequired}<Alert.Root
+						><CircleAlertIcon aria-hidden="true" /><Alert.Title>Barème modifié · correction à revoir</Alert.Title
+						><Alert.Description
+							>Vos points sont conservés. Vérifiez-les puis enregistrez cette évaluation pour confirmer la nouvelle
+							grille.</Alert.Description
+						></Alert.Root
+					>{/if}
+				<StudentGradeExport {rubric} contextId={initial.contextId} student={savedStudent} disabled={dirty || pending} />
+				<p class="text-xs text-muted-foreground">
+					{assessment.groups.map((group) => `${group.title} ${groupTotal(group.id)}`).join(' + ')}
+				</p>
+				<CorrectionCalculationDetails assessments={summary.assessments} results={summary.results} />
+				{#if summary.diagnostics.length}<section
+						id="correction-diagnostics"
+						class="flex flex-col gap-4 border-t pt-4"
+						aria-label="Détails de la correction"
+					>
+						<h3 class="item-title">Détails de la correction</h3>
+						{#each summary.diagnostics as group (group.id)}<div class="flex flex-col gap-2">
+								<h4 class="text-sm font-medium wrap-anywhere">{group.title}</h4>
+								<ul class="flex flex-col gap-1 text-sm text-muted-foreground">
+									{#each group.issues as issue, index (`${group.id}:${index}`)}<li class="wrap-anywhere">
+											{issue}
+										</li>{/each}
+								</ul>
+							</div>{/each}
+					</section>{/if}
+			</section>
+			<PrivacyNotice>
+				Les notes, absences, liens et dates de remise ainsi que les commentaires sont des données privées utilisées pour
+				l’évaluation et le suivi pédagogique.
+			</PrivacyNotice>
 		</div>
-		<div class="summary-actions flex flex-wrap items-center gap-3">
-			<Button
-				type="button"
-				variant="outline"
-				class="correction-jump min-h-11"
-				aria-controls="correction-entry"
-				onclick={() => jumpTo('correction-entry')}>Revenir à la saisie</Button
-			>
-			<p role="status" aria-live="polite" class="save-state text-sm text-muted-foreground">
-				{selectedScoreInvalid
-					? 'Corrigez les points signalés avant d’enregistrer. Vos saisies sont conservées.'
-					: selectedInvalid
-						? 'Corrigez les champs signalés avant d’enregistrer. Vos saisies sont conservées.'
-						: reviewRequired
-							? 'Barème modifié : vérifiez puis enregistrez cette évaluation.'
-							: pending
-								? savingComment
-									? 'Enregistrement du commentaire…'
-									: 'Enregistrement de l’évaluation…'
-								: dirtyCount
-									? `${dirtyCount} évaluation${dirtyCount > 1 ? 's' : ''} non enregistrée${dirtyCount > 1 ? 's' : ''}`
-									: commentDirty
-										? 'Commentaire non enregistré.'
-										: 'Aucune modification en attente.'}
-			</p>
-			{#if savedStudent.retiredScores.length}<Button
+		<section
+			id="correction-summary"
+			tabindex="-1"
+			class="bottom-summary correction-jump-target flex min-w-0 flex-wrap items-center justify-between gap-3"
+			aria-label="Bilan des évaluations"
+		>
+			<div class="min-w-0">
+				<h2 class="text-sm font-semibold wrap-anywhere tabular-nums">
+					{assessment.title} · {summary.assessments[selectedIndex].mark}
+				</h2>
+				{#if rubric.results.length === 1}<p class="text-xs wrap-anywhere text-muted-foreground tabular-nums">
+						{rubric.results[0].title} · {summary.results[0].mark}
+					</p>{/if}
+				<Button
 					type="button"
 					variant="ghost"
 					class="min-h-11"
-					aria-expanded={historyOpen}
-					aria-controls="retired-score-history"
-					onclick={toggleHistory}>Critères retirés ({savedStudent.retiredScores.length})</Button
-				>{/if}
+					aria-expanded={detailsOpen}
+					aria-controls="calculation-details"
+					onclick={toggleCalculationDetails}
+					>{rubric.results.length > 1
+						? `Détails du bilan (${rubric.results.length} résultats)`
+						: 'Détails du bilan'}</Button
+				>
+			</div>
+			<div class="summary-actions flex flex-wrap items-center gap-3">
+				<Button
+					type="button"
+					variant="outline"
+					class="correction-jump min-h-11"
+					aria-controls="correction-entry"
+					onclick={() => jumpTo('correction-entry')}>Revenir à la saisie</Button
+				>
+				<p role="status" aria-live="polite" class="save-state text-sm text-muted-foreground">
+					{selectedScoreInvalid
+						? 'Corrigez les points signalés avant d’enregistrer. Vos saisies sont conservées.'
+						: selectedInvalid
+							? 'Corrigez les champs signalés avant d’enregistrer. Vos saisies sont conservées.'
+							: reviewRequired
+								? 'Barème modifié : vérifiez puis enregistrez cette évaluation.'
+								: pending
+									? savingComment
+										? 'Enregistrement du commentaire…'
+										: 'Enregistrement de l’évaluation…'
+									: dirtyCount
+										? autoBlocked
+											? 'Sauvegarde interrompue. Réessayez.'
+											: 'Sauvegarde automatique en attente…'
+										: commentDirty
+											? 'Commentaire non enregistré.'
+											: 'Aucune modification en attente.'}
+				</p>
+				{#if savedStudent.retiredScores.length}<Button
+						type="button"
+						variant="ghost"
+						class="min-h-11"
+						aria-expanded={historyOpen}
+						aria-controls="retired-score-history"
+						onclick={toggleHistory}>Critères retirés ({savedStudent.retiredScores.length})</Button
+					>{/if}
 
-			<Button
-				type="submit"
-				form="correction-form"
-				class="min-h-11"
-				disabled={pending || conflict || (!selectedDirty && !reviewRequired)}
-				>{#if pending && !savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer {assessment.title}</Button
-			>
-		</div>
-	</section>
+				<Button
+					type="submit"
+					form="correction-form"
+					class="min-h-11"
+					disabled={pending || conflict || (!selectedDirty && !reviewRequired && !retryAssessment)}
+					>{#if pending && !savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer {assessment.title}</Button
+				>
+			</div>
+		</section>
+	</div>
 </div>
 
 <AlertDialog.Root bind:open={confirmOpen}
@@ -825,39 +978,103 @@
 	.calculation-details[hidden] {
 		display: none;
 	}
-
 	.correction {
-		padding-bottom: env(safe-area-inset-bottom);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+		min-width: 0;
+		padding-bottom: max(1rem, env(safe-area-inset-bottom));
 	}
-	.context-strip {
-		padding: 1.25rem;
-		border-radius: var(--radius);
-		background: var(--card);
+	.correction-links {
+		border-bottom: 1px solid var(--border);
 	}
-	.context-facts {
-		padding-top: 0.75rem;
-		border-top: 1px solid var(--border);
-	}
-	.correction-body {
-		border-radius: var(--radius);
-		background: var(--card);
-		padding: 1rem;
-	}
+	.correction-master,
+	.context-strip,
+	.correction-body,
+	.context-facts,
 	.bottom-summary {
-		padding: 1rem 1.25rem;
-		border-radius: var(--radius);
-		background: var(--muted);
+		min-width: 0;
+	}
+	.correction-title {
+		font-family: var(--font-ui);
+		line-height: 1.04;
+		letter-spacing: -0.034em;
+		margin-bottom: 0.3rem;
+		overflow-wrap: anywhere;
+	}
+	.context-identity {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		align-items: end;
+		gap: 0.65rem 1rem;
+	}
+	.context-identity > div:first-child,
+	.context-identity nav {
+		grid-column: 1/-1;
 	}
 	.context-identity nav {
-		padding-left: 0.5rem;
+		justify-content: start;
+		padding: 0;
+	}
+	.context-facts {
+		border-top: 1px solid var(--border);
+		padding-top: 0.75rem;
+		align-self: start;
+	}
+	.context-facts h2 {
+		font-size: 1rem;
+		font-weight: 650;
+	}
+	.context-facts .submission-dates {
+		font-variant-numeric: tabular-nums;
+	}
+	.context-facts :global(button),
+	.context-facts :global(a) {
+		max-width: 100%;
+		height: auto;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.correction-body {
+		padding-block: 0.65rem 1rem;
+		border-top: 1px solid var(--border);
+	}
+	.bottom-summary {
+		padding: 0.8rem 1rem;
+		border-top: 1px solid var(--border);
+		align-items: center;
+	}
+	.bottom-summary h2 {
+		font-size: 1.05rem;
 	}
 	.summary-actions {
 		justify-content: flex-end;
 	}
-	@media (max-width: 39.99rem) {
-		.correction-body,
-		.bottom-summary {
-			padding: 1rem;
+	.correction-jump-target {
+		scroll-margin-block: 1rem;
+	}
+	.correction-jump-target:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: -2px;
+	}
+	.correction :global([data-slot='native-select']) {
+		min-height: 2.75rem;
+		font-size: 1rem;
+	}
+	@container assessment-desk (max-width: 41.99rem) {
+		.correction {
+			gap: 0.7rem;
+		}
+		.context-facts {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 0.15rem 0.5rem;
+		}
+		.context-facts h2,
+		.context-facts .submission-dates,
+		.context-facts > p,
+		.context-facts > :global(a) {
+			grid-column: 1/-1;
 		}
 		.summary-actions {
 			width: 100%;
@@ -866,139 +1083,166 @@
 		.summary-actions :global(button[type='submit']) {
 			width: 100%;
 		}
+		.correction-links :global(a) {
+			padding-inline: 0.4rem;
+		}
 	}
-
-	.correction :global([data-slot='native-select']) {
-		min-height: 2.75rem;
-		font-size: 1rem;
-	}
-	.context-identity {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 0.75rem;
-		align-items: end;
-	}
-
-	.bottom-summary {
-		padding-bottom: env(safe-area-inset-bottom);
-	}
-	.correction-jump-target {
-		scroll-margin-block: 0.75rem;
-	}
-	.correction-jump-target:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: -2px;
-	}
-	@media (max-width: 47.99rem) {
-		.correction,
-		.context-strip,
+	@container assessment-desk (max-width: 28rem) {
 		.context-identity {
-			gap: 0.5rem;
-		}
-		.context-strip {
-			padding: 0.75rem;
-		}
-		.context-facts {
-			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			gap: 0.25rem 0.5rem;
-		}
-		.submission-dates,
-		.context-facts > p,
-		.context-facts > :global(a) {
-			grid-column: 1 / -1;
-			overflow-wrap: anywhere;
+			grid-template-columns: minmax(0, 1fr);
 		}
 		.context-facts > :global(button) {
-			min-width: 0;
-			height: auto;
-			white-space: normal;
+			padding-inline: 0.375rem;
 		}
 	}
-	@media (min-width: 80rem) {
-		.correction :global(.correction-jump) {
-			display: none;
+	@container assessment-desk (min-width: 42rem) {
+		.correction {
+			grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.37fr);
+			grid-template-areas: 'links links' 'master master' 'context context' 'body facts' 'summary summary';
+			column-gap: clamp(1.25rem, 2.4vw, 3rem);
 		}
-	}
-	@media (min-width: 48rem) {
+		.correction-links {
+			grid-area: links;
+		}
+		.correction-master {
+			grid-area: master;
+		}
+		.context-strip {
+			grid-area: context;
+		}
+		.correction-body {
+			grid-area: body;
+		}
+		.context-facts {
+			grid-area: facts;
+		}
+		.bottom-summary {
+			grid-area: summary;
+		}
 		.context-identity {
-			grid-template-columns: minmax(0, 1fr) minmax(11rem, 0.6fr);
+			grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.8fr) minmax(0, 0.8fr);
+			align-items: center;
+		}
+		.context-identity > div:first-child {
+			grid-column: auto;
+		}
+		.context-facts {
+			display: flex;
+			align-items: flex-start;
+			flex-direction: column;
+			gap: 0.5rem;
+		}
+		.context-facts :global(button) {
+			justify-content: start;
+			padding-inline: 0.5rem;
 		}
 		.correction :global(.submission-fields) {
 			display: grid;
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
-	@media (min-width: 80rem) {
-		.context-identity {
-			grid-template-columns: minmax(10rem, 1fr) minmax(14rem, 1.5fr) 12rem auto;
-			gap: 1.25rem;
-		}
-		.correction :global(.submission-fields) {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-		}
-		.correction :global([data-slot='native-select']) {
-			font-size: 0.875rem;
-		}
+	@container assessment-desk (min-width: 61rem) {
 		.correction {
-			margin-top: 0;
-			gap: 0.5rem;
+			grid-template-columns: clamp(10rem, 16%, 16rem) minmax(0, 1fr) clamp(13rem, 18%, 19rem);
+			grid-template-areas: 'links links links' 'master context facts' 'master body facts' 'master summary summary';
+			row-gap: 0.75rem;
 		}
-		.context-strip {
-			padding: 1rem 1.25rem;
-			gap: 0.75rem;
+		.context-facts {
+			border-top: 1px solid var(--border);
 		}
-
-		.bottom-summary {
-			padding-top: 0.75rem;
+		.context-identity {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: end;
+		}
+		.context-identity > div:first-child {
+			grid-area: 1/1/2/-1;
+		}
+		.context-identity nav {
+			grid-area: 1/2;
+			align-self: start;
+			justify-content: end;
+		}
+		.context-identity > div:first-child {
+			padding-right: 7rem;
 		}
 	}
 	@media (min-width: 80rem) and (min-height: 36rem) {
-		.correction[data-bounded='true'] {
-			height: var(--correction-height, calc(100dvh - 5rem));
-		}
-		.correction[data-bounded='true'] > :not(.correction-body) {
-			flex-shrink: 0;
-		}
-		.correction[data-bounded='true'] .context-strip {
-			padding-block: 0.75rem;
-			gap: 0.5rem;
-		}
-		.correction-body {
-			flex: 1;
-			min-height: 0;
-			overflow-y: auto;
-			overscroll-behavior-y: contain;
-			scrollbar-color: var(--border) transparent;
-			scrollbar-width: thin;
-		}
-		.correction-body > * {
-			flex-shrink: 0;
-		}
-		.correction-fields[data-submission='true'] {
-			display: grid;
-			grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
-			align-items: start;
-			gap: 1.5rem;
-		}
-		.correction-fields[data-submission='true'] :global(.submission-fields) {
-			display: flex;
-			flex-direction: column;
-			margin-top: 0.5rem;
-		}
-		.bottom-summary {
-			padding-block: 0.5rem;
-		}
-		.save-state {
-			max-width: 24rem;
+		@container assessment-desk (min-width: 61rem) {
+			.correction :global(.correction-jump) {
+				display: none;
+			}
+			.correction[data-bounded='true'] {
+				padding-bottom: 0;
+				position: relative;
+				overflow: clip;
+				height: var(--correction-height, calc(100dvh - 5rem));
+				grid-template-rows: auto auto minmax(10rem, 1fr) auto;
+			}
+			.correction-master,
+			.correction-body,
+			.context-facts {
+				min-height: 0;
+				overflow-y: auto;
+				overscroll-behavior: contain;
+				scrollbar-width: thin;
+			}
+			.context-facts {
+				max-height: 100%;
+			}
+			.correction-body {
+				position: relative;
+			}
+			.correction-body > * {
+				flex-shrink: 0;
+			}
+			.correction-body #retired-score-history ul {
+				max-height: min(18rem, 45dvh);
+				overflow-y: auto;
+				overscroll-behavior: contain;
+			}
+			.correction :global([data-slot='native-select']) {
+				font-size: 0.875rem;
+			}
+			.save-state {
+				max-width: 23rem;
+			}
 		}
 	}
-
 	@media (pointer: coarse) {
 		.correction :global([data-slot='native-select']),
 		.correction :global([data-slot='input']),
 		.correction :global([data-slot='textarea']) {
 			font-size: 1rem;
 		}
+	}
+	.grading-frame {
+		container: assessment-desk / inline-size;
+	}
+	.correction-title {
+		font-size: clamp(1.75rem, 3.2vw, 2.9rem);
+		font-weight: 650;
+	}
+	.bottom-summary {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--card);
+	}
+	.context-facts {
+		background: var(--card);
+		border: 1px solid var(--border);
+		padding: 0.9rem;
+		border-radius: var(--radius-lg);
+	}
+	.context-facts h2 {
+		margin-bottom: 0.25rem;
+	}
+	.bottom-summary .save-state {
+		font-size: 0.8125rem;
+	}
+	.correction-body {
+		background: var(--card);
+		border: 1px solid var(--border);
+		padding: 0.85rem 1rem;
+		border-radius: var(--radius-lg);
 	}
 </style>

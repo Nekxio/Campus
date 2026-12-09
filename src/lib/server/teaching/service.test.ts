@@ -32,6 +32,23 @@ beforeEach(async () => {
 	ids = await seedFoundationFixtures(db);
 });
 afterEach(() => client.close());
+it('replays a legacy module creation without restoring private note text', async () => {
+	const id = crypto.randomUUID();
+	const sourceLinks = [{ label: 'Private reference', url: 'https://example.test/guide' }];
+	const draft = {
+		...emptyModule(),
+		title: 'Fictional legacy module',
+		sourcePath: '/fictional/source',
+		preparation: { framing: 'Old framing', nextSteps: 'Old steps', sourceLinks }
+	};
+	const saved = await createModule(db, draft, id);
+	expect(saved).toMatchObject({
+		sourcePath: draft.sourcePath,
+		preparation: { framing: '', nextSteps: '', sourceLinks }
+	});
+	expect(await createModule(db, draft, id)).toEqual(saved);
+});
+
 it('creates only reviewed homonym lines and preserves the import receipt on an identical retry', async () => {
 	const [original] = await db.select().from(tables.students).where(eq(tables.students.id, ids.students[0]));
 	const [cohort] = await db.select().from(tables.classes).where(eq(tables.classes.id, ids.currentClass));
@@ -210,6 +227,66 @@ describe('home calendar browsing', () => {
 			}
 		});
 		expect(home.nextLesson?.title).toBe('Next lesson');
+	});
+	it('returns just the five course and class shortcuts shown on the home page', async () => {
+		await db.insert(tables.modules).values(
+			Array.from({ length: 10 }, (_, index) => ({
+				title: `Z course ${index}`,
+				description: 'Private full description',
+				agentChanges: ['Detailed change log']
+			}))
+		);
+		await db
+			.insert(tables.classes)
+			.values(Array.from({ length: 10 }, (_, index) => ({ name: `Z class ${index}`, academicYear: '2026-2027' })));
+		const queries = vi.spyOn(client, 'execute');
+		const home = await getHomeData(db, now);
+		const queryCount = queries.mock.calls.length;
+		queries.mockRestore();
+		expect(queryCount).toBe(5);
+		expect(home.modules).toHaveLength(5);
+		expect(home.classes).toHaveLength(5);
+		expect(home.modules.find((item) => item.id === ids.module)).toEqual({
+			id: ids.module,
+			title: 'Demo · Application web',
+			paused: false,
+			classes: [{ name: 'B2 Demo' }]
+		});
+		expect(JSON.stringify(home.modules)).not.toContain('Detailed change log');
+		await db.insert(tables.academicYears).values({ academicYear: '2026-2027', archivedAt: now });
+		const afterClosure = await getHomeData(db, now);
+		expect(afterClosure.classes).toEqual([]);
+		expect(afterClosure.modules.find((item) => item.id === ids.module)?.classes).toEqual([]);
+	});
+	it('keeps paused course dates out of the active calendar and next preparation link', async () => {
+		await db.update(tables.modules).set({ pausedAt: now }).where(eq(tables.modules.id, ids.module));
+		const home = await getHomeData(db, now);
+		expect(home.nextLesson?.moduleId).toBe(ids.secondModule);
+		expect(home.calendar.lessonTimes?.['2026-11-02']?.map((row) => row.moduleId)).toEqual([ids.secondModule]);
+	});
+	it('opens a calendar event in the right course and includes upcoming deadlines and active classes without relying on a lesson', async () => {
+		await db
+			.insert(tables.assessmentDeadlines)
+			.values({
+				moduleId: ids.module,
+				contextId: ids.currentContext,
+				assessmentId: ids.project,
+				dueAt: new Date('2026-10-30T09:00:00Z')
+			})
+			.onConflictDoUpdate({
+				target: [tables.assessmentDeadlines.contextId, tables.assessmentDeadlines.assessmentId],
+				set: { dueAt: new Date('2026-10-30T09:00:00Z') }
+			});
+		const home = await getHomeData(db, now);
+		expect(home.calendar.lessonTimes?.['2026-11-02'][1]).toMatchObject({
+			moduleId: ids.secondModule,
+			contextId: ids.secondContext,
+			title: 'Second lesson on the same day'
+		});
+		expect(home.upcomingDeadlines).toContainEqual(
+			expect.objectContaining({ title: 'Project Demo', moduleId: ids.module, contextId: ids.currentContext })
+		);
+		expect(home.classes?.map((item) => item.id)).toEqual([ids.currentClass]);
 	});
 	it('browses another month without changing the meaning of the next lesson', async () => {
 		const home = await getHomeData(db, now, '2027-01');

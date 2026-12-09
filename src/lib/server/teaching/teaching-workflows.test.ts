@@ -379,7 +379,7 @@ describe('Confirmed teacher workflows', () => {
 		});
 		const after = await getModule(db, ids.module);
 		expect(after.resources).toEqual(before.resources);
-		expect(after.preparation.framing).toBe(before.preparation.framing);
+		expect(after.preparation).toEqual({ ...before.preparation, nextSteps: '' });
 		expect(after.contexts.map((context) => context.lessons)).toEqual(before.contexts.map((context) => context.lessons));
 		expect(after.needsReview).toBe(true);
 		const command = {

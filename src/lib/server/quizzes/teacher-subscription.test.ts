@@ -266,10 +266,11 @@ it.each([
 			const studentPath = '/api/quizzes/' + contextId + '/rooms/' + runId;
 			const studentParams = { contextId, runId };
 			const cookies = new Map<string, string>();
+			const code = await room.accessCode(ids.students[0]);
 			const noPrincipal = { user: null, session: null };
 			await prepareStudentQuiz(
 				event(studentPath, studentParams, noPrincipal, cookies, {
-					participantId: ids.students[0],
+					code,
 					fullscreenConfirmed: true
 				})
 			);
@@ -277,7 +278,7 @@ it.each([
 				(
 					await joinStudentQuiz(
 						event(studentPath, studentParams, noPrincipal, cookies, {
-							participantId: ids.students[0],
+							code,
 							fullscreenConfirmed: true
 						})
 					)

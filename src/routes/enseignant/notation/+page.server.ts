@@ -1,4 +1,4 @@
-import type { PageServerLoad } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 import { requireTeacherPage } from '#lib/server/auth/page-access.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
 import { redirect } from '@sveltejs/kit';
@@ -12,6 +12,21 @@ import {
 	rememberGradingWorkspace
 } from '#lib/server/teaching/grading-selection.js';
 import { teachingId } from '#lib/server/teaching/http.js';
+import { annualPolicyWriteSchema, gradeDecisionSchema } from '#lib/domain/grade-policy.js';
+import { applyGradeDecision, saveAnnualGradePolicy } from '#lib/server/teaching/grade-finalization.js';
+import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
+export const actions = {
+	gradeDecision: teacherFormAction(
+		gradeDecisionSchema,
+		(input, { locals }) => withTeacherDatabase(locals, (db) => applyGradeDecision(db, input)),
+		{ id: 'grade-decision' }
+	),
+	savePolicy: teacherFormAction(
+		annualPolicyWriteSchema,
+		(input, { locals }) => withTeacherDatabase(locals, (db) => saveAnnualGradePolicy(db, input)),
+		{ id: 'annual-grade-policy' }
+	)
+} satisfies Actions;
 export const load: PageServerLoad = async ({ locals, url, cookies }) => {
 	const teacher = requireTeacherPage(locals);
 	const id = (name: string) => {
@@ -40,6 +55,12 @@ export const load: PageServerLoad = async ({ locals, url, cookies }) => {
 					: undefined,
 			studentId: await gradingStudentId(db, selection, url.searchParams.get('etudiant'))
 		});
+		const view = url.searchParams.get('vue');
+		if (selection.contextId && (view === 'blocages' || view === 'evaluations')) {
+			query.set('vue', view);
+			const assessment = url.searchParams.get('evaluation');
+			if (view === 'evaluations' && assessment) query.set('evaluation', teachingId(assessment));
+		}
 		const search = query.size ? '?' + query.toString() : '';
 		if (url.search !== search && !selection.selectionNotice)
 			return { kind: 'redirect' as const, selection, location: url.pathname + search };

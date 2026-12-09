@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simulateRubric } from './rubric-simulation.js';
 import { rubricMaximum, rubricSectionMaximum } from './rubric-form.js';
 import type { RubricAssessment } from '../domain/grading.js';
 
@@ -12,6 +13,20 @@ const assessment: RubricAssessment = {
 };
 
 describe('Rubric preview maxima', () => {
+	it('simulates blank, zero and excessive points without changing the editable rubric', () => {
+		const draft = {
+			assessments: [assessment],
+			results: [
+				{ id: 'result', title: 'Result', rule: { kind: 'points_ratio' as const, assessmentIds: [assessment.id] } }
+			],
+			contexts: []
+		};
+		expect(simulateRubric(draft, {}).results.result.mark).toBeNull();
+		expect(simulateRubric(draft, { line: 0 }).results.result.mark).toBe(0);
+		expect(simulateRubric(draft, { line: 9 }).results.result.mark).toBe(9);
+		expect(simulateRubric(draft, { line: 21 }).results.result.state).toBe('invalid');
+		expect(draft.assessments[0].lines[0].maxPoints).toBe(20);
+	});
 	it.each([-1, 0, 1.5, 1000001, Number.NaN, Number.POSITIVE_INFINITY])(
 		'does not display a maximum from invalid input %s, even with a positive total',
 		(maximum) => {

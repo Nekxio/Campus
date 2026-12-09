@@ -70,6 +70,7 @@
 
 <style>
 	.annual-decision {
+		container-type: inline-size;
 		display: grid;
 		gap: 1.5rem;
 		min-width: 0;
@@ -101,10 +102,13 @@
 		white-space: normal;
 		text-align: left;
 	}
-	@media (min-width: 70rem) {
-		.annual-decision {
-			grid-template-columns: 15rem minmax(0, 1fr);
-			gap: 3rem;
+	@container (min-width: 46rem) {
+		.annual-decision-options {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			column-gap: 1.75rem;
+		}
+		.annual-decision-options > div {
+			align-content: start;
 		}
 	}
 </style>

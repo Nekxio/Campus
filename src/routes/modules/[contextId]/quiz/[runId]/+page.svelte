@@ -13,7 +13,7 @@
 />
 <svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 <PublicHeader className={data.className} academicYear={data.academicYear} mainId="quiz" />
-<main id="quiz" tabindex="-1" class="quiz-page mx-auto min-h-svh max-w-[77.5rem]">
+<main id="quiz" tabindex="-1" class="quiz-page mx-auto min-h-svh">
 	{#key `${data.contextId}:${data.runId}`}
 		<QuizStudent contextId={data.contextId} runId={data.runId} />
 	{/key}
@@ -22,11 +22,7 @@
 
 <style>
 	.quiz-page {
-		padding: 1.5rem max(1.25rem, env(safe-area-inset-right, 0px)) 2rem max(1.25rem, env(safe-area-inset-left, 0px));
-	}
-	@media (min-width: 48rem) {
-		.quiz-page {
-			padding-top: 2rem;
-		}
+		padding-inline: max(clamp(1rem, 5vw, 5rem), env(safe-area-inset-left, 0px))
+			max(clamp(1rem, 5vw, 5rem), env(safe-area-inset-right, 0px));
 	}
 </style>

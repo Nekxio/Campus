@@ -34,7 +34,8 @@ it('lists only classes with available public snapshots using a navigation allowl
 			publicPath: '/classes/' + ids.currentClass,
 			className: 'B2 Demo',
 			academicYear: '2026-2027',
-			moduleCount: 1
+			moduleCount: 1,
+			courses: [{ title: 'Application web · publication démo', publicPath: '/modules/' + ids.publicationContext }]
 		}
 	]);
 	expect(await getPublishedModulePath(db, ids.module)).toBeNull();
@@ -139,12 +140,13 @@ it.each([1, 10, 50])('reads %s published classes in a bounded number of SQL roun
 	execute.mockRestore();
 	expect(list).toEqual(
 		classes
-			.map(({ publicId, className }) => ({
+			.map(({ publicId, className, contextId }) => ({
 				publicId,
 				publicPath: '/classes/' + publicId,
 				className,
 				academicYear,
-				moduleCount: 1
+				moduleCount: 1,
+				courses: [{ title: template.snapshot.title, publicPath: '/modules/' + contextId }]
 			}))
 			.sort((a, b) => a.className.localeCompare(b.className, 'fr'))
 	);
@@ -174,7 +176,8 @@ it('retains the directory and course links across continuation, until the snapsh
 			publicPath: '/classes/' + ids.currentClass,
 			className: 'B2 Demo',
 			academicYear: nextAcademicYear,
-			moduleCount: 1
+			moduleCount: 1,
+			courses: [{ title: 'Application web · publication démo', publicPath: '/modules/' + ids.publicationContext }]
 		}
 	]);
 	expect((await getPublicClass(db, ids.currentClass)).modules[0].contextId).toBe(ids.publicationContext);
@@ -182,6 +185,16 @@ it('retains the directory and course links across continuation, until the snapsh
 		.update(tables.modulePublications)
 		.set({ unpublishedAt: new Date() })
 		.where(eq(tables.modulePublications.contextId, ids.publicationContext));
+	expect(await listPublishedClasses(db, nextAcademicYear)).toHaveLength(1);
+	const [active] = await db
+		.select()
+		.from(tables.publicModuleLinks)
+		.where(eq(tables.publicModuleLinks.id, ids.publicationContext));
+	expect(active.publishedContextId).not.toBe(ids.publicationContext);
+	await db
+		.update(tables.modulePublications)
+		.set({ unpublishedAt: new Date() })
+		.where(eq(tables.modulePublications.contextId, active.publishedContextId!));
 	expect(await listPublishedClasses(db, nextAcademicYear)).toEqual([]);
 });
 

@@ -1,3 +1,5 @@
+import { copyCourseQuizzes } from './quiz-library.js';
+import { prepareCourseDelivery, type CourseDelivery } from './publications.js';
 import { finishTeacherActivityCleanup, recordTeacherActivity, recordBrowserTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewStudentErasure } from '../mcp/teaching-impact.js';
@@ -12,6 +14,7 @@ import {
 	resources,
 	teachingContexts,
 	lessons,
+	assessmentDeadlines,
 	assessments,
 	rubricGroups,
 	rubricLines,
@@ -40,6 +43,7 @@ import { activeLessonFilter } from '../calendar/state.js';
 import { guardManagedLessons } from '../calendar/lesson-ownership.js';
 import { dossierGroupsMatch, emptyStudentContent, type StudentContent } from '../../domain/pedagogy.js';
 import type { RubricAssessment } from '../../domain/grading.js';
+import { preparationReferences } from '../../domain/contracts.js';
 import { moduleDraftSchema, moduleUpdateSchema, type rosterInputSchema } from '../../domain/teaching.js';
 import { currentAcademicYear } from '../../domain/academic-year.js';
 import { importFingerprint } from '../../domain/module-import.js';
@@ -470,7 +474,11 @@ export async function attachModule(
 		if (existing) error(409, 'Ce module est déjà rattaché à cette classe.');
 		const [module] = await tx.select().from(modules).where(eq(modules.id, input.moduleId));
 		if (module.pausedAt) {
-			const oldContexts = await tx.select().from(teachingContexts).where(eq(teachingContexts.moduleId, input.moduleId));
+			const oldContexts = await tx
+				.select()
+				.from(teachingContexts)
+				.where(eq(teachingContexts.moduleId, input.moduleId))
+				.orderBy(desc(teachingContexts.academicYear), asc(teachingContexts.id));
 			if (oldContexts.some((context) => context.classId && !context.archivedAt))
 				error(409, 'Ce module possède encore une classe active.');
 			const contextId = crypto.randomUUID();
@@ -486,6 +494,8 @@ export async function attachModule(
 				.from(publicModuleLinks)
 				.where(eq(publicModuleLinks.moduleId, module.id))
 				.limit(1);
+			const sourceContextId = link?.contextId ?? oldContexts[0]?.id;
+			if (sourceContextId) await copyCourseQuizzes(tx, sourceContextId, { moduleId: module.id, contextId });
 			if (link)
 				await tx.update(publicModuleLinks).set({ contextId, enabled: false }).where(eq(publicModuleLinks.id, link.id));
 			await tx
@@ -493,9 +503,7 @@ export async function attachModule(
 				.set({
 					pausedAt: null,
 					needsReview: true,
-					agentChanges: [
-						'Module repris : vérifiez la classe, le planning et publiez manuellement pour réactiver son lien'
-					]
+					agentChanges: ['Cours repris. Vérifiez la classe et le planning avant de réactiver le lien étudiant.']
 				})
 				.where(eq(modules.id, module.id));
 			await recordTeacherActivity(tx, 'attach_module');
@@ -563,7 +571,7 @@ export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id
 		description: record.description,
 		objectives: record.objectives,
 		sourcePath: record.sourcePath,
-		preparation: record.preparation,
+		preparation: preparationReferences(record.preparation.sourceLinks),
 		studentContent: scopeLessonSemesters(
 			record.studentContent,
 			schedule.map(({ id }) => id)
@@ -738,6 +746,13 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 				agentChanges: ['Copie indépendante : classe, grille et publication à vérifier']
 			})
 			.where(eq(modules.id, copied.id));
+		for (const context of source.contexts) {
+			await copyCourseQuizzes(tx, context.id, {
+				moduleId: copied.id,
+				contextId: copied.contexts[0].id,
+				rubricIds: ids
+			});
+		}
 		return getModule(tx, copied.id);
 	});
 }
@@ -859,7 +874,7 @@ function creationFingerprint(draft: ModuleDraft) {
 		description: draft.description,
 		objectives: draft.objectives,
 		sourcePath: draft.sourcePath,
-		preparation: draft.preparation,
+		preparation: preparationReferences(draft.preparation.sourceLinks),
 		studentContent: draft.studentContent ?? emptyStudentContent(),
 		reader: draft.reader ?? {},
 		resources: draft.resources,
@@ -982,7 +997,7 @@ export async function createModule(
 			description,
 			objectives,
 			sourcePath,
-			preparation,
+			preparation: preparationReferences(preparation.sourceLinks),
 			studentContent: draft.studentContent,
 			reader: draft.reader
 		});
@@ -996,13 +1011,15 @@ export async function updateModule(
 	id: string,
 	rawDraft: ModuleDraft & { expectedRevision: number },
 	pendingAssessments: PendingAssessment[] = [],
-	mode: 'form' | 'patch' = 'form'
+	mode: 'form' | 'patch' = 'form',
+	delivery: CourseDelivery = 'authorized'
 ) {
 	return db.transaction(async (tx) => {
 		const parsed = moduleUpdateSchema.safeParse(rawDraft);
 		if (!parsed.success) error(422, 'Vérifiez les informations et identités du module.');
 		const { expectedRevision, ...draft } = parsed.data;
 		const saved = await claimModule(tx, id, expectedRevision);
+		const finishDelivery = await prepareCourseDelivery(tx, id, delivery);
 		if (mode === 'form') {
 			const supplied = draft.studentContent;
 			const currentLessonIds = draft.contexts.flatMap(({ lessons }) => lessons.map(({ id }) => id));
@@ -1030,76 +1047,119 @@ export async function updateModule(
 				description,
 				objectives,
 				sourcePath,
-				preparation,
+				preparation: preparationReferences(preparation.sourceLinks),
 				studentContent: draft.studentContent,
 				...(draft.reader && { reader: draft.reader })
 			})
 			.where(eq(modules.id, id));
 		await writeModuleParts(tx, id, draft);
+		await finishDelivery?.();
 		await recordBrowserTeacherActivity(tx, 'update_module_draft');
 		return getModule(tx, id);
 	});
 }
 export async function getHomeData(db: Store, now = new Date(), requestedMonth?: string | null): Promise<HomeData> {
 	const academicYear = currentAcademicYear(now);
-	const [moduleList, next] = await Promise.all([
-		listModules(db),
+	const eventFields = {
+		id: lessons.id,
+		moduleId: modules.id,
+		contextId: teachingContexts.id,
+		classId: classes.id,
+		moduleTitle: modules.title,
+		className: classes.name,
+		academicYear: classes.academicYear,
+		title: lessons.title,
+		startsAt: lessons.startsAt,
+		endsAt: lessons.endsAt
+	};
+	const activeYear = and(
+		isNull(teachingContexts.archivedAt),
+		isNull(modules.pausedAt),
+		activeClassFilter(db),
+		eq(classes.academicYear, academicYear)
+	);
+	const courseClasses = db
+		.select({ moduleId: teachingContexts.moduleId, name: sql<string>`min(${classes.name})`.as('class_name') })
+		.from(teachingContexts)
+		.innerJoin(classes, eq(teachingContexts.classId, classes.id))
+		.where(and(isNull(teachingContexts.archivedAt), eq(classes.academicYear, academicYear), activeClassFilter(db)))
+		.groupBy(teachingContexts.moduleId)
+		.as('home_course_class');
+	const [moduleList, activeClasses, upcoming, next] = await Promise.all([
 		db
 			.select({
-				moduleId: modules.id,
+				id: modules.id,
+				title: modules.title,
+				pausedAt: modules.pausedAt,
+				className: courseClasses.name
+			})
+			.from(modules)
+			.leftJoin(courseClasses, eq(courseClasses.moduleId, modules.id))
+			.orderBy(sql`${modules.pausedAt} is not null`, asc(modules.title), asc(modules.id))
+			.limit(5),
+		db
+			.select({ id: classes.id, name: classes.name })
+			.from(classes)
+			.where(and(activeClassFilter(db), eq(classes.academicYear, academicYear)))
+			.orderBy(asc(classes.name), asc(classes.id))
+			.limit(5),
+		db
+			.select({
+				id: assessmentDeadlines.id,
+				title: assessments.title,
+				dueAt: assessmentDeadlines.dueAt,
 				contextId: teachingContexts.id,
-				classId: classes.id,
+				moduleId: modules.id,
 				moduleTitle: modules.title,
 				className: classes.name,
-				academicYear: classes.academicYear,
-				title: lessons.title,
-				startsAt: lessons.startsAt,
-				endsAt: lessons.endsAt
+				classId: classes.id
 			})
+			.from(assessmentDeadlines)
+			.innerJoin(assessments, eq(assessmentDeadlines.assessmentId, assessments.id))
+			.innerJoin(teachingContexts, eq(assessmentDeadlines.contextId, teachingContexts.id))
+			.innerJoin(classes, eq(teachingContexts.classId, classes.id))
+			.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
+			.where(and(activeYear, isNull(assessments.retiredAt), gte(assessmentDeadlines.dueAt, now)))
+			.orderBy(asc(assessmentDeadlines.dueAt), asc(assessmentDeadlines.id))
+			.limit(5),
+		db
+			.select(eventFields)
 			.from(lessons)
 			.innerJoin(teachingContexts, eq(lessons.contextId, teachingContexts.id))
 			.innerJoin(classes, eq(teachingContexts.classId, classes.id))
 			.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
-			.where(
-				and(
-					isNull(teachingContexts.archivedAt),
-					activeClassFilter(db),
-					eq(classes.academicYear, academicYear),
-					activeLessonFilter,
-					gte(lessons.endsAt, now)
-				)
-			)
+			.where(and(activeYear, activeLessonFilter, gte(lessons.endsAt, now)))
 			.orderBy(asc(lessons.startsAt))
 			.limit(1)
 	]);
 	const month = teachingCalendarMonth(next[0]?.startsAt ?? now, requestedMonth);
 	const calendarLessons = await db
-		.select({ startsAt: lessons.startsAt, endsAt: lessons.endsAt })
+		.select(eventFields)
 		.from(lessons)
 		.innerJoin(teachingContexts, eq(lessons.contextId, teachingContexts.id))
 		.innerJoin(classes, eq(teachingContexts.classId, classes.id))
-		.where(
-			and(
-				isNull(teachingContexts.archivedAt),
-				activeClassFilter(db),
-				eq(classes.academicYear, academicYear),
-				activeLessonFilter,
-				lt(lessons.startsAt, month.endsAt),
-				gt(lessons.endsAt, month.startsAt)
-			)
-		)
+		.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
+		.where(and(activeYear, activeLessonFilter, lt(lessons.startsAt, month.endsAt), gt(lessons.endsAt, month.startsAt)))
 		.orderBy(asc(lessons.startsAt));
 	const lessonTimes: NonNullable<HomeData['calendar']['lessonTimes']> = {};
 	for (const lesson of calendarLessons) {
 		for (const date of lessonDatesInMonth(month, [lesson])) {
 			(lessonTimes[date] ??= []).push({
+				...lesson,
 				startsAt: lesson.startsAt.toISOString(),
 				endsAt: lesson.endsAt.toISOString()
 			});
 		}
 	}
 	return {
-		modules: moduleList,
+		modules: moduleList.map(({ id, title, pausedAt, className }) => ({
+			id,
+			title,
+			paused: !!pausedAt,
+			classes: className ? [{ name: className }] : []
+		})),
+		classes: activeClasses,
+		upcomingDeadlines: upcoming.map((deadline) => ({ ...deadline, dueAt: deadline.dueAt.toISOString() })),
 		calendar: {
 			month: month.month,
 			lessonDates: lessonDatesInMonth(month, calendarLessons),

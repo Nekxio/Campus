@@ -110,12 +110,12 @@
 	</div>
 {/snippet}
 
-<div class="flex min-w-0 flex-col gap-3">
+<div class="@container flex min-w-0 flex-col gap-3">
 	<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
 		Exécutez la commande dans un terminal équipé de Codex ou de Claude Code. Puis choisissez les droits à accorder dans
 		Campus. Au premier accès, la lecture des modules suffit.
 	</p>
-	<div class="grid min-w-0 gap-4 md:grid-cols-2">
+	<div class="grid min-w-0 gap-4 @min-[40rem]:grid-cols-2">
 		{#each commands as command (command.key)}
 			{@render commandField(command)}
 		{/each}
@@ -123,13 +123,13 @@
 	<details class="group min-w-0">
 		<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-control text-sm font-medium">
 			<ChevronDownIcon class="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
-			Demander des droits supplémentaires avec Codex
+			Reconnecter Codex ou modifier ses droits
 		</summary>
 		<div class="mt-1 flex min-w-0 flex-col gap-3">
 			<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
-				Si Campus est déjà configuré dans Codex, cette commande ouvre une nouvelle demande couvrant tous les droits
-				enseignant disponibles. Dans Campus, choisissez les droits utiles ou cochez « Tout autoriser ». Le maintien de
-				l’accès après déconnexion se choisit séparément.
+				Après expiration ou révocation, gardez la configuration existante. Cette commande ouvre une nouvelle demande de
+				connexion dans le navigateur. Dans Campus, choisissez les droits utiles ou cochez « Tout autoriser ». Le
+				maintien de l’accès après déconnexion se choisit séparément.
 			</p>
 			{@render commandField(expanded)}
 		</div>

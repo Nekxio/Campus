@@ -17,6 +17,7 @@ import { instrumentDatabaseClient } from '../db/timing.js';
 import { createServerTiming } from '../server-timing.js';
 import { syncCalendarIfDue } from '../calendar/service.js';
 import type { CalendarOccurrence } from '../../domain/calendar-subscription.js';
+import { gradeExportStatus } from '../../domain/grade-export.js';
 let client: Client, db: Database, ids: Awaited<ReturnType<typeof seedGradingFixtures>>;
 beforeEach(async () => {
 	client = createClient({ url: ':memory:' });
@@ -60,52 +61,21 @@ const seedCalendar = async (teacherId = ids.teacher, contextId = ids.currentCont
 };
 
 describe('Annual calendar removal', () => {
-	it('removes the complete teacher connection across years and preserves manual lessons, other teachers and publications', async () => {
-		const calendar = await seedCalendar(ids.teacher, ids.secondContext);
-		const anotherTeacher = crypto.randomUUID();
-		await db
-			.insert(t.user)
-			.values({ id: anotherTeacher, name: 'Other teacher', email: 'other@example.test', role: 'teacher' });
-		const other = await seedCalendar(anotherTeacher, ids.oldContext);
-		const beforeLessons = await db.select().from(t.lessons);
-		const beforePublications = await db.select().from(t.modulePublications);
-		const [beforeContext] = await db
-			.select()
-			.from(t.teachingContexts)
-			.where(eq(t.teachingContexts.id, ids.secondContext));
-		const [beforeModule] = await db.select().from(t.modules).where(eq(t.modules.id, ids.secondModule));
+	it('keeps the feed, future preparation and unrelated revisions on closing another year, including a retry', async () => {
+		const { lessonId } = await seedCalendar(ids.teacher, ids.secondContext);
+		const before = await db.select().from(t.lessons).where(eq(t.lessons.id, lessonId));
+		const mappings = await db.select().from(t.calendarMappings);
+		const subscription = await db.select().from(t.calendarSubscriptions);
+		const [future] = await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.id, ids.secondContext));
 		const preview = (await getAnnualData(db, ids.teacher, '2025-2026')).selected!;
-		expect(preview.calendarCleanup).toEqual({ connection: true, lessons: 1, otherYearLessons: 1 });
 		expect(JSON.stringify(preview)).not.toContain('fictional.ics');
-		expect(JSON.stringify(preview)).not.toContain('Private lesson notes');
 		const command = await action('purge', '2025-2026');
 		const receipt = await decideAnnualYear(db, ids.teacher, command);
-		expect(receipt.calendar).toEqual({ connection: true, lessons: 1 });
-		expect(
-			await db.select().from(t.calendarSubscriptions).where(eq(t.calendarSubscriptions.teacherId, ids.teacher))
-		).toEqual([]);
-		expect(await db.select().from(t.calendarMappings).where(eq(t.calendarMappings.teacherId, ids.teacher))).toEqual([]);
-		expect(await db.select().from(t.calendarLessons).where(eq(t.calendarLessons.lessonId, calendar.lessonId))).toEqual(
-			[]
-		);
-		expect(await db.select().from(t.lessons)).toEqual(
-			beforeLessons.filter((lesson) => lesson.id !== calendar.lessonId)
-		);
-		expect(
-			await db.select().from(t.calendarLessons).where(eq(t.calendarLessons.lessonId, other.lessonId))
-		).toHaveLength(1);
-		expect(await db.select().from(t.modulePublications)).toEqual(beforePublications);
-		const [afterContext] = await db
-			.select()
-			.from(t.teachingContexts)
-			.where(eq(t.teachingContexts.id, ids.secondContext));
-		const [afterModule] = await db.select().from(t.modules).where(eq(t.modules.id, ids.secondModule));
-		expect(afterContext.revision).toBe(beforeContext.revision + 1);
-		expect(afterModule.revision).toBe(beforeModule.revision + 1);
-		expect(afterContext.archivedAt).toBeNull();
-		const nextCalendar = await seedCalendar();
+		expect(await db.select().from(t.lessons).where(eq(t.lessons.id, lessonId))).toEqual(before);
+		expect(await db.select().from(t.calendarMappings)).toEqual(mappings);
+		expect(await db.select().from(t.calendarSubscriptions)).toEqual(subscription);
+		expect(await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.id, future.id))).toEqual([future]);
 		expect(await decideAnnualYear(db, ids.teacher, command)).toEqual(receipt);
-		expect(await db.select().from(t.lessons).where(eq(t.lessons.id, nextCalendar.lessonId))).toHaveLength(1);
 	});
 	it('preserves the connection and imported lessons on archive and reopen', async () => {
 		await seedCalendar();
@@ -116,21 +86,16 @@ describe('Annual calendar removal', () => {
 		expect(await db.select().from(t.calendarSubscriptions)).toEqual(subscriptions);
 		expect(await db.select().from(t.lessons)).toEqual(lessons);
 	});
-	it('rejects connection and imported-lesson changes outside the reviewed school year', async () => {
+	it('allows an unrelated edit, but rejects a change to the reviewed annual lesson', async () => {
 		const calendar = await seedCalendar();
 		const command = await action('purge', '2025-2026');
-		await db
-			.update(t.calendarSubscriptions)
-			.set({ url: 'https://school.pronote-campus.net/hp/Telechargements/ical/changed.ics' })
-			.where(eq(t.calendarSubscriptions.teacherId, ids.teacher));
-		await expect(decideAnnualYear(db, ids.teacher, command)).rejects.toMatchObject({ status: 409 });
-		const fresh = await action('purge', '2025-2026');
-		await db
-			.update(t.lessons)
-			.set({ recap: 'Updated future-year preparation' })
-			.where(eq(t.lessons.id, calendar.lessonId));
-		await expect(decideAnnualYear(db, ids.teacher, fresh)).rejects.toMatchObject({ status: 409 });
-		expect(await db.select().from(t.calendarSubscriptions)).toHaveLength(1);
+		const selected = await action('purge');
+		await db.update(t.lessons).set({ recap: 'Updated teaching material' }).where(eq(t.lessons.id, calendar.lessonId));
+		await expect(decideAnnualYear(db, ids.teacher, selected)).rejects.toMatchObject({ status: 409 });
+		await expect(decideAnnualYear(db, ids.teacher, command)).resolves.toMatchObject({ academicYear: '2025-2026' });
+		expect(await db.select().from(t.lessons).where(eq(t.lessons.id, calendar.lessonId))).toMatchObject([
+			{ recap: 'Updated teaching material' }
+		]);
 	});
 	it('rolls calendar deletion back with the annual transaction', async () => {
 		await seedCalendar();
@@ -144,7 +109,7 @@ describe('Annual calendar removal', () => {
 		expect(await db.select().from(t.calendarSubscriptions)).toEqual(subscriptions);
 		expect(await db.select().from(t.lessons)).toEqual(lessons);
 	});
-	it('does not let an in-flight synchronization recreate a purged connection', async () => {
+	it('keeps an unrelated in-flight synchronization valid after closure', async () => {
 		await seedCalendar();
 		let completeFeed!: (events: CalendarOccurrence[]) => void;
 		const loadFeed = vi.fn(
@@ -157,10 +122,12 @@ describe('Annual calendar removal', () => {
 		await vi.waitFor(() => expect(loadFeed).toHaveBeenCalledOnce());
 		await decideAnnualYear(db, ids.teacher, await action('purge', '2025-2026'));
 		completeFeed([]);
-		expect(await sync).toBe(false);
-		expect(await db.select().from(t.calendarSubscriptions)).toEqual([]);
-		expect(await db.select().from(t.calendarMappings)).toEqual([]);
-		expect(await db.select().from(t.calendarLessons)).toEqual([]);
+		await sync;
+		expect(await db.select().from(t.calendarSubscriptions)).toMatchObject([
+			{ active: true, lastSuccess: new Date('2026-11-01T08:00:00Z'), leaseToken: null }
+		]);
+		expect(await db.select().from(t.calendarMappings)).toHaveLength(1);
+		expect(await db.select().from(t.calendarLessons)).toHaveLength(1);
 	});
 });
 async function action(kind: AnnualAction['action'], year = '2026-2027'): Promise<AnnualAction> {
@@ -198,6 +165,57 @@ async function completeClass() {
 		}
 }
 describe('Annual lifecycle', () => {
+	it('reviews multiple finalized classes within a bounded SQL request budget', async () => {
+		await completeClass();
+		const grid = await getGradeGrid(db, ids.module, ids.currentContext);
+		const { calculated } = gradeExportStatus(grid);
+		const [context] = await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.id, ids.currentContext));
+		const finalizedAt = new Date('2026-11-01T08:00:00Z');
+		const contexts = [{ id: context.id, moduleId: context.moduleId }];
+		for (let index = 0; index < 9; index++) {
+			const moduleId = crypto.randomUUID();
+			await db.insert(t.modules).values({ id: moduleId, title: `Fictional module ${index + 1}` });
+			const id = crypto.randomUUID();
+			await db.insert(t.teachingContexts).values({ ...context, id, moduleId });
+			contexts.push({ id, moduleId });
+		}
+		for (const { id, moduleId } of contexts) {
+			const rubric = {
+				...grid.rubric!,
+				module: { ...grid.rubric!.module, id: moduleId },
+				contexts: grid.rubric!.contexts.map((row) => ({ ...row, id }))
+			};
+			await db.insert(t.gradeFinalizations).values({ contextId: id, revision: 1, finalizedAt, rubric });
+			await db.insert(t.finalizedStudentGrades).values(
+				calculated.slice(0, id === contexts.at(-1)?.id ? -1 : calculated.length).map(({ student, calculation }) => ({
+					contextId: id,
+					studentId: student.id,
+					name: student.name,
+					corrections: [],
+					calculation
+				}))
+			);
+		}
+		const timing = createServerTiming();
+		const measured = createDatabase(instrumentDatabaseClient(client, timing));
+		const { selected } = await getAnnualData(measured, ids.teacher, '2026-2027');
+		for (const { id, moduleId } of contexts) {
+			const expected = gradeExportStatus(await getGradeGrid(db, moduleId, id));
+			expect(selected!.contexts.find((row) => row.id === id)?.pdf).toEqual({
+				ready: expected.ready,
+				reason: expected.reason,
+				complete: expected.complete,
+				total: expected.total
+			});
+		}
+		expect(selected!.contexts.find((row) => row.id === context.id)?.pdf.ready).toBe(true);
+		expect(selected!.contexts.find((row) => row.id === contexts.at(-1)?.id)?.pdf).toMatchObject({
+			ready: false,
+			complete: calculated.length - 1
+		});
+		expect(Number(/desc="(\d+) calls"/.exec(timing.header())?.[1])).toBeLessThanOrEqual(12);
+	});
+
 	it('bounds an annual decision with mixed continuation and pause choices, including an exact retry', async () => {
 		const extra = await createClass(db, { name: 'Fictional second class', academicYear: '2026-2027' });
 		const extraModule = crypto.randomUUID();
@@ -224,7 +242,7 @@ describe('Annual lifecycle', () => {
 		expect((await getAnnualData(db, ids.teacher)).selected).toBeNull();
 		const { selected } = await getAnnualData(db, ids.teacher, '2026-2027');
 		expect(selected!.removed).toEqual({
-			classes: 1,
+			classes: 0,
 			students: 12,
 			corrections: 30,
 			scores: expect.any(Number),
@@ -249,7 +267,7 @@ describe('Annual lifecycle', () => {
 			publications: 0
 		});
 		expect(JSON.stringify(selected)).not.toContain('Aline Moreau');
-		expect(JSON.stringify(selected)).not.toContain('Teacher-only preparation');
+		expect(JSON.stringify(selected)).not.toContain('Teacher-only reference');
 		expect(selected!.reviewToken).toMatch(/^[a-f0-9]{64}$/);
 	});
 	it('archives classes even without modules and blocks stale manual and MCP writes', async () => {
@@ -291,15 +309,20 @@ describe('Annual lifecycle', () => {
 		expect((await getClassesData(db, ids.currentClass)).selected).not.toBeNull();
 	});
 	it('purges exactly a year, cascades private records and retains modules/calendar/publication/auth', async () => {
+		await db
+			.update(t.lessons)
+			.set({ recap: 'Former lesson recap', toDo: 'Former lesson task' })
+			.where(eq(t.lessons.contextId, ids.oldContext));
 		const state = await getAnnualData(db, ids.teacher, '2025-2026');
 		const oldHistory = await getAnnualHistory(db, '2025-2026', ids.oldContext);
+		expect(oldHistory.lessons).toMatchObject([{ recap: '', toDo: '' }]);
 		const modules = await db.select().from(t.modules);
 		const publications = await db.select().from(t.modulePublications);
 		const auth = await db.select().from(t.user);
 		const command = await action('purge', '2025-2026');
 		const receipt = await decideAnnualYear(db, ids.teacher, command);
 		expect(receipt.removed).toEqual(state.selected!.removed);
-		expect(await db.select().from(t.classes).where(eq(t.classes.id, ids.oldClass))).toEqual([]);
+		expect(await db.select().from(t.classes).where(eq(t.classes.id, ids.oldClass))).toHaveLength(1);
 		expect(await db.select().from(t.students).where(eq(t.students.id, ids.oldStudent))).toEqual([]);
 		expect(await db.select().from(t.corrections).where(eq(t.corrections.contextId, ids.oldContext))).toEqual([]);
 		expect(
@@ -379,7 +402,7 @@ describe('Annual lifecycle', () => {
 			.where(eq(t.teachingContexts.id, ids.currentContext));
 		await expect(getAnnualData(db, ids.teacher, '2025-2026')).rejects.toMatchObject({ status: 409 });
 	});
-	it('preserves the pedagogical snapshot privately when pausing and removes the class and private graph', async () => {
+	it('preserves the pedagogical snapshot privately when pausing and retains the class and clears its roster', async () => {
 		await db
 			.update(t.modules)
 			.set({ description: 'Fictional published module', objectives: ['Understand the demo'] })

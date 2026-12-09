@@ -242,6 +242,16 @@
 					? 'Votre accueil s’ouvrira automatiquement après la création. Votre clé d’accès suffira pour revenir.'
 					: 'Utilisez l’appareil sur lequel votre clé est disponible. Une invitation est nécessaire pour activer votre accès.'}
 			</p>
+			{#if mode === 'sign-in'}
+				<details class="mt-3 text-sm">
+					<summary class="min-h-11 cursor-pointer py-3 font-medium">Clé d’accès perdue ou nouvel appareil</summary>
+					<p>
+						Essayez une autre clé déjà associée au compte ou votre gestionnaire de clés. Si aucune clé ne fonctionne,
+						demandez à la personne qui gère le déploiement de révoquer les anciens accès et de vous inviter de nouveau
+						avec la même adresse. Vos cours et vos corrections sont conservés.
+					</p>
+				</details>
+			{/if}
 		</section>
 	{/snippet}
 	<div class="access-main">

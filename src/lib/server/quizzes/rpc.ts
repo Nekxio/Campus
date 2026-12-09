@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { idSchema } from '../../domain/contracts.js';
+import { quizAccessCodeSchema } from '../../domain/quiz-admission.js';
 import { quizGradeWriteSchema, type QuizGradeReceipt } from '../../domain/quiz-content.js';
 import {
 	quizDelegatedRoomCommandSchema,
@@ -50,6 +51,14 @@ export const quizDelegatedRoomReplaySchema = z.strictObject({
 export const quizRoomRpcInputSchema = z.discriminatedUnion('method', [
 	z.strictObject({ method: z.literal('initialize'), input: quizSessionCreateSchema }),
 	z.strictObject({ method: z.literal('teacherState') }),
+	z.strictObject({ method: z.literal('accessCode'), participantId: idSchema }),
+	z.strictObject({ method: z.literal('admissionCodes'), exclude: z.array(idSchema) }),
+	z.strictObject({ method: z.literal('resolveAccessCode'), code: quizAccessCodeSchema }),
+	z.strictObject({
+		method: z.literal('claimAccessCode'),
+		code: quizAccessCodeSchema,
+		actor: quizParticipantActorSchema
+	}),
 	quizGradeTransferSchema.extend({ method: z.literal('reportGrade') }),
 	quizDelegatedGradeTransferSchema.extend({ method: z.literal('reportDelegatedGrade') }),
 	quizDelegatedRoomReplaySchema.extend({ method: z.literal('replayTeacherCommand') }),
@@ -57,7 +66,8 @@ export const quizRoomRpcInputSchema = z.discriminatedUnion('method', [
 		method: z.literal('command'),
 		actor: quizSessionActorSchema,
 		command: quizSessionCommandSchema,
-		delegated: quizDelegatedRoomGuardSchema.optional()
+		delegated: quizDelegatedRoomGuardSchema.optional(),
+		uninitializedLobby: quizLobbyRetirementSchema.optional()
 	}),
 	z.strictObject({ method: z.literal('createRetake'), input: quizRetakeCreateSchema }),
 	z.strictObject({
@@ -115,6 +125,10 @@ export type QuizRoomRpcError = z.infer<typeof quizRoomRpcErrorSchema>;
 export type QuizRoomRpcValues = {
 	initialize: QuizTeacherProjection;
 	teacherState: QuizTeacherProjection;
+	accessCode: string;
+	admissionCodes: { id: string; code: string }[];
+	resolveAccessCode: string;
+	claimAccessCode: { joined: true };
 	reportGrade: QuizGradeReceipt;
 	reportDelegatedGrade: QuizGradeReceipt;
 	replayTeacherCommand: QuizSessionReceipt | null;

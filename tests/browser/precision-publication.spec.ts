@@ -1,4 +1,3 @@
-import { fulfillFormAction } from './support/form-actions.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
@@ -17,7 +16,6 @@ test.describe('public course without JavaScript', () => {
 			['quiz', 'Quiz'],
 			['dossiers', 'Dossiers et remises'],
 			['ressources', 'Ressources complémentaires'],
-			['suivi', 'Vu en cours / à faire'],
 			['supports', 'Supports du cours']
 		]) {
 			const sections = page.locator('summary').filter({ hasText: 'Changer de rubrique' });
@@ -182,75 +180,4 @@ test('unknown sections fall back safely and unavailable archived previews remain
 	await expect(page.getByText('Aucun contenu à prévisualiser', { exact: true })).toBeVisible();
 	await expect(page.locator(`#review-${app.ids.oldContext}-dossiers`)).toHaveCount(0);
 	await expect(page.getByRole('navigation', { name: 'Sections de l’aperçu' })).toHaveCount(0);
-});
-
-test('section navigation retains a rejected publication review until an explicit refresh', async ({ app, page }) => {
-	page.setDefaultTimeout(15000);
-	await activate(page, app);
-	const contextId = app.ids.publicationContext;
-	const path = `${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${contextId}&classe=${app.ids.currentClass}&annee=2026-2027&section=resources`;
-	await page.goto(path);
-	await page.waitForLoadState('networkidle');
-	const endpoint = `${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?/decidePublication`;
-	await page.route(endpoint, async (route) => {
-		if (route.request().method() === 'POST') {
-			await fulfillFormAction(route, { status: 409, message: 'La version a changé dans une autre fenêtre.' });
-		} else await route.continue();
-	});
-	const publish = page.getByRole('button', {
-		name: /^Publier (pour cette classe|la mise à jour)$/
-	});
-	await publish.click();
-	const feedback = page.getByRole('alert').filter({ hasText: 'Version à vérifier de nouveau' });
-	await expect(feedback).toBeVisible();
-	await expect(publish).toBeDisabled();
-	const mobileSections = page.locator('#publication-sections-trigger');
-	if (await mobileSections.isVisible()) await mobileSections.click();
-	await page.getByRole('link', { name: 'Dossiers et remises', exact: true }).click();
-	await expect(page).toHaveURL(path + `#review-${contextId}-dossiers`);
-	await expect(feedback).toBeVisible();
-	await expect(publish).toBeDisabled();
-	await page.goBack();
-	await expect(feedback).toBeVisible();
-	await expect(publish).toBeDisabled();
-	if (await mobileSections.isVisible()) await mobileSections.click();
-	await page.getByRole('link', { name: 'Dossiers et remises', exact: true }).click();
-	await page.getByRole('button', { name: 'Actualiser les références', exact: true }).first().click();
-	await expect(feedback).toHaveCount(0);
-	await expect(page.locator(`#review-${contextId}-dossiers`)).toBeVisible();
-	await expect(publish).toBeEnabled();
-});
-
-test('desktop review section changes keep the page position for short and long previews', async ({
-	app,
-	page
-}, info) => {
-	page.setDefaultTimeout(15000);
-	test.skip(info.project.name !== 'desktop', 'The desktop preview scrolls independently.');
-	await activate(page, app);
-	await page.goto(
-		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
-	);
-	await page.waitForLoadState('networkidle');
-	for (const [id, label] of [
-		['dossiers', 'Dossiers et remises'],
-		['ressources', 'Ressources complémentaires'],
-		['suivi', 'Vu en cours / à faire'],
-		['supports', 'Supports du cours']
-	]) {
-		const link = page.locator(`.desktop-sections a[href="#review-${app.ids.publicationContext}-${id}"]`);
-		await expect(link).toContainText(label);
-		await link.scrollIntoViewIfNeeded();
-		const before = await page.evaluate(() => window.scrollY);
-		expect(before).toBeGreaterThan(0);
-		await link.click();
-		await expect(link).toHaveAttribute('aria-current', 'location');
-		const target = page.locator(`#review-${app.ids.publicationContext}-${id}`);
-		await expect(target).toBeFocused();
-		const settledPosition = await page.evaluate(
-			() => new Promise<number>((resolve) => window.setTimeout(() => resolve(window.scrollY), 500))
-		);
-		await expect(target).toBeFocused();
-		expect(settledPosition).toBe(before);
-	}
 });

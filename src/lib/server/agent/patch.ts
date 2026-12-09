@@ -1,3 +1,4 @@
+import { prepareCourseDelivery } from '../teaching/publications.js';
 import { recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
@@ -98,9 +99,12 @@ export async function patchModule(
 	teacherId: string,
 	value: ModulePatchImport,
 	approval?: ApprovalGuard,
-	activityAction: 'patch_module_draft' | 'update_module_draft' = 'patch_module_draft'
+	activityAction: 'patch_module_draft' | 'update_module_draft' = 'patch_module_draft',
+	mayShare = false
 ): Promise<ImportReceipt> {
 	const input = patchModuleImportSchema.parse(value);
+	if (input.shareSaved && !mayShare)
+		error(403, 'La modification des contenus visibles nécessite le droit de diffusion.');
 	const fingerprint = await importFingerprint({ action: 'patch', input });
 	return db.transaction(async (tx) => {
 		const [replay] = await tx
@@ -114,6 +118,7 @@ export async function patchModule(
 			return replay.receipt;
 		}
 		await approval?.check(tx, () => reviewModulePatch(tx, input));
+		const finishDelivery = await prepareCourseDelivery(tx, input.moduleId, input.shareSaved ? 'authorized' : 'private');
 		const original = await getModule(tx, input.moduleId);
 		const patch = input.patch;
 		const remove = input.remove ?? {};
@@ -146,7 +151,10 @@ export async function patchModule(
 			...patch,
 			reader: patch.reader === null ? {} : patch.reader && { ...original.reader, ...patch.reader },
 			expectedRevision: input.expectedRevision,
-			preparation: { ...original.preparation, ...patch.preparation },
+			preparation: {
+				...original.preparation,
+				sourceLinks: patch.preparation?.sourceLinks ?? original.preparation.sourceLinks
+			},
 			studentContent: patchStudentContent(content, patch.studentContent, remove),
 			resources: mergeIdentified(original.resources, patch.resources, remove.resources),
 			contexts: mergeIdentified(original.contexts, patch.contexts).map((context) => ({
@@ -177,7 +185,7 @@ export async function patchModule(
 			!remove.resourceGroups;
 		const saved = rubricOnly
 			? original
-			: await updateModule(tx, input.moduleId, draft, input.rubric?.assessments, 'patch');
+			: await updateModule(tx, input.moduleId, draft, input.rubric?.assessments, 'patch', 'deferred');
 		if (changesRubric) {
 			const current = await getRubricForWrite(tx, saved.id);
 			const update = input.rubric;
@@ -237,14 +245,15 @@ export async function patchModule(
 							...(update?.contexts?.find((item) => item.id === context.id)?.deadlines ?? [])
 						]
 					}))
-				})
+				}),
+				'deferred'
 			);
 		}
 		const changes = [
 			...(patch.title !== undefined || patch.description !== undefined || patch.objectives !== undefined
 				? ['Informations du module modifiées']
 				: []),
-			...(patch.preparation ? ['Préparation privée modifiée'] : []),
+			...(patch.preparation?.sourceLinks ? ['Références privées modifiées'] : []),
 			...(patch.resources || remove.resources ? ['Liens étudiants modifiés'] : []),
 			...(patch.studentContent ||
 			remove.exercises ||
@@ -266,6 +275,7 @@ export async function patchModule(
 			})
 			.where(eq(modules.id, saved.id));
 		const final = await getModule(tx, saved.id);
+		await finishDelivery?.();
 		const receipt: ImportReceipt = {
 			version: 1,
 			action: 'update',

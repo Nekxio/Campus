@@ -1,4 +1,5 @@
 {
 	"extends": "../../scripts/tsconfig.json",
+	"compilerOptions": { "paths": { "#lib/*": ["../../src/lib/*"] } },
 	"include": ["./**/*.ts", "../../playwright.config.ts", "../../scripts/browser-fixture.ts"]
 }

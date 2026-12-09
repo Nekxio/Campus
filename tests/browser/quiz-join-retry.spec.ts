@@ -1,3 +1,4 @@
+import { personalQuizCode } from './support/quiz-admission.js';
 import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fixtures.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
@@ -16,13 +17,18 @@ for (const failure of ['prepared reload', 'corrected name', 'lost claim response
 		expect(opened.status()).toBe(200);
 		await context.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }));
 		await page.goto(url);
-		const name = page.getByLabel('Votre prénom et nom', { exact: true });
-		await name.selectOption(fixture.roster[0].id);
+		const codes = await Promise.all(
+			fixture.roster
+				.slice(0, 2)
+				.map((person) => personalQuizCode(context.request, app.origin, fixture.runId, person.id))
+		);
+		const name = page.getByLabel('Code individuel', { exact: true });
+		await name.fill(codes[0]);
 		const join = page.getByRole('button', { name: 'Rejoindre la salle', exact: true });
 		if (failure === 'two tabs') {
 			const second = await context.newPage();
 			await second.goto(url);
-			await second.getByLabel('Votre prénom et nom', { exact: true }).selectOption(fixture.roster[1].id);
+			await second.getByLabel('Code individuel', { exact: true }).fill(codes[1]);
 			const admissionResponses: number[] = [];
 			context.on('response', (response) => {
 				if (new URL(response.url()).pathname === path && ['PUT', 'POST'].includes(response.request().method()))
@@ -62,11 +68,12 @@ for (const failure of ['prepared reload', 'corrected name', 'lost claim response
 		expect(cookie?.path).toBe(path);
 		if (failure === 'prepared reload' || failure === 'corrected name') {
 			const prepared = await (await context.request.get(app.origin + path)).json();
-			expect(prepared).toMatchObject({ joined: false, preparedParticipantId: fixture.roster[0].id });
+			expect(prepared).toMatchObject({ joined: false });
+			expect(prepared).not.toHaveProperty('roster');
 			await page.reload();
-			await expect(name).toHaveValue(fixture.roster[0].id);
+			await expect(name).toHaveValue('');
 			await expect(name).toBeEnabled();
-			if (failure === 'corrected name') await name.selectOption(fixture.roster[1].id);
+			await name.fill(failure === 'corrected name' ? codes[1] : codes[0]);
 			await join.click();
 		} else {
 			const room = await (await context.request.get(app.origin + teacherPath)).json();

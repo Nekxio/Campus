@@ -1,6 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="campus-title">
 	<title id="campus-title">Campus</title>
-	<style>:root { --primary: oklch(0.48 0.19 263); --primary-foreground: #ffffff; }</style>
-	<rect width="64" height="64" rx="8" fill="var(--primary)" />
-	<path d="M44 20a17 17 0 1 0 0 24" fill="none" stroke="var(--primary-foreground)" stroke-width="7" stroke-linecap="round" />
+	<style>:root { --primary: #aa391d; --primary-foreground: #fdfcf9; }</style>
+	<rect width="64" height="64" rx="13" fill="var(--primary)" />
+	<g fill="none" stroke="var(--primary-foreground)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+		<path d="M12 17c7-1 14 1 20 6 6-5 13-7 20-6v27c-7-1-14 1-20 6-6-5-13-7-20-6z"/>
+		<path d="M32 24v25m-13-23c3 0 5 1 7 2m12 0c2-1 4-2 7-2"/>
+	</g>
 </svg>

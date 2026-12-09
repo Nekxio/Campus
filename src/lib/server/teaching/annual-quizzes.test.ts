@@ -1,4 +1,4 @@
-import { listTeacherActivity } from '../mcp/activity.js';
+import { listTeacherActivity, withTeacherActivity } from '../mcp/activity.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -7,6 +7,8 @@ import { createDatabase, type Database } from '../db/index.js';
 import * as t from '../db/schema.js';
 import { seedFoundationFixtures } from '../db/testing/fixtures.js';
 import { decideAnnualYear, getAnnualData, resumeAnnualQuizCleanup } from './annual.js';
+import { changeStudent } from './service.js';
+import { studentErasureTarget } from './student-erasure.js';
 import type { AnnualAction } from '../../domain/annual.js';
 
 let client: Client;
@@ -229,6 +231,58 @@ describe('Annual quiz lifecycle boundaries', () => {
 		await expect(decideAnnualYear(db, ids.teacher, { ...command, action: 'archive' })).rejects.toMatchObject({
 			status: 409
 		});
+	});
+
+	it('finishes individual erasure only after the remaining annual room is purged', async () => {
+		const rooms = [await run('closed'), await run('closed')].sort();
+		const otherRoom = await run('closed', ids.oldContext);
+		const stageErasure = async (classId: string, studentId: string) => {
+			const [classRow] = await db.select().from(t.classes).where(eq(t.classes.id, classId));
+			const [student] = await db.select().from(t.students).where(eq(t.students.id, studentId));
+			return withTeacherActivity({ teacherId: ids.teacher, kind: 'teacher' }, () =>
+				changeStudent(db, classId, studentId, {
+					expectedRevision: student.revision,
+					classRevision: classRow.revision,
+					confirm: true
+				})
+			);
+		};
+		const studentId = ids.students[0];
+		await expect(stageErasure(ids.currentClass, studentId)).resolves.toEqual({ remaining: 2 });
+		await expect(stageErasure(ids.oldClass, ids.oldStudent)).resolves.toEqual({ remaining: 1 });
+		const erasure = async (id: string) =>
+			(
+				await db
+					.select()
+					.from(t.studentErasures)
+					.where(eq(t.studentErasures.target, await studentErasureTarget(id)))
+			)[0];
+		const original = await erasure(studentId);
+		const untouched = await erasure(ids.oldStudent);
+		const command = await action('purge');
+		await expect(
+			decideAnnualYear(db, ids.teacher, command, {
+				purgeQuizRun: async (id) => {
+					if (id === rooms[1]) throw new Error('Fictional transport failure');
+				}
+			})
+		).rejects.toThrow('Fictional transport failure');
+		expect(await erasure(studentId)).toEqual({ ...original, pendingRoomIds: [rooms[1]] });
+		const resume = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+		expect(await resumeAnnualQuizCleanup(db, ids.teacher, command.academicYear, { purgeQuizRun: resume })).toEqual({
+			remaining: 0
+		});
+		expect(resume.mock.calls.flat()).toEqual([rooms[1]]);
+		expect(await erasure(studentId)).toEqual({ ...original, pendingParticipantId: null, pendingRoomIds: [] });
+		expect(await erasure(ids.oldStudent)).toEqual({ ...untouched, pendingRoomIds: [otherRoom] });
+		const activity = await listTeacherActivity(db, ids.teacher);
+		expect(
+			activity
+				.filter((entry) => entry.action === 'delete_student')
+				.map((entry) => entry.outcome)
+				.sort()
+		).toEqual(['cleanup_pending', 'succeeded']);
+		await expect(decideAnnualYear(db, ids.teacher, command)).resolves.toMatchObject({ requestId: command.requestId });
 	});
 
 	it('bounds each cleanup request and converges after two concurrent resumes and an unobserved reply', async () => {

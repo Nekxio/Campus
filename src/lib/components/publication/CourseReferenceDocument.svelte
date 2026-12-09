@@ -16,7 +16,8 @@
 		href,
 		onCourseLink,
 		anchorId,
-		resolveLink
+		resolveLink,
+		showHeading = true
 	}: {
 		reference: CourseReferenceDocumentData;
 		idPrefix: string;
@@ -26,6 +27,7 @@
 		onCourseLink: CourseLinkClick;
 		anchorId: (anchor: string) => string;
 		resolveLink: (link: string) => string | undefined;
+		showHeading?: boolean;
 	} = $props();
 
 	const sections = $derived(
@@ -43,13 +45,17 @@
 	);
 </script>
 
-<Button variant="ghost" class="min-h-11 w-fit px-0" href={returnLink.url} onclick={onCourseLink}>
-	<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
-	{returnLink.label}
-</Button>
+{#if showHeading}
+	<Button variant="ghost" class="min-h-11 w-fit px-0" href={returnLink.url} onclick={onCourseLink}>
+		<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+		{returnLink.label}
+	</Button>
+{/if}
 
 <WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-6">
-	<h3 id={`${idPrefix}-reference-title`} tabindex="-1" class="panel-title wrap-anywhere">{reference.title}</h3>
+	{#if showHeading}
+		<h3 id={`${idPrefix}-reference-title`} tabindex="-1" class="panel-title wrap-anywhere">{reference.title}</h3>
+	{/if}
 	{#if sections.length > 1}
 		<nav aria-label="Dans ce document" class="flex flex-wrap gap-x-4 border-b">
 			{#each sections as section (section.id)}

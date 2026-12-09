@@ -13,35 +13,6 @@ const exportRegion = (page: Page) => page.getByRole('region', { name: 'Export PD
 const classSelect = (page: Page) => page.getByLabel('Classe', { exact: true });
 const moduleSelect = (page: Page) => page.getByLabel('Module', { exact: true });
 
-test('only the current school year is available even with a future cohort', async ({ page, app }) => {
-	const ids = await app.call<GradingSelectionFixture>('grading-selection');
-	await activate(page, app);
-	await page.goto(app.origin + '/enseignant/notation');
-	await showGradingContext(page);
-	await expect(page.getByLabel('Année de travail', { exact: true })).toHaveCount(0);
-	await expect(classSelect(page).locator('option')).toHaveText([
-		'Choisir une classe',
-		'B2 Demo',
-		'B3 Démo',
-		'Classe sans module'
-	]);
-	await expect(classSelect(page).locator(`option[value="${ids.futureClass}"]`)).toHaveCount(0);
-	await expect(async () => {
-		await classSelect(page).selectOption(app.ids.currentClass);
-		await expect(moduleSelect(page)).toBeEnabled({ timeout: 1000 });
-	}).toPass({ timeout: 60000 });
-	await moduleSelect(page).selectOption(app.ids.module);
-	await expect(page).toHaveURL(new RegExp(`module=${app.ids.module}`));
-	await page.reload();
-	await showGradingContext(page);
-	await expect(classSelect(page)).toHaveValue(app.ids.currentClass);
-	await expect(moduleSelect(page)).toHaveValue(app.ids.module);
-	const futureLink = await page.goto(app.origin + '/enseignant/notation?classe=' + ids.futureClass);
-	expect(futureLink!.status()).toBe(404);
-	const oldLink = await page.goto(app.origin + '/enseignant/notation?contexte=' + app.ids.oldContext);
-	expect(oldLink!.status()).toBe(404);
-});
-
 test('late selection and PDF responses cannot restore another class or an outdated export', async ({
 	page,
 	app

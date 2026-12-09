@@ -1,3 +1,4 @@
+import { patchModule } from '../agent/patch.js';
 import { beforeEach, afterEach, describe, it, expect } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -76,6 +77,71 @@ async function command(action: 'publish' | 'unpublish' = 'publish', contextId = 
 const publish = async () => decidePublication(db, ids.teacher, ids.module, await command());
 
 describe('Public snapshots and teacher decisions', () => {
+	it('delivers an ordinary teacher save immediately and keeps private references outside the projection', async () => {
+		await publish();
+		const module = await getModule(db, ids.module);
+		const draft = editableModule(module);
+		draft.description = 'Updated for the students';
+		draft.preparation.sourceLinks = [{ label: 'Teacher-only material', url: 'https://example.test/teacher' }];
+		await updateModule(db, module.id, { ...draft, expectedRevision: module.revision });
+		const visible = await getPublicModule(db, ids.currentContext);
+		expect(visible.snapshot.description).toBe(draft.description);
+		expect(JSON.stringify(visible)).not.toContain('Teacher-only material');
+		await expect(
+			updateModule(db, module.id, { ...draft, description: 'Concurrent overwrite', expectedRevision: module.revision })
+		).rejects.toMatchObject({ status: 409 });
+		expect((await getPublicModule(db, ids.currentContext)).snapshot.description).toBe(draft.description);
+	});
+	it('keeps an existing private divergence off the public page until the teacher enables delivery', async () => {
+		await publish();
+		await db.update(tables.modulePublications).set({ continuous: false });
+		const old = await getPublicModule(db, ids.currentContext);
+		const module = await getModule(db, ids.module);
+		await updateModule(db, module.id, {
+			...editableModule(module),
+			description: 'Unreviewed change',
+			expectedRevision: module.revision
+		});
+		expect(await getPublicModule(db, ids.currentContext)).toEqual(old);
+		await publish();
+		expect((await getPublicModule(db, ids.currentContext)).snapshot.description).toBe('Unreviewed change');
+	});
+	it('requires the public-edit mandate, shares only an active link and replays the same agent delivery', async () => {
+		await publish();
+		const module = await getModule(db, ids.module);
+		const input = {
+			version: 2 as const,
+			moduleId: module.id,
+			requestId: crypto.randomUUID(),
+			expectedRevision: module.revision,
+			shareSaved: true,
+			patch: {
+				description: 'Shared exercise',
+				preparation: { sourceLinks: [{ label: 'Private agent reference', url: 'https://example.test/agent' }] }
+			}
+		};
+		await expect(patchModule(db, ids.teacher, input)).rejects.toMatchObject({ status: 403 });
+		const receipt = await patchModule(db, ids.teacher, input, undefined, 'patch_module_draft', true);
+		expect(await patchModule(db, ids.teacher, input, undefined, 'patch_module_draft', true)).toEqual(receipt);
+		const visible = await getPublicModule(db, ids.currentContext);
+		expect(visible.snapshot.description).toBe('Shared exercise');
+		expect(JSON.stringify(visible)).not.toContain('Private agent reference');
+		await decidePublication(db, ids.teacher, ids.module, await command('unpublish'));
+		await patchModule(
+			db,
+			ids.teacher,
+			{
+				...input,
+				requestId: crypto.randomUUID(),
+				expectedRevision: receipt.revision,
+				patch: { description: 'Now private' }
+			},
+			undefined,
+			'patch_module_draft',
+			true
+		);
+		await expect(getPublicModule(db, ids.currentContext)).rejects.toMatchObject({ status: 404 });
+	});
 	it('freezes available reader links and excludes hidden resources from the reviewed and published content', async () => {
 		const module = await getModule(db, ids.module);
 		const hidden = {
@@ -296,18 +362,25 @@ describe('Public snapshots and teacher decisions', () => {
 	it('lists only published snapshot titles and descriptions, never the newest private draft', async () => {
 		await publish();
 		const before = await getModule(db, ids.module);
-		await updateModule(db, before.id, {
-			...editableModule(before),
-			title: 'PRIVATE changed title',
-			expectedRevision: before.revision
-		});
+		await updateModule(
+			db,
+			before.id,
+			{
+				...editableModule(before),
+				title: 'PRIVATE changed title',
+				expectedRevision: before.revision
+			},
+			[],
+			'patch',
+			'private'
+		);
 		const directory = await getPublicClass(db, ids.currentClass);
 		expect(directory.modules).toHaveLength(1);
 		expect(directory.modules[0].title).toBe('Demo · Application web');
 		expect(JSON.stringify(directory)).not.toMatch(/PRIVATE|Student Demo|studentCount|preparation/);
 		expect((await getPublicationReview(db, ids.module, ids.currentContext)).selected?.changed).toBe(true);
 	});
-	it('keeps the old link, deadline and notes until the new saved draft is explicitly published', async () => {
+	it('updates a changed public link and lesson notes together while retaining an untouched deadline', async () => {
 		await publish();
 		const oldPage = await getPublicModule(db, ids.currentContext);
 		const before = await getModule(db, ids.module);
@@ -316,8 +389,7 @@ describe('Public snapshots and teacher decisions', () => {
 		draft.contexts.find((c) => c.id === ids.currentContext)!.lessons.find((l) => l.recap === 'Public recap.')!.recap =
 			'New public recap.';
 		await updateModule(db, before.id, { ...draft, expectedRevision: before.revision });
-		expect(await getPublicModule(db, ids.currentContext)).toEqual(oldPage);
-		await publish();
+		expect((await getPublicModule(db, ids.currentContext)).snapshot.deadlines).toEqual(oldPage.snapshot.deadlines);
 		const current = await getPublicModule(db, ids.currentContext);
 		expect(current.snapshot.resources[0].url).toBe('https://example.test/replaced.pdf');
 		expect(current.snapshot.lessonNotes[0].recap).toBe('New public recap.');

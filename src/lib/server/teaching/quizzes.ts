@@ -26,6 +26,8 @@ import {
 	quizDraftReceiptSchema,
 	quizDraftSchema,
 	quizDraftWriteSchema,
+	quizLineBindingSchema,
+	type QuizLineBinding,
 	quizGradeReceiptSchema,
 	quizGradeWriteSchema,
 	type QuizArchive,
@@ -40,6 +42,8 @@ import {
 import { idSchema } from '../../domain/contracts.js';
 import { importFingerprint } from '../../domain/module-import.js';
 import { requireActiveYear } from './annual-access.js';
+import { requireOpenGrades } from './grade-finalization-read.js';
+import { getRubricForWrite, replaceRubric } from './grading.js';
 import { requireRosterEntry } from './roster.js';
 import type { ApprovalImpact } from '../mcp/approval-impact.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
@@ -101,7 +105,7 @@ const requireQuizContext = async (db: Store, contextId: string, moduleId: string
 
 const requireQuizLine = async (
 	db: Store,
-	quiz: Pick<QuizDraftWrite, 'moduleId' | 'assessmentId' | 'lineId'>,
+	quiz: { moduleId: string; assessmentId: string; lineId: string },
 	maxPoints: number,
 	status = 422
 ) => {
@@ -128,6 +132,12 @@ const requireQuizLine = async (
 	return row;
 };
 
+const gradedQuiz = (quiz: QuizDraft) => {
+	if (!quiz.assessmentId || !quiz.lineId)
+		error(422, 'Associez une ligne de barème au quiz avant d’ouvrir une salle notée.');
+	return { ...quiz, assessmentId: quiz.assessmentId, lineId: quiz.lineId };
+};
+
 const writeDraft = async (
 	db: Store,
 	teacherId: string,
@@ -139,14 +149,24 @@ const writeDraft = async (
 	if ((previous?.revision ?? 0) !== input.expectedRevision) conflict();
 	if (previous?.archived) error(409, 'Restaurez ce quiz avant de le modifier.');
 	await requireQuizContext(db, input.contextId, input.moduleId);
-	const [lesson] = await db.select().from(lessons).where(eq(lessons.id, input.lessonId));
-	if (!lesson || lesson.contextId !== input.contextId) error(422, 'Choisissez une séance de ce contexte.');
-	await requireQuizLine(db, input, input.content.questions.length);
-	const [other] = await db
-		.select({ id: quizDrafts.id })
-		.from(quizDrafts)
-		.where(and(eq(quizDrafts.contextId, input.contextId), eq(quizDrafts.lineId, input.lineId)));
-	if (other && other.id !== input.id) conflict();
+	if (input.lessonId) {
+		const [lesson] = await db.select().from(lessons).where(eq(lessons.id, input.lessonId));
+		if (!lesson || lesson.contextId !== input.contextId) error(422, 'Choisissez une séance de ce contexte.');
+	}
+	if (Boolean(input.assessmentId) !== Boolean(input.lineId))
+		error(422, 'Choisissez une section et sa ligne de barème.');
+	if (input.assessmentId && input.lineId) {
+		await requireQuizLine(
+			db,
+			{ moduleId: input.moduleId, assessmentId: input.assessmentId, lineId: input.lineId },
+			input.content.questions.length
+		);
+		const [other] = await db
+			.select({ id: quizDrafts.id })
+			.from(quizDrafts)
+			.where(and(eq(quizDrafts.contextId, input.contextId), eq(quizDrafts.lineId, input.lineId)));
+		if (other && other.id !== input.id) conflict();
+	}
 	if (previous) {
 		const [run] = await db.select({ id: quizRuns.id }).from(quizRuns).where(eq(quizRuns.quizId, input.id)).limit(1);
 		if (run) conflict();
@@ -224,6 +244,81 @@ export const saveQuizDraft = async (
 	});
 };
 
+export const bindQuizLine = async (db: Database, teacherId: string, value: QuizLineBinding) => {
+	const input = validated(quizLineBindingSchema, value);
+	const fingerprint = await importFingerprint({ action: 'bind-quiz-line', input });
+	return db.transaction(async (tx) => {
+		const replay = await replayDraft(tx, teacherId, input.requestId, fingerprint, quizDraftReceiptSchema);
+		if (replay) return replay;
+		const quiz = await getQuizDraft(tx, input.quizId);
+		if (quiz.moduleId !== input.moduleId) unavailable();
+		if (quiz.revision !== input.expectedRevision || quiz.lineId || quiz.archived) conflict();
+		await requireOpenGrades(tx, quiz.contextId);
+		const rubric = await getRubricForWrite(tx, quiz.moduleId);
+		if (rubric.module.revision !== input.expectedRubricRevision) conflict();
+		const section = rubric.assessments.find((entry) => entry.id === input.assessmentId);
+		if (
+			(input.assessmentId && (!section || section.kind !== 'quiz' || section.purpose !== 'graded')) ||
+			(input.lineId && !section)
+		)
+			error(422, 'Choisissez une section de quiz notés.');
+		const assessmentId = section?.id ?? crypto.randomUUID();
+		const lineId = input.lineId ?? crypto.randomUUID();
+		if (!input.lineId) {
+			const group = section?.groups[0] ?? { id: crypto.randomUUID(), title: 'Quiz' };
+			const line = {
+				id: lineId,
+				groupId: group.id,
+				label: quiz.content.title,
+				description: '',
+				maxPoints: quiz.content.questions.length
+			};
+			const sections = section
+				? rubric.assessments.map((entry) =>
+						entry.id === assessmentId
+							? { ...entry, groups: entry.groups.length ? entry.groups : [group], lines: [...entry.lines, line] }
+							: entry
+					)
+				: [
+						...rubric.assessments,
+						{
+							id: assessmentId,
+							title: 'Quiz',
+							kind: 'quiz' as const,
+							purpose: 'graded' as const,
+							groups: [group],
+							lines: [line]
+						}
+					];
+			await replaceRubric(tx, quiz.moduleId, {
+				assessments: sections,
+				results: rubric.results,
+				contexts: [],
+				expectedRevision: rubric.module.revision
+			});
+		}
+		const receipt = await writeDraft(
+			tx,
+			teacherId,
+			{
+				id: quiz.id,
+				moduleId: quiz.moduleId,
+				contextId: quiz.contextId,
+				content: quiz.content,
+				lessonId: quiz.lessonId,
+				assessmentId,
+				lineId,
+				expectedRevision: input.expectedRevision,
+				requestId: input.requestId
+			},
+			fingerprint,
+			{ markForReview: quiz.needsReview }
+		);
+		await recordTeacherActivity(tx, 'save_quiz_draft', { teacherId });
+		return receipt;
+	});
+};
+
 export const patchQuizDraft = async (
 	db: Pick<Database, 'transaction'>,
 	teacherId: string,
@@ -250,7 +345,6 @@ export const patchQuizDraft = async (
 		}
 		const current = await getQuizDraft(tx, input.id);
 		if (options.expectedModuleId && current.moduleId !== options.expectedModuleId) unavailable();
-		if (!current.lessonId) conflict();
 		let content;
 		try {
 			content = mergeQuizContentPatch(current.content, input.patch, input.removeQuestionIds, input.removeOptionIds);
@@ -343,8 +437,10 @@ export const setQuizArchive = async (
 };
 
 export const getQuizGradeBaselines = async (db: Store, quizId: string) => {
-	const quiz = await getQuizDraft(db, quizId);
-	if (quiz.archived) return [];
+	const draft = await getQuizDraft(db, quizId);
+	if (draft.archived) return [];
+	const quiz = gradedQuiz(draft);
+	await requireQuizLine(db, quiz, quiz.content.questions.length, 422);
 	const context = await requireQuizContext(db, quiz.contextId, quiz.moduleId);
 	const records = await db
 		.select({
@@ -422,7 +518,8 @@ const reportQuizGrade = async (
 	input: QuizGradeWrite,
 	fingerprint: string
 ): Promise<QuizGradeReceipt> => {
-	const quiz = await getQuizDraft(db, input.quizId);
+	const quiz = gradedQuiz(await getQuizDraft(db, input.quizId));
+	await requireOpenGrades(db, quiz.contextId);
 	await requireQuizContext(db, quiz.contextId, quiz.moduleId);
 	await requireRosterEntry(db, quiz.contextId, input.studentId);
 	await requireQuizLine(db, quiz, quiz.content.questions.length, 409);
