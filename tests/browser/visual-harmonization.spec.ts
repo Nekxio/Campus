@@ -166,7 +166,7 @@ test('shared commands preserve complete words, contained long actions and settle
 	expect(failures).toEqual([]);
 });
 
-test('header theme stays reachable with closed navigation and preserves all three preferences', async ({
+test('header theme stays reachable with closed navigation and preserves appearance and accent preferences', async ({
 	app,
 	page
 }, info) => {
@@ -191,7 +191,10 @@ test('header theme stays reachable with closed navigation and preserves all thre
 	expect(triggerBounds!.width).toBeGreaterThanOrEqual(44);
 	expect(triggerBounds!.height).toBeGreaterThanOrEqual(44);
 	const menu = await openThemeMenu(page);
-	await expect(menu.getByRole('menuitemradio')).toHaveCount(3);
+	const appearance = () => page.getByRole('group', { name: 'Thème de l’interface', exact: true });
+	const accents = () => page.getByRole('group', { name: 'Couleur d’accent', exact: true });
+	await expect(appearance().getByRole('menuitemradio')).toHaveCount(3);
+	await expect(accents().getByRole('menuitemradio')).toHaveCount(4);
 	await expect(menu.getByRole('menuitemradio', { name: 'Thème système' })).toHaveAttribute('aria-checked', 'true');
 	const menuBounds = await menu.boundingBox();
 	expect(menuBounds).not.toBeNull();
@@ -220,7 +223,7 @@ test('header theme stays reachable with closed navigation and preserves all thre
 		await expect(page.locator('html')).toHaveCSS('color-scheme', scheme);
 		await openThemeMenu(page);
 		await expect(page.getByRole('menuitemradio', { name, exact: true })).toHaveAttribute('aria-checked', 'true');
-		await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+		await expect(appearance().getByRole('menuitemradio', { checked: true })).toHaveCount(1);
 		await page.keyboard.press('Escape');
 	}
 
@@ -236,7 +239,30 @@ test('header theme stays reachable with closed navigation and preserves all thre
 		'aria-checked',
 		'true'
 	);
-	await page.keyboard.press('Escape');
+	const coral = accents().getByRole('menuitemradio', { name: 'Corail', exact: true });
+	const blue = accents().getByRole('menuitemradio', { name: 'Bleu', exact: true });
+	await expect(coral).toBeChecked();
+	const systemBounds = await appearance().getByRole('menuitemradio', { name: 'Thème système' }).boundingBox();
+	const targets = await accents().getByRole('menuitemradio').all();
+	const row = await Promise.all(targets.map((target) => target.boundingBox()));
+	for (const bounds of row) {
+		expect(bounds!.width).toBeGreaterThanOrEqual(44);
+		expect(bounds!.height).toBeGreaterThanOrEqual(44);
+		expect(bounds!.y).toBeGreaterThanOrEqual(systemBounds!.y + systemBounds!.height);
+		expect(bounds!.y).toBe(row[0]!.y);
+	}
+	await page.screenshot({ path: info.outputPath('compact-accent-menu.png'), animations: 'disabled' });
+	await coral.focus();
+	await page.keyboard.press('ArrowRight');
+	await expect(blue).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(menu).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+	const primary = () =>
+		page.locator('html').evaluate((node) => getComputedStyle(node).getPropertyValue('--primary').trim());
+	await expect.poll(primary).toBe('#2e689f');
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await expect.poll(primary).toBe('#94c1f1');
 	await expectNoOverflow(page);
 
 	if (info.project.name === 'desktop') {
@@ -250,13 +276,16 @@ test('header theme stays reachable with closed navigation and preserves all thre
 		await expect(trigger).toBeInViewport();
 	}
 	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
+	await expect.poll(primary).toBe('#94c1f1');
 	await expect(page.locator('header').getByRole('button', { name: 'Choisir le thème' })).toHaveCount(1);
 	await openThemeMenu(page);
 	await expect(page.getByRole('menuitemradio', { name: 'Thème système', exact: true })).toHaveAttribute(
 		'aria-checked',
 		'true'
 	);
-	await page.keyboard.press('Escape');
+	await expect(blue).toBeChecked();
+	await coral.click();
+	await expect.poll(primary).toBe('#ffa184');
 	await expectNoOverflow(page);
 });
 
