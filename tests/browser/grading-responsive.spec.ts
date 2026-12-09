@@ -142,6 +142,18 @@ test('class overview and live filters keep shared state across responsive widths
 			await expect(page.getByRole('button', { name: 'Réinitialiser les filtres', exact: true })).toBeVisible();
 			await expect(exportRegion(page)).toContainText('12/12 étudiants');
 			if (width < 1024) {
+				const modeLinks = page.getByRole('navigation', { name: 'Modes de notation' }).getByRole('link');
+				const modeBounds = await modeLinks.evaluateAll((links) =>
+					links.map((link) => {
+						const { top, height } = link.getBoundingClientRect();
+						return { top, height };
+					})
+				);
+				expect(modeBounds).toHaveLength(3);
+				for (const { top, height } of modeBounds) {
+					expect(top).toBe(modeBounds[0].top);
+					expect(height).toBeGreaterThanOrEqual(44);
+				}
 				await expect(summary(page)).not.toBeVisible();
 				await expect(filterTrigger(page)).toHaveText('Filtrer (2)');
 				await openGradingFilters(page);
@@ -257,21 +269,26 @@ test('student deep links use a main-content detail and restore the class focus, 
 	for (const title of ['Quiz', 'Projet', 'Soutenance'])
 		await expect(assessments.getByRole('heading', { name: title, exact: true })).toBeVisible();
 
-	const actions = page.getByRole('button', { name: 'Actions du module', exact: true });
-	await actions.focus();
-	await page.keyboard.press('Enter');
-	await expect(page.getByRole('menuitem', { name: 'Propositions', exact: true })).toHaveAttribute(
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.getByRole('link', { name: 'Propositions de ce module', exact: true })).toHaveAttribute(
 		'href',
 		'/enseignant/propositions?contexte=' + app.ids.currentContext
 	);
-	await expect(page.getByRole('menuitem', { name: 'Modifier le barème', exact: true })).toHaveAttribute(
-		'href',
-		new RegExp('/enseignant/modules/' + app.ids.module + '/bareme\\?retour=notation&contexte=' + app.ids.currentContext)
-	);
+	const modulePages = page.getByRole('button', { name: 'Changer de page du module', exact: true });
+	await modulePages.focus();
+	await page.keyboard.press('Enter');
+	const rubric = page
+		.getByRole('dialog', { name: 'Pages du module', exact: true })
+		.getByRole('link', { name: 'Barème', exact: true });
+	await expect(rubric).toBeVisible();
+	const rubricHref = new URL((await rubric.getAttribute('href'))!, app.origin);
+	expect(rubricHref.pathname).toBe('/enseignant/modules/' + app.ids.module + '/bareme');
+	expect(rubricHref.searchParams.get('retour')).toBe('notation');
+	expect(rubricHref.searchParams.get('contexte')).toBe(app.ids.currentContext);
+	expect(rubricHref.searchParams.get('etudiant')).toBe(studentId);
 	await page.keyboard.press('Escape');
-	await expect(actions).toBeFocused();
+	await expect(modulePages).toBeFocused();
 
-	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(
 		page.getByRole('main').getByRole('complementary', { name: 'Bilan de ' + studentName, exact: true })
 	).toBeVisible();
@@ -316,14 +333,14 @@ test('student deep links use a main-content detail and restore the class focus, 
 					const correction = summary.querySelector('a[href^="/enseignant/notation/"]')!.getBoundingClientRect();
 					const assessments = summary.querySelector('[aria-label="Évaluations"]')!.getBoundingClientRect();
 					return {
+						resultsTop: results.top,
 						resultsBottom: results.bottom,
-						correctionTop: correction.top,
 						correctionBottom: correction.bottom,
 						assessmentsTop: assessments.top
 					};
 				});
-				expect(bounds.resultsBottom).toBeLessThanOrEqual(bounds.correctionTop);
-				expect(bounds.correctionBottom).toBeLessThanOrEqual(bounds.assessmentsTop);
+				expect(bounds.correctionBottom).toBeLessThanOrEqual(bounds.resultsTop);
+				expect(bounds.resultsBottom).toBeLessThanOrEqual(bounds.assessmentsTop);
 			}).toPass({ timeout: 15000 });
 			await expect(page.locator('.roster-pane')).toBeVisible({ visible: width >= 1024 });
 			await expectNoOverflow(page);
@@ -351,6 +368,9 @@ test('student deep links use a main-content detail and restore the class focus, 
 	await expect(
 		summary(page).getByRole('link', { name: 'Ouvrir la correction détaillée', exact: true })
 	).toHaveAttribute('href', '/enseignant/notation/' + app.ids.secondContext + '/' + app.ids.students[0]);
+	const exportDisclosure = exportRegion(page).locator('summary');
+	await expect(exportDisclosure).toContainText('Indisponible');
+	await exportDisclosure.click();
 	await expect(exportRegion(page).getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
 	await expect(
 		summary(page).getByRole('button', {
