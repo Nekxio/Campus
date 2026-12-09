@@ -2,8 +2,6 @@ import type { CorrectionRecord, RubricAssessment, RubricResult, StudentGrading }
 
 import { defaultGradePolicy, applyProjectDelay, type GradePolicy } from './grade-policy.js';
 
-export const projectLatenessLimit = defaultGradePolicy.limitDays;
-
 export type CalculatedGrade = {
 	rawPoints: number | null;
 	maxPoints: number;
