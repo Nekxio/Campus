@@ -933,6 +933,31 @@ test('individual erasure removes active and excluded room identities without dis
 	}
 });
 
+test('abandoning an uninitialized quiz lobby prevents a delayed initialization', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-recover-lobby-'));
+	const runtime = await createRoomRuntime(directory);
+	try {
+		const rpc = (request) => callRoom(runtime, 'rpc', request);
+		const { id, content, createdAt, shuffleSeed } = input;
+		const abandonment = {
+			method: 'command',
+			actor: teacher,
+			command: { type: 'abandon_lobby', requestId: crypto.randomUUID() },
+			uninitializedLobby: { id, content, createdAt, shuffleSeed, sourceSessionId: null }
+		};
+		assert.equal((await rpc({ method: 'teacherState' })).error.code, 'quiz_room_not_initialized');
+		const closed = await rpc(abandonment);
+		assert.equal(closed.ok, true, JSON.stringify(closed));
+		assert.equal(closed.value.view.status, 'closed');
+		assert.equal(closed.value.view.startedAt, null);
+		assert.deepEqual(closed.value.view.participants, []);
+		assert.equal((await rpc({ method: 'initialize', input })).error.code, 'quiz_room_identity_conflict');
+		assert.deepEqual((await rpc(abandonment)).value.receipt, closed.value.receipt);
+	} finally {
+		await runtime.dispose();
+	}
+});
+
 test('abandoning a quiz lobby closes student sockets and durably revokes admission codes', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-abandonment-'));
 	let runtime = await createRoomRuntime(directory);

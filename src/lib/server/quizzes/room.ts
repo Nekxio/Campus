@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { error, isHttpError } from '@sveltejs/kit';
 import {
 	applyQuizSessionCommand,
+	createEmptyQuizLobby,
 	createQuizRetakeSession,
 	createQuizSession,
 	eraseQuizParticipant,
@@ -12,6 +13,7 @@ import {
 	projectQuizSessionForTeacher,
 	quizDelegatedRoomCommandSchema,
 	quizDelegatedRoomGuardSchema,
+	quizLobbyRetirementSchema,
 	quizSessionActorSchema,
 	quizSessionCommandSchema,
 	QuizSessionError,
@@ -186,7 +188,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 					return {
 						ok: true,
 						method: input.method,
-						value: await this.command(input.actor, input.command, input.delegated)
+						value: await this.command(input.actor, input.command, input.delegated, input.uninitializedLobby)
 					};
 				case 'createRetake':
 					return { ok: true, method: input.method, value: await this.createRetake(input.input) };
@@ -333,7 +335,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		return retirement || retired ? { retired } : null;
 	}
 
-	async command(actor: QuizSessionActor, command: QuizSessionCommand, delegated?: QuizDelegatedRoomGuard) {
+	async command(
+		actor: QuizSessionActor,
+		command: QuizSessionCommand,
+		delegated?: QuizDelegatedRoomGuard,
+		uninitializedLobby?: QuizLobbyRetirement
+	) {
 		if (
 			delegated &&
 			(actor.kind !== 'teacher' ||
@@ -341,7 +348,14 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				!quizDelegatedRoomCommandSchema.safeParse(command).success)
 		)
 			error(422, 'Cette commande ne relève pas du pilotage enseignant.');
-		const response = await this.#execute(actor, command, false, delegated);
+		if (uninitializedLobby) {
+			if (actor.kind !== 'teacher' || command.type !== 'abandon_lobby' || delegated)
+				error(422, 'Cette commande ne relève pas du pilotage enseignant.');
+			uninitializedLobby = quizLobbyRetirementSchema.parse(uninitializedLobby);
+			const rooms = this.env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom>;
+			if (!rooms.idFromName(uninitializedLobby.id).equals(this.ctx.id)) throw new Error('quiz_room_identity_conflict');
+		}
+		const response = await this.#execute(actor, command, false, delegated, undefined, uninitializedLobby);
 		await this.#broadcast(actor.kind === 'participant' ? actor.participantId : undefined);
 		return response;
 	}
@@ -654,7 +668,8 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		command: QuizSessionCommand,
 		socketValidated = false,
 		delegated?: QuizDelegatedRoomGuard,
-		accessCode?: string
+		accessCode?: string,
+		uninitializedLobby?: QuizLobbyRetirement
 	) => {
 		const parsedActor = quizSessionActorSchema.parse(actor);
 		let parsedCommand = quizSessionCommandSchema.parse(command);
@@ -664,7 +679,11 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				: [];
 		const now = Date.now();
 		const result = this.ctx.storage.transactionSync(() => {
-			const previous = this.#load();
+			const recovered =
+				uninitializedLobby && !this.ctx.storage.kv.get(stateKey) && !this.ctx.storage.kv.get(purgedKey)
+					? createEmptyQuizLobby(uninitializedLobby)
+					: undefined;
+			const previous = recovered ?? this.#load();
 			if (
 				accessCode &&
 				(parsedActor.kind !== 'participant' || this.#resolveAccessCode(accessCode) !== parsedActor.participantId)
@@ -696,7 +715,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				if (participants.some((entry, index) => entry !== transition.state.participants[index]))
 					transition.state = { ...transition.state, participants };
 			}
-			this.#writeState(transition.state, previous);
+			this.#writeState(transition.state, recovered ? undefined : previous);
 			return transition;
 		});
 		// Publish only committed synchronous transactions. After an await, readers use the latest snapshot.

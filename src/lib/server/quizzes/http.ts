@@ -14,6 +14,7 @@ import { reportQuizRoomGrade } from '../teaching/quiz-rooms.js';
 import { hashQuizCredential, issueQuizCredential, readQuizCredential } from './credentials.js';
 import {
 	QuizSessionError,
+	type QuizDelegatedRoomGuard,
 	type QuizRetakeCreate,
 	type QuizLobbyRetirement,
 	type QuizSessionActor,
@@ -80,7 +81,12 @@ export const quizRoomStub = (event: RequestEvent, runId: string) => {
 				quizGradeReceiptSchema.parse(value)
 			);
 		},
-		command: (actor: QuizSessionActor, command: QuizSessionCommand) => rpc({ method: 'command', actor, command }),
+		command: (
+			actor: QuizSessionActor,
+			command: QuizSessionCommand,
+			delegated?: QuizDelegatedRoomGuard,
+			uninitializedLobby?: QuizLobbyRetirement
+		) => rpc({ method: 'command', actor, command, delegated, uninitializedLobby }),
 		createRetake: (input: QuizRetakeCreate) => rpc({ method: 'createRetake', input }),
 		admissionState: (actor: Extract<QuizSessionActor, { kind: 'participant' }>) =>
 			rpc({ method: 'admissionState', actor }),

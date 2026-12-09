@@ -66,7 +66,8 @@ export const quizRoomRpcInputSchema = z.discriminatedUnion('method', [
 		method: z.literal('command'),
 		actor: quizSessionActorSchema,
 		command: quizSessionCommandSchema,
-		delegated: quizDelegatedRoomGuardSchema.optional()
+		delegated: quizDelegatedRoomGuardSchema.optional(),
+		uninitializedLobby: quizLobbyRetirementSchema.optional()
 	}),
 	z.strictObject({ method: z.literal('createRetake'), input: quizRetakeCreateSchema }),
 	z.strictObject({
