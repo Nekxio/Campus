@@ -149,6 +149,13 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 		`
 		)
 	);
+	// Vite discovers fixture routes asynchronously because they are added after startup.
+	await expect
+		.poll(async () => (await context.request.get(app.origin + '/__recovery-links')).status(), {
+			message: 'The recovery fixture route is registered',
+			timeout: 30000
+		})
+		.toBe(200);
 	const navigations: string[] = [];
 	page.on('framenavigated', (frame) => {
 		if (frame === page.mainFrame()) navigations.push(new URL(frame.url()).pathname);
@@ -258,6 +265,7 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 	}
 
 	await open('/__recovery-links');
+	await expect(page.getByRole('heading', { name: 'Fictional recovery links', exact: true })).toBeVisible();
 	// Kit uses the universal loader's returned data, not an implicit merge with server data.
 	const valid = await open(modulePath);
 	expect(valid?.status()).toBe(200);
