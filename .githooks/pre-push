@@ -1,3 +1,3 @@
 #!/bin/sh
-set -eu
-pnpm exec tsx scripts/git-hooks.ts pre-push
+# Keep previously installed delegates working. Quality checks run in CI.
+exit 0
