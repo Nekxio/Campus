@@ -298,9 +298,6 @@
 		height: 1rem;
 		flex: none;
 	}
-	.home-layout ul {
-		border-block: 1px solid var(--border);
-	}
 	.home-layout li + li {
 		border-top: 1px solid var(--border);
 	}
@@ -349,8 +346,11 @@
 	@media (max-width: 63.99rem) {
 		.home-layout {
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-areas: 'lesson' 'calendar' 'deadlines' 'courses' 'classes';
+			grid-template-areas: 'lesson' 'calendar' 'courses' 'classes';
 			gap: 1.3rem;
+		}
+		.home-layout:has(> .home-deadlines) {
+			grid-template-areas: 'lesson' 'calendar' 'deadlines' 'courses' 'classes';
 		}
 		.home-calendar {
 			padding: 0.1rem 1rem;

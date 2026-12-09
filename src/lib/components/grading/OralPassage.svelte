@@ -8,6 +8,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { assessmentStatusLabels } from '#lib/domain/grading.js';
 	import {
@@ -103,9 +104,6 @@
 	let leaveOpen = $state(false);
 	let leaving = false;
 	let advanceAfterSave = false;
-	let rosterOpen = $state(false);
-	let rosterTrigger = $state<HTMLButtonElement | null>(null);
-	let rosterHeading = $state<HTMLHeadingElement>();
 	let ready = $state(false);
 	onMount(() => {
 		ready = true;
@@ -135,12 +133,6 @@
 			observer.disconnect();
 			window.removeEventListener('resize', measure);
 		};
-	};
-	const showRoster = async () => {
-		rosterOpen = !rosterOpen;
-		await tick();
-		if (rosterOpen) rosterHeading?.focus();
-		else rosterTrigger?.focus();
 	};
 	beforeNavigate((navigation) => {
 		if (leaving || (!dirty && !pending && !captured && !conflict)) return;
@@ -285,33 +277,35 @@
 </script>
 
 <div class="passage min-w-0" {@attach fitDesktopPassage}>
-	<header class="passage-heading flex min-w-0 flex-wrap items-center justify-between gap-2">
+	<header class="passage-heading min-w-0">
 		<div class="min-w-0">
 			<p class="text-sm text-muted-foreground">
 				Passage en cours{order.position ? ` · ${order.position} / ${order.total}` : ''}
 			</p>
 			<h2 class="panel-title wrap-anywhere">{names}</h2>
 		</div>
+		<Sheet.Root>
+			<Sheet.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} type="button" variant="outline" class="change-passage" disabled={!ready}>
+						Changer de passage
+					</Button>
+				{/snippet}
+			</Sheet.Trigger>
+			<Sheet.Content
+				class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+			>
+				<Sheet.Header class="shrink-0 pr-16">
+					<Sheet.Title>Choisir un autre passage</Sheet.Title>
+					<Sheet.Description>Sélectionnez une personne ou un groupe dans la classe.</Sheet.Description>
+				</Sheet.Header>
+				<div class="min-h-0 min-w-0 overflow-y-auto overscroll-contain border-t p-4 sm:px-6">
+					{@render chooser()}
+				</div>
+			</Sheet.Content>
+		</Sheet.Root>
 		<div class="timer-panel min-w-0"><OralTimer {durationMinutes} /></div>
-		<Button
-			bind:ref={rosterTrigger}
-			type="button"
-			variant="outline"
-			class="change-passage"
-			aria-expanded={rosterOpen}
-			aria-controls="oral-roster"
-			onclick={showRoster}>Changer de passage</Button
-		>
 	</header>
-	<div class="rail">
-		<aside id="oral-roster" class={['roster min-w-0', { open: rosterOpen }]} aria-labelledby="oral-roster-heading">
-			<h2 bind:this={rosterHeading} id="oral-roster-heading" tabindex="-1" class="mb-3 text-base font-semibold">
-				Choisir un autre passage
-			</h2>
-			{@render chooser()}
-			<Button type="button" variant="ghost" class="change-passage mt-2" onclick={showRoster}>Fermer le choix</Button>
-		</aside>
-	</div>
 
 	<form
 		id="oral-passage-form"
@@ -462,19 +456,18 @@
 	.passage {
 		display: grid;
 		min-width: 0;
-		gap: 1rem;
+		gap: 0.75rem;
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-areas: 'heading' 'rail' 'scoring' 'summary';
+		grid-template-areas: 'heading' 'scoring' 'summary';
 		align-items: start;
 		padding-bottom: env(safe-area-inset-bottom);
 	}
 	.passage-heading {
 		grid-area: heading;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 1rem;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 8rem);
+		gap: 0.5rem;
 		align-items: center;
-		border-block: 1px solid var(--border);
 	}
 	.passage-heading h2 {
 		font: 650 clamp(1.8rem, 3.2vw, 3rem)/1.07 var(--font-ui);
@@ -482,29 +475,22 @@
 		margin: 0.2rem 0 0.4rem;
 	}
 	.passage-heading :global(.change-passage) {
-		justify-self: start;
+		justify-self: end;
+		height: auto;
+		min-height: 2.75rem;
+		min-width: 0;
+		white-space: normal;
 	}
 	.timer-panel {
-		padding-top: 0.75rem;
+		grid-column: 1 / -1;
+		padding-top: 0.5rem;
 		border-top: 1px solid var(--border);
-	}
-	.rail {
-		grid-area: rail;
-		min-width: 0;
-		display: none;
-	}
-	.rail:has(.open) {
-		display: block;
-	}
-	.roster {
-		border-block: 1px solid var(--border);
 	}
 	.scoring-panel {
 		grid-area: scoring;
 	}
 	.summary {
 		grid-area: summary;
-		border-top: 1px solid var(--border);
 		padding: 1rem;
 		display: flex;
 		flex-direction: column;
@@ -523,10 +509,11 @@
 	}
 	@container assessment-live (min-width: 44rem) {
 		.passage-heading {
-			grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.86fr) auto;
+			grid-template-columns: minmax(0, 1fr) auto minmax(15rem, 0.86fr);
 			gap: clamp(1.2rem, 3vw, 3rem);
 		}
 		.timer-panel {
+			grid-column: auto;
 			padding: 0;
 			border-top: 0;
 		}
@@ -536,16 +523,6 @@
 			grid-template-columns: minmax(0, 2.4fr) minmax(15rem, 0.8fr);
 			grid-template-areas: 'heading heading' 'scoring summary';
 			gap: 1.2rem clamp(1.5rem, 4vw, 4rem);
-		}
-		.passage:has(.roster.open) {
-			grid-template-areas: 'heading heading' 'scoring rail' 'scoring summary';
-			grid-template-rows: auto minmax(0, 1fr) auto;
-		}
-		.rail {
-			min-height: 0;
-			max-height: 100%;
-			overflow: auto;
-			overscroll-behavior: contain;
 		}
 		.summary {
 			position: sticky;
@@ -589,11 +566,5 @@
 		border: 1px solid var(--border);
 		border-radius: var(--radius-lg);
 		background: var(--muted);
-	}
-	.roster {
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		padding: 1rem;
 	}
 </style>

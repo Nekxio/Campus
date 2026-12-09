@@ -123,7 +123,7 @@ test('access readiness, long titles and populated public reading remain usable',
 	}
 });
 
-test('teaching and public content sections retain usable layouts in both themes', async ({ page, app }) => {
+test('teaching and public content sections retain usable layouts in both themes', async ({ page, app }, info) => {
 	test.setTimeout(120000);
 	await activate(page, app);
 	for (const theme of ['light', 'dark'] as const) {
@@ -139,11 +139,19 @@ test('teaching and public content sections retain usable layouts in both themes'
 		await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
 		await page.waitForLoadState('networkidle');
 		for (const section of publicationSections) {
-			await page.getByRole('tab', { name: section.label, exact: true }).click();
-			await expect(page.getByRole('tab', { name: section.label, exact: true })).toHaveAttribute(
-				'aria-selected',
-				'true'
-			);
+			if (info.project.name === 'mobile') {
+				const trigger = page.getByRole('button', { name: /^Changer de rubrique :/ });
+				const dialog = page.getByRole('dialog', { name: 'Contenu du cours', exact: true });
+				await trigger.click();
+				await dialog.getByRole('button', { name: section.label, exact: true }).click();
+				await expect(dialog).toBeHidden();
+				await expect(trigger).toHaveText(section.label);
+				await expect(page.getByRole('region', { name: section.label, exact: true })).toBeVisible();
+			} else {
+				const tab = page.getByRole('tab', { name: section.label, exact: true });
+				await tab.click();
+				await expect(tab).toHaveAttribute('aria-selected', 'true');
+			}
 			expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 			await page.evaluate(() => scrollTo(0, 0));
 		}

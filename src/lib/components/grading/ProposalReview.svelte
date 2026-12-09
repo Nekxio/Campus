@@ -184,10 +184,9 @@
 	>{/if}
 
 {#if selection && available && page.url.searchParams.has('proposition')}
-	<Button href={resolve('/enseignant/propositions')} onclick={resetFilters} variant="ghost" class="mb-4"
-		>Toutes les propositions</Button
-	>
-	{#key selection.proposal.id}<ProposalReviewDraft {selection} queue={data.queue} onrefresh={refresh} />{/key}
+	{#key selection.proposal.id}
+		<ProposalReviewDraft {selection} queue={data.queue} onrefresh={refresh} onresetfilters={resetFilters} />
+	{/key}
 {:else}
 	<div class="proposal-inbox page-sections" aria-busy={loading || refreshing || deciding}>
 		<div class="flex flex-col items-start gap-3">

@@ -38,6 +38,8 @@ for (const rejectEmptyFirst of [true, false]) {
 		await page.goto(app.origin + '/enseignant/modules/nouveau');
 		await readyNavigation(page);
 		const submit = page.getByRole('button', { name: 'Créer le cours', exact: true });
+		await expect(page.locator('.module-heading')).toHaveCSS('border-bottom-width', '1px');
+		await expect(page.locator('.short-creation')).toHaveCSS('border-top-width', '0px');
 		await expect(page.getByRole('tablist', { name: 'Sections du module' })).toHaveCount(0);
 		await expect(page.getByLabel('Description (optionnel)', { exact: true })).not.toBeVisible();
 		const optional = page.locator('summary').filter({ hasText: 'Informations facultatives' });
@@ -81,7 +83,7 @@ for (const rejectEmptyFirst of [true, false]) {
 		);
 		expect(await page.getByText('Cours créé.', { exact: true }).count()).toBe(1);
 		const accessible = await page.locator('body').ariaSnapshot();
-		expect(accessible.match(/Brouillon créé\./g)).toHaveLength(1);
+		expect(accessible.match(/Cours créé\./g)).toHaveLength(1);
 		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
 		await expect(save).toBeDisabled();
 		await title.focus();
