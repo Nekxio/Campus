@@ -325,7 +325,11 @@ test('finish corrections preserve theme selection, class provenance and responsi
 		await trigger.focus();
 		await page.keyboard.press('Enter');
 		await expect(radio).toHaveAttribute('aria-checked', 'true');
-		await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+		await expect(
+			menu
+				.getByRole('group', { name: 'Thème de l’interface', exact: true })
+				.getByRole('menuitemradio', { checked: true })
+		).toHaveCount(1);
 		await page.keyboard.press('Escape');
 		await expect(menu).toHaveCount(0);
 		await expect(trigger).toBeFocused();

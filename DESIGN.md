@@ -16,6 +16,8 @@ Campus pairs the shadcn-svelte workspace with the art direction of Prompt Librar
 | Selected context | `--accent`           | `#f6e5db` | `#4a3128` |
 | Divider          | `--border`           | `#d7d3cc` | `#4b4742` |
 
+The theme menu presents a compact row of Coral, Blue, Green and Violet swatches below System. Coral is the default. Each palette adapts action, focus and selected-context tokens to the active appearance. The browser remembers the accent independently of Light, Dark or System.
+
 ## Typography
 
 Instrument Sans is served locally for headings, object names and the wordmark. Inter Variable handles controls, forms and tables. Scores and times use tabular figures. Use a single main heading, 32–53 px depending on viewport, with a tighter display line height. Working headings range from 16 to 24 px. Student prose has a 68-character measure. French interface labels name the action and its object. Keep private and shared copy distinct. Preserve user-authored text, blank scores, explicit zeroes and acknowledged save states.
