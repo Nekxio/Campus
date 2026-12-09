@@ -90,7 +90,11 @@
 	class="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
 >
 	<div class="mb-5 flex flex-wrap items-start justify-between gap-3">
-		<h2 id={`${idPrefix}-quiz-title`} class="flex items-start gap-3 text-xl leading-[1.333] font-semibold">
+		<h2
+			id={`${idPrefix}-quiz-title`}
+			tabindex="-1"
+			class="flex items-start gap-3 text-xl leading-[1.333] font-semibold"
+		>
 			Quiz en classe
 		</h2>
 		<Button variant="ghost" class="min-h-11" onclick={refresh} disabled={refreshing}

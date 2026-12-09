@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import type { Snippet } from 'svelte';
 	import BrandMark from '#lib/components/shared/BrandMark.svelte';
 	import ThemeSwitcher from '#lib/components/teacher/ThemeSwitcher.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -8,13 +9,15 @@
 		academicYear = null,
 		mainId = 'cours',
 		showSkipLink = true,
-		homeLink = false
+		homeLink = false,
+		actions
 	}: {
 		className?: string | null;
 		academicYear?: string | null;
 		mainId?: string;
 		showSkipLink?: boolean;
 		homeLink?: boolean;
+		actions?: Snippet;
 	} = $props();
 </script>
 
@@ -36,7 +39,8 @@
 					<span class="context-year">· {academicYear}</span>{/if}
 			</p>
 		{/if}
-		<div class="ml-auto w-fit shrink-0">
+		<div class="ml-auto flex shrink-0 items-center gap-1">
+			{@render actions?.()}
 			<Tooltip.Provider><ThemeSwitcher /></Tooltip.Provider>
 		</div>
 	</div>
@@ -51,6 +55,7 @@
 			0.45rem max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left));
 	}
 	.header-inner {
+		container: toolbar / inline-size;
 		display: flex;
 		align-items: center;
 		width: min(100%, 76rem);
