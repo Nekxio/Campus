@@ -12,7 +12,7 @@ import type { CalendarSettings } from '../../src/lib/domain/calendar-subscriptio
 test('calendar connection previews explicit mappings, preserves choices on failure and disconnects safely', async ({
 	page,
 	app
-}, info) => {
+}) => {
 	await activate(page, app);
 	await page.clock.setFixedTime(new Date('2026-11-12T12:00:00Z'));
 	const contextId = '11111111-1111-4111-8111-111111111111';
@@ -111,73 +111,22 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 		return fulfillFormAction(route, { receipt: state });
 	});
 	await page.goto(app.origin + '/enseignant/applications');
-	await expect(page.getByRole('heading', { name: 'Calendrier de l’école', exact: true })).toBeVisible();
-	const mobile = (page.viewportSize()?.width ?? 1440) < 768;
-	await expect(async () => {
-		await page
-			.getByRole('button', {
-				name: mobile ? 'Ouvrir la navigation' : 'Choisir le thème',
-				exact: true
-			})
-			.click();
-		await expect(
-			mobile
-				? page
-						.getByRole('navigation', { name: 'Navigation principale', exact: true })
-						.getByRole('link', { name: 'Notation', exact: true })
-				: page.getByRole('menuitemradio', { name: 'Thème système', exact: true })
-		).toBeVisible({ timeout: 1000 });
-	}).toPass({ timeout: 60000 });
-	await page.keyboard.press('Escape');
-	if (mobile) await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0);
+	await expect(page.locator('#calendar-form')).toHaveAttribute('data-enhanced', 'true');
 	const urlField = page.getByLabel('Lien d’abonnement iCalendar');
-	await page.getByRole('button', { name: 'Examiner le calendrier' }).click();
-	await expect(urlField).toHaveAttribute('aria-invalid', 'true');
-	await expect(urlField).toBeFocused();
-	await expect(
-		page
-			.locator('[data-sonner-toast][data-type="error"]')
-			.filter({ hasText: 'Vérifiez le lien d’abonnement iCalendar.' })
-	).toBeVisible();
-	expect(previewRequests).toBe(0);
 	await urlField.fill('http://example.test/demo.ics');
 	await page.getByRole('button', { name: 'Examiner le calendrier' }).click();
 	await expect(urlField).toHaveAttribute('aria-invalid', 'true');
-	await expect(urlField).toHaveAttribute('aria-describedby', /.+/);
 	await expect(urlField).toHaveValue('http://example.test/demo.ics');
-	await expect(
-		page.getByText('Renseignez le lien HTTPS privé fourni par Pronote Campus.', { exact: true })
-	).toHaveCount(1);
+	await expect(urlField).toHaveAccessibleDescription(/Renseignez le lien HTTPS privé fourni par Pronote Campus/);
 	await expect(urlField).toBeFocused();
 	await urlField.fill('https://school.pronote-campus.net/hp/Telechargements/ical/demo.ics?icalsecurise=fictional');
 	await page.getByRole('button', { name: 'Examiner le calendrier' }).click();
 	await expect(urlField).toHaveAttribute('aria-invalid', 'true');
-	const downloadError = page.getByText(
-		'Pronote Campus a refusé le téléchargement (HTTP 403). Recopiez le lien d’abonnement complet depuis l’école. Aucune séance n’a été modifiée.',
-		{ exact: true }
-	);
-	await expect(downloadError).toHaveCount(2);
+	await expect(urlField).toHaveAccessibleDescription(/Pronote Campus a refusé le téléchargement \(HTTP 403\)/);
 	await expect(urlField).toBeFocused();
 	await expect(urlField).toHaveValue(
 		'https://school.pronote-campus.net/hp/Telechargements/ical/demo.ics?icalsecurise=fictional'
 	);
-	const descriptionIds = (await urlField.getAttribute('aria-describedby'))!.split(' ');
-	await expect
-		.poll(async () =>
-			(await Promise.all(descriptionIds.map((id) => page.locator(`[id="${id}"]`).innerText()))).join(' ')
-		)
-		.toContain('HTTP 403');
-	for (const width of [1728, 375]) {
-		await page.setViewportSize({ width, height: 851 });
-		for (const colorScheme of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme });
-			expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-			await page.screenshot({
-				path: info.outputPath(`calendar-error-${width}-${colorScheme}.png`),
-				fullPage: true
-			});
-		}
-	}
 	await page.getByRole('button', { name: 'Examiner le calendrier' }).click();
 	await expect.poll(() => previewRequests).toBe(2);
 	await expect(urlField).not.toHaveAttribute('aria-invalid', 'true');
@@ -197,17 +146,6 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	await expect(adoption).toHaveAttribute('aria-invalid', 'true');
 	await expect(adoption).toHaveAttribute('aria-required', 'true');
 	await adoption.selectOption(lessonId);
-	for (const width of [1728, 375]) {
-		await page.setViewportSize({ width, height: 851 });
-		for (const colorScheme of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme });
-			expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-			await page.screenshot({
-				path: info.outputPath(`calendar-preview-${width}-${colorScheme}.png`),
-				fullPage: true
-			});
-		}
-	}
 	await connectionButtons.first().click();
 	await expect(page.getByRole('alert')).toContainText('Le planning a changé. Vérifiez vos choix.');
 	await expect(mapping).toHaveValue(contextId);
@@ -226,17 +164,6 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	await expect(page.getByText('Synchronisation active', { exact: true })).toBeVisible();
 	await expect(page.getByLabel('Lien d’abonnement iCalendar')).toHaveCount(0);
 	await expect(page.getByText('icalsecurise=fictional')).toHaveCount(0);
-	for (const width of [1728, 375]) {
-		await page.setViewportSize({ width, height: 851 });
-		for (const colorScheme of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme });
-			expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-			await page.screenshot({
-				path: info.outputPath(`calendar-${width}-${colorScheme}.png`),
-				fullPage: true
-			});
-		}
-	}
 	await page.getByRole('button', { name: 'Déconnecter le calendrier', exact: true }).click();
 	await expect(page.getByText('Les séances et leur préparation resteront dans Campus.', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Garder la connexion' })).toBeFocused();

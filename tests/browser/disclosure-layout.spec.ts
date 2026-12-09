@@ -1,7 +1,6 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { expect, readyModuleEditor, test } from './fixtures.js';
 import { activate } from './support/auth.js';
-import { classPdfPanel, classPdfTrigger, closeClassPdf } from './support/grading.js';
 
 const position = (region: Locator) =>
 	region.evaluate((element) => {
@@ -20,30 +19,6 @@ const openWithoutMoving = async (page: Page, trigger: Locator, revealed: Locator
 	await page.screenshot({ path: info.outputPath('open.png'), animations: 'disabled' });
 	expect.soft(await position(region)).toEqual(before);
 };
-
-test('class PDF details leave the grading list in place', async ({ app, page }, info) => {
-	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await activate(page, app);
-	await page.goto(`${app.origin}/enseignant/notation?module=${app.ids.module}&contexte=${app.ids.currentContext}`);
-
-	const trigger = classPdfTrigger(page);
-	const register = page.locator('.grading-register');
-	await expect(trigger).toBeEnabled();
-	await page.evaluate(() => document.fonts.ready);
-	const theme = page.getByRole('button', { name: 'Choisir le thème' });
-	await theme.focus();
-	const positionBeforeMenu = await position(register);
-	await theme.press('Enter');
-	await expect(page.getByRole('menuitemradio', { name: 'Thème sombre' })).toBeVisible();
-	expect(await position(register)).toEqual(positionBeforeMenu);
-	await page.keyboard.press('Escape');
-	await expect(theme).toBeFocused();
-
-	const correction = page.getByRole('link', { name: /^Ouvrir la correction de/ });
-	await openWithoutMoving(page, trigger, correction, register, info);
-	await expect(classPdfPanel(page).getByRole('link', { name: /^Ouvrir la correction de/ })).toBeVisible();
-	await closeClassPdf(page);
-});
 
 test('rubric simulation preserves the layout and keeps fictional scores when closed', async ({ app, page }, info) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });

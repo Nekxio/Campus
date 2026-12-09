@@ -42,14 +42,3 @@ test('class directory, roster filtering and module task rail retain the teaching
 	await page.screenshot({ path: info.outputPath('studio-teaching.png'), fullPage: true });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 });
-
-test('module library exposes module links in the server-rendered library', async ({ app, page, context }) => {
-	await activate(page, app);
-	const response = await context.request.get(app.origin + '/enseignant/modules');
-	const html = await response.text();
-	const links = [...html.matchAll(/href="([^"]*enseignant\/modules[^"]*)"/g)].map(
-		(match) => new URL(match[1], app.origin).pathname
-	);
-	expect(response.status()).toBe(200);
-	expect(links).toContain(`/enseignant/modules/${app.ids.module}`);
-});

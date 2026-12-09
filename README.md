@@ -257,8 +257,9 @@ old mutation inventories; reproduce a distinguishing behavioral case with the cu
 Local browser tests use the installed **Google Chrome Stable** through Playwright's `channel: 'chrome'`
 for both desktop and mobile emulation. Each scenario logs and annotates the browser version.
 Playwright uses a temporary isolated profile. GitHub CI installs the Chromium version pinned by
-Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows on both profiles:
+Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows:
 native application actions, short module creation, PDF export and live quiz runtime.
+The `@mobile` tag selects the short creation and PDF scenarios for an additional mobile run.
 To validate the full suite locally, run `pnpm check:browser`, then
 `pnpm test:browser --project=desktop --project=mobile`. The runner
 creates an isolated environment and each scenario creates its own fictional source/database copy;
@@ -924,11 +925,15 @@ The operation snapshot taken before this selective reintegration is
 Install frozen dependencies and ensure Google Chrome Stable is installed. The suite uses
 Playwright's `channel: 'chrome'`; no bundled Chromium download is required.
 
-Run the complete desktop (1440×900) and mobile (390×844, touch emulation) suite with:
+Run the browser suite on desktop (1440×900) and mobile (390×844, touch emulation) with:
 
 ```sh
 pnpm test:browser
 ```
+
+The desktop project runs every scenario. Add `@mobile` to the scenario title when it needs a second
+run for mobile-specific controls, navigation, layout or touch behavior. Keep viewport-independent
+persistence, access and protocol scenarios on desktop.
 
 `pnpm check:browser` checks the runner and fixture tooling. `pnpm test` continues to run the
 original Vitest suite. Filter browser cases with `pnpm test:browser --grep 'authentication'`;

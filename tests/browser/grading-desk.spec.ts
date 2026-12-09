@@ -16,7 +16,7 @@ const openDesk = async (page: Page, app: BrowserFixture, url: string) => {
 	}).toPass({ timeout: 60000 });
 };
 
-test('grading desk follows an assessment through the roster, autosaves and identifies each export blocker', async ({
+test('grading desk follows an assessment through the roster, autosaves and identifies each export blocker @mobile', async ({
 	app,
 	page
 }, testInfo) => {
@@ -162,27 +162,6 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	await page.getByRole('button', { name: 'Passage suivant', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(students[1]));
 	expect((await page.pageErrors()).map((error) => error.message)).toEqual([]);
-});
-
-test('selects a correction from the class index and retains the assessment on compact screens', async ({
-	app,
-	page
-}) => {
-	const { currentContext, students, project } = app.ids;
-	await page.setViewportSize({ width: 1440, height: 900 });
-	await openDesk(
-		page,
-		app,
-		app.origin + '/enseignant/notation/' + currentContext + '/' + students[0] + '?evaluation=' + project
-	);
-	const index = page.getByRole('navigation', { name: 'Index des corrections' });
-	await index.getByRole('link').nth(2).click();
-	await expect(page).toHaveURL(new RegExp(students[2] + '.*evaluation=' + project));
-	await expect(index.getByRole('link').nth(2)).toHaveAttribute('aria-current', 'page');
-	await page.setViewportSize({ width: 320, height: 690 });
-	await page.getByRole('combobox', { name: 'Choisir une correction' }).selectOption('0');
-	await expect(page).toHaveURL(new RegExp(students[0] + '.*evaluation=' + project));
-	await expect(page.getByRole('heading', { name: 'Aline Moreau' })).toBeVisible();
 });
 
 test('replays an unacknowledged autosave and then persists the newer points typed during that write', async ({

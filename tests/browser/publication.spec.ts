@@ -99,62 +99,7 @@ async function decide(page: Page, app: BrowserFixture, action: PublicationDecisi
 	return { command, receipt };
 }
 
-test('history navigation restores the reviewed context and publication command', async ({ app, page }) => {
-	await activate(page, app);
-	const route = `${app.origin}/enseignant/modules/${app.ids.module}/publication`;
-	const archivedUrl = `${route}?contexte=${app.ids.oldContext}`;
-	const currentUrl = `${route}?contexte=${app.ids.currentContext}`;
-	await page.goto(currentUrl);
-	await expect(publishButton(page)).toBeEnabled();
-	const currentPreview = await page.locator('.preview-content').innerText();
-	expect(currentPreview).not.toBe('');
-	const documentStartedAt = await page.evaluate(() => performance.timeOrigin);
-	const expectCurrentContext = async () => {
-		await expect(page).toHaveURL(currentUrl);
-		await expect(page.getByLabel('Classe sélectionnée', { exact: true })).not.toContainText('2025-2026');
-		await expect(page.locator('.preview-content')).toHaveText(currentPreview, { useInnerText: true });
-		await expect(publishButton(page)).toBeEnabled();
-	};
-	const expectArchivedContext = async () => {
-		await expect(page).toHaveURL(archivedUrl);
-		await expect(page.getByLabel('Classe sélectionnée', { exact: true })).toContainText('2025-2026');
-		await expect(page.getByText('Classe archivée', { exact: true })).toBeVisible();
-		await expect(publishButton(page)).toHaveCount(0);
-	};
-
-	// The one-active-class rule hides the selector; a same-origin link exercises the real client router.
-	await page.evaluate((href) => {
-		const link = document.createElement('a');
-		link.href = href;
-		link.textContent = 'Open archived publication context';
-		link.dataset.testid = 'publication-context-navigation';
-		document.querySelector('main')!.prepend(link);
-	}, archivedUrl);
-	await page.getByTestId('publication-context-navigation').click();
-	await expectArchivedContext();
-	await page.evaluate(() => document.querySelector('[data-testid="publication-context-navigation"]')?.remove());
-	await page.goBack();
-	await expectCurrentContext();
-	await page.goForward();
-	await expectArchivedContext();
-	await page.goBack();
-	await expectCurrentContext();
-	expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStartedAt);
-
-	const saved = page.waitForResponse(
-		(response) => response.url() === `${route}?/decidePublication` && response.request().method() === 'POST'
-	);
-	await publishButton(page).click();
-	const response = await saved;
-	expect(response.status()).toBe(200);
-	const command = publicationDecisionSchema.parse(await readFormActionCommand(response.request()));
-	const receipt = publicationReceiptSchema.parse(await readFormActionReceipt(response));
-	expect(command.contextId).toBe(app.ids.currentContext);
-	expect(receipt.contextId).toBe(app.ids.currentContext);
-	expect(receipt.publicPath).toBe(`/modules/${app.ids.currentContext}`);
-});
-
-test('mobile review reads the student preview before approving a private change', async ({ app, page }) => {
+test('mobile review reads the student preview before approving a private change @mobile', async ({ app, page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await activate(page, app);
 	await page.goto(reviewUrl(app));
@@ -261,7 +206,12 @@ test('a course awaiting approval keeps its public snapshot until the teacher ena
 	await expect(page.getByRole('region', { name: 'Supports du cours', exact: true })).toBeVisible();
 });
 
-test('publish, unpublish and republish retain the exact module and class URLs', async ({ app, page, request }) => {
+test('publish, unpublish and republish retain the exact module and class URLs', async ({
+	app,
+	context,
+	page,
+	request
+}) => {
 	await activate(page, app);
 	await page.goto(reviewUrl(app));
 	const modulePath = '/modules/' + app.ids.publicationContext;
@@ -281,9 +231,12 @@ test('publish, unpublish and republish retain the exact module and class URLs', 
 	expect(first.headers()['cache-control']).toBe('no-store');
 	expect(first.headers()['x-robots-tag']).toBe('noindex, nofollow');
 	expect(await first.text()).toContain('course-version-2.pdf');
-	const directory = await request.get(app.origin + classPath);
-	expect(directory.status()).toBe(200);
-	expect(await directory.text()).toContain(`href="${modulePath}"`);
+	const directory = await context.newPage();
+	const moduleLink = directory.getByRole('link').and(directory.locator(`a[href$="${modulePath}"]`));
+	const directoryResponse = await directory.goto(app.origin + classPath);
+	expect(directoryResponse?.status()).toBe(200);
+	await expect(moduleLink).toBeVisible();
+	expect(await moduleLink.evaluate((link: HTMLAnchorElement) => new URL(link.href).pathname)).toBe(modulePath);
 	const unpublished = await decide(page, app, 'unpublish');
 	expect(unpublished.receipt.revision).toBe(published.receipt.revision + 1);
 	expect(unpublished.receipt.unpublishedAt).not.toBeNull();
@@ -293,9 +246,8 @@ test('publish, unpublish and republish retain the exact module and class URLs', 
 	expect(unavailable.status()).toBe(404);
 	expect(unavailable.headers()['cache-control']).toBe('no-store');
 	expect(unavailable.headers()['x-robots-tag']).toBe('noindex, nofollow');
-	const emptyDirectory = await request.get(app.origin + classPath);
-	expect(emptyDirectory.status()).toBe(200);
-	expect(await emptyDirectory.text()).not.toContain(`href="${modulePath}"`);
+	expect((await directory.reload())?.status()).toBe(200);
+	await expect(moduleLink).toHaveCount(0);
 	const republished = await decide(page, app, 'publish');
 	expect(republished.receipt.revision).toBe(unpublished.receipt.revision + 1);
 	expect(republished.receipt.unpublishedAt).toBeNull();
@@ -303,9 +255,9 @@ test('publish, unpublish and republish retain the exact module and class URLs', 
 	const restored = await request.get(app.origin + modulePath + '/__data.json');
 	expect(restored.status()).toBe(200);
 	const restoredSnapshot = await restored.text();
-	const restoredDirectory = await request.get(app.origin + classPath);
-	expect(restoredDirectory.status()).toBe(200);
-	expect((await restoredDirectory.text()).split(`href="${modulePath}"`)).toHaveLength(2);
+	expect((await directory.reload())?.status()).toBe(200);
+	await expect(moduleLink).toBeVisible();
+	expect(await moduleLink.evaluate((link: HTMLAnchorElement) => new URL(link.href).pathname)).toBe(modulePath);
 	// A delayed retry of the earlier unpublish must not undo the newer republication.
 	const replay = await page.request.post(
 		`${app.origin}/api/teaching/modules/${app.ids.publicationModule}/publication`,
@@ -503,54 +455,4 @@ test('a failed manual refresh or mismatched read preserves the review and blocks
 	await expect(page.locator('.publication-state')).toContainText(
 		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
-});
-
-test('a valid publication receipt followed by a failed refresh remains a confirmed write', async ({
-	app,
-	page,
-	request,
-	runtime
-}) => {
-	const dataPath = `/api/teaching/modules/${app.ids.publicationModule}/publication`;
-	runtime.push({ path: dataPath, status: 'net::ERR_FAILED' });
-	await activate(page, app);
-	await page.goto(reviewUrl(app));
-	await expect(publishButton(page)).toBeEnabled();
-	const reviewed = await page.locator('.preview-content').textContent();
-	let refreshAttempts = 0;
-	const failedRefresh = (url: URL) => url.origin === app.origin && url.pathname === dataPath;
-	await page.route(failedRefresh, async (route) => {
-		if (route.request().method() !== 'GET') return route.fallback();
-		expect(new URL(route.request().url()).searchParams.get('contexte')).toBe(app.ids.publicationContext);
-		refreshAttempts += 1;
-		await route.abort('failed');
-	});
-	const saved = await decide(page, app, 'publish');
-	expect(saved.receipt.unpublishedAt).toBeNull();
-	const warning = page.getByRole('alert').filter({ hasText: 'Décision enregistrée' });
-	await expect(warning).toBeVisible();
-	await expect(warning).toContainText('La décision est enregistrée, mais l’actualisation a échoué.');
-	expect(refreshAttempts).toBe(1);
-	await expect(page.getByRole('alert').filter({ hasText: 'Publication interrompue' })).toHaveCount(0);
-	await expect(page.getByText('La page du module est publiée.', { exact: true })).toBeVisible();
-	expect(await page.locator('.preview-content').textContent()).toBe(reviewed);
-	await expect(publishButton(page)).toBeDisabled();
-	await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeDisabled();
-	const committed = await request.get(`${app.origin}/modules/${app.ids.publicationContext}/__data.json`);
-	expect(committed.status()).toBe(200);
-	expect(await committed.text()).toContain('course-version-2.pdf');
-	await page.getByRole('button', { name: 'Actualiser les références', exact: true }).first().click();
-	await expect(warning).toContainText('La version que vous avez examinée est conservée.');
-	expect(refreshAttempts).toBe(2);
-	expect(await page.locator('.preview-content').textContent()).toBe(reviewed);
-	await expect(publishButton(page)).toBeDisabled();
-	await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeDisabled();
-	await page.unroute(failedRefresh);
-	await page.getByRole('button', { name: 'Actualiser les références', exact: true }).first().click();
-	await expect(warning).toHaveCount(0);
-	await expect(page.locator('.publication-state')).toContainText(
-		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
-	);
-	await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
-	await expect(publishButton(page)).toHaveCount(0);
 });

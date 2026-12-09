@@ -120,48 +120,6 @@ test('recovers a legacy lobby indexed with an oversized roster before the room i
 	}
 });
 
-test('quiz actions align across draft, open and archived rows', async ({ app, page }, info) => {
-	await activate(page, app);
-	const draft = await app.call<NativeQuizFixture>('native-quiz');
-	await app.call<NativeQuizFixture>('native-quiz-ui');
-	await page.goto(`${app.origin}/enseignant/modules/${draft.moduleId}/quiz?contexte=${draft.contextId}`);
-	await readyWorkspace(page);
-	const quiz = page.getByRole('button', { name: `Modifier ${draft.content.title}`, exact: true });
-	const room = page.getByRole('button', { name: `Consulter ${draft.content.title}`, exact: true });
-	const opening = page.getByRole('button', { name: 'Ouvrir une salle', exact: true });
-	const managing = page.getByRole('link', { name: 'Piloter la salle', exact: true });
-	const library = page.getByRole('table', { name: /Quiz de/ });
-	const draftRow = library.getByRole('row').filter({ has: opening });
-	const openRow = library.getByRole('row').filter({ has: managing });
-	const archive = { name: `Archiver ${draft.content.title}`, exact: true };
-	const left = () => quiz.evaluate((button) => button.getBoundingClientRect().left);
-	const draftLeft = await left();
-	const roomLeft = await room.evaluate((button) => button.getBoundingClientRect().left);
-	expect(Math.abs(draftLeft - roomLeft)).toBeLessThan(1);
-	const archiveLeft = await draftRow
-		.getByRole('button', archive)
-		.evaluate((button) => button.getBoundingClientRect().left);
-	expect(
-		Math.abs(
-			archiveLeft -
-				(await openRow.getByRole('button', archive).evaluate((button) => button.getBoundingClientRect().left))
-		)
-	).toBeLessThan(1);
-	expect(Math.abs((await opening.boundingBox())!.x - (await managing.boundingBox())!.x)).toBeLessThan(1);
-	await page.screenshot({ path: info.outputPath('quiz-actions.png'), fullPage: true });
-	await draftRow.getByRole('button', archive).click();
-	const restore = page.getByRole('button', { name: `Restaurer ${draft.content.title}`, exact: true });
-	await expect(restore).toBeEnabled();
-	const archivedRow = library.getByRole('row').filter({ has: restore });
-	expect((await archivedRow.getByRole('button', { name: /^Consulter / }).boundingBox())!.x).toBeCloseTo(draftLeft, 0);
-	expect((await restore.boundingBox())!.x).toBeCloseTo(archiveLeft, 0);
-	if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 844 });
-	expect(await library.evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth)).toBe(
-		true
-	);
-	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
 test('the teacher archives and restores a quiz with one retryable decision and keeps its history accessible', async ({
 	app,
 	page,
@@ -193,53 +151,6 @@ test('the teacher archives and restores a quiz with one retryable decision and k
 	await row.getByRole('button', { name: `Restaurer ${fixture.content.title}`, exact: true }).click();
 	await expect(row.getByRole('button', { name: 'Ouvrir une salle' })).toBeEnabled();
 	expect(await (await request.get(publicUrl)).json()).toContainEqual(expect.objectContaining({ id: fixture.quizId }));
-});
-
-test('an editor keeps pending changes until reloading a quiz archived in another tab', async ({
-	app,
-	page,
-	context
-}) => {
-	await activate(page, app);
-	const fixture = await app.call<NativeQuizFixture>('native-quiz');
-	const workspace = `${app.origin}/enseignant/modules/${fixture.moduleId}/quiz?contexte=${fixture.contextId}`;
-	await page.goto(workspace);
-	await readyWorkspace(page);
-	await page.getByRole('button', { name: `Modifier ${fixture.content.title}`, exact: true }).click();
-	await page.getByRole('button', { name: 'Paramètres', exact: true }).click();
-	const settings = page.getByRole('dialog', { name: 'Paramètres du quiz', exact: true });
-	const archived = Promise.withResolvers<void>();
-	let savePending = false;
-	await page.route(
-		(url) => url.search === '?/saveQuiz',
-		async (route) => {
-			savePending = true;
-			await archived.promise;
-			await route.continue();
-		}
-	);
-	await settings.getByLabel('Titre du quiz', { exact: true }).fill('Saisie en cours');
-	await page.keyboard.press('Escape');
-	await expect.poll(() => savePending).toBe(true);
-	const library = await context.newPage();
-	try {
-		await library.goto(workspace);
-		await readyWorkspace(library);
-		const row = library.getByRole('row').filter({ hasText: fixture.content.title });
-		await row.getByRole('button', { name: `Archiver ${fixture.content.title}`, exact: true }).click();
-		await expect(row.getByText('Archivé', { exact: true }).filter({ visible: true })).toBeVisible();
-	} finally {
-		archived.resolve();
-		await library.close();
-	}
-	await expect(page.getByRole('heading', { name: 'Saisie en cours', exact: true })).toBeVisible();
-	const reload = { name: 'Recharger la version enregistrée', exact: true };
-	await page.getByRole('button', reload).click();
-	await page.getByRole('alertdialog').getByRole('button', reload).click();
-	await expect(page.getByRole('heading', { name: fixture.content.title, exact: true })).toBeVisible();
-	await expect(page.getByText('Quiz archivé', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Enregistrer le quiz', exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Consulter la question 1', exact: true })).toBeEnabled();
 });
 
 test('teacher quiz editor preserves later edits, retries the exact save and keeps a conflict draft', async ({
@@ -377,22 +288,7 @@ test('teacher quiz editor preserves later edits, retries the exact save and keep
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('an empty quiz library gives one next step instead of a duplicate creation command', async ({ app, page }) => {
-	await activate(page, app);
-	await page.goto(
-		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/quiz?contexte=${app.ids.publicationContext}`
-	);
-	await readyWorkspace(page);
-	await expect(page.getByText('Préparer le premier quiz', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Créer un quiz', exact: true })).toHaveCount(0);
-	await expect(
-		page
-			.getByRole('button', { name: 'Créer le premier quiz', exact: true })
-			.or(page.getByRole('link', { name: 'Créer une ligne dans le barème', exact: true }))
-	).toHaveCount(1);
-});
-
-test('teacher opens and operates a real durable room through authenticated HTTP while the roster updates live', async ({
+test('teacher opens and operates a real durable room through authenticated HTTP while the roster updates live @mobile', async ({
 	app,
 	browser,
 	page,

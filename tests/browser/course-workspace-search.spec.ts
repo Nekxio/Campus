@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { createDatabase } from '../../src/lib/server/db/index.js';
 import { lessons } from '../../src/lib/server/db/schema.js';
 
-test('opens the right course, searches its private objects and restores keyboard focus after a search', async ({
+test('opens the right course, searches its private objects and restores keyboard focus after a search @mobile', async ({
 	app,
 	page
 }, info) => {

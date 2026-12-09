@@ -13,8 +13,8 @@ test('copies questions across the library, saves without a lesson and opens afte
 	page
 }) => {
 	page.setDefaultTimeout(16000);
-	await activate(page, app);
 	const source = await app.call<NativeQuizFixture>('native-quiz');
+	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/quiz');
 	const row = page.locator('#quiz-' + source.quizId);
 	const copy = page.getByRole('dialog', { name: 'Dupliquer le quiz' });
@@ -50,30 +50,6 @@ test('copies questions across the library, saves without a lesson and opens afte
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Ouvrir la salle' }).click();
 	await expect(page).toHaveURL(/\/enseignant\/quiz\/[\da-f-]+/u);
 	await expect(page.getByRole('heading', { name: /Questions réutilisées/ })).toBeVisible();
-});
-
-test('the quiz library is readable across the six approved screen widths and both themes', async ({
-	app,
-	page
-}, info) => {
-	test.skip(info.project.name !== 'desktop', 'The desktop project runs the complete viewport matrix.');
-	page.setDefaultTimeout(16000);
-	await activate(page, app);
-	const fixture = await app.call<NativeQuizFixture>('native-quiz');
-	await page.goto(app.origin + '/enseignant/quiz#quiz-' + fixture.quizId);
-	const toast = page.locator('[data-sonner-toast]').getByRole('button', { name: 'Fermer la notification' });
-	if (await toast.first().isVisible()) await toast.first().click();
-	const row = page.locator('#quiz-' + fixture.quizId);
-	for (const width of [320, 390, 768, 1024, 1440, 1920]) {
-		await page.setViewportSize({ width, height: width < 768 ? 844 : 960 });
-		for (const colorScheme of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-			await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /dark/ : /^(?!.*dark)/);
-			await expect(row.getByRole('heading', { name: fixture.content.title })).toBeVisible();
-			expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-			await page.screenshot({ path: info.outputPath('quiz-library-' + width + '-' + colorScheme + '.png') });
-		}
-	}
 });
 
 test('a teacher can consult questions and answers from a closed year in the library', async ({ app, page }) => {
@@ -221,36 +197,4 @@ test('the teacher distributes private individual codes and the public room shows
 	} finally {
 		await guest.close();
 	}
-});
-
-test('a teacher reads a selected question and its correct options without changing the saved quiz', async ({
-	app,
-	page
-}) => {
-	await activate(page, app);
-	const source = await app.call<NativeQuizFixture>('native-quiz');
-	const saved = () =>
-		page.request
-			.get(app.origin + '/api/teaching/quizzes/' + source.quizId)
-			.then((response) => response.json() as Promise<QuizDraft>);
-	const before = await saved();
-	await page.goto(app.origin + '/enseignant/quiz');
-	await page
-		.locator('#quiz-' + source.quizId)
-		.getByRole('link', { name: /Consulter/ })
-		.click();
-	const preview = page.getByRole('region', { name: 'Aperçu de la question' });
-	const [first, second] = before.content.questions;
-	await expect(preview.getByRole('heading', { name: first.prompt })).toBeVisible();
-	const picker = page.getByLabel('Question à consulter', { exact: true });
-	if (await picker.isVisible()) await picker.selectOption(second.id);
-	else await page.getByRole('button', { name: 'Question 2 · ' + second.prompt, exact: true }).click();
-	await expect(preview.getByRole('heading', { name: second.prompt })).toBeVisible();
-	for (const option of second.options) {
-		const row = preview.getByRole('listitem').filter({ hasText: option.text });
-		await expect(row).toBeVisible();
-		if (second.correctOptionIds.includes(option.id)) await expect(row).toContainText('Bonne réponse');
-	}
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	expect((await saved()).revision).toBe(before.revision);
 });

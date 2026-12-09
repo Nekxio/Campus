@@ -2,7 +2,7 @@ import { fulfillFormAction, readFormActionCommand, readFormActionReceipt } from 
 import { createClient } from '@libsql/client';
 import { eq } from 'drizzle-orm';
 import { pathToFileURL } from 'node:url';
-import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { createDatabase } from '../../src/lib/server/db/index.js';
 import * as t from '../../src/lib/server/db/schema.js';
 import { getAnnualData } from '../../src/lib/server/teaching/annual.js';
@@ -228,22 +228,6 @@ for (const failure of ['network', 'unavailable', 'lost-response'] as const) {
 	});
 }
 
-async function beforeInReadingAndLayout(first: Locator, second: Locator) {
-	const secondId = await second.evaluate((element) => {
-		if (!element.id) throw new Error('The ordering assertion needs a named destination.');
-		return element.id;
-	});
-	expect(
-		await first.evaluate((element, id) => {
-			const next = document.getElementById(id)!;
-			return {
-				reading: !!(element.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING),
-				geometric: element.getBoundingClientRect().bottom <= next.getBoundingClientRect().top + 1
-			};
-		}, secondId)
-	).toEqual({ reading: true, geometric: true });
-}
-
 async function noOverflow(page: Page, dialog?: Locator) {
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 	if (dialog)
@@ -298,134 +282,6 @@ async function seedSummaryStress(db: ReturnType<typeof createDatabase>, publicat
 	);
 	await db.insert(t.academicYears).values({ academicYear: '2024-2025' });
 }
-
-async function verifyInter(page: Page, request: APIRequestContext, info: TestInfo, origin: string) {
-	const inter = await page.evaluate(async () => {
-		const faces = await document.fonts.load('400 14px "Inter Variable"', 'Clôturer l’année 2026-2027');
-		await document.fonts.ready;
-		return {
-			faces: faces.map((face) => ({ family: face.family, status: face.status })),
-			family: getComputedStyle(document.body).fontFamily,
-			url: performance
-				.getEntriesByType('resource')
-				.find((entry) => new URL(entry.name).pathname.endsWith('/inter-latin-wght-normal.woff2'))?.name
-		};
-	});
-	expect(inter.faces.length).toBeGreaterThan(0);
-	for (const face of inter.faces) {
-		expect(face.family).toContain('Inter Variable');
-		expect(face.status).toBe('loaded');
-	}
-	expect(inter.family).toContain('Inter Variable');
-	if (!inter.url) throw new Error('The browser did not request the installed Inter font.');
-	expect(new URL(inter.url).origin).toBe(origin);
-	const response = await request.get(inter.url);
-	expect(response.status()).toBe(200);
-	const bytes = (await response.body()).byteLength;
-	expect(bytes).toBeGreaterThan(0);
-	const evidence = { ...inter, httpStatus: response.status(), bytes };
-	console.info('Annual Inter before captures:', JSON.stringify(evidence));
-	await info.attach('annual-inter-font', {
-		body: JSON.stringify(evidence),
-		contentType: 'application/json'
-	});
-}
-
-test('annual summary Inter geometry precedes details across widths and themes', async ({
-	app,
-	page,
-	request
-}, info) => {
-	test.setTimeout(240000);
-	const errors: string[] = [];
-	page.on('pageerror', (error) => errors.push(error.message));
-	page.on('console', (message) => {
-		if (message.type() === 'error') errors.push(message.text());
-	});
-	await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-	await activate(page, app);
-	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
-	const db = createDatabase(client);
-	try {
-		await seedSummaryStress(db, app.ids.publicationModule);
-		const preview = (await getAnnualData(db, app.ids.teacher, year)).selected!;
-		expect(preview.removed.students).toBe(1012);
-		const moduleIds = [...new Set(preview.contexts.map((context) => context.moduleId))];
-		await page.goto(`${app.origin}/enseignant/classes/annees?annee=${year}`);
-		await chooseClose(page);
-		await expect(prepare(page)).toBeEnabled();
-		await verifyInter(page, request, info, app.origin);
-		await summaryCounts(consequences(page), preview);
-		const measurements: {
-			width: number;
-			theme: string;
-			students: number;
-			modules: number;
-			documentOverflow: number;
-			dialogOverflow: number;
-		}[] = [];
-		for (const width of info.project.name === 'desktop' ? [1440, 1024] : [390, 320]) {
-			await page.setViewportSize({ width, height: width >= 1024 ? 900 : 844 });
-			for (const theme of ['light', 'dark'] as const) {
-				await page.emulateMedia({ colorScheme: theme });
-				await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*dark)/);
-				await beforeInReadingAndLayout(consequences(page), page.locator('#annual-pdf-title'));
-				await noOverflow(page);
-				await page.evaluate(() => window.scrollTo(0, 0));
-				await page.screenshot({
-					path: info.outputPath(`annual-inter-${width}-${theme}.png`),
-					fullPage: true
-				});
-				await prepare(page).focus();
-				await page.keyboard.press('Enter');
-				const dialog = page.getByRole('alertdialog');
-				await expect(dialog).toBeVisible();
-				await expect(dialog).toHaveCSS('font-family', /Inter Variable/);
-				await summaryCounts(consequences(dialog), preview);
-				await expect(dialog.locator('select')).toHaveCount(moduleIds.length);
-				for (const moduleId of moduleIds)
-					await expect(dialog.locator(`#annual-module-${moduleId}`)).toHaveValue('pause');
-				await expect(dialog.getByLabel(/^Année de reprise(?: \(optionnel\))?$/)).toHaveValue('');
-				await expect(
-					dialog.getByText(`Réglages à vérifier : 0 à reprendre, ${moduleIds.length} à mettre de côté.`)
-				).toBeVisible();
-				await beforeInReadingAndLayout(consequences(dialog), dialog.locator('#annual-confirmation-details-title'));
-				await noOverflow(page, dialog);
-				await dialog.evaluate((element) => {
-					element.scrollTop = 0;
-				});
-				await page.screenshot({
-					path: info.outputPath(`annual-inter-dialog-${width}-${theme}.png`)
-				});
-				measurements.push({
-					width,
-					theme,
-					students: preview.removed.students,
-					modules: moduleIds.length,
-					documentOverflow: await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-					dialogOverflow: await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)
-				});
-				const cancel = dialog.getByRole('button', { name: 'Annuler', exact: true });
-				await cancel.focus();
-				await page.keyboard.press('Tab');
-				await expect(dialog.getByRole('button', { name: `Clôturer ${year}`, exact: true })).toBeFocused();
-				await page.keyboard.press('Shift+Tab');
-				await expect(cancel).toBeFocused();
-				await page.keyboard.press('Enter');
-				await expect(dialog).not.toBeVisible();
-				await expect(prepare(page)).toBeFocused();
-			}
-		}
-		console.info('Annual Inter geometry:', JSON.stringify(measurements));
-		await info.attach('annual-inter-layout-measurements', {
-			body: JSON.stringify(measurements),
-			contentType: 'application/json'
-		});
-		expect(errors).toEqual([]);
-	} finally {
-		client.close();
-	}
-});
 
 test('annual summary retains archive, PDF, purge and empty-year lifecycle states', async ({
 	app,

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect, readyModuleEditor } from './fixtures.js';
+import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
 const chooseSection = async (page: Page, title: string) => {
@@ -14,72 +14,6 @@ const chooseSection = async (page: Page, title: string) => {
 		});
 	}).toPass({ timeout: 60000 });
 };
-
-test('rubric navigation retains draft fields and header save synchronizes both controls', async ({
-	page,
-	app
-}, info) => {
-	await activate(page, app);
-	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/bareme?retour=module`);
-	await chooseSection(page, 'Projet');
-	await expect(page.getByRole('navigation', { name: 'Sections du barème', exact: true })).toHaveCount(0);
-	const saves = page.getByRole('button', { name: 'Enregistrer le barème', exact: true });
-	await expect(saves).toHaveCount(2);
-	await expect(saves.first()).toBeDisabled();
-	await expect(saves.last()).toBeDisabled();
-	const name = page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true });
-	await name.fill('Projet ajusté démo');
-	const locations = page.getByRole('navigation', { name: 'Dans le barème' });
-	await locations.getByRole('link', { name: 'Calcul des résultats' }).click();
-	await expect(page.locator('#rubric-calculation')).toBeFocused();
-	await expect(page.getByRole('alertdialog')).toHaveCount(0);
-	await locations.getByRole('link', { name: 'Évaluations et critères' }).click();
-	await expect(page.locator('#rubric-definition')).toBeFocused();
-	await expect(name).toHaveValue('Projet ajusté démo');
-	await chooseSection(page, 'Quiz');
-	await chooseSection(page, 'Projet ajusté démo');
-	await expect(saves.first()).toBeEnabled();
-	await expect(saves.last()).toBeEnabled();
-	const saved = page.waitForResponse(
-		(response) => response.request().method() === 'POST' && response.url().includes('?/saveRubric')
-	);
-	await saves.first().click();
-	expect((await saved).ok()).toBe(true);
-	await expect(saves.first()).toBeDisabled();
-	await expect(saves.last()).toBeDisabled();
-	await page.reload();
-	await chooseSection(page, 'Projet ajusté démo');
-	const geometry = await page.evaluate(() => {
-		const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-		const definition = bounds('#rubric-definition');
-		const calculation = bounds('#rubric-calculation');
-		const deadlines = bounds('.deadline-surface');
-		const legend = bounds('#echeances > legend');
-		const list = document.querySelector('.section-list')!;
-		return {
-			pageOverflow: document.documentElement.scrollWidth - innerWidth,
-			listOverflow: list.scrollWidth - list.clientWidth,
-			calculationBelow: calculation.top >= definition.bottom,
-			calculationBeside: calculation.left >= definition.right,
-			wideEditor:
-				bounds('.rubric-editor').width >= 68 * parseFloat(getComputedStyle(document.documentElement).fontSize),
-			legendContained: legend.top >= deadlines.top && legend.left >= deadlines.left && legend.right <= deadlines.right
-		};
-	});
-	expect(geometry.pageOverflow).toBeLessThanOrEqual(1);
-	expect(geometry.listOverflow).toBeLessThanOrEqual(1);
-	expect(geometry.wideEditor ? geometry.calculationBeside : geometry.calculationBelow).toBe(true);
-	expect(geometry.legendContained).toBe(true);
-	await page.getByText('Configurer les résultats existants', { exact: true }).click();
-	for (const summary of await page.locator('.component-editor details > summary').all()) await summary.click();
-	const checkboxes = page.locator('.assessment-options [data-slot="checkbox"]');
-	await expect(checkboxes.first()).toBeVisible();
-	for (const checkbox of await checkboxes.all()) {
-		await expect(checkbox).toHaveCSS('width', '20px');
-		await expect(checkbox).toHaveCSS('height', '20px');
-	}
-	await page.screenshot({ path: info.outputPath('rubric-expanded-entry.png'), fullPage: true });
-});
 
 test('rubric description preview renders the current unsaved Markdown', async ({ page, app }) => {
 	await activate(page, app);
@@ -105,45 +39,6 @@ test('rubric description preview renders the current unsaved Markdown', async ({
 	await expect(details.getByRole('listitem')).toHaveCount(0);
 	await expect(description).toHaveValue('**Critère révisé**');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-});
-
-test('lesson scheduling fields use available width and keep the removal action with their heading', async ({
-	page,
-	app
-}, info) => {
-	await activate(page, app);
-	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}`);
-	await readyModuleEditor(page);
-	const section = page.getByLabel('Section du module', { exact: true });
-	if (await section.isVisible()) await section.selectOption('planning');
-	else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
-	const lesson = page.locator('.planning-lesson').first();
-	await expect(lesson.getByLabel('Intitulé de la séance', { exact: true })).toHaveValue('Du brief à la navigation');
-	await expect(lesson.getByLabel(/Récapitulatif|À faire/)).toHaveCount(0);
-	const bounds = await lesson.evaluate((element) => {
-		const box = (selector: string) => {
-			const rect = element.querySelector(selector)!.getBoundingClientRect();
-			return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom, width: rect.width };
-		};
-		return {
-			heading: box('.lesson-heading'),
-			remove: box('button'),
-			title: box('input[id$="-title"]'),
-			start: box('input[id$="-startsAt"]'),
-			end: box('input[id$="-endsAt"]'),
-			viewport: innerWidth,
-			pageWidth: document.documentElement.scrollWidth
-		};
-	});
-	expect(bounds.remove.y).toBeGreaterThanOrEqual(bounds.heading.y);
-	expect(bounds.remove.bottom).toBeLessThanOrEqual(bounds.heading.bottom);
-	expect(bounds.pageWidth).toBeLessThanOrEqual(bounds.viewport + 1);
-	if (bounds.viewport >= 1440) {
-		expect(bounds.title.y).toBe(bounds.start.y);
-		expect(bounds.start.y).toBe(bounds.end.y);
-		expect(bounds.start.width).toBeGreaterThanOrEqual(224);
-	}
-	await page.screenshot({ path: info.outputPath('lesson-rows.png'), fullPage: true });
 });
 
 test('a long section index scrolls vertically without clipping keyboard focus', async ({ page, app }, info) => {

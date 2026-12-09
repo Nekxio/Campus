@@ -14,7 +14,7 @@ import {
 	showGradingContext
 } from './support/grading.js';
 
-test('full-class PDF includes all twelve names and results despite filtering, and blocks incomplete data', async ({
+test('full-class PDF includes all twelve names and results despite filtering, and blocks incomplete data @mobile', async ({
 	app,
 	page,
 	browser

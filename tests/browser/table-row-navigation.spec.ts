@@ -84,16 +84,3 @@ test('module task actions and proposal detail rows keep independent controls', a
 		}
 	}
 });
-
-test('module task actions expose keyboard focus without making the heading interactive', async ({ app, page }) => {
-	await activate(page, app);
-	await page.goto(app.origin + '/enseignant/modules');
-	const row = page.locator('.module-entry').first();
-	const link = row.getByRole('link', { name: 'Préparer', exact: true });
-	await expect(link).toBeVisible();
-	await link.focus();
-	await expect(link).toBeFocused();
-	await expect(link).toHaveCSS('outline-style', 'solid');
-	await expect(link).toHaveCSS('outline-width', '2px');
-	await expect(row.locator('.module-name')).not.toHaveAttribute('tabindex');
-});

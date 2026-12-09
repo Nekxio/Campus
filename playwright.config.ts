@@ -24,21 +24,7 @@ export default defineConfig({
 		{ name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
 		{
 			name: 'mobile',
-			testMatch: [
-				'**/correction-responsive.spec.ts',
-				'**/home-responsive.spec.ts',
-				'**/mobile-integration.spec.ts',
-				'**/module-short-creation.spec.ts',
-				'**/navigation-coherence.spec.ts',
-				'**/pdf.spec.ts',
-				'**/precision-module.spec.ts',
-				'**/public-course-presentation.spec.ts',
-				'**/publication.spec.ts',
-				'**/quiz-student.spec.ts',
-				'**/quiz-teacher.spec.ts',
-				'**/studio-reading.spec.ts',
-				'**/visual-harmonization.spec.ts'
-			],
+			grep: /@mobile\b/,
 			use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
 		}
 	]

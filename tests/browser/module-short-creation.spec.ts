@@ -29,85 +29,50 @@ const openSection = async (page: Page, value: string, label: string) => {
 	else await page.getByRole('tab', { name: label, exact: false }).click();
 };
 
-for (const rejectEmptyFirst of [true, false]) {
-	test(`a short draft confirms creation once ${rejectEmptyFirst ? 'after an empty-name error' : 'without prior errors'}`, async ({
-		app,
-		page
-	}, info) => {
-		await activate(page, app);
-		await page.goto(app.origin + '/enseignant/modules/nouveau');
-		await readyNavigation(page);
-		const submit = page.getByRole('button', { name: 'Créer le cours', exact: true });
-		await expect(page.locator('.module-heading')).toHaveCSS('border-bottom-width', '1px');
-		await expect(page.locator('.short-creation')).toHaveCSS('border-top-width', '0px');
-		await expect(page.getByRole('tablist', { name: 'Sections du module' })).toHaveCount(0);
-		await expect(page.getByLabel('Description (optionnel)', { exact: true })).not.toBeVisible();
-		const optional = page.locator('summary').filter({ hasText: 'Informations facultatives' });
-		await expect(optional).toBeVisible();
-		await expect(submit).toBeInViewport({ ratio: 1 });
-		const title = page.getByLabel('Nom du module', { exact: true });
-		if (rejectEmptyFirst) {
-			await expect(async () => {
-				await submit.click();
-				await expect(page.getByRole('button', { name: /^Nom du module ·/ })).toBeVisible({
-					timeout: 1000
-				});
-			}).toPass({ timeout: 60000 });
-			await expect(title).toHaveAttribute('aria-invalid', 'true');
-			await page.getByRole('button', { name: /^Nom du module ·/ }).focus();
-			await page.keyboard.press('Enter');
-			await expect(title).toBeFocused();
-		}
-		const name = 'Test UX — Nouveau cours privé';
-		await title.fill(name);
-		if (rejectEmptyFirst) {
-			await optional.focus();
-			await page.keyboard.press('Enter');
-			await page
-				.getByLabel('Description (optionnel)', { exact: true })
-				.fill('Test UX — Description facultative conservée');
-			await page.getByLabel('Objectifs pédagogiques (optionnel)', { exact: true }).fill('Objectif conservé');
-		}
-		await page.screenshot({
-			path: info.outputPath('short-creation.png'),
-			fullPage: true,
-			animations: 'disabled'
-		});
-		await submit.focus();
-		await page.keyboard.press('Enter');
-		await expect(page).toHaveURL(/\/enseignant\/modules\/[a-f\d-]{36}$/);
-		await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
-		await expect(page.getByText('Cours créé.', { exact: true }).first()).toBeVisible();
-		await page.evaluate(
-			() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-		);
-		expect(await page.getByText('Cours créé.', { exact: true }).count()).toBe(1);
-		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
-		await expect(save).toBeDisabled();
-		await title.focus();
-		await expect(title).toBeFocused();
-		await title.press('End');
-		await expect(title).toBeFocused();
-		await page.screenshot({
-			path: info.outputPath('single-creation-notice.png'),
-			fullPage: true,
-			animations: 'disabled'
-		});
-		await page.reload();
-		await expect(title).toHaveValue(name);
-		await expect(page.getByLabel('Description (optionnel)', { exact: true })).toHaveValue(
-			rejectEmptyFirst ? 'Test UX — Description facultative conservée' : ''
-		);
-		await expect(page.getByLabel('Objectifs pédagogiques (optionnel)', { exact: true })).toHaveValue(
-			rejectEmptyFirst ? 'Objectif conservé' : ''
-		);
-	});
-}
+test('a short course draft recovers from an empty name and confirms creation once @mobile', async ({ app, page }) => {
+	await activate(page, app);
+	await page.goto(app.origin + '/enseignant/modules/nouveau');
+	await readyNavigation(page);
 
-test('optional values and originating class survive the short form, full editor and reediting', async ({
+	const submit = page.getByRole('button', { name: 'Créer le cours', exact: true });
+	const title = page.getByLabel('Nom du module', { exact: true });
+	const optional = page.locator('summary').filter({ hasText: 'Informations facultatives' });
+	await expect(page.getByLabel('Description (optionnel)', { exact: true })).not.toBeVisible();
+	await expect(submit).toBeInViewport({ ratio: 1 });
+	const nameError = page.getByRole('button', { name: /^Nom du module ·/ });
+	await expect(async () => {
+		await submit.click();
+		await expect(nameError).toBeVisible({ timeout: 1000 });
+	}).toPass({ timeout: 60000 });
+	await expect(title).toHaveAttribute('aria-invalid', 'true');
+	await nameError.focus();
+	await page.keyboard.press('Enter');
+	await expect(title).toBeFocused();
+
+	const name = 'Test UX — Nouveau cours privé';
+	const description = 'Test UX — Description facultative conservée';
+	await title.fill(name);
+	await optional.focus();
+	await page.keyboard.press('Enter');
+	await page.getByLabel('Description (optionnel)', { exact: true }).fill(description);
+	await submit.focus();
+	await page.keyboard.press('Enter');
+
+	await expect(page).toHaveURL(/\/enseignant\/modules\/[a-f\d-]{36}$/);
+	await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
+	const notice = page.getByText('Cours créé.', { exact: true });
+	await expect(notice).toBeVisible();
+	await expect(notice).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first()).toBeDisabled();
+	await page.reload();
+	await expect(title).toHaveValue(name);
+	await expect(page.getByLabel('Description (optionnel)', { exact: true })).toHaveValue(description);
+});
+
+test('optional values and originating class survive the short form, full editor and reediting @mobile', async ({
 	app,
 	page
-}, info) => {
+}) => {
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/modules/nouveau?classe=${app.ids.currentClass}&annee=2026-2027`);
 	await readyNavigation(page);
@@ -182,11 +147,6 @@ test('optional values and originating class survive the short form, full editor 
 		return field.bottom <= bar.top || bar.bottom <= field.top;
 	});
 	expect(clearance).toBe(true);
-	await page.screenshot({
-		path: info.outputPath('filled-preparation.png'),
-		fullPage: true,
-		animations: 'disabled'
-	});
 	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
 	await expect(page.getByText('Module enregistré.', { exact: true }).first()).toBeVisible();
 	await page.reload();
