@@ -8,6 +8,7 @@
 	import { gradeExportStatus } from '#lib/domain/grade-export.js';
 	import type { GradeGridData } from '#lib/domain/grading.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	let { data }: { data: GradeGridData } = $props();
@@ -30,6 +31,7 @@
 	let errorMessage = $state('');
 	let message = $state('');
 	const frozen = $derived(data.finalization?.finalizedAt);
+	const title = $derived(frozen ? 'Résultats finalisés' : 'Finalisation des résultats');
 	const status = $derived(gradeExportStatus(data));
 	const prepare = () => {
 		if (!data.contextId || !data.reviewToken) return;
@@ -67,47 +69,66 @@
 	};
 </script>
 
-<details class="min-w-0 border-t pt-1">
-	<summary class="cursor-pointer py-2 text-sm font-medium"
-		>{frozen ? 'Résultats finalisés' : 'Finalisation des résultats'}</summary
+<Sheet.Root>
+	<Sheet.Trigger>
+		{#snippet child({ props })}
+			<Button
+				{...props}
+				variant="ghost"
+				disabled={!ready}
+				class="h-auto min-h-11 w-full justify-start text-start whitespace-normal"
+			>
+				{title}
+			</Button>
+		{/snippet}
+	</Sheet.Trigger>
+	<Sheet.Content
+		class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-md"
 	>
-	<form
-		class="grid gap-3 pb-3 text-sm"
-		method="POST"
-		action={path}
-		use:transport.enhance
-		onsubmit={transport.handleSubmit(decide)}
-	>
-		{#if frozen}<p>
-				Arrêtés le {new Date(frozen).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })} avec le barème révision {data
-					.rubric?.module.revision}. Les PDF reprennent ces résultats.
-			</p>
-		{:else}<p>
-				{status.complete} / {status.total} étudiants complets. La finalisation conserve les notes, le barème et la politique
-				de retard de cette classe.
-			</p>{/if}
-		{#if command}
-			<p>
-				{command.action === 'reopen'
-					? 'Rouvrir rend la notation modifiable. Les prochains exports utiliseront les corrections et les règles courantes.'
-					: 'Confirmez les résultats de tous les étudiants de cette classe, y compris ceux masqués par le filtre.'}
-			</p>
-			<div class="flex flex-wrap gap-2">
-				<Button type="submit" disabled={pending}>{pending ? 'Enregistrement…' : 'Confirmer'}</Button><Button
+		<Sheet.Header class="shrink-0 pr-16">
+			<Sheet.Title>{title}</Sheet.Title>
+			<Sheet.Description>
+				{#if frozen}
+					Arrêtés le {new Date(frozen).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })} avec le barème révision
+					{data.rubric?.module.revision}. Les PDF reprennent ces résultats.
+				{:else}
+					{status.complete} / {status.total} étudiants complets. La finalisation conserve les notes, le barème et la politique
+					de retard de cette classe.
+				{/if}
+			</Sheet.Description>
+		</Sheet.Header>
+		<form
+			class="grid min-h-0 gap-3 overflow-y-auto overscroll-contain px-4 pb-6 text-sm sm:px-6"
+			method="POST"
+			action={path}
+			use:transport.enhance
+			onsubmit={transport.handleSubmit(decide)}
+		>
+			{#if command}
+				<p>
+					{command.action === 'reopen'
+						? 'Rouvrir rend la notation modifiable. Les prochains exports utiliseront les corrections et les règles courantes.'
+						: 'Confirmez les résultats de tous les étudiants de cette classe, y compris ceux masqués par le filtre.'}
+				</p>
+				<div class="flex flex-wrap gap-2">
+					<Button type="submit" class="min-h-11" disabled={pending}>{pending ? 'Enregistrement…' : 'Confirmer'}</Button
+					><Button
+						type="button"
+						variant="ghost"
+						class="min-h-11"
+						disabled={pending}
+						onclick={() => (command = undefined)}>Annuler</Button
+					>
+				</div>
+			{:else}<Button
 					type="button"
-					variant="ghost"
-					disabled={pending}
-					onclick={() => (command = undefined)}>Annuler</Button
-				>
-			</div>
-		{:else}<Button
-				type="button"
-				variant="outline"
-				class="justify-self-start whitespace-normal"
-				disabled={!ready || !data.reviewToken || (!frozen && !status.ready)}
-				onclick={prepare}>{frozen ? 'Rouvrir la notation' : 'Finaliser la classe'}</Button
-			>{/if}
-		{#if errorMessage}<p role="alert" class="text-destructive">{errorMessage}</p>{/if}
-		{#if message}<p role="status">{message}</p>{/if}
-	</form>
-</details>
+					variant="outline"
+					class="min-h-11 justify-self-start whitespace-normal"
+					disabled={!ready || !data.reviewToken || (!frozen && !status.ready)}
+					onclick={prepare}>{frozen ? 'Rouvrir la notation' : 'Finaliser la classe'}</Button
+				>{/if}
+			{#if errorMessage}<p role="alert" class="text-destructive">{errorMessage}</p>{/if}
+			{#if message}<p role="status">{message}</p>{/if}
+		</form>
+	</Sheet.Content>
+</Sheet.Root>

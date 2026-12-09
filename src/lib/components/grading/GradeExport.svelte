@@ -8,12 +8,14 @@
 	import { resolve } from '$app/paths';
 	import CheckIcon from '@lucide/svelte/icons/circle-check';
 	import ClockIcon from '@lucide/svelte/icons/clock';
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import { IsMobile } from '#lib/hooks/is-mobile.svelte.js';
 	import type { GradeGridData } from '#lib/domain/grading.js';
 	import { blockingCorrectionQueue, gradeExportStatus, finalGradeExportSchema } from '#lib/domain/grade-export.js';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
@@ -26,6 +28,7 @@
 		compact?: boolean;
 	} = $props();
 	let expanded = $state(false);
+	const mobile = new IsMobile();
 	const status = $derived(gradeExportStatus(data));
 	let pending = $state(false);
 	let hydrated = $state(false);
@@ -44,7 +47,12 @@
 		notify(feedback, 'error');
 		expanded = true;
 		await tick();
-		errorSummary?.focus();
+		errorSummary?.focus({ preventScroll: true });
+	};
+	const focusPanelError = (event: Event) => {
+		if (!errorSummary) return;
+		event.preventDefault();
+		errorSummary.focus({ preventScroll: true });
 	};
 	let feedbackContext = $state<string | null>(null);
 	let staleContext = $state<string | null>(null);
@@ -144,32 +152,89 @@
 	{/if}
 {/snippet}
 
+{#snippet exportDescription()}
+	{needsRefresh
+		? 'Les résultats ont changé. Actualisez la grille avant l’export.'
+		: ready
+			? 'Toute la classe, même avec une recherche ou un filtre.'
+			: status.reason}
+{/snippet}
+
+{#snippet exportFailure()}
+	{#if currentFeedback && failed}
+		<Alert.Root variant="destructive" bind:ref={errorSummary} tabindex={-1}>
+			<CircleAlertIcon aria-hidden="true" />
+			<Alert.Title>PDF indisponible</Alert.Title>
+			<Alert.Description>
+				<p class="wrap-anywhere">{currentFeedback}</p>
+				<Button type="button" variant="outline" class="mt-3 min-h-11" disabled={refreshing || pending} onclick={refresh}
+					>{refreshing ? 'Actualisation…' : 'Actualiser la grille'}</Button
+				>
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
+{/snippet}
+
+{#snippet exportStatus()}
+	<DownloadIcon data-icon="inline-start" aria-hidden="true" />
+	<span class="min-w-0 flex-1 wrap-anywhere">PDF de la classe · {status.complete}/{status.total} étudiants</span>
+	<span class="text-xs text-muted-foreground"
+		>{needsRefresh ? 'À actualiser' : ready ? 'Disponible' : 'Indisponible'}</span
+	>
+	<ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+{/snippet}
+
 <div class="grade-export flex min-w-0 flex-col gap-3" data-compact={compact}>
 	{#if compact}
 		<section aria-label="Export PDF du module" class="flex min-w-0 flex-wrap items-center gap-3">
-			<details class="min-w-0 flex-1 basis-64" bind:open={expanded}>
-				<summary class="export-summary flex min-h-11 cursor-pointer items-center gap-3 text-sm">
-					<DownloadIcon class="size-4 shrink-0" aria-hidden="true" />
-					<span class="min-w-0 flex-1 wrap-anywhere">PDF de la classe · {status.complete}/{status.total} étudiants</span
+			{#if !hydrated}
+				<details class="min-w-0 flex-1 basis-64">
+					<summary
+						class="flex min-h-11 cursor-pointer items-center gap-2 rounded-control px-3 text-sm font-medium [&_svg]:size-4 [&_svg]:shrink-0"
 					>
-					<span class="text-xs text-muted-foreground"
-						>{needsRefresh ? 'À actualiser' : ready ? 'Disponible' : 'Indisponible'}</span
+						{@render exportStatus()}
+					</summary>
+					<div class="flex min-w-0 flex-col items-start gap-3 px-3 pb-3">
+						<p class="text-sm wrap-anywhere text-muted-foreground">{@render exportDescription()}</p>
+						{@render correctionLink()}
+					</div>
+				</details>
+			{:else}
+				<Sheet.Root bind:open={expanded}>
+					<Sheet.Trigger>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								variant="ghost"
+								class="h-auto min-h-11 min-w-0 flex-1 basis-64 justify-start text-start whitespace-normal"
+							>
+								{@render exportStatus()}
+							</Button>
+						{/snippet}
+					</Sheet.Trigger>
+					<Sheet.Content
+						side={mobile.current ? 'bottom' : 'right'}
+						class="min-h-0 gap-0 overflow-hidden data-[side=bottom]:max-h-[85dvh] data-[side=right]:h-dvh data-[side=right]:sm:max-w-md"
+						onOpenAutoFocus={focusPanelError}
 					>
-					<ChevronDownIcon class="export-chevron size-4 shrink-0" aria-hidden="true" />
-				</summary>
-				<div class="flex flex-wrap items-center justify-between gap-3 pt-3">
-					<p class="min-w-0 flex-1 basis-64 text-sm wrap-anywhere text-muted-foreground" aria-live="polite">
-						{needsRefresh
-							? 'Les résultats ont changé. Actualisez la grille avant l’export.'
-							: ready
-								? 'Toute la classe, même avec une recherche ou un filtre.'
-								: status.reason}
-					</p>
-					{@render correctionLink()}
-					{#if !ready}{@render downloadButton()}{/if}
-				</div>
-			</details>
-			{#if ready}{@render downloadButton()}{/if}
+						<Sheet.Header class="shrink-0 pr-16">
+							<Sheet.Title>PDF de la classe</Sheet.Title>
+							<Sheet.Description
+								>{status.complete}/{status.total} étudiants avec des résultats complets</Sheet.Description
+							>
+						</Sheet.Header>
+						<div class="flex min-h-0 min-w-0 flex-col items-start gap-4 overflow-y-auto overscroll-contain px-6 pb-6">
+							<p class="text-sm wrap-anywhere text-muted-foreground" aria-live="polite">
+								{@render exportDescription()}
+							</p>
+							{@render correctionLink()}
+							{@render exportFailure()}
+							{@render downloadButton()}
+						</div>
+					</Sheet.Content>
+				</Sheet.Root>
+			{/if}
+			{#if status.ready}{@render downloadButton()}{/if}
 			<p id="pdf-scope" class="sr-only">
 				Grille complète de la classe, sans détail des critères ni commentaires privés.
 			</p>
@@ -185,13 +250,7 @@
 							? `${status.complete}/${status.total} étudiants · ${ready ? 'résultats requis définitifs' : 'export en attente'}`
 							: 'Export du module'}</Alert.Title
 				>
-				<Alert.Description
-					>{needsRefresh
-						? 'Les résultats ont changé. Actualisez la grille avant l’export.'
-						: ready
-							? 'Toute la classe, même avec une recherche ou un filtre.'
-							: status.reason}</Alert.Description
-				>
+				<Alert.Description>{@render exportDescription()}</Alert.Description>
 			</div>
 			{@render correctionLink()}
 			{@render downloadButton()}
@@ -199,43 +258,11 @@
 				Grille complète de la classe, sans détail des critères ni commentaires privés.
 			</p>
 		</Alert.Root>
-	{/if}
-	{#if currentFeedback}
-		{#if failed}
-			<Alert.Root variant="destructive" bind:ref={errorSummary} tabindex={-1}
-				><CircleAlertIcon aria-hidden="true" /><Alert.Title>PDF indisponible</Alert.Title><Alert.Description>
-					<p>{currentFeedback}</p>
-					<Button
-						type="button"
-						variant="outline"
-						class="mt-3 min-h-11"
-						disabled={refreshing || pending}
-						onclick={refresh}>{refreshing ? 'Actualisation…' : 'Actualiser la grille'}</Button
-					>
-				</Alert.Description></Alert.Root
-			>
-		{/if}
+		{@render exportFailure()}
 	{/if}
 </div>
 
 <style>
-	.export-summary {
-		border-radius: var(--radius-control);
-		list-style: none;
-	}
-	.export-summary:hover {
-		color: var(--primary);
-	}
-	.export-summary::-webkit-details-marker {
-		display: none;
-	}
-	.export-summary:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: 4px;
-	}
-	details[open] :global(.export-chevron) {
-		transform: rotate(180deg);
-	}
 	@media (max-width: 39.99rem) {
 		.grade-export:not([data-compact='true']) :global(.export-download) {
 			width: 100%;

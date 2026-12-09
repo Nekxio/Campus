@@ -6,7 +6,13 @@ import { getDetailedCorrection, saveCorrection } from '../../src/lib/server/teac
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readPdfText } from './support/pdf.js';
-import { setGradingFilters, showGradingContext } from './support/grading.js';
+import {
+	classPdfPanel,
+	classPdfTrigger,
+	closeClassPdf,
+	setGradingFilters,
+	showGradingContext
+} from './support/grading.js';
 
 test('full-class PDF includes all twelve names and results despite filtering, and blocks incomplete data', async ({
 	app,
@@ -41,19 +47,23 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	const grid = app.origin + '/enseignant/notation?module=' + app.ids.module + '&contexte=' + app.ids.currentContext;
 	await page.goto(grid);
 	const exportPanel = page.getByRole('region', { name: 'Export PDF du module', exact: true });
-	await exportPanel.locator('summary').click();
-	const button = page.getByRole('button', { name: 'Télécharger le PDF', exact: true });
-	await expect(button).toBeDisabled();
-	const correction = exportPanel.getByRole('link', { name: /Ouvrir la correction de/ });
+	const details = classPdfPanel(page);
+	const trigger = classPdfTrigger(page);
+	await trigger.click();
+	const button = exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true });
+	await expect(details.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	const correction = details.getByRole('link', { name: /Ouvrir la correction de/ });
 	await expect(correction).toHaveCount(1);
 	const target = new URL((await correction.getAttribute('href'))!, page.url()).href;
 	const ordinary = `${app.origin}/enseignant/notation/${contextId}/${studentId}`;
 	expect(target).toBe(`${ordinary}?evaluation=${assessmentId}&file=blocages`);
+	await closeClassPdf(page);
 	await showGradingContext(page);
 	await setGradingFilters(page, { search: 'zzzzzzz', filter: 'complete' });
 	await expect(page.getByRole('status').filter({ hasText: /0 \/ 12 étudiants/ })).toBeVisible();
-	if (!(await correction.isVisible())) await exportPanel.locator('summary').click();
+	await trigger.click();
 	expect(new URL((await correction.getAttribute('href'))!, page.url()).href).toBe(target);
+	await closeClassPdf(page);
 	const native = await browser.newContext({
 		javaScriptEnabled: false,
 		storageState: await page.context().storageState()
@@ -85,8 +95,10 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	expect(roster.names).toHaveLength(12);
 	await page.reload();
 	await expect(button).toBeEnabled();
-	if (!(await exportPanel.locator('details[open]').count())) await exportPanel.locator('summary').click();
+	await trigger.click();
+	await expect(details).toBeVisible();
 	await expect(correction).toHaveCount(0);
+	await closeClassPdf(page);
 	await showGradingContext(page);
 	const module = page.getByRole('combobox', { name: 'Module', exact: true });
 	const contextBounds = await module.boundingBox();
@@ -103,7 +115,9 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	const filteredExportBounds = await exportPanel.boundingBox();
 	expect(filteredExportBounds!.y + filteredExportBounds!.height).toBeLessThanOrEqual(filterBounds!.y);
 	await expect(exportPanel).toContainText('12/12 étudiants');
-	await expect(exportPanel).toContainText('Toute la classe, même avec une recherche ou un filtre.');
+	await trigger.click();
+	await expect(details).toContainText('Toute la classe, même avec une recherche ou un filtre.');
+	await closeClassPdf(page);
 	await expect(button).toBeEnabled();
 	const downloaded = page.waitForEvent('download');
 	await button.click();

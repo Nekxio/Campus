@@ -467,7 +467,10 @@ test('publication invalid 200 and 409 keep the reviewed preview until an explici
 	await expect(successes(page).filter({ hasText: 'La page du module est publiée.' })).toHaveCount(1);
 });
 
-test('class and individual PDF failures remain inline and only a validated export downloads', async ({ page, app }) => {
+test('class and individual PDF failures are actionable and only a validated export downloads', async ({
+	page,
+	app
+}) => {
 	await app.call('complete-class');
 	await activate(page, app);
 	let downloads = 0;
@@ -496,10 +499,15 @@ test('class and individual PDF failures remain inline and only a validated expor
 		const endpoint = individual ? '**/api/teaching/contexts/*/students/*/export' : '**/api/teaching/contexts/*/export';
 		await page.route(endpoint, malformed);
 		await button.click();
+		const feedback = individual ? page : page.getByRole('dialog', { name: 'PDF de la classe', exact: true });
 		await expectFailureFeedback(
 			page,
-			page.getByRole('alert').filter({ hasText: individual ? 'PDF individuel indisponible' : 'PDF indisponible' })
+			feedback.getByRole('alert').filter({ hasText: individual ? 'PDF individuel indisponible' : 'PDF indisponible' })
 		);
+		if (!individual) {
+			await page.keyboard.press('Escape');
+			await expect(feedback.getByRole('heading', { name: 'PDF de la classe', exact: true })).toBeHidden();
+		}
 		expect(downloads).toBe(individual ? 1 : 0);
 		await page.unroute(endpoint);
 		const downloaded = page.waitForEvent('download');
@@ -522,11 +530,19 @@ test('annual PDF/history failures and lost archive response preserve the exact r
 	await page.goto(app.origin + '/enseignant/classes/annees?annee=2026-2027');
 	await expect(page.getByRole('button', { name: 'Archiver sans supprimer', exact: true })).toBeEnabled();
 	await page.getByRole('button', { name: 'Archiver sans supprimer', exact: true }).click();
-	const history = page.locator(`[aria-controls="annual-history-${app.ids.currentContext}"]`);
+	const history = page.getByRole('button', { name: /^Consulter l’historique de Application web · démo pour/ });
+	const historyPanel = page.getByRole('dialog', { name: 'Historique du suivi', exact: true });
 	await expect(history).toBeEnabled();
 	await page.route('**/api/teaching/years/*/contexts/*', malformed);
 	await history.click();
-	await expectFailureFeedback(page, page.getByRole('alert').filter({ hasText: 'Historique indisponible' }));
+	const historyError = historyPanel.getByRole('alert').filter({ hasText: 'Historique indisponible' });
+	await expectFailureFeedback(page, historyError);
+	await expect(historyError).toBeFocused();
+	await page.unroute('**/api/teaching/years/*/contexts/*', malformed);
+	await historyPanel.getByRole('button', { name: 'Réessayer', exact: true }).click();
+	await expect(historyPanel.getByText('Aline Moreau', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(history).toBeFocused();
 	const pdf = page.locator('button[aria-label^="Télécharger le PDF"]:enabled').first();
 	await expect(pdf).toBeEnabled();
 	await page.route('**/api/teaching/contexts/*/export', malformed);

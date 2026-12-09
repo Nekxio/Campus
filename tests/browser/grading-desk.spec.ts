@@ -64,10 +64,11 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 	await app.call('complete-class');
 	await page.goto(grid);
 	await showGradingContext(page);
-	await page.getByText('Finalisation des résultats', { exact: true }).click();
+	await page.getByRole('button', { name: 'Finalisation des résultats', exact: true }).click();
 	await page.getByRole('button', { name: 'Finaliser la classe' }).click();
 	await page.getByRole('button', { name: 'Confirmer', exact: true }).click();
-	await expect(page.getByText('Résultats finalisés', { exact: true })).toBeVisible();
+	const decision = page.getByRole('dialog');
+	await expect(decision.getByRole('heading', { name: 'Résultats finalisés', exact: true })).toBeVisible();
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(app.origin + '/enseignant/notation/' + currentContext + '/' + app.ids.students[0]);
 	const finalIndex = page.getByRole('navigation', { name: 'Index des résultats finalisés' });
@@ -79,10 +80,10 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 	await page.goto(grid);
 	await page.reload();
 	await showGradingContext(page);
-	await page.getByText('Résultats finalisés', { exact: true }).click();
+	await page.getByRole('button', { name: 'Résultats finalisés', exact: true }).click();
 	await page.getByRole('button', { name: 'Rouvrir la notation' }).click();
 	await page.getByRole('button', { name: 'Confirmer', exact: true }).click();
-	await expect(page.getByText('Finalisation des résultats', { exact: true })).toBeVisible();
+	await expect(decision.getByRole('heading', { name: 'Finalisation des résultats', exact: true })).toBeVisible();
 });
 
 test('reviews the class queue, simulates annual and rubric changes, and advances a live oral passage', async ({
@@ -109,11 +110,8 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	await expect(page.getByRole('region', { name: 'Blocages de l’export' }).getByRole('link').first()).toBeVisible();
 	await capture('grille', page.getByRole('navigation', { name: 'Modes de notation' }));
 	await showGradingContext(page);
-	const policy = page
-		.locator('details')
-		.filter({ has: page.locator('summary').filter({ hasText: 'Politique de retard' }) })
-		.last();
-	await policy.locator('summary').click();
+	await page.getByRole('button', { name: /^Politique de retard/ }).click();
+	const policy = page.getByRole('dialog', { name: /^Politique de retard/ });
 	await policy.getByLabel('Points retirés par jour').fill('2');
 	await expect(policy.getByText('13,0 /20')).toBeVisible();
 	await policy.getByRole('button', { name: /Appliquer à l’année/ }).click();
@@ -132,17 +130,13 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	await expect(page.locator('#assessment-' + oral + '-title')).toBeFocused();
 	await page.goto(rubricPath + '?evaluation=' + crypto.randomUUID());
 	await expect(page.locator('#assessment-' + app.ids.quiz + '-title')).toBeVisible();
-	const simulation = page
-		.locator('details')
-		.filter({ has: page.locator('summary').filter({ hasText: 'Simuler un résultat' }) })
-		.last();
-	await simulation.locator('summary').first().click();
+	await page.getByRole('button', { name: 'Simuler un résultat', exact: true }).click();
+	const simulation = page.getByRole('dialog', { name: 'Simuler un résultat', exact: true });
 	await simulation.locator('summary').filter({ hasText: 'Projet' }).click();
 	const criterion = simulation.getByLabel(/^Navigation/);
 	await criterion.fill('1');
 	await expect(criterion).toHaveValue('1');
-	await simulation.scrollIntoViewIfNeeded();
-	await capture('simulation', simulation.locator('summary').first());
+	await capture('simulation');
 	await page.goto(app.origin + `/enseignant/notation/${currentContext}/soutenance/${oral}?etudiant=${students[0]}`);
 	const start = page.getByRole('button', { name: 'Démarrer', exact: true });
 	await expect(async () => {

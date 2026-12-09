@@ -98,7 +98,6 @@
 	);
 
 	const comparisonBase = $derived(selected?.changed ? selected.published : (selected?.previous ?? null));
-	let showDifferences = $state(false);
 	let differenceLimit = $state(30);
 	const differences = $derived(comparisonBase && preview ? comparePublicCourses(comparisonBase, preview) : []);
 	const identityChanged = $derived(
@@ -729,43 +728,74 @@
 						</div>
 					</div>
 					{#if preview}
-						<PublicationPreparationReview moduleId={review.module.id} selection={selected} {returnSection} {busy} />
+						<PublicationPreparationReview
+							moduleId={review.module.id}
+							selection={selected}
+							{returnSection}
+							{busy}
+							{hydrated}
+						/>
 					{/if}
 					<div class="review-sections flex flex-col gap-3">
 						<h2 class="text-lg font-semibold tracking-tight">Contenu à vérifier</h2>
 						{#if differences.length}
-							<details class="rounded-control border border-input" bind:open={showDifferences}>
-								<summary class="min-h-11 cursor-pointer px-3 py-2 text-sm font-medium"
-									>{selected.changed ? 'Comparer avec la page en ligne' : 'Dernières modifications diffusées'} ({differences.length})</summary
-								>
-								{#if showDifferences}
-									<ul class="grid gap-3 p-3 pt-1 text-sm">
-										{#each differences.slice(0, differenceLimit) as change, index (index)}
-											<li class="grid gap-1 border-t pt-2">
-												<strong class="wrap-anywhere">{change.path}</strong>
-												<dl class="grid gap-1">
-													<div>
-														<dt class="text-xs text-muted-foreground">Avant</dt>
-														<dd class="wrap-anywhere whitespace-pre-wrap">{change.before}</dd>
-													</div>
-													<div>
-														<dt class="text-xs text-muted-foreground">
-															{selected.changed ? 'Après activation' : 'En ligne'}
-														</dt>
-														<dd class="wrap-anywhere whitespace-pre-wrap">{change.after}</dd>
-													</div>
-												</dl>
-											</li>
-										{/each}
-									</ul>
-									{#if differences.length > differenceLimit}<Button
+							{@const comparisonTitle = selected.changed
+								? 'Comparer avec la page en ligne'
+								: 'Dernières modifications diffusées'}
+							<Sheet.Root>
+								<Sheet.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
 											type="button"
-											class="m-2 min-h-11"
 											variant="outline"
-											onclick={() => (differenceLimit += 30)}>Afficher la suite</Button
-										>{/if}
-								{/if}
-							</details>
+											disabled={!hydrated}
+											class="h-auto min-h-11 w-full min-w-0 justify-start text-start whitespace-normal"
+											>{comparisonTitle} ({differences.length})</Button
+										>
+									{/snippet}
+								</Sheet.Trigger>
+								<Sheet.Content
+									class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+								>
+									<Sheet.Header class="shrink-0 pr-16">
+										<Sheet.Title>{comparisonTitle}</Sheet.Title>
+										<Sheet.Description>{contextLabel}</Sheet.Description>
+									</Sheet.Header>
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the comparison even without interactive controls.) -->
+									<div
+										role="region"
+										aria-label="Détail des modifications"
+										tabindex="0"
+										class="min-h-0 overflow-y-auto overscroll-contain border-t px-4 pb-6 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-6"
+									>
+										<ul class="divide-y text-sm">
+											{#each differences.slice(0, differenceLimit) as change, index (index)}
+												<li class="grid gap-3 py-4">
+													<strong class="wrap-anywhere">{change.path}</strong>
+													<dl class="grid items-start gap-3 sm:grid-cols-2 sm:gap-4">
+														<div class="min-w-0 rounded-control bg-muted/50 p-3">
+															<dt class="mb-1 text-xs font-medium text-muted-foreground">Avant</dt>
+															<dd class="wrap-anywhere whitespace-pre-wrap">{change.before}</dd>
+														</div>
+														<div class="min-w-0 rounded-control bg-muted/50 p-3">
+															<dt class="mb-1 text-xs font-medium text-muted-foreground">
+																{selected.changed ? 'Après activation' : 'En ligne'}
+															</dt>
+															<dd class="wrap-anywhere whitespace-pre-wrap">{change.after}</dd>
+														</div>
+													</dl>
+												</li>
+											{/each}
+										</ul>
+										{#if differences.length > differenceLimit}
+											<Button type="button" class="min-h-11" variant="outline" onclick={() => (differenceLimit += 30)}
+												>Afficher la suite</Button
+											>
+										{/if}
+									</div>
+								</Sheet.Content>
+							</Sheet.Root>
 						{/if}
 
 						{#if identityChanged}<Badge variant="secondary">Titre, description ou objectifs modifiés</Badge>{/if}

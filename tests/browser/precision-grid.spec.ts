@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
+import { classPdfPanel, classPdfTrigger, closeClassPdf } from './support/grading.js';
 
 test('selected student prioritizes correction while class export remains explained and contextual', async ({
 	page,
@@ -24,17 +25,16 @@ test('selected student prioritizes correction while class export remains explain
 		animations: 'disabled'
 	});
 	await expect(correction).toBeInViewport();
-	const exportRegion = page.getByRole('region', { name: 'Export PDF du module', exact: true });
-	const disclosure = exportRegion.locator('summary');
+	const disclosure = classPdfTrigger(page);
+	const exportPanel = classPdfPanel(page);
 	await expect(disclosure).toContainText('Indisponible');
 	await disclosure.focus();
 	await page.keyboard.press('Enter');
-	await expect(exportRegion.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
-	await expect(exportRegion.locator('details')).toHaveJSProperty('open', true);
-	await expect(exportRegion).toContainText('résultats');
-	await disclosure.click();
-	await expect(exportRegion.locator('details')).not.toHaveAttribute('open');
-	await expect(exportRegion.locator('button')).toBeHidden();
+	await expect(exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	await expect(exportPanel).toBeVisible();
+	await expect(exportPanel).toContainText('résultats');
+	await closeClassPdf(page);
+	await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
 	await expect(correction).toHaveAttribute('href', new RegExp(app.ids.currentContext + '/' + app.ids.students[0]));
 	for (const width of [375, 390, 1280, 1728]) {
 		await page.setViewportSize({ width, height: width < 1000 ? 667 : 1000 });
@@ -45,7 +45,7 @@ test('selected student prioritizes correction while class export remains explain
 			await expect
 				.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
 				.toBe(true);
-			await expect(exportRegion.locator('details')).toHaveJSProperty('open', false);
+			await expect(exportPanel).toBeHidden();
 			await page.screenshot({
 				path: info.outputPath(`student-${width}-${theme}.png`),
 				fullPage: true,

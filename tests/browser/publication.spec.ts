@@ -170,6 +170,43 @@ test('mobile review reads the student preview before approving a private change'
 	await expect(approve).toHaveCount(0);
 });
 
+test('preparation checklist keeps preview and publication controls in place', async ({ app, page }, info) => {
+	if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 844 });
+	await activate(page, app);
+	await page.goto(reviewUrl(app));
+	const trigger = page.getByRole('button', { name: /^Vérifier la préparation/ });
+	await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+	const review = page.locator('.review-sections');
+	const reviewTop = () => review.evaluate((element) => (element as HTMLElement).offsetTop);
+	const beforeOpening = await reviewTop();
+	await trigger.focus();
+	await trigger.press('Enter');
+	const checklist = page.getByRole('dialog', { name: 'Vérifier la préparation', exact: true });
+	await expect(checklist).toBeVisible();
+	await expect(
+		checklist.getByRole('region', { name: 'Contenus présents (6)', exact: true }).getByRole('listitem')
+	).toHaveCount(6);
+	const rubric = checklist.getByRole('link', { name: 'Modifier le barème', exact: true });
+	await expect(rubric).toHaveAttribute('href', new RegExp(`/bareme\\?contexte=${app.ids.publicationContext}&`));
+	expect(Math.abs((await reviewTop()) - beforeOpening)).toBeLessThanOrEqual(1);
+	expect(await checklist.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+	await page.screenshot({ path: info.outputPath('publication-preparation-checklist.png'), animations: 'disabled' });
+	await page.keyboard.press('Escape');
+	await expect(checklist).toBeHidden();
+	await expect(trigger).toBeFocused();
+	await expect(publishButton(page)).toBeEnabled();
+
+	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.currentContext}`);
+	await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+	await trigger.click();
+	const missing = checklist.getByRole('region', { name: 'Contenus absents de l’aperçu', exact: true });
+	const complete = missing.getByRole('link').first();
+	await expect(complete).toHaveAttribute('href', new RegExp(`[?&]contexte=${app.ids.currentContext}(?:&|$)`));
+	await complete.click();
+	await expect(page).toHaveURL(new RegExp(`/enseignant/modules/${app.ids.module}(?:/bareme)?\\?`));
+	await expect(checklist).toBeHidden();
+});
+
 test('preview scroll chains to the page at its boundaries', async ({ app, page }, testInfo) => {
 	test.skip(testInfo.project.name !== 'desktop', 'The preview has its own scroll area on desktop.');
 	await page.setViewportSize({ width: 1440, height: 800 });

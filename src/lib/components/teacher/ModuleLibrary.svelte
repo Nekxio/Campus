@@ -341,6 +341,9 @@
 		}
 		.module-actions {
 			grid-column: 1/-1;
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			align-items: stretch;
 		}
 		.module-actions :global(a:first-child) {
 			margin-inline-start: 0;
