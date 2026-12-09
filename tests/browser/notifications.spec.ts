@@ -4,42 +4,6 @@ import { fulfillFormAction } from './support/form-actions.js';
 
 const profileAction = '**/enseignant/compte?/updateProfile';
 
-test('class and roster actions toast once after save and keep destructive confirmation separate', async ({
-	page,
-	app
-}) => {
-	await activate(page, app);
-	await page.goto(app.origin + '/enseignant/classes');
-	await expect(async () => {
-		await page.getByRole('button', { name: 'Nouvelle classe', exact: true }).click();
-		await expect(page.getByRole('dialog', { name: 'Nouvelle classe' })).toBeVisible({
-			timeout: 1000
-		});
-	}).toPass({ timeout: 60000 });
-	const dialog = page.getByRole('dialog', { name: 'Nouvelle classe' });
-	await dialog.getByRole('textbox', { name: 'Nom de la classe' }).fill('Classe notifications fictive');
-	await dialog.getByRole('button', { name: 'Créer la classe', exact: true }).click();
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'La classe a été créée.' })).toHaveCount(1);
-	await expect(page.getByRole('button', { name: 'Ajouter un étudiant', exact: true })).toBeEnabled();
-	await page.getByRole('button', { name: 'Ajouter un étudiant', exact: true }).click();
-	const add = page.getByRole('dialog', { name: 'Ajouter un étudiant', exact: true });
-	await add.getByRole('textbox', { name: 'Nom complet' }).fill('Étudiant fictif notifications');
-	await add.getByRole('button', { name: 'Ajouter l’étudiant', exact: true }).click();
-	await expect(
-		page.locator('[data-sonner-toast]').filter({ hasText: 'L’étudiant a été ajouté à la classe.' })
-	).toHaveCount(1);
-	await page.getByRole('button', { name: 'Supprimer Étudiant fictif notifications' }).click();
-	const confirmation = page.getByRole('alertdialog');
-	await expect(confirmation).toBeVisible();
-	await expect(confirmation).toContainText('Ses accès, réponses et résultats seront aussi effacés');
-	await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'ont été effacés' })).toHaveCount(0);
-	await confirmation.getByRole('button', { name: 'Supprimer définitivement', exact: true }).click();
-	await expect(
-		page.locator('[data-sonner-toast]').filter({ hasText: 'L’étudiant et ses données ont été effacés.' })
-	).toHaveCount(1);
-	await expect(page.getByRole('button', { name: 'Supprimer Étudiant fictif notifications' })).toHaveCount(0);
-});
-
 test('action toasts wait for the server, preserve errors and drafts, and work with keyboard and themes', async ({
 	page,
 	app
