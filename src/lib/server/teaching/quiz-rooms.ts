@@ -443,6 +443,7 @@ export const commandQuizRoom = async (
 			'add_time',
 			'interrupt',
 			'close',
+			'abandon_lobby',
 			'remove_lobby',
 			'remove_expected',
 			'replace_device'
@@ -497,6 +498,8 @@ export const completeQuizRoomCommand = async (
 				.update(quizRuns)
 				.set({ status: 'running' })
 				.where(and(eq(quizRuns.id, run.id), ne(quizRuns.status, 'closed')));
+		if (receipt.type === 'abandon_lobby')
+			await tx.update(quizRuns).set({ status: 'closed', gradeBaselines: [] }).where(eq(quizRuns.id, run.id));
 		const [current] = requestsGradeTransfer
 			? await tx
 					.select({ status: quizRuns.status })
@@ -513,7 +516,7 @@ export const completeQuizRoomCommand = async (
 		});
 	});
 	const view = await roomFor(run.id).teacherState();
-	if (view.status === 'closed' && syncClosedGrades) {
+	if (view.status === 'closed' && receipt.type !== 'abandon_lobby' && syncClosedGrades) {
 		const grades = await synchronizeQuizGrades(
 			db,
 			roomFor,

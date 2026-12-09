@@ -98,7 +98,9 @@ The following interaction contracts remain in force across the responsive compos
   use destructive treatment. Roster rows expose edit and delete directly, with deletion confirmation.
   Place the short identity marker beside the student name. The same marker accompanies the room
   roster and student name selection. In a quiz lobby, use labelled presence checkboxes on claimed
-  rows and a single start action. In an import preview, give each duplicate line its own labelled
+  rows and a single primary start action. Place the secondary abandon action beside start, with a
+  confirmation explaining that room codes are disabled and no grades or absences are recorded.
+  In an import preview, give each duplicate line its own labelled
   checkbox and keep all such lines unchecked by default.
 - **Grading:** preserve rubric-table, grid-split, correction-bottom-summary, visible desktop
   context/summary and internal history scrolling. Separate roster and student summary by 24px.

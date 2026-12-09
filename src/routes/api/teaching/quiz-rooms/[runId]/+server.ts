@@ -9,10 +9,10 @@ export const GET = quizEndpoint(async (event) => {
 	const teacher = requireTeacher(event.locals);
 	const upgrade = event.request.headers.get('upgrade')?.toLowerCase() === 'websocket';
 	if (upgrade) requireQuizOrigin(event);
-	const data = await withTeacherDatabase(event.locals, async (db) => {
+	const { data, status } = await withTeacherDatabase(event.locals, async (db) => {
 		const run = await requireQuizRun(db, event.params.runId!, teacher.id);
 		await reconcileRoomErasures(db, run, quizRoomStub(event, run.id).eraseParticipant);
-		return getQuizRoomMetadata(db, run);
+		return { status: run.status, data: await getQuizRoomMetadata(db, run) };
 	});
 	const stub = quizRoomStub(event, data.run.id);
 	if (upgrade)
@@ -30,7 +30,12 @@ export const GET = quizEndpoint(async (event) => {
 				}
 			})
 		);
-	return quizJson({ ...data, view: await stub.teacherState() });
+	const view = await stub.teacherState();
+	return quizJson({
+		...data,
+		view,
+		...(status !== 'closed' && view.status === 'closed' && view.startedAt === null ? { abandonmentPending: true } : {})
+	});
 });
 
 export const POST = quizTeacherWrite(quizTeacherRoomCommandSchema, (db, event, input) =>

@@ -10,6 +10,7 @@ import {
 
 export const quizRoomPageSchema = z.strictObject({
 	view: quizTeacherProjectionSchema,
+	abandonmentPending: z.literal(true).optional(),
 	run: z.strictObject({
 		id: idSchema,
 		quizId: idSchema,
