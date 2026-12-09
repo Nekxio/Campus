@@ -61,25 +61,27 @@
 <div bind:clientWidth={width} class="scoring flex min-w-0 flex-col gap-4">
 	{#if group}
 		<div
-			class="flex flex-wrap items-center gap-1 rounded-control bg-muted p-1"
+			class="grid grid-cols-2 items-stretch gap-1 rounded-control bg-muted p-1 sm:flex sm:flex-wrap"
 			role="group"
 			aria-label="Vue de notation"
 		>
 			<Button
 				type="button"
+				class="h-auto min-h-11 whitespace-normal"
 				variant={matrix ? 'outline' : 'ghost'}
 				aria-pressed={matrix}
 				onclick={() => {
 					chosenView = 'group';
-				}}><ColumnsIcon aria-hidden="true" />Grille du groupe</Button
+				}}><ColumnsIcon class="hidden sm:inline-block" aria-hidden="true" />Grille du groupe</Button
 			>
 			<Button
 				type="button"
+				class="h-auto min-h-11 whitespace-normal"
 				variant={matrix ? 'ghost' : 'outline'}
 				aria-pressed={!matrix}
 				onclick={() => {
 					chosenView = 'individual';
-				}}><UserIcon aria-hidden="true" />Fiche par étudiant</Button
+				}}><UserIcon class="hidden sm:inline-block" aria-hidden="true" />Fiche par étudiant</Button
 			>
 		</div>
 	{/if}

@@ -38,6 +38,8 @@ for (const rejectEmptyFirst of [true, false]) {
 		await page.goto(app.origin + '/enseignant/modules/nouveau');
 		await readyNavigation(page);
 		const submit = page.getByRole('button', { name: 'Créer le cours', exact: true });
+		await expect(page.locator('.module-heading')).toHaveCSS('border-bottom-width', '1px');
+		await expect(page.locator('.short-creation')).toHaveCSS('border-top-width', '0px');
 		await expect(page.getByRole('tablist', { name: 'Sections du module' })).toHaveCount(0);
 		await expect(page.getByLabel('Description (optionnel)', { exact: true })).not.toBeVisible();
 		const optional = page.locator('summary').filter({ hasText: 'Informations facultatives' });

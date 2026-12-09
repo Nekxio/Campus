@@ -151,11 +151,22 @@ test('grades a freely chosen pair, preserves an invalid draft and zero, then res
 		const group = page.getByRole('button', { name: 'Grille du groupe', exact: true });
 		const single = page.getByRole('button', { name: 'Fiche par étudiant', exact: true });
 		if (info.project.name === 'mobile') await expect(point('Alix', 'Démonstration')).toBeInViewport();
+		const switchPassage = page.getByRole('button', { name: 'Changer de passage', exact: true });
+		const scoring = page.locator('#oral-passage-form');
+		const position = await scoring.boundingBox();
+		await switchPassage.click();
+		const chooser = page.getByRole('dialog', { name: 'Choisir un autre passage', exact: true });
+		await expect(chooser.getByRole('checkbox', { name: 'Alix', exact: true })).toBeChecked();
+		expect(await scoring.boundingBox()).toEqual(position);
+		await page.keyboard.press('Escape');
+		await expect(chooser).toBeHidden();
+		await expect(switchPassage).toBeFocused();
 		const originalSize = page.viewportSize()!;
 		await page.setViewportSize({ width: 320, height: 844 });
 		for (const colorScheme of ['dark', 'light'] as const) {
 			await page.emulateMedia({ colorScheme });
 			await expect(single).toHaveAttribute('aria-pressed', 'true');
+			await expect(point('Alix', 'Démonstration')).toBeInViewport();
 			await expect(point('Alix', longCriterion)).toBeVisible();
 			expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		}
@@ -165,6 +176,14 @@ test('grades a freely chosen pair, preserves an invalid draft and zero, then res
 		await single.click();
 		await expect(point('Alix', 'Démonstration')).toHaveValue('7');
 		await expect(point('Alix', 'Démonstration')).toHaveAttribute('aria-invalid', 'true');
+		await switchPassage.click();
+		await chooser.getByRole('checkbox', { name: 'Noé', exact: true }).uncheck();
+		await chooser.getByRole('button', { name: 'Ouvrir le passage', exact: true }).click();
+		const leave = page.getByRole('alertdialog', { name: 'Quitter ce passage ?', exact: true });
+		await leave.getByRole('button', { name: 'Continuer le passage', exact: true }).click();
+		await page.keyboard.press('Escape');
+		await expect(chooser).toBeHidden();
+		await expect(point('Alix', 'Démonstration')).toHaveValue('7');
 		await group.click();
 		await point('Alix', 'Démonstration').fill('0');
 		await page.getByLabel('Points communs', { exact: true }).fill('3');

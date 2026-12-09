@@ -112,7 +112,9 @@ The following interaction contracts remain in force across the responsive compos
   from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
   show one rubric criterion per row and one student per column. Use an individual sheet for a
   solo passage or a narrow screen. Keep the active names, criteria and individual observations
-  together. The group chooser can collapse once a passage is open on mobile. Switching views
+  together. During an active passage, place the roster in a scrollable sheet so opening it
+  keeps the scoring area in place. On narrow screens, put the passage switch beside the active
+  names and the timer directly below. Switching views
   preserves every draft value and field error. Keep the timer and « Appliquer au groupe »
   secondary to saving. The save summary identifies whose grades will be finalized
   and whose corrections will stay « À évaluer ». One explicit submission saves those choices together

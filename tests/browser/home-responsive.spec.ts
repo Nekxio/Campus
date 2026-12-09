@@ -193,6 +193,14 @@ test('home keeps zero, one, many and scheduled states readable across widths and
 				const closed = await geometry(page);
 				measurements.push({ state, width, theme, open: false, ...closed });
 				expect(closed.overflow, name).toBeLessThanOrEqual(1);
+				if (width < 1024) {
+					const calendarGap = await page.locator('.home-layout').evaluate((layout) => {
+						const calendar = layout.querySelector('.home-calendar')!.getBoundingClientRect();
+						const courses = layout.querySelector('.home-courses')!.getBoundingClientRect();
+						return courses.top - calendar.bottom - Number.parseFloat(getComputedStyle(layout).rowGap);
+					});
+					expect(Math.abs(calendarGap), 'An empty deadlines row does not add a second gap').toBeLessThanOrEqual(1);
+				}
 				for (const control of closed.controls) {
 					expect(control.x, `${name}: ${control.text}`).toBeGreaterThanOrEqual(0);
 					expect(control.x + control.width, `${name}: ${control.text}`).toBeLessThanOrEqual(width + 1);

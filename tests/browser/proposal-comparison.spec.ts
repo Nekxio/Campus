@@ -534,6 +534,25 @@ test('comparison indicators reflow with long labels and many criteria in the bou
 		const widths = info.project.name === 'desktop' ? [1440, 1024] : [390, 320];
 		for (const width of widths) {
 			await page.setViewportSize({ width, height: width >= 1024 ? 900 : 844 });
+			const links = page.getByRole('navigation', { name: 'Navigation de la proposition' }).getByRole('link');
+			await expect(links).toHaveText([
+				'Toutes les propositions',
+				'Retour à la grille',
+				'Ouvrir la correction',
+				'Voir le barème'
+			]);
+			const geometry = await links.evaluateAll((elements) =>
+				elements.map((element) => {
+					const { left, right, top, height } = element.getBoundingClientRect();
+					return { left, right, top, height };
+				})
+			);
+			expect(new Set(geometry.map(({ top }) => top)).size).toBeLessThanOrEqual(width < 1024 ? 2 : 1);
+			for (const link of geometry) {
+				expect(link.left).toBeGreaterThanOrEqual(0);
+				expect(link.right).toBeLessThanOrEqual(width);
+				expect(link.height).toBeGreaterThanOrEqual(44);
+			}
 			for (const theme of ['light', 'dark'] as const) {
 				await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
 				await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');

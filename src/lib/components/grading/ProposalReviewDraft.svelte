@@ -55,11 +55,13 @@
 	let {
 		selection,
 		queue,
-		onrefresh
+		onrefresh,
+		onresetfilters
 	}: {
 		selection: ProposalReviewSelection;
 		queue: ProposalSummary[];
 		onrefresh: () => Promise<void>;
+		onresetfilters: () => void;
 	} = $props();
 	// The parent keys this editor by proposal ID. Refreshing its revision never resets either draft.
 	const initial = untrack(() => ({
@@ -424,22 +426,26 @@
 
 <div class="grading-frame">
 	<div class="proposal-review flex min-w-0 flex-col gap-3" {@attach reserveViewport}>
-		<div class="proposal-links flex flex-wrap items-center justify-between gap-2">
-			<div class="flex flex-wrap items-center gap-1">
-				<Button href={gridLink} variant="ghost" class="min-h-11" disabled={!!pending || validating}
-					><ChevronLeftIcon data-icon="inline-start" />Retour à la grille</Button
-				>
-				<Button href={correctionLink} variant="ghost" class="min-h-11" disabled={!!pending || validating}
-					>Ouvrir la correction</Button
-				>
-			</div>
+		<nav aria-label="Navigation de la proposition" class="proposal-links grid grid-cols-2 gap-1 sm:flex sm:flex-wrap">
+			<Button
+				href={resolve('/enseignant/propositions')}
+				onclick={onresetfilters}
+				variant="ghost"
+				class="justify-start text-start">Toutes les propositions</Button
+			>
+			<Button href={gridLink} variant="ghost" class="justify-start text-start" disabled={!!pending || validating}
+				><ChevronLeftIcon data-icon="inline-start" />Retour à la grille</Button
+			>
+			<Button href={correctionLink} variant="ghost" class="justify-start text-start" disabled={!!pending || validating}
+				>Ouvrir la correction</Button
+			>
 			<Button
 				href={`${resolve('/enseignant/modules/[moduleId]/bareme', { moduleId: rubric.module.id })}?retour=notation&contexte=${selection.contextId}`}
 				variant="ghost"
-				class="min-h-11"
+				class="justify-start text-start"
 				disabled={!!pending || validating}>Voir le barème</Button
 			>
-		</div>
+		</nav>
 		<div class="proposal-index">
 			<CorrectionIndex
 				id="proposal-choice"

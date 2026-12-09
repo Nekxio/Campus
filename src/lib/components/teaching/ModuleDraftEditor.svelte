@@ -1154,10 +1154,6 @@
 		margin-top: 1.35rem;
 	}
 
-	.short-creation {
-		border-block-start: 1px solid var(--border);
-		padding-top: 1.75rem;
-	}
 	.creation-guide {
 		border-top: 1px solid var(--border);
 	}
