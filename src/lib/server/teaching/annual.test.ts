@@ -17,6 +17,7 @@ import { instrumentDatabaseClient } from '../db/timing.js';
 import { createServerTiming } from '../server-timing.js';
 import { syncCalendarIfDue } from '../calendar/service.js';
 import type { CalendarOccurrence } from '../../domain/calendar-subscription.js';
+import { gradeExportStatus } from '../../domain/grade-export.js';
 let client: Client, db: Database, ids: Awaited<ReturnType<typeof seedGradingFixtures>>;
 beforeEach(async () => {
 	client = createClient({ url: ':memory:' });
@@ -164,6 +165,57 @@ async function completeClass() {
 		}
 }
 describe('Annual lifecycle', () => {
+	it('reviews multiple finalized classes within a bounded SQL request budget', async () => {
+		await completeClass();
+		const grid = await getGradeGrid(db, ids.module, ids.currentContext);
+		const { calculated } = gradeExportStatus(grid);
+		const [context] = await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.id, ids.currentContext));
+		const finalizedAt = new Date('2026-11-01T08:00:00Z');
+		const contexts = [{ id: context.id, moduleId: context.moduleId }];
+		for (let index = 0; index < 9; index++) {
+			const moduleId = crypto.randomUUID();
+			await db.insert(t.modules).values({ id: moduleId, title: `Fictional module ${index + 1}` });
+			const id = crypto.randomUUID();
+			await db.insert(t.teachingContexts).values({ ...context, id, moduleId });
+			contexts.push({ id, moduleId });
+		}
+		for (const { id, moduleId } of contexts) {
+			const rubric = {
+				...grid.rubric!,
+				module: { ...grid.rubric!.module, id: moduleId },
+				contexts: grid.rubric!.contexts.map((row) => ({ ...row, id }))
+			};
+			await db.insert(t.gradeFinalizations).values({ contextId: id, revision: 1, finalizedAt, rubric });
+			await db.insert(t.finalizedStudentGrades).values(
+				calculated.slice(0, id === contexts.at(-1)?.id ? -1 : calculated.length).map(({ student, calculation }) => ({
+					contextId: id,
+					studentId: student.id,
+					name: student.name,
+					corrections: [],
+					calculation
+				}))
+			);
+		}
+		const timing = createServerTiming();
+		const measured = createDatabase(instrumentDatabaseClient(client, timing));
+		const { selected } = await getAnnualData(measured, ids.teacher, '2026-2027');
+		for (const { id, moduleId } of contexts) {
+			const expected = gradeExportStatus(await getGradeGrid(db, moduleId, id));
+			expect(selected!.contexts.find((row) => row.id === id)?.pdf).toEqual({
+				ready: expected.ready,
+				reason: expected.reason,
+				complete: expected.complete,
+				total: expected.total
+			});
+		}
+		expect(selected!.contexts.find((row) => row.id === context.id)?.pdf.ready).toBe(true);
+		expect(selected!.contexts.find((row) => row.id === contexts.at(-1)?.id)?.pdf).toMatchObject({
+			ready: false,
+			complete: calculated.length - 1
+		});
+		expect(Number(/desc="(\d+) calls"/.exec(timing.header())?.[1])).toBeLessThanOrEqual(12);
+	});
+
 	it('bounds an annual decision with mixed continuation and pause choices, including an exact retry', async () => {
 		const extra = await createClass(db, { name: 'Fictional second class', academicYear: '2026-2027' });
 		const extraModule = crypto.randomUUID();

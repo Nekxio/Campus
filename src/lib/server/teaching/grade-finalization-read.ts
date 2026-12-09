@@ -7,6 +7,38 @@ import { students, teachingContexts, semesterComments } from '../db/teaching.sch
 import type { StudentGrading } from '../../domain/grading.js';
 
 type Reader = Pick<Database, 'select'>;
+type FrozenStudentRow = {
+	id: string;
+	name: string;
+	snapshot: Pick<typeof finalizedStudentGrades.$inferSelect, 'name' | 'corrections' | 'calculation'> | null;
+};
+
+export const requireFrozenGradeState = (state: typeof gradeFinalizations.$inferSelect | undefined) => {
+	if (!state?.rubric || !state.finalizedAt || state.engine !== 1)
+		error(409, 'Le référentiel finalisé est indisponible. Actualisez la notation.');
+	return { contextId: state.contextId, rubric: state.rubric, finalizedAt: state.finalizedAt, revision: state.revision };
+};
+
+export const projectFrozenGrades = (
+	state: ReturnType<typeof requireFrozenGradeState>,
+	rows: FrozenStudentRow[],
+	comments: Pick<typeof semesterComments.$inferSelect, 'studentId' | 'revision' | 'content'>[] = []
+) => {
+	const byStudent = new Map(comments.map(({ studentId, revision, content }) => [studentId, { revision, content }]));
+	return {
+		rubric: state.rubric,
+		contextId: state.contextId,
+		finalization: { revision: state.revision, finalizedAt: state.finalizedAt.toISOString() },
+		students: rows.map(({ id, name, snapshot }): StudentGrading => ({
+			id,
+			name: snapshot?.name ?? name,
+			comment: byStudent.get(id) ?? { revision: 0, content: '' },
+			retiredScores: [],
+			corrections: snapshot?.corrections.map((record) => ({ ...record, submissionUrl: null })) ?? [],
+			...(snapshot ? { finalCalculation: snapshot.calculation } : {})
+		}))
+	};
+};
 
 export const requireOpenGrades = async (db: Reader, contextId: string) => {
 	const [row] = await db
@@ -24,8 +56,7 @@ export const readFrozenGrades = async (
 	includeComments = false
 ) => {
 	const [state] = await db.select().from(gradeFinalizations).where(eq(gradeFinalizations.contextId, contextId));
-	if (!state?.rubric || !state.finalizedAt || state.engine !== 1)
-		error(409, 'Le référentiel finalisé est indisponible. Actualisez la notation.');
+	const frozen = requireFrozenGradeState(state);
 	const rows =
 		Array.isArray(studentScope) && !studentScope.length
 			? []
@@ -72,18 +103,5 @@ export const readFrozenGrades = async (
 						)
 					)
 			: [];
-	const byStudent = new Map(comments.map(({ studentId, revision, content }) => [studentId, { revision, content }]));
-	return {
-		rubric: state.rubric,
-		contextId,
-		finalization: { revision: state.revision, finalizedAt: state.finalizedAt.toISOString() },
-		students: rows.map(({ id, name, snapshot }): StudentGrading => ({
-			id,
-			name: snapshot?.name ?? name,
-			comment: byStudent.get(id) ?? { revision: 0, content: '' },
-			retiredScores: [],
-			corrections: snapshot?.corrections.map((record) => ({ ...record, submissionUrl: null })) ?? [],
-			...(snapshot ? { finalCalculation: snapshot.calculation } : {})
-		}))
-	};
+	return projectFrozenGrades(frozen, rows, comments);
 };
