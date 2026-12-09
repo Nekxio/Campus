@@ -1,12 +1,10 @@
 # Campus design system
 
-## Product direction
+## Overview
 
 Campus pairs the shadcn-svelte workspace with the art direction of Prompt Library. The teacher navigates between stable destinations in a light sidebar, then works on one course, class or assessment in context. The public course opens directly to reading. The same warm surfaces, typography and icons identify both spaces.
 
-Use the local shadcn components registered in `components.json`. The sidebar, sheet, menu, dialog, fields, buttons, tabs, cards and alerts own their interactive states. Compose them around the task. The catalogue can use one card per course. A correction criterion, a roster row or an article paragraph belongs in the work surface it describes.
-
-## Color and type
+## Colors
 
 | Role             | Token                | Light     | Dark      |
 | ---------------- | -------------------- | --------- | --------- |
@@ -18,11 +16,11 @@ Use the local shadcn components registered in `components.json`. The sidebar, sh
 | Selected context | `--accent`           | `#f6e5db` | `#4a3128` |
 | Divider          | `--border`           | `#d7d3cc` | `#4b4742` |
 
+## Typography
+
 Instrument Sans is served locally for headings, object names and the wordmark. Inter Variable handles controls, forms and tables. Scores and times use tabular figures. Use a single main heading, 32–53 px depending on viewport, with a tighter display line height. Working headings range from 16 to 24 px. Student prose has a 68-character measure. French interface labels name the action and its object. Keep private and shared copy distinct. Preserve user-authored text, blank scores, explicit zeroes and acknowledged save states.
 
-Lucide icons identify actions. Four original three-dimensional teaching objects identify content at catalogue scale. The coral book stands for a course, indigo volumes for reference material, a teal folder for a class and a violet tile for a quiz. Render a visible text label alongside an object. The illustration has no separate accessible name. Forms, live grading and timers keep their controls text-led. The sprite and fonts are bundled with the app.
-
-## Composition and interaction
+## Layout
 
 - The shadcn sidebar occupies 14.5rem when expanded and 3.5rem as an icon rail. The Campus masthead and workspace toolbar share the same height and divider. The masthead, destinations and account control center on the same axis in the rail, with 44px targets. Each collapsed destination retains its name and tooltip. Below 48rem the navigation becomes a sheet. The single toolbar contains the parent destination, current location, command search and theme menu.
 - On the home page, the next lesson opens its exact preparation. Upcoming work and the monthly calendar remain distinct. Courses and classes are short lists. Use a compact invitation to resume work when the calendar is empty.
@@ -45,7 +43,15 @@ Keep progress local to the edits. Ordinary course saves debounce, with a manual 
 
 The grading workstation keeps context available, supports assessment and student modes, and links to the next unresolved item. The simulator is private and uses fictional scores. Finalization, reopening, annual purge and removal each have their own confirmation and consequences. The oral desk retains the rubric, timing and individual participant context during a passage. Quiz admissions display a single private invite to the teacher for each participant.
 
-## Approved compositions
+## Components
+
+Use the local shadcn components registered in `components.json`. The sidebar, sheet, menu, dialog, fields, buttons, tabs, cards and alerts own their interactive states. Compose them around the task. The catalogue can use one card per course. A correction criterion, a roster row or an article paragraph belongs in the work surface it describes.
+
+### Icons and illustrations
+
+Lucide icons identify actions. Four original three-dimensional teaching objects identify content at catalogue scale. The coral book stands for a course, indigo volumes for reference material, a teal folder for a class and a violet tile for a quiz. Render a visible text label alongside an object. The illustration has no separate accessible name. Forms, live grading and timers keep their controls text-led. The sprite and fonts are bundled with the app.
+
+### Approved compositions
 
 The following interaction contracts remain in force across the responsive compositions.
 
