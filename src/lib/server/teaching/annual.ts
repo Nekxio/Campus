@@ -342,6 +342,7 @@ type CleanupRecord = Pick<typeof t.annualReceipts.$inferSelect, 'requestId' | 'p
 const finishAnnualQuizCleanup = async (
 	db: Pick<Database, 'select' | 'update' | 'batch'>,
 	teacherId: string,
+	academicYear: string,
 	record: CleanupRecord,
 	cleanup?: AnnualQuizCleanup
 ) => {
@@ -355,6 +356,39 @@ const finishAnnualQuizCleanup = async (
 		.from(t.annualReceipts)
 		.where(and(scope, sql`json_array_length(${pending}) = 0`));
 	return advanceQuizRoomCleanup(record.pendingQuizRunIds, cleanup.purgeQuizRun, async (runId) => {
+		const erasure = t.studentErasures;
+		const erasureScope = and(
+			inArray(
+				erasure.classId,
+				db.select({ id: t.classes.id }).from(t.classes).where(eq(t.classes.academicYear, academicYear))
+			),
+			sql`exists (select 1 from json_each(${erasure.pendingRoomIds}) where value = ${runId})`
+		);
+		const remainingRooms = sql`(select json_group_array(value) from json_each(${erasure.pendingRoomIds}) where value <> ${runId})`;
+		const affected = await db
+			.select({ target: erasure.target, fingerprint: erasure.commandFingerprint })
+			.from(erasure)
+			.where(erasureScope);
+		const activities = await Promise.all(
+			affected.map(async ({ target, fingerprint }) => ({
+				target,
+				replayHash: await importFingerprint(fingerprint)
+			}))
+		);
+		const completedActivities = activities.map(({ target, replayHash }) =>
+			teacherActivityCompletion(
+				db,
+				teacherId,
+				'delete_student',
+				replayHash,
+				exists(
+					db
+						.select({ target: erasure.target })
+						.from(erasure)
+						.where(and(eq(erasure.target, target), isNull(erasure.pendingParticipantId)))
+				)
+			)
+		);
 		const [[changed]] = await db.batch([
 			db
 				.update(t.annualReceipts)
@@ -363,7 +397,15 @@ const finishAnnualQuizCleanup = async (
 				})
 				.where(and(scope, sql`exists (select 1 from json_each(${pending}) where value = ${runId})`))
 				.returning({ pendingQuizRunIds: pending }),
-			teacherActivityCompletion(db, teacherId, 'decide_annual_year', replayHash, exists(cleared))
+			db
+				.update(erasure)
+				.set({
+					pendingRoomIds: remainingRooms,
+					pendingParticipantId: sql`case when json_array_length(${remainingRooms}) = 0 then null else ${erasure.pendingParticipantId} end`
+				})
+				.where(erasureScope),
+			teacherActivityCompletion(db, teacherId, 'decide_annual_year', replayHash, exists(cleared)),
+			...completedActivities
 		]);
 		if (changed) return changed.pendingQuizRunIds;
 		// A concurrent retry may have acknowledged this room while the RPC was in flight.
@@ -385,7 +427,7 @@ export const resumeAnnualQuizCleanup = async (
 		.where(annualPurgeReceipt(teacherId, annualYear(academicYear)))
 		.limit(1);
 	if (!record) error(404, 'Aucune clôture enregistrée pour cette année.');
-	return { remaining: await finishAnnualQuizCleanup(db, teacherId, record, cleanup) };
+	return { remaining: await finishAnnualQuizCleanup(db, teacherId, academicYear, record, cleanup) };
 };
 
 // Project the already consistent snapshot once, instead of rereading every module's entire roster.
@@ -901,7 +943,8 @@ export async function decideAnnualYear(
 		});
 		return { receipt, requestId: input.requestId, pendingQuizRunIds };
 	});
-	if (await finishAnnualQuizCleanup(db, teacherId, result, quizCleanup)) error(503, quizCleanupPendingMessage);
+	if (await finishAnnualQuizCleanup(db, teacherId, input.academicYear, result, quizCleanup))
+		error(503, quizCleanupPendingMessage);
 	return result.receipt;
 }
 export function getAnnualHistory(
