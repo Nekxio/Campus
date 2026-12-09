@@ -32,8 +32,10 @@
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	import CourseCode from './CourseCode.svelte';
 	import { anchorCourseMarkdown, createCourseCodePart, getCourseCode } from './exercise-instructions.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import XIcon from '@lucide/svelte/icons/x';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import LinkIcon from '@lucide/svelte/icons/link';
@@ -54,6 +56,9 @@
 		href,
 		anchorId,
 		onCourseLink,
+		showSupportPanel,
+		onSupportOpenAutoFocus,
+		onSupportClose,
 		updateSupports
 	}: {
 		snapshot: PublicationSnapshot;
@@ -65,6 +70,9 @@
 		href: CourseHref;
 		anchorId: (anchor: string) => string;
 		onCourseLink: CourseLinkClick;
+		showSupportPanel: boolean;
+		onSupportOpenAutoFocus: (event: Event) => void;
+		onSupportClose: (path: string) => void;
 		updateSupports: (selection: CourseSupportSelection, replace: boolean) => Promise<void>;
 	} = $props();
 
@@ -121,6 +129,16 @@
 			),
 			label: 'Retour aux supports'
 		};
+	};
+	const supportReturn = $derived(
+		selectedReference
+			? referenceLink(selectedReference)
+			: selectedExercise
+				? { url: href({ tab: 'supports' }), label: 'Retour aux supports' }
+				: undefined
+	);
+	const changeSupportPanel = (open: boolean) => {
+		if (!open && supportReturn) onSupportClose(supportReturn.url);
 	};
 	const contentHref = (destination: CourseDestination) =>
 		href(destination, {
@@ -521,6 +539,86 @@
 	</h2>
 {/snippet}
 
+{#snippet supportDetail(inPanel: boolean)}
+	{#if selectedReference && supportReturn}
+		<CourseReferenceDocument
+			reference={selectedReference}
+			{idPrefix}
+			documentOrigin={location.documentOrigin}
+			returnLink={supportReturn}
+			showHeading={!inPanel}
+			{href}
+			{onCourseLink}
+			{anchorId}
+			{resolveLink}
+		/>
+	{:else if selectedExercise && supportReturn}
+		<div class="exercise-detail">
+			{#if !inPanel}
+				<Button variant="ghost" class="exercise-return w-fit" href={supportReturn.url} onclick={onCourseLink}>
+					<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+					{supportReturn.label}
+				</Button>
+			{/if}
+			<WorkSurface element="div" padding={false} class="course-detail">
+				{#if inPanel}
+					{@render crossLinks(workshopLinks)}
+				{:else}
+					<header class="exercise-heading">
+						<h3
+							id={`${idPrefix}-exercise-title`}
+							tabindex="-1"
+							class="panel-title focus-visible:outline-2 focus-visible:outline-ring"
+						>
+							{selectedExercise.title}
+						</h3>
+						<p class="text-sm text-muted-foreground">Exercice non noté</p>
+						{@render crossLinks(workshopLinks)}
+					</header>
+				{/if}
+				{#if hasCorrection}
+					<Tabs.Root bind:value={() => exerciseTab, selectExerciseTab} activationMode="manual" class="exercise-block">
+						<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
+							<Tabs.Trigger value="instructions" class="flex-none px-0 data-active:font-semibold">Énoncé</Tabs.Trigger>
+							<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold">Corrigé</Tabs.Trigger>
+						</Tabs.List>
+						<Tabs.Content value="instructions" class="exercise-tab-panel text-base leading-relaxed">
+							<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
+						</Tabs.Content>
+						<Tabs.Content value="solution" class="exercise-tab-panel text-base leading-relaxed">
+							{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
+							{#if selectedExercise.code.trim()}
+								<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
+									<CourseCode
+										label={`Code de l’exercice · ${selectedExercise.title}`}
+										languageLabel="Code complémentaire"
+										block={getCourseCode(
+											createCourseCodePart(
+												selectedExercise.code,
+												/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
+											)
+										)}
+									/>
+								</div>
+							{/if}
+						</Tabs.Content>
+					</Tabs.Root>
+				{:else}
+					<div class="exercise-block">
+						<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
+					</div>
+				{/if}
+				{#if exerciseLinks.length}
+					<section class="exercise-block flex flex-col gap-2" aria-label="Ressources de l’atelier">
+						<h4 class="item-title">Ressources de l’atelier</h4>
+						{@render resourceLinks(exerciseLinks)}
+					</section>
+				{/if}
+			</WorkSurface>
+		</div>
+	{/if}
+{/snippet}
+
 <div class="course-document">
 	<section
 		id={`${idPrefix}-${onlySection}`}
@@ -529,89 +627,10 @@
 		class="course-section"
 	>
 		{#if onlySection === 'supports'}
-			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !!(selectedExercise || selectedReference))}
+			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !showSupportPanel && Boolean(supportReturn))}
 			<div class="section-body">
-				{#if selectedReference}
-					<CourseReferenceDocument
-						reference={selectedReference}
-						{idPrefix}
-						documentOrigin={location.documentOrigin}
-						returnLink={referenceLink(selectedReference)}
-						{href}
-						{onCourseLink}
-						{anchorId}
-						{resolveLink}
-					/>
-				{:else if selectedExercise}
-					<div class="exercise-detail">
-						<Button
-							variant="ghost"
-							class="exercise-return w-fit"
-							href={href({ tab: 'supports' })}
-							onclick={onCourseLink}
-						>
-							<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
-						</Button>
-						<WorkSurface element="div" padding={false} class="course-detail">
-							<header class="exercise-heading">
-								<h3
-									id={`${idPrefix}-exercise-title`}
-									tabindex="-1"
-									class="panel-title focus-visible:outline-2 focus-visible:outline-ring"
-								>
-									{selectedExercise.title}
-								</h3>
-								<p class="text-sm text-muted-foreground">Exercice non noté</p>
-								{@render crossLinks(workshopLinks)}
-							</header>
-							{#if hasCorrection}
-								<Tabs.Root
-									bind:value={() => exerciseTab, selectExerciseTab}
-									activationMode="manual"
-									class="exercise-block"
-								>
-									<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
-										<Tabs.Trigger value="instructions" class="flex-none px-0 data-active:font-semibold"
-											>Énoncé</Tabs.Trigger
-										>
-										<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold"
-											>Corrigé</Tabs.Trigger
-										>
-									</Tabs.List>
-									<Tabs.Content value="instructions" class="exercise-tab-panel text-base leading-relaxed">
-										<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
-									</Tabs.Content>
-									<Tabs.Content value="solution" class="exercise-tab-panel text-base leading-relaxed">
-										{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
-										{#if selectedExercise.code.trim()}
-											<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
-												<CourseCode
-													label={`Code de l’exercice · ${selectedExercise.title}`}
-													languageLabel="Code complémentaire"
-													block={getCourseCode(
-														createCourseCodePart(
-															selectedExercise.code,
-															/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
-														)
-													)}
-												/>
-											</div>
-										{/if}
-									</Tabs.Content>
-								</Tabs.Root>
-							{:else}
-								<div class="exercise-block">
-									<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
-								</div>
-							{/if}
-							{#if exerciseLinks.length}
-								<section class="exercise-block flex flex-col gap-2" aria-label="Ressources de l’atelier">
-									<h4 class="item-title">Ressources de l’atelier</h4>
-									{@render resourceLinks(exerciseLinks)}
-								</section>
-							{/if}
-						</WorkSurface>
-					</div>
+				{#if !showSupportPanel && supportReturn}
+					{@render supportDetail(false)}
 				{:else if courseLinks.length || snapshot.studentContent.exercises.length || course.referenceDocuments.length}
 					<CourseWorkshops
 						{snapshot}
@@ -626,6 +645,50 @@
 					<p class="empty-copy">Aucun support de cours n’est indiqué pour le moment.</p>
 				{/if}
 			</div>
+			{#if showSupportPanel}
+				<Sheet.Root bind:open={() => Boolean(supportReturn), changeSupportPanel}>
+					<Sheet.Content
+						portalProps={{ disabled: true }}
+						showCloseButton={false}
+						onOpenAutoFocus={onSupportOpenAutoFocus}
+						onCloseAutoFocus={(event) => event.preventDefault()}
+						class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full motion-reduce:animate-none motion-reduce:transition-none data-[side=right]:sm:w-4/5 data-[side=right]:sm:max-w-3xl"
+					>
+						{#if supportReturn}
+							<Sheet.Header
+								class="relative shrink-0 border-b pt-[calc(1rem+env(safe-area-inset-top))] pr-[calc(4rem+env(safe-area-inset-right))] pb-4 pl-[max(1rem,env(safe-area-inset-left))] text-left sm:pl-[max(1.5rem,env(safe-area-inset-left))]"
+							>
+								<Sheet.Title
+									id={`${idPrefix}-${selectedReference ? 'reference' : 'exercise'}-title`}
+									level={3}
+									tabindex={-1}
+									class="font-display text-2xl leading-tight wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring sm:text-3xl"
+								>
+									{selectedReference?.title ?? selectedExercise?.title}
+								</Sheet.Title>
+								<Sheet.Description class={selectedReference ? 'sr-only' : undefined}>
+									{selectedReference ? 'Document du cours' : 'Exercice non noté'}
+								</Sheet.Description>
+								<Button
+									variant="ghost"
+									size="icon"
+									class="absolute top-[calc(1rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] size-11 bg-secondary"
+									href={supportReturn.url}
+									onclick={onCourseLink}
+								>
+									<XIcon aria-hidden="true" />
+									<span class="sr-only">{supportReturn.label}</span>
+								</Button>
+							</Sheet.Header>
+							<div
+								class="support-panel-body min-h-0 min-w-0 overflow-y-auto overscroll-contain pt-5 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] text-base leading-relaxed sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))]"
+							>
+								{@render supportDetail(true)}
+							</div>
+						{/if}
+					</Sheet.Content>
+				</Sheet.Root>
+			{/if}
 		{:else if onlySection === 'dossiers'}
 			{@render sectionHeading(ListChecksIcon, 'Dossiers et remises')}
 			<div class="section-body">
@@ -963,5 +1026,14 @@
 	}
 	.exercise-detail :global(.course-markdown) {
 		gap: 0.9rem;
+	}
+
+	.support-panel-body :global(.course-detail) {
+		border: 0;
+		background: transparent;
+		padding: 0;
+	}
+	.support-panel-body :global(.exercise-block:first-child) {
+		margin-block-start: 0;
 	}
 </style>

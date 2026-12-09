@@ -149,7 +149,7 @@
 		if (path === coursePath(currentUrl)) return;
 		await goto(path as ResolvedPathname, { shallow: preview, reset: false, replace, state: page.state });
 	};
-	const focusTarget = async (...ids: (string | undefined)[]) => {
+	const focusTarget = async (ids: (string | undefined)[], block: ScrollLogicalPosition = 'start') => {
 		await tick();
 		for (const id of ids) {
 			const target = id && document.getElementById(id);
@@ -161,11 +161,11 @@
 			)
 				disclosure.open = true;
 			target.focus({ preventScroll: true });
-			target.scrollIntoView({ block: 'start', behavior: 'instant' });
+			target.scrollIntoView({ block, behavior: 'instant' });
 			return;
 		}
 	};
-	const focusSection = (tab: string) => focusTarget(`${idPrefix}-${tab}`);
+	const focusSection = (tab: string) => focusTarget([`${idPrefix}-${tab}`]);
 	const view = $derived({
 		tab: selectedSection.id,
 		exercise: selectedSection.id === 'supports' ? location.exercise : undefined,
@@ -181,6 +181,11 @@
 		if (document) return `${idPrefix}-reference-title`;
 		return dossier ? `${idPrefix}-dossier-${section ?? 'title'}` : undefined;
 	};
+	// A native fragment can change while SvelteKit loads the initial reader.
+	const nativeAnchor = () =>
+		!preview && window.location.hash !== currentUrl.hash
+			? courseLocation(new URL(window.location.href)).anchor
+			: undefined;
 	const returnTarget = (previous?: View): string | undefined => {
 		if (previous?.exercise) return `${idPrefix}-exercise-${previous.exercise}`;
 		if (previous?.document) return courseReferenceRowId(idPrefix, previous.document);
@@ -205,20 +210,36 @@
 					Object.keys(next).every((key) => next[key as keyof View] === previous[key as keyof View]))
 			)
 				return;
-			// A native fragment can change while SvelteKit loads the initial reader.
-			const initialAnchor =
-				!previous && !preview && window.location.hash !== currentUrl.hash
-					? courseLocation(new URL(window.location.href)).anchor
-					: undefined;
+			const initialAnchor = previous ? undefined : nativeAnchor();
 			const target = exactTarget(
 				initialAnchor && initialAnchor !== idPrefix ? { ...next, anchor: initialAnchor } : next
 			);
 			if (target || focusRequested || (previous && exactTarget(previous))) {
 				const returning = previous?.tab === next.tab && !target ? returnTarget(previous) : undefined;
-				void focusTarget(target, returning, `${idPrefix}-${next.tab}-title`, `${idPrefix}-${next.tab}`);
+				const closingSupport =
+					previous?.tab === 'supports' &&
+					next.tab === 'supports' &&
+					(previous.exercise || previous.document) &&
+					!next.exercise &&
+					!next.document;
+				void focusTarget(
+					[target, returning, `${idPrefix}-${next.tab}-title`, `${idPrefix}-${next.tab}`],
+					closingSupport ? 'nearest' : 'start'
+				);
 			}
 		});
 	});
+	const navigateWithFocus = (path: string) => {
+		focusPath = path;
+		void navigate(path);
+	};
+	const focusSupport = (event: Event) => {
+		event.preventDefault();
+		void focusTarget([
+			exactTarget({ ...view, anchor: nativeAnchor() ?? view.anchor }),
+			`${idPrefix}-${view.document ? 'reference' : 'exercise'}-title`
+		]);
+	};
 	const onCourseLink: CourseLinkClick = (event) => {
 		if (
 			event.button !== 0 ||
@@ -234,12 +255,11 @@
 		const path = coursePath(destination);
 		event.preventDefault();
 		if (path === coursePath(currentUrl)) {
-			void focusTarget(exactTarget(view), `${idPrefix}-${selectedSection.id}-title`);
+			void focusTarget([exactTarget(view), `${idPrefix}-${selectedSection.id}-title`]);
 			return;
 		}
 		if (courseLocation(destination, previewPrefix).tab !== selectedSection.id) hasNavigated = true;
-		focusPath = path;
-		void navigate(path);
+		navigateWithFocus(path);
 	};
 	const updateSupports = (selection: CourseSupportSelection, replace: boolean) =>
 		navigate(courseSupportsUrl(supportsFallbackUrl ?? currentUrl, selection), replace);
@@ -315,6 +335,9 @@
 			{anchorId}
 			{onCourseLink}
 			{updateSupports}
+			showSupportPanel={hydrated}
+			onSupportOpenAutoFocus={focusSupport}
+			onSupportClose={navigateWithFocus}
 		/>
 	{/if}
 {/snippet}

@@ -144,8 +144,10 @@ The following interaction contracts remain in force across the responsive compos
   lesson title and date under each title when linked. Unscheduled workshops remain available.
   Search matches titles and lesson names regardless of case or accents and combines with a native
   scope for available types, semesters and lessons. Search and scope reset pagination. Course links
-  address the tab, persistent detail ID and section in the URL. Returning from a workshop or case
-  restores the query, scope, page and focus. Following a detail link focuses its target heading.
+  address the tab, persistent detail ID and section in the URL. Workshops and case documents open
+  in a right-hand sheet over the catalogue. The sheet fills the viewport on phones, and direct
+  links render inline before hydration. Closing the sheet restores the query, scope, page and focus.
+  Following a detail link focuses its target heading.
   The introduction preserves paragraph breaks and links to the available dossiers. The Dossiers
   et remises tab lists the dossier cards in semester order and restores focus to the card on return.
   Each dossier puts its section shortcuts immediately after the title, then shows Sujet, À rendre
@@ -154,8 +156,8 @@ The following interaction contracts remain in force across the responsive compos
   The complementary resource index also
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
-  directly in reading mode. Exercise details use a padded reading surface with a divider below
-  the title group. The return link aligns with the inner reading edge.
+  directly in reading mode. The exercise title sits above the reading surface. In the inline
+  fallback, the return link aligns with the inner reading edge.
   Instructions, exercise statements and corrections, session notes and submission instructions
   share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
   lists, bold text and inline code. The dossier shows its Paris deadline and submission instructions.

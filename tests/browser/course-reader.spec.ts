@@ -567,7 +567,9 @@ test('dossiers and case documents keep stable links and the filtered workshop li
 	await page.goto(`${url}?tab=supports&q=Pixel&scope=S2&page=2`);
 	const pixelCase = page.getByRole('link', { name: 'Cas Pixel', exact: true });
 	await pixelCase.click();
-	await expect(page.getByRole('heading', { name: 'Cas Pixel', exact: true })).toBeVisible();
+	const pixelDialog = page.getByRole('dialog', { name: 'Cas Pixel', exact: true });
+	await expect(pixelDialog.getByRole('heading', { name: 'Cas Pixel', exact: true })).toBeFocused();
+	await expect(page.locator('.support-catalogue')).toBeVisible();
 	await page.reload();
 	await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 	await expect(page.getByRole('searchbox')).toHaveValue('Pixel');
@@ -902,7 +904,10 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page.getByRole('heading', { name: 'Relevés du cas Passerelle' })).toBeFocused();
 	await expect(page.getByRole('link', { name: 'Télécharger le classeur' })).toHaveCount(0);
 	await page.getByRole('link', { name: 'Ouvrir l’atelier sur le filtre' }).click();
-	await expect(page.getByRole('heading', { name: 'Passerelle · Arbitrer une demande de filtre' })).toBeFocused();
+	const workshop = page.getByRole('dialog', { name: 'Passerelle · Arbitrer une demande de filtre' });
+	await expect(workshop.getByRole('heading', { name: 'Passerelle · Arbitrer une demande de filtre' })).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(workshop).toBeHidden();
 
 	await page.getByRole('link', { name: 'Voir les modalités de remise', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Remise', exact: true })).toBeFocused();
@@ -1130,15 +1135,19 @@ test('bare Markdown anchors retain the workshop and focus the target', async ({ 
 	});
 	const detail = url + '?tab=supports&atelier=' + workshop.id;
 	await page.goto(detail);
-	const title = page.getByRole('heading', { name: workshop.title, exact: true });
-	const returnLink = page.getByRole('link', { name: 'Retour aux supports', exact: true });
+	const supportDialog = page.getByRole('dialog', { name: workshop.title, exact: true });
+	const title = supportDialog.getByRole('heading', { name: workshop.title, exact: true });
 	await expect(title).toBeFocused();
+	const viewport = page.viewportSize()!;
 	await expect
 		.poll(async () => {
-			const [titleBox, iconBox] = await Promise.all([title.boundingBox(), returnLink.locator('svg').boundingBox()]);
-			return titleBox && iconBox ? Math.abs(titleBox.x - iconBox.x) : Number.POSITIVE_INFINITY;
+			const bounds = await supportDialog.boundingBox();
+			return bounds && Math.abs(bounds.x + bounds.width - viewport.width);
 		})
 		.toBeLessThanOrEqual(1);
+	const bounds = (await supportDialog.boundingBox())!;
+	if (viewport.width < 640) expect(bounds.width).toBe(viewport.width);
+	else expect(bounds.width).toBeLessThan(viewport.width);
 	await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
 	await expect(page).toHaveURL(detail + '#details');
 	const heading = page.getByRole('heading', { name: 'Détails', exact: true });
@@ -1161,6 +1170,14 @@ test('bare Markdown anchors retain the workshop and focus the target', async ({ 
 	try {
 		await page.goto(detail, { waitUntil: 'domcontentloaded' });
 		await readerRequested.promise;
+		await expect(supportDialog).toHaveCount(0);
+		const returnLink = page.getByRole('link', { name: 'Retour aux supports', exact: true });
+		const [titleBox, iconBox] = await Promise.all([
+			page.getByRole('heading', { name: workshop.title, exact: true }).boundingBox(),
+			returnLink.locator('svg').boundingBox()
+		]);
+		if (!titleBox || !iconBox) throw new Error('The unenhanced support detail is missing.');
+		expect(Math.abs(titleBox.x - iconBox.x)).toBeLessThanOrEqual(1);
 		await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
 		await expect(page).toHaveURL(detail + '#details');
 	} finally {

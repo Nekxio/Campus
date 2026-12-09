@@ -656,15 +656,20 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			await expect(card).toHaveAccessibleName('Exercice libre · 013');
 			await card.focus();
 			await panel.page().keyboard.press('Enter');
-			await expect(panel.getByRole('heading', { name: 'Exercice libre · 013', exact: true })).toBeFocused();
+			const supportDialog = panel.page().getByRole('dialog', { name: 'Exercice libre · 013', exact: true });
+			await expect(supportDialog.getByRole('heading', { name: 'Exercice libre · 013', exact: true })).toBeFocused();
 			const statement = panel.getByRole('tab', { name: 'Énoncé', exact: true });
 			const solution = panel.getByRole('tab', { name: 'Corrigé', exact: true });
-			const statementBox = await statement.boundingBox();
-			const solutionBox = await solution.boundingBox();
-			expect(statementBox).not.toBeNull();
-			expect(solutionBox).not.toBeNull();
-			expect(Math.abs(statementBox!.y - solutionBox!.y), 'Exercise tabs stay on one horizontal line').toBeLessThan(1);
-			expect(solutionBox!.x).toBeGreaterThanOrEqual(statementBox!.x + statementBox!.width);
+			const [statementBox, solutionBox] = await supportDialog
+				.getByRole('tab', { name: /^(Énoncé|Corrigé)$/ })
+				.evaluateAll((tabs) =>
+					tabs.map((tab) => {
+						const { left, right, y } = tab.getBoundingClientRect();
+						return { left, right, y };
+					})
+				);
+			expect(Math.abs(statementBox.y - solutionBox.y), 'Exercise tabs stay on one horizontal line').toBeLessThan(1);
+			expect(solutionBox.left).toBeGreaterThanOrEqual(statementBox.right);
 			await expect(panel.getByRole('heading', { name: 'À réaliser', exact: true })).toBeVisible();
 			await expect(panel.locator('ol > li')).toHaveText(['Lire le code.', 'Vérifier name.']);
 			await expect(panel.locator('ol strong')).toHaveText('le code');
@@ -678,7 +683,7 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			);
 			for (const theme of ['light', 'dark'] as const) {
 				await panel.page().emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-				await panel.screenshot({
+				await supportDialog.screenshot({
 					path: info.outputPath(`exercise-statement-${panel === panels[0] ? 'preview' : 'public'}-${theme}.png`)
 				});
 			}
@@ -720,7 +725,7 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			await expect(complementaryCode).toHaveCSS('white-space', 'pre');
 			for (const theme of ['light', 'dark'] as const) {
 				await panel.page().emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-				await panel.screenshot({
+				await supportDialog.screenshot({
 					path: info.outputPath(`exercise-solution-${panel === panels[0] ? 'preview' : 'public'}-${theme}.png`)
 				});
 			}
@@ -1258,9 +1263,16 @@ test('the support catalogue combines filters and restores the selected page and 
 			await next.click();
 			const workshop = rows.getByRole('link', { name: exercises[7].title, exact: true });
 			await workshop.focus();
+			const catalogue = panel.locator('.support-catalogue');
+			const supportDialog = browserPage.getByRole('dialog', { name: exercises[7].title, exact: true });
 			await browserPage.keyboard.press('Enter');
-			await expect(panel.getByRole('heading', { name: exercises[7].title, exact: true })).toBeFocused();
-			await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
+			await expect(supportDialog).toBeVisible();
+			await expect(supportDialog.getByRole('heading', { name: exercises[7].title, exact: true })).toBeFocused();
+			await expect(catalogue).toBeVisible();
+			await expect(catalogue.getByText('7–12 sur 12', { exact: true })).toBeVisible();
+			await expect(browserPage).toHaveURL((url) => url.searchParams.get('atelier') === exercises[7].id);
+			await browserPage.keyboard.press('Escape');
+			await expect(supportDialog).toBeHidden();
 			await expect(search).toHaveValue('equipe');
 			await expect(scope).toHaveValue(`lesson:${lesson.id}`);
 			await expect(range).toHaveText('7–12 sur 12');
