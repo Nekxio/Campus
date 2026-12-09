@@ -573,8 +573,7 @@
 								<h2 id="student-list-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h2>
 								<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
 									{filtered.length} / {data.students.length} étudiant{data.students.length > 1 ? 's' : ''} ·
-									{completeCount}
-									résultat{completeCount > 1 ? 's complets' : ' complet'}
+									{completeCount}&nbsp;résultat{completeCount > 1 ? 's complets' : ' complet'}
 								</p>
 							</div>
 							<Sheet.Root bind:open={filtersOpen}>
@@ -974,13 +973,14 @@
 	}
 	.grade-modes :global(a) {
 		border: 0;
+		border-bottom: 2px solid transparent;
 		border-radius: 0;
 		background: transparent;
 		box-shadow: none;
 		padding-inline: 0.65rem;
 	}
 	.grade-modes :global(a[aria-current='page']) {
-		border-bottom: 2px solid var(--primary);
+		border-bottom-color: var(--primary);
 		color: var(--foreground);
 		font-weight: 650;
 	}
@@ -1057,9 +1057,6 @@
 	.grade-modes {
 		padding: 0;
 	}
-	.grade-modes :global(a[aria-current='page']) {
-		border-bottom-color: var(--primary);
-	}
 	@media (max-width: 63.99rem) {
 		.grade-grid {
 			gap: 0.9rem;
@@ -1089,13 +1086,23 @@
 			gap: 0.25rem 0.55rem;
 		}
 		.grade-modes {
+			display: grid;
+			grid-auto-flow: column;
+			grid-auto-columns: minmax(0, auto);
 			gap: 0;
 		}
 		.grade-modes :global(a) {
-			padding-inline: 0.48rem;
+			padding-inline: 0.25rem;
+			line-height: 1.15;
+			overflow-wrap: anywhere;
+			text-align: center;
 		}
 		.class-tools {
 			padding-top: 0;
+		}
+		.class-tools > :first-child {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
 		}
 	}
 </style>

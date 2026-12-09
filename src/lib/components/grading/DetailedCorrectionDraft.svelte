@@ -1100,6 +1100,9 @@
 		.context-identity {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		.context-facts > :global(button) {
+			padding-inline: 0.375rem;
+		}
 	}
 	@container assessment-desk (min-width: 42rem) {
 		.correction {

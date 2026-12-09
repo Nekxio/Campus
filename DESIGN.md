@@ -96,6 +96,7 @@ The following interaction contracts remain in force across the responsive compos
   their surface; the outer surface owns background and padding. The expanded criterion editor
   provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
+  On mobile, the grading modes share one row with wrapping labels. The filter trigger sits beside the student-list heading.
 - **Oral defenses.** The Notation workspace opens a passage
   from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
   show one rubric criterion per row and one student per column. Use an individual sheet for a
