@@ -83,6 +83,9 @@
 		{/snippet}
 	</Sheet.Trigger>
 	<Sheet.Content
+		showCloseButton={!pending}
+		escapeKeydownBehavior={pending ? 'ignore' : 'close'}
+		interactOutsideBehavior={pending ? 'ignore' : 'close'}
 		class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-md"
 	>
 		<Sheet.Header class="shrink-0 pr-16">
@@ -103,6 +106,7 @@
 			action={path}
 			use:transport.enhance
 			onsubmit={transport.handleSubmit(decide)}
+			aria-busy={pending}
 		>
 			{#if command}
 				<p>

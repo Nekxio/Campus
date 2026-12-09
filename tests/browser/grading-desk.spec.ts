@@ -5,6 +5,31 @@ import { activate } from './support/auth.js';
 import { showGradingContext } from './support/grading.js';
 import type { BrowserFixture } from './support/process.js';
 
+const submitWithDelayedReceipt = async (page: Page, panel: Locator, action: string, name: string | RegExp) => {
+	const saved = Promise.withResolvers<number>();
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.search === action,
+		async (route) => {
+			const response = await route.fetch();
+			saved.resolve(response.status());
+			await release.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
+	try {
+		await panel.getByRole('button', { name }).click();
+		expect(await saved.promise).toBe(200);
+		await page.keyboard.press('Escape');
+		await page.mouse.click(10, 10);
+		await expect(panel.getByRole('button', { name: 'Fermer le panneau' })).toHaveCount(0);
+		await expect(panel).toBeVisible();
+	} finally {
+		release.resolve();
+	}
+};
+
 const openDesk = async (page: Page, app: BrowserFixture, url: string) => {
 	page.setDefaultTimeout(15000);
 	page.setDefaultNavigationTimeout(60000);
@@ -66,8 +91,8 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 	await showGradingContext(page);
 	await page.getByRole('button', { name: 'Finalisation des résultats', exact: true }).click();
 	await page.getByRole('button', { name: 'Finaliser la classe' }).click();
-	await page.getByRole('button', { name: 'Confirmer', exact: true }).click();
 	const decision = page.getByRole('dialog');
+	await submitWithDelayedReceipt(page, decision, '?/gradeDecision', 'Confirmer');
 	await expect(decision.getByRole('heading', { name: 'Résultats finalisés', exact: true })).toBeVisible();
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(app.origin + '/enseignant/notation/' + currentContext + '/' + app.ids.students[0]);
@@ -114,31 +139,9 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	const policy = page.getByRole('dialog', { name: /^Politique de retard/ });
 	await policy.getByLabel('Points retirés par jour').fill('2');
 	await expect(policy.getByText('13,0 /20')).toBeVisible();
-	const policySaved = Promise.withResolvers<number>();
-	const releasePolicyReceipt = Promise.withResolvers<void>();
-	await page.route(
-		(url) => url.search === '?/savePolicy',
-		async (route) => {
-			const response = await route.fetch();
-			policySaved.resolve(response.status());
-			await releasePolicyReceipt.promise;
-			await route.fulfill({ response });
-		},
-		{ times: 1 }
-	);
-	await policy.getByRole('button', { name: /Appliquer à l’année/ }).click();
-	const closePolicy = policy.getByRole('button', { name: 'Fermer le panneau' });
-	try {
-		expect(await policySaved.promise).toBe(200);
-		await page.keyboard.press('Escape');
-		await page.mouse.click(10, 10);
-		await expect(closePolicy).toHaveCount(0);
-		await expect(policy).toBeVisible();
-	} finally {
-		releasePolicyReceipt.resolve();
-	}
+	await submitWithDelayedReceipt(page, policy, '?/savePolicy', /Appliquer à l’année/);
 	await expect(policy.getByRole('status')).toContainText('enregistrée');
-	await closePolicy.click();
+	await policy.getByRole('button', { name: 'Fermer le panneau' }).click();
 	await expect(policy).toBeHidden();
 	const rubricPath = app.origin + '/enseignant/modules/' + moduleId + '/bareme';
 	const assessmentHref = (id: string) => rubricPath + '?evaluation=' + id + '#assessment-' + id + '-title';
