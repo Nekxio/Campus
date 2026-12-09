@@ -20,6 +20,7 @@ import {
 	type AnnualHistory
 } from '../../domain/annual.js';
 import { getGradeGrid } from './grading.js';
+import { projectFrozenGrades, requireFrozenGradeState } from './grade-finalization-read.js';
 import type { GradeGridData } from '../../domain/grading.js';
 import { gradeExportStatus } from '../../domain/grade-export.js';
 import { importFingerprint } from '../../domain/module-import.js';
@@ -540,14 +541,37 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 				.where(annualPurgeReceipt(teacherId, academicYear))
 				.limit(1)
 		: [];
+	const rosters = Map.groupBy(source.members, (student) => student.classId);
+	const frozenContexts = new Map(
+		(source.state?.purgedAt ? [] : (source.finalizations ?? []))
+			.filter((row) => row.finalizedAt)
+			.map((row) => [row.contextId, row])
+	);
+	const frozenGrades = frozenContexts.size
+		? await db
+				.select()
+				.from(t.finalizedStudentGrades)
+				.where(inArray(t.finalizedStudentGrades.contextId, jsonIdSet([...frozenContexts.keys()])))
+		: [];
+	const frozenGradesByContext = Map.groupBy(frozenGrades, (grade) => grade.contextId);
 	const contexts: AnnualPreview['contexts'] = [];
 	for (const context of source.contexts) {
 		const retained =
 			!source.state?.purgedAt && !!context.classId && source.classRows.some((row) => row.id === context.classId);
-		const frozen = source.finalizations?.some((row) => row.contextId === context.id && row.finalizedAt);
+		const frozen = frozenContexts.get(context.id);
+		const gradesByStudent = new Map(frozenGradesByContext.get(context.id)?.map((grade) => [grade.studentId, grade]));
 		const status = retained
 			? gradeExportStatus(
-					frozen ? await getGradeGrid(db, context.moduleId, context.id, true) : snapshotGrid(source, context)
+					frozen
+						? projectFrozenGrades(
+								requireFrozenGradeState(frozen),
+								(rosters.get(context.classId!) ?? []).map(({ id, name }) => ({
+									id,
+									name,
+									snapshot: gradesByStudent.get(id) ?? null
+								}))
+							)
+						: snapshotGrid(source, context)
 				)
 			: {
 					ready: false,
@@ -578,7 +602,7 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 		classes: source.classRows.map((row) => ({
 			id: row.id,
 			name: row.name,
-			studentCount: source.members.filter((member) => member.classId === row.id).length
+			studentCount: rosters.get(row.id)?.length ?? 0
 		})),
 		removed: {
 			classes: 0,
