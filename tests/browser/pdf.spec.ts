@@ -28,10 +28,8 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	try {
 		const db = createDatabase(client);
-		const { rubric, students } = await getDetailedCorrection(db, contextId, studentId);
-		const record = students
-			.find(({ id }) => id === studentId)!
-			.corrections.find((item) => item.assessmentId === assessmentId)!;
+		const { rubric, student } = await getDetailedCorrection(db, contextId, studentId);
+		const record = student.corrections.find((item) => item.assessmentId === assessmentId)!;
 		await saveCorrection(db, contextId, studentId, assessmentId, {
 			expectedRevision: record.revision,
 			rubricRevision: rubric.module.revision,

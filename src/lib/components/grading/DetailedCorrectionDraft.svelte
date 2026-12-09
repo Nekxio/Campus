@@ -26,10 +26,8 @@
 		assessmentStatusLabels,
 		correctionWriteSchema,
 		semesterCommentWriteSchema,
-		type StudentGrading,
 		type CorrectionWrite
 	} from '#lib/domain/grading.js';
-	import { blockingCorrectionQueue, gradeExportStatus } from '#lib/domain/grade-export.js';
 	import { gradePolicyLabel } from '#lib/domain/grade-policy.js';
 	import { calculateStudent } from '#lib/domain/grade-calculation.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
@@ -51,15 +49,11 @@
 	import CorrectionCriteria from './CorrectionCriteria.svelte';
 	import { summarizeCorrection } from '#lib/grading/correction-summary.js';
 	import type { DetailedCorrectionData } from './DetailedCorrection.svelte';
-	let {
-		data,
-		student,
-		onreload
-	}: { data: DetailedCorrectionData; student: StudentGrading; onreload: () => Promise<void> } = $props();
+	let { data, onreload }: { data: DetailedCorrectionData; onreload: () => Promise<void> } = $props();
 	// Copy the rubric and initial selection once so a data refresh cannot replace a draft.
 	const initial = untrack(() => ({
 		rubric: data.rubric,
-		student,
+		student: data.student,
 		contextId: data.contextId,
 		requestedAssessmentId: data.requestedAssessmentId
 	}));
@@ -177,14 +171,11 @@
 	const activeGroup = $derived(groupSelections[assessment.id] ?? assessment.groups[0].id);
 	const deadline = $derived(context?.deadlines.find((item) => item.assessmentId === assessment.id));
 	const sequence = $derived.by(() => {
-		if (data.queueMode === 'blocages') {
-			const grid = { rubric, contextId: initial.contextId, students: data.students };
-			return blockingCorrectionQueue(grid, gradeExportStatus(grid));
-		}
-		return data.students.map((member) => ({ studentId: member.id, assessmentId: assessment.id }));
+		if (data.queueMode === 'blocages') return data.blockingQueue;
+		return data.roster.map((member) => ({ studentId: member.id, assessmentId: assessment.id }));
 	});
 
-	const studentNames = $derived(new Map(data.students.map((member) => [member.id, member.name])));
+	const studentNames = $derived(new Map(data.roster.map((member) => [member.id, member.name])));
 	const indexEntries = $derived(
 		sequence.map((entry, index) => ({
 			key: entry.studentId + entry.assessmentId,

@@ -558,8 +558,9 @@ test('batched correction captures retain long criteria, diagnostics, panels and 
 	}));
 	const data = {
 		contextId: id(4),
-		studentId: students[0].id,
-		students,
+		student: students[0],
+		roster: students.map(({ id, name }) => ({ id, name })),
+		blockingQueue: [],
 		rubric: {
 			module: {
 				id: id(1),
@@ -607,7 +608,7 @@ import type { DetailedCorrectionData } from '#lib/components/grading/DetailedCor
 const data = ${JSON.stringify(data)} satisfies DetailedCorrectionData;
 </script>
 <TeacherWorkspace userName="Enseignant fictif" active="grading" title="Correction fictive" boundedCorrection>
-<Draft {data} student={data.students[0]} onreload={async () => {}} />
+<Draft {data} onreload={async () => {}} />
 </TeacherWorkspace>`;
 	await mkdir(join(app.manifest.directory, 'src/routes/__correction-responsive-fixture'));
 	await writeFile(join(app.manifest.directory, route), source);

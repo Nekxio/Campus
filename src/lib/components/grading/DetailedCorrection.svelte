@@ -3,10 +3,11 @@
 	export type DetailedCorrectionData = {
 		rubric: RubricData;
 		contextId: string;
-		students: StudentGrading[];
-		studentId: string;
+		roster: Pick<StudentGrading, 'id' | 'name'>[];
+		student: StudentGrading;
+		blockingQueue: { studentId: string; assessmentId: string }[];
 		requestedAssessmentId?: string | null;
-		queueMode?: string;
+		queueMode?: 'blocages' | 'evaluations' | 'etudiants';
 		finalization?: { finalizedAt: string | null; revision: number };
 	};
 </script>
@@ -19,20 +20,21 @@
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
-	import UserRoundIcon from '@lucide/svelte/icons/user-round';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import CorrectionIndex from './CorrectionIndex.svelte';
 	import DetailedCorrectionDraft from './DetailedCorrectionDraft.svelte';
 	let { data }: { data: DetailedCorrectionData } = $props();
-	const student = $derived(data.students.find((item) => item.id === data.studentId));
+	const student = $derived(data.student);
 	const context = $derived(data.rubric.contexts.find((item) => item.id === data.contextId));
-	const frozenDocument = $derived(student?.finalCalculation ? projectStudentGradeExport(data, student.id) : null);
+	const frozenDocument = $derived(
+		student.finalCalculation ? projectStudentGradeExport({ ...data, students: [student] }, student.id) : null
+	);
 	let reloadVersion = $state(0);
 	let copyMessage = $state('');
 	const copyFrozenComment = async () => {
 		try {
-			await navigator.clipboard.writeText(student?.comment.content ?? '');
+			await navigator.clipboard.writeText(student.comment.content);
 			copyMessage = 'Commentaire copié.';
 		} catch {
 			copyMessage = 'Sélectionnez le commentaire pour le copier.';
@@ -44,7 +46,7 @@
 	}
 </script>
 
-{#if student && data.finalization?.finalizedAt}
+{#if data.finalization?.finalizedAt}
 	<div class="final-frame">
 		<section class="frozen-record">
 			<header class="frozen-heading">
@@ -64,8 +66,8 @@
 				title="Étudiants"
 				choiceLabel="Consulter le résultat d’un étudiant"
 				navigationLabel="Index des résultats finalisés"
-				current={data.students.findIndex((entry) => entry.id === student?.id)}
-				entries={data.students.map((entry) => ({
+				current={data.roster.findIndex((entry) => entry.id === student.id)}
+				entries={data.roster.map((entry) => ({
 					key: entry.id,
 					label: entry.name,
 					href: resolve('/enseignant/notation/[contextId]/[studentId]', {
@@ -129,27 +131,23 @@
 			</div>
 		</section>
 	</div>
-{:else if student && data.rubric.assessments.length > 0}
-	{#key `${data.contextId}:${data.studentId}:${data.requestedAssessmentId ?? ''}:${data.queueMode}:${reloadVersion}`}
-		<DetailedCorrectionDraft {data} {student} onreload={reload} />
+{:else if data.rubric.assessments.length > 0}
+	{#key `${data.contextId}:${student.id}:${data.requestedAssessmentId ?? ''}:${data.queueMode}:${reloadVersion}`}
+		<DetailedCorrectionDraft {data} onreload={reload} />
 	{/key}
 {:else}
 	<Empty.Root variant="surface">
 		<Empty.Header>
 			<Empty.Media variant="icon">
-				{#if student}<ListChecksIcon aria-hidden="true" />{:else}<UserRoundIcon aria-hidden="true" />{/if}
+				<ListChecksIcon aria-hidden="true" />
 			</Empty.Media>
-			<Empty.Title>{student ? 'Aucune évaluation à corriger' : 'Étudiant indisponible'}</Empty.Title>
-			<Empty.Description
-				>{student
-					? 'Ajoutez une évaluation au barème du module pour commencer.'
-					: 'Cet étudiant ne figure plus dans cette classe.'}</Empty.Description
-			>
+			<Empty.Title>Aucune évaluation à corriger</Empty.Title>
+			<Empty.Description>Ajoutez une évaluation au barème du module pour commencer.</Empty.Description>
 		</Empty.Header>
 		<Empty.Content
 			><Button
 				href={resolve('/enseignant/notation') +
-					`?module=${data.rubric.module.id}&contexte=${data.contextId}&etudiant=${data.studentId}`}
+					`?module=${data.rubric.module.id}&contexte=${data.contextId}&etudiant=${student.id}`}
 				variant="outline"
 				class="min-h-11">Retour à la grille</Button
 			></Empty.Content

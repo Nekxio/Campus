@@ -326,10 +326,8 @@ const startRoom = async (input: Parameters<typeof openQuizRoom>[3]) => {
 };
 
 const saveManualCorrection = async (points: number | null, status: CorrectionWrite['status'] = 'to_evaluate') => {
-	const { rubric, students } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
-	const correction = students
-		.find((student) => student.id === ids.students[0])!
-		.corrections.find((entry) => entry.assessmentId === ids.quiz);
+	const { rubric, student } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
+	const correction = student.corrections.find((entry) => entry.assessmentId === ids.quiz);
 	const assessment = rubric.assessments.find((entry) => entry.id === ids.quiz)!;
 	const [quiz] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
 	return saveCorrection(db, ids.currentContext, ids.students[0], ids.quiz, {
@@ -606,9 +604,7 @@ describe('quiz room orchestration', () => {
 			const before = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
 			expect((await close(first.id)).grades).toEqual({ reported: 11, conflicts: [ids.students[0]] });
 			const after = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
-			expect(after.students.find((student) => student.id === ids.students[0])).toEqual(
-				before.students.find((student) => student.id === ids.students[0])
-			);
+			expect(after.student).toEqual(before.student);
 			const receipts = await db.select().from(t.quizGradeReceipts);
 			await saveManualCorrection(1);
 			const manual = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
@@ -627,12 +623,8 @@ describe('quiz room orchestration', () => {
 			await close(second.id);
 			await saveManualCorrection(null, status);
 			expect((await close(first.id)).grades).toEqual({ reported: 11, conflicts: [ids.students[0]] });
-			const { students } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
-			expect(
-				students
-					.find((student) => student.id === ids.students[0])!
-					.corrections.find((entry) => entry.assessmentId === ids.quiz)?.status
-			).toBe(status);
+			const { student } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
+			expect(student.corrections.find((entry) => entry.assessmentId === ids.quiz)?.status).toBe(status);
 		}
 	);
 
