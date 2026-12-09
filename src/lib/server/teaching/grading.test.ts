@@ -72,9 +72,7 @@ describe('Private persistent grading', () => {
 	it('rejects invalid submission links without changing saved points or submission metadata', async () => {
 		const before = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
 		const assessment = rubric.assessments.find((item) => item.id === ids.project)!;
-		const correction = before.students
-			.find((student) => student.id === ids.students[0])!
-			.corrections.find((record) => record.assessmentId === ids.project)!;
+		const correction = before.student.corrections.find((record) => record.assessmentId === ids.project)!;
 		for (const submissionUrl of ['not-a-link', 'http://example.test/repo', 'https://user:password@example.test/repo']) {
 			await expect(
 				saveCorrection(db, ids.currentContext, ids.students[0], ids.project, {
@@ -245,7 +243,7 @@ describe('Private persistent grading', () => {
 			scores: a.lines.map((v) => ({ lineId: v.id, points: null }))
 		});
 		expect(
-			(await getDetailedCorrection(db, ids.currentContext, ids.students[1])).students[1].corrections[0].scores[0].points
+			(await getDetailedCorrection(db, ids.currentContext, ids.students[1])).student.corrections[0].scores[0].points
 		).toBeNull();
 	});
 	it('retains raw points on replacement, exposes retired scores and blocks stale rubric writes', async () => {

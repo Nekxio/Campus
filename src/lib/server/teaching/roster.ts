@@ -9,8 +9,11 @@ export async function requireRosterEntry(db: Pick<Database, 'select'>, contextId
 		.select({
 			studentId: students.id,
 			name: students.name,
+			classId: students.classId,
 			contextId: teachingContexts.id,
 			moduleId: teachingContexts.moduleId,
+			archivedAt: teachingContexts.archivedAt,
+			finalizationRevision: gradeFinalizations.revision,
 			finalizedAt: gradeFinalizations.finalizedAt
 		})
 		.from(teachingContexts)

@@ -38,17 +38,11 @@ export const actions = {
 export const load: PageServerLoad = async ({ locals, params, url }) => {
 	requireTeacherPage(locals);
 	const requested = idSchema.safeParse(url.searchParams.get(correctionAssessmentParameter));
+	const file = url.searchParams.get('file');
+	const queueMode: 'blocages' | 'evaluations' | 'etudiants' =
+		file === 'blocages' || file === 'evaluations' ? file : 'etudiants';
 	const data = await withTeacherDatabase(locals, (db) =>
-		getDetailedCorrection(db, teachingId(params.contextId), teachingId(params.studentId))
+		getDetailedCorrection(db, teachingId(params.contextId), teachingId(params.studentId), queueMode === 'blocages')
 	);
-	return {
-		...data,
-		requestedAssessmentId: requested.data ?? null,
-		queueMode:
-			url.searchParams.get('file') === 'blocages'
-				? 'blocages'
-				: url.searchParams.get('file') === 'evaluations'
-					? 'evaluations'
-					: 'etudiants'
-	};
+	return { ...data, requestedAssessmentId: requested.data ?? null, queueMode };
 };

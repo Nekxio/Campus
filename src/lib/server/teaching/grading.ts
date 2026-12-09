@@ -1,5 +1,10 @@
 import { prepareCourseDelivery, type CourseDelivery } from './publications.js';
-import { annualGradePolicies, gradeFinalizations, gradingDraftReceipts } from '../db/grading-finalization.schema.js';
+import {
+	annualGradePolicies,
+	finalizedStudentGrades,
+	gradeFinalizations,
+	gradingDraftReceipts
+} from '../db/grading-finalization.schema.js';
 import { readFrozenGrades } from './grade-finalization-read.js';
 import { recordBrowserTeacherActivity, recordTeacherActivity } from '../mcp/activity.js';
 import { error } from '@sveltejs/kit';
@@ -31,6 +36,7 @@ import {
 	type CorrectionWrite
 } from '../../domain/grading.js';
 import { calculateAssessment } from '../../domain/grade-calculation.js';
+import { blockingCorrectionQueue, gradeExportStatus } from '../../domain/grade-export.js';
 import { requireRosterEntry } from './roster.js';
 import type { z } from 'zod';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
@@ -483,7 +489,7 @@ const readRosterGrades = async (
 	db: Pick<Store, 'select'>,
 	contextId: string,
 	roster: Pick<StudentGrading, 'id' | 'name'>[],
-	exportScope?: { activeAssessmentIds: string[] }
+	{ activeAssessmentIds, commentStudentId }: { activeAssessmentIds?: string[]; commentStudentId?: string } = {}
 ): Promise<StudentGrading[]> => {
 	if (!roster.length) return [];
 	const ids = roster.map((v) => v.id);
@@ -494,17 +500,24 @@ const readRosterGrades = async (
 			.where(
 				and(
 					eq(corrections.contextId, contextId),
-					inArray(corrections.studentId, ids),
-					exportScope ? inArray(corrections.assessmentId, exportScope.activeAssessmentIds) : undefined
+					inArray(corrections.studentId, jsonIdSet(ids)),
+					activeAssessmentIds ? inArray(corrections.assessmentId, activeAssessmentIds) : undefined
 				)
 			)
 			.orderBy(asc(corrections.assessmentId), asc(corrections.id)),
-		exportScope
+		activeAssessmentIds
 			? []
 			: db
 					.select()
 					.from(semesterComments)
-					.where(and(eq(semesterComments.contextId, contextId), inArray(semesterComments.studentId, ids)))
+					.where(
+						and(
+							eq(semesterComments.contextId, contextId),
+							commentStudentId
+								? eq(semesterComments.studentId, commentStudentId)
+								: inArray(semesterComments.studentId, jsonIdSet(ids))
+						)
+					)
 	]);
 	const correctionIds = records.map((v) => v.id);
 	const allScores = correctionIds.length
@@ -516,7 +529,7 @@ const readRosterGrades = async (
 				.where(
 					and(
 						inArray(scores.correctionId, jsonIdSet(correctionIds)),
-						exportScope ? and(isNull(rubricLines.retiredAt), isNull(assessments.retiredAt)) : undefined
+						activeAssessmentIds ? and(isNull(rubricLines.retiredAt), isNull(assessments.retiredAt)) : undefined
 					)
 				)
 				.orderBy(asc(scores.assessmentId), asc(scores.lineId))
@@ -579,13 +592,28 @@ const readRosterGrades = async (
 	return members;
 };
 
+const readClassRoster = (db: Pick<Store, 'select'>, classId: string, frozenContextId?: string) => {
+	const roster = db
+		.select({
+			id: students.id,
+			name: frozenContextId ? sql<string>`coalesce(${finalizedStudentGrades.name}, ${students.name})` : students.name
+		})
+		.from(students);
+	return (
+		frozenContextId
+			? roster.leftJoin(
+					finalizedStudentGrades,
+					and(eq(finalizedStudentGrades.contextId, frozenContextId), eq(finalizedStudentGrades.studentId, students.id))
+				)
+			: roster
+	)
+		.where(eq(students.classId, classId))
+		.orderBy(asc(students.position), asc(students.name));
+};
+
 const readStudents = async (db: Store, contextId: string, includeArchived = false) => {
 	const context = await activeContext(db, contextId, includeArchived);
-	const roster = await db
-		.select({ id: students.id, name: students.name })
-		.from(students)
-		.where(eq(students.classId, context.classId!))
-		.orderBy(asc(students.position), asc(students.name));
+	const roster = await readClassRoster(db, context.classId!);
 	return readRosterGrades(db, contextId, roster);
 };
 
@@ -808,12 +836,42 @@ export async function getGradeGrid(
 		...(context?.decisionRevision ? { finalization: { revision: context.decisionRevision, finalizedAt: null } } : {})
 	};
 }
-export async function getDetailedCorrection(db: Store, contextId: string, studentId: string) {
-	const context = await activeContext(db, contextId);
-	await requireRosterEntry(db, contextId, studentId);
-	const grid = await getGradeGrid(db, context.moduleId, contextId);
-	return { rubric: grid.rubric!, contextId, students: grid.students, studentId, finalization: grid.finalization };
-}
+export const getDetailedCorrection = async (
+	db: Store,
+	contextId: string,
+	studentId: string,
+	includeBlockers = false
+) => {
+	const member = await requireRosterEntry(db, contextId, studentId);
+	if (member.archivedAt) unavailable();
+	const roster = await readClassRoster(db, member.classId, member.finalizedAt ? contextId : undefined);
+	const blockingQueue: { studentId: string; assessmentId: string }[] = [];
+	if (member.finalizedAt) {
+		const { rubric, finalization, students } = await readFrozenGrades(db, contextId, studentId, true);
+		return { rubric, contextId, roster, student: students[0], finalization, blockingQueue };
+	}
+	const rubric = await getRubric(db, member.moduleId, false, contextId);
+	const students = await readRosterGrades(
+		db,
+		contextId,
+		includeBlockers ? roster : [{ id: studentId, name: member.name }],
+		{
+			commentStudentId: studentId
+		}
+	);
+	const student = students.find((entry) => entry.id === studentId);
+	if (!student) unavailable();
+	for (const correction of student.corrections) correction.rubricRevision = rubric.module.revision;
+	if (includeBlockers) {
+		const grid = { rubric, contextId, students };
+		for (const { studentId, assessmentId } of blockingCorrectionQueue(grid, gradeExportStatus(grid)))
+			blockingQueue.push({ studentId, assessmentId });
+	}
+	const finalization = member.finalizationRevision
+		? { revision: member.finalizationRevision, finalizedAt: null }
+		: undefined;
+	return { rubric, contextId, roster, student, finalization, blockingQueue };
+};
 type CorrectionChanges = Pick<CorrectionWrite, 'status' | 'scores' | 'rubricRevision' | 'expectedRevision'> &
 	Partial<Pick<CorrectionWrite, 'submissionUrl' | 'submittedAt' | 'latenessDecision'>>;
 
