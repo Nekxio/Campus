@@ -244,11 +244,10 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	await expect(page.getByText('Synchronisation arrêtée', { exact: true })).toBeVisible();
 });
 
-test('imported lesson planning protects school times and saves preparation through the real API', async ({
+test('imported lesson planning protects school times and preserves saved notes during module edits', async ({
 	page,
 	app
 }, info) => {
-	await activate(page, app);
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	const db = createDatabase(client);
 	const moduleId = crypto.randomUUID();
@@ -299,6 +298,7 @@ test('imported lesson planning protects school times and saves preparation throu
 		await db
 			.insert(tables.calendarLessons)
 			.values({ lessonId, mappingId, eventKey: 'fictional-occurrence', status: 'disconnected' });
+		await activate(page, app);
 		await page.goto(`${app.origin}/enseignant/modules/${moduleId}?section=planning&contexte=${contextId}`);
 		await readyModuleEditor(page);
 		const section = page.getByLabel('Section du module', { exact: true });
@@ -307,29 +307,19 @@ test('imported lesson planning protects school times and saves preparation throu
 		const lessonTitle = page.getByLabel('Intitulé de la séance', { exact: true });
 		const starts = page.getByLabel('Début', { exact: true });
 		const ends = page.getByLabel('Fin', { exact: true });
-		const recap = page.getByLabel('Récapitulatif (optionnel)', { exact: true });
-		const toDo = page.getByLabel('À faire (optionnel)', { exact: true });
+		const retiredFields = page.getByLabel(/^(Récapitulatif|À faire)/);
 		await expect(lessonTitle).toHaveValue(title);
 		for (const input of [lessonTitle, starts, ends]) await expect(input).toHaveJSProperty('readOnly', true);
 		await expect(page.getByRole('button', { name: `Retirer ${title}`, exact: true })).toHaveCount(0);
 		await expect(page.getByText('Synchronisation déconnectée', { exact: true })).toBeVisible();
-		await expect(recap).toBeEditable();
-		await expect(toDo).toBeEditable();
-		await recap.fill('Préparation modifiée après import, sans toucher aux horaires.');
-		await toDo.fill('Consignes modifiées et conservées dans Campus.');
-		await expect(page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first()).toBeEnabled();
-		await page.getByRole('link', { name: 'Gérer l’abonnement dans Applications' }).click();
-		await expect(page.getByRole('alertdialog', { name: 'Quitter le module ?' })).toBeVisible();
-		await page.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
-		await expect(page.locator('[data-slot="alert-dialog-overlay"]')).toHaveCount(0);
-		await expect(recap).toHaveValue('Préparation modifiée après import, sans toucher aux horaires.');
+		await expect(retiredFields).toHaveCount(0);
 		for (const width of [1728, 375]) {
 			await page.setViewportSize({ width, height: 851 });
 			for (const colorScheme of ['light', 'dark'] as const) {
 				await page.emulateMedia({ colorScheme });
 				expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-				await recap.focus();
-				await expect(recap).toBeFocused();
+				await lessonTitle.focus();
+				await expect(lessonTitle).toBeFocused();
 				await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
 				await page.screenshot({
 					animations: 'disabled',
@@ -338,23 +328,28 @@ test('imported lesson planning protects school times and saves preparation throu
 				});
 			}
 		}
+		await page.goto(`${app.origin}/enseignant/modules/${moduleId}?contexte=${contextId}`);
+		await readyModuleEditor(page);
+		const moduleTitle = 'Test calendrier — Module renommé';
+		await page.getByLabel('Nom du module', { exact: true }).fill(moduleTitle);
 		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
-		await expect(save).toBeEnabled();
 		await save.click();
 		await expect
-			.poll(async () => (await db.select().from(tables.lessons).where(eq(tables.lessons.id, lessonId)))[0]?.recap)
-			.toBe('Préparation modifiée après import, sans toucher aux horaires.');
+			.poll(async () => (await db.select().from(tables.modules).where(eq(tables.modules.id, moduleId)))[0]?.title)
+			.toBe(moduleTitle);
 		const [saved] = await db.select().from(tables.lessons).where(eq(tables.lessons.id, lessonId));
 		expect(saved).toMatchObject({
 			title,
 			startsAt,
 			endsAt,
-			toDo: 'Consignes modifiées et conservées dans Campus.'
+			recap: 'Préparation initiale conservée',
+			toDo: 'Consignes initiales conservées'
 		});
-		await expect(save).toBeDisabled();
-		await page.reload();
-		await expect(recap).toHaveValue(saved.recap);
-		await expect(toDo).toHaveValue(saved.toDo);
+		await page.goto(`${app.origin}/enseignant/modules/${moduleId}?section=planning&contexte=${contextId}`);
+		await readyModuleEditor(page);
+		if (await section.isVisible()) await section.selectOption('planning');
+		else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
+		await expect(retiredFields).toHaveCount(0);
 		await expect(lessonTitle).toHaveValue(title);
 		await expect(lessonTitle).toHaveJSProperty('readOnly', true);
 		const publicPage = await page.context().newPage();
@@ -367,33 +362,11 @@ test('imported lesson planning protects school times and saves preparation throu
 			await expect(
 				publicPage.getByRole('heading', { name: 'Application web · publication démo', exact: true })
 			).toBeVisible();
-			const openDossiers = async () => {
-				await expect(async () => {
-					const compactTrigger = publicPage.getByRole('button', { name: /^Changer de rubrique :/ });
-					if (await compactTrigger.isVisible()) {
-						const sections = publicPage.getByRole('dialog', {
-							name: 'Contenu du cours',
-							exact: true
-						});
-						if (!(await sections.isVisible())) await compactTrigger.click();
-						await expect(sections).toBeVisible({ timeout: 1000 });
-						await sections.getByRole('button', { name: 'Dossiers et remises', exact: true }).click();
-						await expect(publicPage.getByRole('heading', { name: 'Dossiers et remises', exact: true })).toBeVisible({
-							timeout: 1000
-						});
-					} else {
-						const dossiers = publicPage.getByRole('tab', {
-							name: 'Dossiers et remises',
-							exact: true
-						});
-						await dossiers.click();
-						await expect(dossiers).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
-					}
-				}).toPass({ timeout: 60000 });
-			};
-			await openDossiers();
+			await publicPage.goto(`${app.origin}/modules/${app.ids.publicationContext}?tab=dossiers`);
+			const dossiers = publicPage.getByRole('heading', { name: 'Dossiers et remises', exact: true });
+			await expect(dossiers).toBeVisible();
 			await publicPage.reload();
-			await openDossiers();
+			await expect(dossiers).toBeVisible();
 			expect(publicCalendarRequests).toEqual([]);
 		} finally {
 			await publicPage.close();

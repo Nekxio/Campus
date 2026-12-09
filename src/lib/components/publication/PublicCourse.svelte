@@ -11,7 +11,6 @@
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
 	import LinkIcon from '@lucide/svelte/icons/link';
-	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -69,8 +68,7 @@
 		supports: BookOpenIcon,
 		quiz: CircleHelpIcon,
 		dossiers: ListChecksIcon,
-		ressources: LinkIcon,
-		suivi: NotebookPenIcon
+		ressources: LinkIcon
 	};
 	let hydrated = $state(false);
 	const compactReader = $derived(!hydrated || (!preview && !wideReader.current));
@@ -172,23 +170,20 @@
 		tab: selectedSection.id,
 		exercise: selectedSection.id === 'supports' ? location.exercise : undefined,
 		document: selectedSection.id === 'supports' ? location.document : undefined,
-		lesson: selectedSection.id === 'suivi' ? location.lesson : undefined,
 		dossier: selectedSection.id === 'dossiers' ? location.dossier : undefined,
 		section: selectedSection.id === 'dossiers' ? location.section : undefined,
 		anchor: location.anchor
 	});
 	type View = typeof view;
-	const exactTarget = ({ exercise, document, lesson, dossier, section, anchor }: View): string | undefined => {
+	const exactTarget = ({ exercise, document, dossier, section, anchor }: View): string | undefined => {
 		if (anchor) return anchor === referenceReturnAnchor ? anchor : anchorId(anchor);
 		if (exercise) return `${idPrefix}-exercise-title`;
 		if (document) return `${idPrefix}-reference-title`;
-		if (lesson) return `${idPrefix}-lesson-detail-title`;
 		return dossier ? `${idPrefix}-dossier-${section ?? 'title'}` : undefined;
 	};
 	const returnTarget = (previous?: View): string | undefined => {
 		if (previous?.exercise) return `${idPrefix}-exercise-${previous.exercise}`;
 		if (previous?.document) return courseReferenceRowId(idPrefix, previous.document);
-		if (previous?.lesson) return `${idPrefix}-lesson-card-${previous.lesson}`;
 		return previous?.dossier ? `${idPrefix}-dossier-${previous.dossier}` : undefined;
 	};
 	let previousView: View | undefined;
@@ -265,7 +260,7 @@
 	};
 	const invalidDestination = $derived(
 		!referenceReturnAnchor &&
-			(location.dossier || location.exercise || location.document || location.lesson || location.anchor) &&
+			(location.dossier || location.exercise || location.document || location.anchor) &&
 			!resolveCourseReference({ ...location, tab: selectedSection.id }, course, data.snapshot)
 	);
 	const closeSectionsFocus = (event: Event) => {
@@ -312,7 +307,6 @@
 		<ModuleCourseContent
 			snapshot={data.snapshot}
 			{idPrefix}
-			{renderedAt}
 			onlySection={sectionId}
 			{course}
 			{references}

@@ -187,8 +187,8 @@ test('preparation checklist keeps preview and publication controls in place', as
 	const checklist = page.getByRole('dialog', { name: 'Vérifier la préparation', exact: true });
 	await expect(checklist).toBeVisible();
 	await expect(
-		checklist.getByRole('region', { name: 'Contenus présents (6)', exact: true }).getByRole('listitem')
-	).toHaveCount(6);
+		checklist.getByRole('region', { name: 'Contenus présents (5)', exact: true }).getByRole('listitem')
+	).toHaveCount(5);
 	const rubric = checklist.getByRole('link', { name: 'Modifier le barème', exact: true });
 	await expect(rubric).toHaveAttribute('href', new RegExp(`/bareme\\?contexte=${app.ids.publicationContext}&`));
 	expect(Math.abs((await reviewTop()) - beforeOpening)).toBeLessThanOrEqual(1);

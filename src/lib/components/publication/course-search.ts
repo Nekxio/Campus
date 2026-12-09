@@ -65,12 +65,6 @@ export const courseSearchEntries = (snapshot: PublicationSnapshot): CourseEntry[
 			item.submissionInstructions
 		);
 	}
-	for (const item of snapshot.lessonNotes) {
-		if (item.recap || item.toDo || item.exerciseIds?.length)
-			add(item.label, 'Séance', { tab: 'suivi', lesson: item.id }, [item.recap, item.toDo].join(' '));
-	}
-	if (snapshot.recap || snapshot.toDo)
-		add('Vu en cours et à faire', 'Travail', { tab: 'suivi' }, [snapshot.recap, snapshot.toDo].join(' '));
 	add('Quiz du cours', 'Quiz', { tab: 'quiz' });
 	return entries;
 };

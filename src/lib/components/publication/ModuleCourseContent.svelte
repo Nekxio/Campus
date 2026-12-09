@@ -1,6 +1,5 @@
 <script lang="ts">
 	import CourseMarkdown from './CourseMarkdown.svelte';
-	import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import CourseAssignments from './CourseAssignments.svelte';
 	import CourseDossierRubric from './CourseDossierRubric.svelte';
@@ -8,7 +7,6 @@
 	import CourseWorkshops from './CourseWorkshops.svelte';
 	import {
 		formatCourseDeadline,
-		isUpcomingLesson,
 		publicRubricTotals,
 		referenceInSupportSelection,
 		type CourseReferenceDocumentData,
@@ -22,10 +20,8 @@
 		type CourseLocation
 	} from './course-navigation.js';
 	import {
-		courseLessonRecap,
 		courseDownloadFile,
 		gradingRulesAnchor,
-		hasGeneralCourseNotes,
 		otherDeadlinesAnchor,
 		pdfLayoutAnchor,
 		resolveCourseReference,
@@ -34,20 +30,13 @@
 		type CourseReader
 	} from './course-reader.js';
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
-	import ContentCard from '#lib/components/shared/ContentCard.svelte';
 	import CourseCode from './CourseCode.svelte';
-	import {
-		anchorCourseMarkdown,
-		createCourseCodePart,
-		getCourseCode,
-		type CourseBlock
-	} from './exercise-instructions.js';
+	import { anchorCourseMarkdown, createCourseCodePart, getCourseCode } from './exercise-instructions.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import LinkIcon from '@lucide/svelte/icons/link';
-	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -58,7 +47,6 @@
 	let {
 		snapshot,
 		idPrefix,
-		renderedAt,
 		onlySection,
 		course,
 		references,
@@ -70,8 +58,7 @@
 	}: {
 		snapshot: PublicationSnapshot;
 		idPrefix: string;
-		renderedAt: number;
-		onlySection: 'supports' | 'dossiers' | 'ressources' | 'suivi';
+		onlySection: 'supports' | 'dossiers' | 'ressources';
 		course: CourseReader;
 		references: CourseReaderReferences;
 		location: CourseLocation;
@@ -118,15 +105,6 @@
 			(link) => !dossierResourceIds.has(link.id) && (link.kind === 'instructions' || link.kind === 'rubric')
 		)
 	);
-	const hasGeneralNotes = $derived(hasGeneralCourseNotes(snapshot));
-	const selectedLesson = $derived(course.lessons.find((note) => note.id === location.lesson));
-	const lessonExercises = $derived(
-		(selectedLesson?.exerciseIds ?? []).flatMap((id) => {
-			const exercise = snapshot.studentContent.exercises.find((item) => item.id === id);
-			return exercise ? [exercise] : [];
-		})
-	);
-
 	const referenceLink = (reference: CourseReferenceDocumentData) => {
 		const dossier = course.dossiers.find(({ id }) => id === location.documentOrigin);
 		if (dossier)
@@ -167,18 +145,17 @@
 							dossier: onlySection === 'dossiers' ? selectedDossier?.id : undefined,
 							document: selectedReference?.id,
 							exercise: onlySection === 'supports' && !selectedReference ? selectedExercise?.id : undefined,
-							lesson: onlySection === 'suivi' ? location.lesson : undefined,
 							anchor
 						};
 		} else {
-			const { tab, dossier, exercise, document, lesson, section, anchor } = courseLocation(
+			const { tab, dossier, exercise, document, section, anchor } = courseLocation(
 				new URL(link, 'https://course.invalid')
 			);
 			if (!tab) return;
-			target = { tab, dossier, exercise, document, lesson, section, anchor };
+			target = { tab, dossier, exercise, document, section, anchor };
 		}
 		const destination = resolveCourseReference(target, course, snapshot);
-		return destination ? contentHref(destination) : undefined;
+		return destination && destination.tab !== 'suivi' ? contentHref(destination) : undefined;
 	};
 	const downloadForSection = (dossier: CourseDossier, anchor: string) => {
 		const download = dossier.reference?.sectionDownloads?.[anchor];
@@ -211,7 +188,7 @@
 	{@const destinations = new Map(
 		(links ?? []).flatMap(({ label, target }) => {
 			const destination = resolveCourseReference(target, course, snapshot);
-			if (!destination) return [];
+			if (!destination || destination.tab === 'suivi') return [];
 			const url = contentHref(destination);
 			return [[JSON.stringify([label, url]), { url, label }]] as const;
 		})
@@ -257,19 +234,6 @@
 			</li>
 		{/each}
 	</ul>
-{/snippet}
-
-{#snippet lessonDateTime(value: string)}
-	<time class="tabular-nums" datetime={value}>{formatTeachingDate(value)} · {formatTeachingTime(value)}</time>
-{/snippet}
-
-{#snippet instructionText(document: CourseBlock[], title: string)}
-	<div class="instruction-block">
-		<h4 class="item-title">{title}</h4>
-		<div class="instruction-copy">
-			<CourseMarkdown {document} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
-		</div>
-	</div>
 {/snippet}
 
 {#snippet submissionInstructions(submission: NonNullable<CourseDossier['submission']>)}
@@ -683,85 +647,6 @@
 					<p class="empty-copy">Aucune ressource complémentaire n’est indiquée pour le moment.</p>
 				{/if}
 			</div>
-		{:else}
-			{@const showLesson = selectedLesson || (location.lesson === 'general' && hasGeneralNotes)}
-			{@render sectionHeading(NotebookPenIcon, 'Vu en cours / à faire', !!showLesson)}
-			<div class="section-body">
-				{#if showLesson}
-					{@const recap = selectedLesson ? courseLessonRecap(selectedLesson) : snapshot.recap}
-					{@const toDo = selectedLesson?.toDo ?? snapshot.toDo}
-					{@const [recapDocument, toDoDocument] = anchorCourseMarkdown(recap, toDo)}
-					{@const planned = selectedLesson && isUpcomingLesson(selectedLesson, renderedAt)}
-					<Button href={href({ tab: 'suivi' })} onclick={onCourseLink} variant="ghost" class="w-fit px-0">
-						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux séances
-					</Button>
-					<WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-4">
-						<h3 id={`${idPrefix}-lesson-detail-title`} tabindex="-1" class="lesson-detail-title panel-title">
-							{selectedLesson?.label ?? 'Récapitulatif général'}
-						</h3>
-						{#if selectedLesson?.startsAt}
-							<p class="text-sm text-muted-foreground">
-								{planned ? 'Prévue le ' : ''}{@render lessonDateTime(selectedLesson.startsAt)}
-							</p>
-						{/if}
-						{#if recap.trim()}{@render instructionText(recapDocument, planned ? 'Programme' : 'Vu en cours')}{/if}
-						{#if toDo.trim()}{@render instructionText(toDoDocument, 'À faire')}{/if}
-						{#if selectedLesson}{@render crossLinks(references.lessonLinks?.[selectedLesson.id])}{/if}
-						{#if lessonExercises.length}
-							<section class="flex flex-col gap-2">
-								<h4 class="item-title">Ateliers de cette séance</h4>
-								<ul class="flex flex-col gap-1">
-									{#each lessonExercises as exercise (exercise.id)}
-										<li>
-											<Button
-												href={href({ tab: 'supports', exercise: exercise.id })}
-												onclick={onCourseLink}
-												variant="link"
-												class="min-h-11 px-0 text-left underline underline-offset-4">{exercise.title}</Button
-											>
-										</li>
-									{/each}
-								</ul>
-							</section>
-						{/if}
-					</WorkSurface>
-				{:else if course.lessons.length || hasGeneralNotes}
-					<div class="lesson-grid">
-						{#each course.lessons as note, index (note.id)}
-							<ContentCard
-								kind="link"
-								id={`${idPrefix}-lesson-card-${note.id}`}
-								title={note.label}
-								tone="practice"
-								metadataAtBottom
-								href={href({ tab: 'suivi', lesson: note.id })}
-								onclick={onCourseLink}
-							>
-								{#snippet metadata()}
-									<span class="lesson-metadata">
-										<span class="tabular-nums"
-											>Séance {index + 1}{isUpcomingLesson(note, renderedAt) ? ' · Prévue' : ''}</span
-										>
-										{#if note.startsAt}{@render lessonDateTime(note.startsAt)}{/if}
-									</span>
-								{/snippet}
-							</ContentCard>
-						{/each}
-						{#if hasGeneralNotes}
-							<ContentCard
-								kind="link"
-								id={`${idPrefix}-lesson-card-general`}
-								title="Récapitulatif général"
-								tone="practice"
-								href={href({ tab: 'suivi', lesson: 'general' })}
-								onclick={onCourseLink}
-							/>
-						{/if}
-					</div>
-				{:else}
-					<p class="empty-copy">Aucun récapitulatif ni travail à faire n’est indiqué pour le moment.</p>
-				{/if}
-			</div>
 		{/if}
 	</section>
 </div>
@@ -829,30 +714,6 @@
 		font-size: 0.875rem;
 		text-decoration: underline;
 		text-underline-offset: 4px;
-	}
-	.lesson-grid {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		grid-auto-rows: 1fr;
-		gap: 1rem;
-	}
-	.lesson-metadata {
-		display: flex;
-		flex-direction: column;
-		gap: 0 0.75rem;
-	}
-	@container card-header (min-width: 14rem) {
-		.lesson-metadata {
-			flex-direction: row;
-			flex-wrap: wrap;
-		}
-	}
-	.lesson-detail-title:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: 2px;
-	}
-	.lesson-detail-title {
-		overflow-wrap: anywhere;
 	}
 	.deadlines {
 		display: flex;
@@ -1028,7 +889,6 @@
 		margin-block-start: 0.25rem;
 	}
 	.course-section h2,
-	.lesson-detail-title,
 	.layout-summary {
 		scroll-margin-block-start: 1.5rem;
 	}
@@ -1063,12 +923,5 @@
 		font-size: clamp(1.45rem, 2.1vw, 2.05rem);
 		font-weight: 500;
 		line-height: 1.2;
-	}
-	.lesson-grid :global([data-slot='card']) {
-		border-radius: 0;
-		border: 0;
-		border-bottom: 1px solid var(--border);
-		background: transparent;
-		box-shadow: none;
 	}
 </style>

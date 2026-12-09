@@ -107,7 +107,7 @@ test('rubric description preview renders the current unsaved Markdown', async ({
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 });
 
-test('lesson fields use available width and keep the removal action with their heading', async ({
+test('lesson scheduling fields use available width and keep the removal action with their heading', async ({
 	page,
 	app
 }, info) => {
@@ -119,6 +119,7 @@ test('lesson fields use available width and keep the removal action with their h
 	else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
 	const lesson = page.locator('.planning-lesson').first();
 	await expect(lesson.getByLabel('Intitulé de la séance', { exact: true })).toHaveValue('Du brief à la navigation');
+	await expect(lesson.getByLabel(/Récapitulatif|À faire/)).toHaveCount(0);
 	const bounds = await lesson.evaluate((element) => {
 		const box = (selector: string) => {
 			const rect = element.querySelector(selector)!.getBoundingClientRect();
@@ -130,8 +131,6 @@ test('lesson fields use available width and keep the removal action with their h
 			title: box('input[id$="-title"]'),
 			start: box('input[id$="-startsAt"]'),
 			end: box('input[id$="-endsAt"]'),
-			recap: box('textarea[id$="-recap"]'),
-			toDo: box('textarea[id$="-toDo"]'),
 			viewport: innerWidth,
 			pageWidth: document.documentElement.scrollWidth
 		};
@@ -139,14 +138,11 @@ test('lesson fields use available width and keep the removal action with their h
 	expect(bounds.remove.y).toBeGreaterThanOrEqual(bounds.heading.y);
 	expect(bounds.remove.bottom).toBeLessThanOrEqual(bounds.heading.bottom);
 	expect(bounds.pageWidth).toBeLessThanOrEqual(bounds.viewport + 1);
-	expect(bounds.recap.y).toBeGreaterThan(bounds.start.y);
-	expect(bounds.recap.y).toBeGreaterThan(bounds.end.y);
 	if (bounds.viewport >= 1440) {
 		expect(bounds.title.y).toBe(bounds.start.y);
 		expect(bounds.start.y).toBe(bounds.end.y);
-		expect(bounds.recap.y).toBe(bounds.toDo.y);
 		expect(bounds.start.width).toBeGreaterThanOrEqual(224);
-	} else expect(bounds.toDo.y).toBeGreaterThan(bounds.recap.y);
+	}
 	await page.screenshot({ path: info.outputPath('lesson-rows.png'), fullPage: true });
 });
 

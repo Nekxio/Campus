@@ -59,15 +59,6 @@
 				subject: 'les échéances'
 			},
 			{
-				id: 'seances',
-				label: 'Séances',
-				present:
-					!!(preview.recap.trim() || preview.toDo.trim()) ||
-					preview.lessonNotes.some((note) => note.recap.trim() || note.toDo.trim()),
-				section: 'planning',
-				subject: 'les séances'
-			},
-			{
 				id: 'ressources',
 				label: 'Ressources complémentaires',
 				present: complementaryResources(preview).length > 0,
@@ -81,7 +72,7 @@
 	const summary = $derived(`${present.length} / ${preparation.length} contenus présents`);
 	const description =
 		'Contenus visibles par les étudiants dans cet aperçu. Les éléments absents n’empêchent pas la publication.';
-	const preparationQuery = (section: 'resources' | 'planning' | 'rubric' | 'deadlines') => {
+	const preparationQuery = (section: 'resources' | 'rubric' | 'deadlines') => {
 		const rubric = section === 'rubric' || section === 'deadlines';
 		const query = new URLSearchParams({
 			contexte: selected.context.id,

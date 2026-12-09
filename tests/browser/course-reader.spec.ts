@@ -929,7 +929,7 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page.getByRole('link', { name: /Ouvrir le devoir dans Teams/ })).toHaveCount(0);
 
 	await chooseTab(page, 'Supports du cours');
-	await page.getByRole('searchbox').fill('Pixel');
+	await page.getByRole('searchbox', { name: 'Rechercher un support', exact: true }).fill('Pixel');
 	await page.getByLabel('Afficher', { exact: true }).selectOption('S2');
 	for (const [id, label] of pixelWorkshops) {
 		await page.getByRole('link', { name: label, exact: true }).click();
@@ -958,7 +958,7 @@ test('students can follow and reload exact course targets with the timetable and
 			await expect(page.getByRole('heading', { name: label, exact: true })).toBeFocused();
 		}
 		await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
-		await expect(page.getByRole('searchbox')).toHaveValue('Pixel');
+		await expect(page.getByRole('searchbox', { name: 'Rechercher un support', exact: true })).toHaveValue('Pixel');
 		await expect(page.getByLabel('Afficher', { exact: true })).toHaveValue('S2');
 	}
 	await page.getByRole('button', { name: 'Suivant' }).click();
@@ -968,28 +968,8 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page).toHaveURL(/page=2/);
 	await expect(last).toBeFocused();
 
-	await chooseTab(page, 'Vu en cours / à faire');
-	await page.getByRole('link', { name: 'Séance du 18 novembre' }).click();
-	await expect(page.getByRole('heading', { name: 'Vu en cours', exact: true })).toBeVisible();
-	await expect(page.getByRole('link', { name: /la trame/ })).toHaveAttribute('href', 'https://example.test/trame');
-	await expect(page.getByText(/9 h à 12 h 30/)).toHaveCount(0);
-	await page.getByRole('link', { name: 'Retour aux séances' }).click();
-	for (const [title, time, workshop] of [
-		['Organisation personnelle', '09 h 00', 'Organisation du matin'],
-		['Organiser sa première veille', '13 h 30', 'Veille de l’après-midi']
-	]) {
-		await page.getByRole('link', { name: title, exact: true }).click();
-		await expect(page.getByRole('heading', { name: 'Programme', exact: true })).toBeVisible();
-		await expect(page.getByText(`3 décembre 2026 · ${time}`)).toBeVisible();
-		await page.getByRole('link', { name: workshop, exact: true }).click();
-		await expect(page.getByRole('heading', { name: workshop, exact: true })).toBeFocused();
-		await page.goBack();
-		await expect(page.getByRole('heading', { name: title, exact: true })).toBeFocused();
-		await page.getByRole('link', { name: 'Retour aux séances' }).click();
-	}
-	await page.getByRole('link', { name: 'Organiser sa première veille' }).click();
-	await page.getByRole('link', { name: 'Ouvrir les ressources de veille' }).click();
-	await expect(page.getByRole('heading', { name: 'Veille', exact: true })).toBeFocused();
+	await chooseTab(page, 'Ressources complémentaires');
+	await expect(page.getByRole('heading', { name: 'Veille', exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: /example.test\/rss/ })).toHaveAttribute(
 		'href',
 		'https://example.test/rss'
@@ -997,13 +977,6 @@ test('students can follow and reload exact course targets with the timetable and
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 		page.viewportSize()!.width
 	);
-	await page.goto(`${url}?tab=suivi&seance=${planning}`);
-	await expect(page.getByText('Commencer le plan du dossier.')).toBeVisible();
-	await expect(page.getByRole('link', { name: pixelWorkshops[1][1] })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Ouvrir le dossier S2' })).toHaveCount(2);
-	await page.goto(`${url}?tab=suivi&seance=${sourceMapping}`);
-	await expect(page.getByText('Cette semaine, noter les sources.')).toHaveJSProperty('tagName', 'LI');
-	await expect(page.getByText('La semaine suivante, comparer les synthèses.')).toHaveJSProperty('tagName', 'LI');
 });
 
 test('older text-only reading retains its rubric, lists, and honest missing destinations', async ({
@@ -1138,65 +1111,27 @@ test('the course deadline follows the Paris date through the cutoff and a return
 	await expect(previous.locator('time')).toHaveText('24 janvier 2099, 00 h 00');
 });
 
-test('bare Markdown anchors retain the workshop or lesson and focus the target', async ({ app, page }) => {
+test('bare Markdown anchors retain the workshop and focus the target', async ({ app, page }) => {
 	const snapshot = baseSnapshot();
 	const workshop = exercise(
 		randomUUID(),
 		'Atelier avec ancres',
 		['[Voir les détails](#details)', '## Détails', 'Les détails de l’atelier.'].join('\n\n')
 	);
-	const lessonId = randomUUID();
-	const linkToTask = '[Aller au travail à rendre](#travail-a-rendre)';
-	const task = '## Travail à rendre {#travail-a-rendre}\n\nPréparer les notes.';
 	const url = await publishFixture(app, {
 		...snapshot,
-		studentContent: { ...snapshot.studentContent, exercises: [workshop] },
-		recap: linkToTask,
-		toDo: task,
-		lessonNotes: [
-			{
-				id: lessonId,
-				label: 'Séance avec ancres',
-				startsAt: '2026-11-18T08:00:00Z',
-				recap: linkToTask + '\n\n## Préparation\n\nVérifier le plan.',
-				toDo: task + '\n\n[Revenir à la préparation](#preparation)'
-			}
-		]
+		studentContent: { ...snapshot.studentContent, exercises: [workshop] }
 	});
-	for (const [query, detailTitle, label, title, anchor] of [
-		['tab=supports&atelier=' + workshop.id, workshop.title, 'Voir les détails', 'Détails', 'details'],
-		[
-			'tab=suivi&seance=' + lessonId,
-			'Séance avec ancres',
-			'Aller au travail à rendre',
-			'Travail à rendre',
-			'travail-a-rendre'
-		],
-		[
-			'tab=suivi&seance=general',
-			'Récapitulatif général',
-			'Aller au travail à rendre',
-			'Travail à rendre',
-			'travail-a-rendre'
-		]
-	] as const) {
-		const detail = url + '?' + query;
-		await page.goto(detail);
-		// The initial detail focus confirms that the public reader has hydrated.
-		await expect(page.getByRole('heading', { name: detailTitle, exact: true })).toBeFocused();
-		await page.getByRole('link', { name: label, exact: true }).click();
-		await expect(page).toHaveURL(detail + '#' + anchor, { timeout: 5000 });
-		const target = page.getByRole('heading', { name: title, exact: true });
-		await expect(target).toHaveAttribute('id', anchor);
-		await expect(target).toBeFocused();
-		if (query.includes(lessonId)) {
-			await page.getByRole('link', { name: 'Revenir à la préparation', exact: true }).click();
-			await expect(page).toHaveURL(detail + '#preparation');
-			await expect(page.getByRole('heading', { name: 'Préparation', exact: true })).toBeFocused();
-		}
-	}
+	const detail = url + '?tab=supports&atelier=' + workshop.id;
+	await page.goto(detail);
+	await expect(page.getByRole('heading', { name: workshop.title, exact: true })).toBeFocused();
+	await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
+	await expect(page).toHaveURL(detail + '#details');
+	const heading = page.getByRole('heading', { name: 'Détails', exact: true });
+	await expect(heading).toHaveAttribute('id', 'details');
+	await expect(heading).toBeFocused();
 
-	// Keep the initial reader module pending so the lesson link is handled natively.
+	// Keep the initial reader module pending so the workshop link is handled natively.
 	const readerModule = '**/src/lib/components/publication/PublicCourse.svelte*';
 	const readerRequested = Promise.withResolvers<void>();
 	const releaseReader = Promise.withResolvers<void>();
@@ -1209,17 +1144,16 @@ test('bare Markdown anchors retain the workshop or lesson and focus the target',
 		},
 		{ times: 1 }
 	);
-	const lessonUrl = url + '?tab=suivi&seance=' + lessonId;
 	try {
-		await page.goto(lessonUrl, { waitUntil: 'domcontentloaded' });
+		await page.goto(detail, { waitUntil: 'domcontentloaded' });
 		await readerRequested.promise;
-		await page.getByRole('link', { name: 'Aller au travail à rendre', exact: true }).click();
-		await expect(page).toHaveURL(lessonUrl + '#travail-a-rendre');
+		await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
+		await expect(page).toHaveURL(detail + '#details');
 	} finally {
 		releaseReader.resolve();
 	}
 	await page.waitForLoadState('networkidle');
-	await expect(page.getByRole('heading', { name: 'Travail à rendre', exact: true })).toBeFocused();
+	await expect(page.getByRole('heading', { name: 'Détails', exact: true })).toBeFocused();
 
 	await activate(page, app);
 	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;

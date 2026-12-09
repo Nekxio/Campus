@@ -237,6 +237,5 @@ export const publicClassPath = (classId: string) => `/classes/${classId}`;
 export const publicationSections = [
 	{ id: 'supports', label: 'Supports du cours' },
 	{ id: 'dossiers', label: 'Dossiers et remises' },
-	{ id: 'ressources', label: 'Ressources complémentaires' },
-	{ id: 'suivi', label: 'Vu en cours / à faire' }
+	{ id: 'ressources', label: 'Ressources complémentaires' }
 ] as const;

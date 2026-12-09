@@ -1,7 +1,27 @@
+import { createClient } from '@libsql/client';
+import { pathToFileURL } from 'node:url';
+import { createDatabase } from '../../src/lib/server/db/index.js';
+import { lessons } from '../../src/lib/server/db/schema.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
 test('annual history can be consulted without choosing an annual mutation', async ({ app, page }, info) => {
+	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	try {
+		await createDatabase(client)
+			.insert(lessons)
+			.values({
+				id: crypto.randomUUID(),
+				contextId: app.ids.publicationContext,
+				title: 'Séance avec anciennes notes',
+				startsAt: new Date('2026-11-02T09:00:00Z'),
+				endsAt: new Date('2026-11-02T12:00:00Z'),
+				recap: 'Ancien récapitulatif de séance',
+				toDo: 'Ancienne consigne de suivi'
+			});
+	} finally {
+		client.close();
+	}
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/classes/annees?annee=2026-2027`);
 	const writes: string[] = [];
@@ -18,6 +38,14 @@ test('annual history can be consulted without choosing an annual mutation', asyn
 	await expect(page.getByRole('button', { name: 'Archiver 2026-2027', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Vérifier et confirmer la clôture', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await page
+		.getByRole('button', { name: /^Consulter l’historique de Application web · publication démo pour/ })
+		.click();
+	const history = page.getByRole('dialog', { name: 'Historique du suivi', exact: true });
+	await expect(history.getByRole('heading', { name: 'Séance avec anciennes notes', exact: true })).toBeVisible();
+	await expect(history.getByText('Ancien récapitulatif de séance')).toHaveCount(0);
+	await expect(history.getByText('Ancienne consigne de suivi')).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	expect(writes).toEqual([]);
 	await page.screenshot({ path: info.outputPath('annual-reading.png'), fullPage: true });
 	await page.goto(app.origin + '/enseignant/vue-etudiante');
@@ -98,11 +126,11 @@ test('students can navigate a published course', async ({ app, page }, info) => 
 	});
 });
 
-test('student course navigation stays compact on mobile and retains all five sections', async ({ app, page }) => {
+test('student course navigation stays compact on mobile and retains all four sections', async ({ app, page }) => {
 	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
 	const trigger = page.getByRole('button', { name: /^Changer de rubrique :/ });
 	const dialog = page.getByRole('dialog', { name: 'Contenu du cours', exact: true });
-	const section = page.getByRole('region', { name: 'Vu en cours / à faire', exact: true });
+	const section = page.getByRole('region', { name: 'Ressources complémentaires', exact: true });
 	for (const width of [320, 390, 810]) {
 		await page.setViewportSize({ width, height: 900 });
 		await expect(trigger).toBeVisible();
@@ -121,8 +149,7 @@ test('student course navigation stays compact on mobile and retains all five sec
 			'Supports du cours',
 			'Quiz',
 			'Dossiers et remises',
-			'Ressources complémentaires',
-			'Vu en cours / à faire'
+			'Ressources complémentaires'
 		]);
 		const bounds = await choices.boundingBox();
 		if (!bounds) throw new Error('The course section list is missing.');
@@ -141,8 +168,8 @@ test('student course navigation stays compact on mobile and retains all five sec
 		await page.keyboard.press('Enter');
 		await expect(dialog).toHaveCount(0);
 		await expect(section).toBeFocused();
-		await expect(section.getByRole('heading', { name: 'Vu en cours / à faire', exact: true })).toBeInViewport();
-		await expect(trigger).toHaveText('Vu en cours / à faire');
+		await expect(section.getByRole('heading', { name: 'Ressources complémentaires', exact: true })).toBeInViewport();
+		await expect(trigger).toHaveText('Ressources complémentaires');
 		await trigger.click();
 		await expect(dialog).toBeVisible();
 		await expect(buttons.last()).toHaveAttribute('aria-current', 'location');
@@ -159,11 +186,11 @@ test('student course navigation stays compact on mobile and retains all five sec
 		await expect(trigger).toBeHidden();
 		const tabs = page.getByRole('tablist', { name: 'Contenu du module', exact: true });
 		await expect(tabs).toHaveAttribute('aria-orientation', 'vertical');
-		await expect(tabs.getByRole('tab')).toHaveCount(5);
-		await expect(tabs.getByRole('tab', { name: 'Vu en cours / à faire', exact: true })).toHaveAttribute(
+		await expect(tabs.getByRole('tab')).toHaveCount(4);
+		await expect(tabs.getByRole('tab', { name: 'Ressources complémentaires', exact: true })).toHaveAttribute(
 			'aria-selected',
 			'true'
 		);
-		await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Vu en cours / à faire');
+		await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Ressources complémentaires');
 	}
 });

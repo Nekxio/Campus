@@ -39,8 +39,8 @@
 		disconnected: 'Synchronisation déconnectée'
 	} as const;
 	const managedDescriptions = {
-		active: 'L’école gère l’intitulé et les horaires. Votre récapitulatif et vos consignes restent modifiables.',
-		cancelled: 'Cette séance est exclue du calendrier. Votre récapitulatif et vos consignes sont conservés.',
+		active: 'L’école gère l’intitulé et les horaires.',
+		cancelled: 'Cette séance est exclue du calendrier.',
 		missing: 'Cette séance n’est plus dans le flux reçu. Elle reste au calendrier en attendant votre vérification.',
 		disconnected: 'La synchronisation est suspendue. Les horaires reçus et vos contenus sont conservés.'
 	} as const;
@@ -213,62 +213,36 @@
 								</p>
 							</div>
 						{/if}
-						<div class="lesson-workspace">
-							<div class="lesson-time">
+						<div class="lesson-time">
+							<EditorFields
+								{form}
+								name={`contexts[${contextIndex}].lessons[${lessonIndex}].title`}
+								id={`${lesson.id}-title`}
+								label="Intitulé de la séance"
+								required
+								maxlength={200}
+								readonly={Boolean(managed)}
+								element
+							/>
+							<div class="lesson-dates">
 								<EditorFields
 									{form}
-									name={`contexts[${contextIndex}].lessons[${lessonIndex}].title`}
-									id={`${lesson.id}-title`}
-									label="Intitulé de la séance"
-									required
-									maxlength={200}
+									name={`contexts[${contextIndex}].lessons[${lessonIndex}].startsAt`}
+									id={`${lesson.id}-startsAt`}
+									label="Début"
 									readonly={Boolean(managed)}
-									element
-								/>
-								<div class="lesson-dates">
-									<EditorFields
-										{form}
-										name={`contexts[${contextIndex}].lessons[${lessonIndex}].startsAt`}
-										id={`${lesson.id}-startsAt`}
-										label="Début"
-										readonly={Boolean(managed)}
-										type="datetime-local"
-										required
-										element
-									/>
-									<EditorFields
-										{form}
-										name={`contexts[${contextIndex}].lessons[${lessonIndex}].endsAt`}
-										id={`${lesson.id}-endsAt`}
-										label="Fin"
-										readonly={Boolean(managed)}
-										type="datetime-local"
-										required
-										element
-									/>
-								</div>
-							</div>
-							<div class="lesson-content">
-								<EditorFields
-									{form}
-									name={`contexts[${contextIndex}].lessons[${lessonIndex}].recap`}
-									id={`${lesson.id}-recap`}
-									label="Récapitulatif"
-									required={false}
-									description="Visible dans le cours étudiant si le calendrier est publié."
-									multiline
-									maxlength={10000}
+									type="datetime-local"
+									required
 									element
 								/>
 								<EditorFields
 									{form}
-									name={`contexts[${contextIndex}].lessons[${lessonIndex}].toDo`}
-									id={`${lesson.id}-toDo`}
-									label="À faire"
-									required={false}
-									description="Consignes visibles dans le cours étudiant si le calendrier est publié."
-									multiline
-									maxlength={10000}
+									name={`contexts[${contextIndex}].lessons[${lessonIndex}].endsAt`}
+									id={`${lesson.id}-endsAt`}
+									label="Fin"
+									readonly={Boolean(managed)}
+									type="datetime-local"
+									required
 									element
 								/>
 							</div>
@@ -317,14 +291,8 @@
 </Form.Fieldset>
 
 <style>
-	.lesson-workspace {
-		display: grid;
-		min-width: 0;
-		gap: 1.5rem;
-	}
 	.lesson-time,
-	.lesson-dates,
-	.lesson-content {
+	.lesson-dates {
 		display: grid;
 		min-width: 0;
 		gap: 1rem;
@@ -338,11 +306,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 1rem;
-	}
-	@container lesson (min-width: 38rem) {
-		.lesson-content {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
 	}
 	@container lesson (min-width: 46rem) {
 		.lesson-time {

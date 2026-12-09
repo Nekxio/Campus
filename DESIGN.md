@@ -79,8 +79,7 @@ The following interaction contracts remain in force across the responsive compos
   the four preparation sections, private-reference disclosure and manual tab activation.
   Module destinations stay Préparer, Quiz, Barème, Notation, Publication, with desktop links/mobile
   bottom sheet, retained class/context/year/section, and existing dirty-navigation guards.
-  Lesson forms place title/start/end in the first row and recap/to-do in the second row, with
-  a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.
+  Lesson forms group the title, start and end times, with a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.
   Under Contenu étudiant, Présentation du cours uses the existing module save and Formsnap fieldsets.
   Labelled checkboxes hide resources. Each reader link has an origin, display text and destination,
   with contextual anchor and dossier fields. Link controls stack in a single column on narrow screens.
@@ -130,14 +129,10 @@ The following interaction contracts remain in force across the responsive compos
   The preparation checklist opens in a sheet with missing and present content grouped, keeping
   the student preview and publication actions in place.
 - **Public reading:** neutral header, flexible main and footer fill the viewport. Class search accompanies the list of published courses. From 64rem course contents share a two-column grid with the reader. A sticky index occupies the smaller column. Compact views open the section sheet and restore focus. The teacher preview uses the same content renderer. Preview omits public returns/footer.
-  Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise/session
-  detail. ContentCard retains neutral/learning/practice roles; external links announce a new tab.
-  Session and dossier cards share a height across their respective grids, with titles wrapping at
-  the top. Session numbers and Paris dates and times sit at the bottom and stack on narrow cards.
-  Upcoming sessions show “Prévue” on the card and “Programme” above their notes. Keep the date,
-  session content, to-do notes and titles of related workshops distinct in the detail view. Dossier
-  criteria counts, totals and deadlines sit at the bottom as well. Keep the session icon in the
-  section heading. Filled cards expose hover, active and full-card keyboard focus.
+  Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise detail.
+  ContentCard retains neutral/learning/practice roles; external links announce a new tab.
+  Dossier cards share a height, with titles wrapping at the top and criteria counts, totals and
+  deadlines at the bottom. Filled cards expose hover, active and full-card keyboard focus.
   CodeBlock remains keyboard-scrollable; revealing a correction is an ordinary action.
   Course materials keep case documents beside the workshop catalogue where the reading surface
   fits two columns. At narrow widths the two blocks stack. They share search and filters. Only

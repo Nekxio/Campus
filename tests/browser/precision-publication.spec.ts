@@ -17,7 +17,6 @@ test.describe('public course without JavaScript', () => {
 			['quiz', 'Quiz'],
 			['dossiers', 'Dossiers et remises'],
 			['ressources', 'Ressources complémentaires'],
-			['suivi', 'Vu en cours / à faire'],
 			['supports', 'Supports du cours']
 		]) {
 			const sections = page.locator('summary').filter({ hasText: 'Changer de rubrique' });
@@ -235,7 +234,6 @@ test('desktop review section changes keep the page position for short and long p
 	for (const [id, label] of [
 		['dossiers', 'Dossiers et remises'],
 		['ressources', 'Ressources complémentaires'],
-		['suivi', 'Vu en cours / à faire'],
 		['supports', 'Supports du cours']
 	]) {
 		const link = page.locator(`.desktop-sections a[href="#review-${app.ids.publicationContext}-${id}"]`);
