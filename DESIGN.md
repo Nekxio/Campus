@@ -43,7 +43,7 @@ The open-book mark is shared by the shell, favicon and installed-app icons. Run 
 
 The home groups the selected day, courses and classes. The course workshop opens preparation, resources, quiz, rubric, correction and student sharing with a retained class and year. The search command is available from the shell and with Command-K or Control-K. It restores focus and supports keyboard navigation. The public module header opens the same search dialog with results drawn only from the current validated course snapshot. The class directory searches its own published courses.
 
-In the public class directory, the module count and search sit above the cards in a centered reading column up to 58rem wide. The search uses the full column width on phones.
+In the public class directory, the module count and search sit above the cards in a centered reading column up to 58rem wide. The search uses the full column width on phones. Each card is one course link with a focus outline and a two-line description preview.
 
 Keep progress local to the edits. Ordinary course saves debounce, with a manual retry and visible offline, pending, acknowledged and conflict states. A conflict names the field, displays each revision and keeps both choices reachable. Active public links show the most recent student-visible changes next to their preview. Calendar confirmations appear in the content flow.
 

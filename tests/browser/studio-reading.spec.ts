@@ -92,14 +92,21 @@ test('students can filter published modules and recover an empty search', async 
 	await expect(page.getByRole('heading', { name: 'B2 Demo', exact: true })).toBeVisible();
 	await page.screenshot({ path: info.outputPath('public-directory.png'), fullPage: true });
 	await expect(results).toHaveCSS('clip-path', 'inset(50%)');
-	await courses.first().click();
+	await expect(page.getByText('Ouvrir le cours', { exact: true })).toHaveCount(0);
+	const firstCourse = courses.first();
+	await expect(firstCourse.locator('.module-description')).toHaveCSS('-webkit-line-clamp', '2');
+	const cardCorner = { position: { x: 8, y: 8 } };
+	if (info.project.name === 'mobile') await firstCourse.tap(cardCorner);
+	else await firstCourse.click(cardCorner);
 	await expect(page.getByRole('banner')).toContainText('B2 Demo');
 });
 
 test('students can navigate a published course', async ({ app, page }, info) => {
 	await page.goto(`${app.origin}/classes/${app.ids.currentClass}`);
-	const courses = page.getByRole('link', { name: /^Ouvrir le cours/ });
-	await courses.first().click();
+	const course = page.getByRole('link', { name: /^Ouvrir le cours/ }).first();
+	await course.focus();
+	await expect(course).toHaveCSS('outline-style', 'solid');
+	await course.press('Enter');
 	await expect(page.getByRole('region', { name: 'Supports du cours', exact: true })).toBeVisible();
 	await page.screenshot({ path: info.outputPath('public-course.png'), fullPage: true });
 	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });

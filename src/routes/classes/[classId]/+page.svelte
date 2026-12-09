@@ -3,7 +3,7 @@
 	import { formatTeachingDate } from '#lib/teaching/calendar.js';
 	import { onMount } from 'svelte';
 	import TeachingObject from '#lib/components/shared/TeachingObject.svelte';
-	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
+	import { resolve } from '$app/paths';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
@@ -78,27 +78,30 @@
 								><Button variant="outline" onclick={resetSearch}>Afficher tous les cours</Button></Empty.Content
 							></Empty.Root
 						>{/if}
-					{#if visibleModules.length > 0}<div class="module-directory">
-							{#each visibleModules as module (module.contextId)}<article class="directory-module">
-									<div class="course-symbol" aria-hidden="true"><TeachingObject kind="course" size="small" /></div>
-									<div class="module-copy">
-										<h3 class="item-title"><span>{module.title}</span></h3>
-										{#if module.description.trim()}<p class="module-description reading-text">
-												{module.description}
-											</p>{/if}
-										<p class="module-publication metadata">
-											Publié le <time datetime={module.publishedAt}>{formatTeachingDate(module.publishedAt)}</time>
-										</p>
-									</div>
-									<Button
-										variant="link"
-										class="directory-open"
-										href={module.publicPath}
+					{#if visibleModules.length > 0}
+						<div class="module-directory">
+							{#each visibleModules as module (module.contextId)}
+								<article class="directory-module">
+									<a
+										class="directory-card"
+										href={resolve('/modules/[contextId]', { contextId: module.contextId })}
 										aria-label={`Ouvrir le cours ${module.title}`}
-										>Ouvrir le cours<ArrowRightIcon data-icon="inline-end" aria-hidden="true" /></Button
 									>
-								</article>{/each}
-						</div>{/if}{:else}<Empty.Root
+										<div class="course-symbol" aria-hidden="true"><TeachingObject kind="course" size="small" /></div>
+										<div class="module-copy">
+											<h3 class="item-title"><span>{module.title}</span></h3>
+											{#if module.description.trim()}
+												<p class="module-description reading-text">{module.description}</p>
+											{/if}
+											<p class="module-publication metadata">
+												Publié le <time datetime={module.publishedAt}>{formatTeachingDate(module.publishedAt)}</time>
+											</p>
+										</div>
+									</a>
+								</article>
+							{/each}
+						</div>
+					{/if}{:else}<Empty.Root
 						><Empty.Header
 							><Empty.Title>Aucun module publié pour le moment</Empty.Title><Empty.Description
 								>Les modules apparaîtront ici lorsque leur contenu sera publié.</Empty.Description
@@ -178,22 +181,43 @@
 	.module-copy {
 		min-width: 0;
 	}
-	.directory-module {
+	.directory-card {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		gap: 1rem;
+		grid-template-columns: auto minmax(0, 1fr);
 		align-items: start;
-		padding: 1.25rem 0;
-		border-bottom: 1px solid var(--border);
+		gap: 0.4rem clamp(0.8rem, 2vw, 1rem);
+		padding: clamp(0.85rem, 2vw, 1.3rem);
+		color: inherit;
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-container);
 	}
-	.directory-module:first-child {
-		padding-top: 0;
+	.directory-card:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: 3px;
+	}
+	.directory-card:active {
+		border-color: var(--ring);
+	}
+	@media (hover: hover) {
+		.directory-card:hover {
+			border-color: var(--control-border);
+		}
+		.directory-card:hover h3 {
+			text-decoration: underline;
+			text-underline-offset: 0.15em;
+		}
 	}
 	.directory-module h3 {
 		font: 575 clamp(1.25rem, 1.8vw, 1.65rem)/1.14 var(--font-display, var(--font-ui));
 		letter-spacing: -0.02em;
 	}
 	.module-description {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
 		max-width: 65ch;
 		white-space: pre-line;
 		line-height: 1.6;
@@ -204,13 +228,6 @@
 		color: var(--muted-foreground);
 		font-size: 0.8rem;
 	}
-	.class-directory :global(.directory-open) {
-		color: var(--primary);
-		align-self: start;
-		white-space: normal;
-		height: auto;
-		text-align: left;
-	}
 	@media (max-width: 50rem) {
 		.directory-introduction {
 			grid-template-columns: 1fr;
@@ -220,30 +237,11 @@
 			max-width: 65ch;
 		}
 	}
-	@media (max-width: 32rem) {
-		.directory-module {
-			grid-template-columns: 1fr;
-			gap: 0.25rem;
-		}
-		.class-directory :global(.directory-open) {
-			justify-self: start;
-			padding-inline-start: 0;
-		}
-	}
 
 	.module-directory {
 		display: grid;
 		gap: 0.65rem;
 		align-content: start;
-	}
-	.directory-module,
-	.directory-module:first-child {
-		padding: clamp(0.85rem, 2vw, 1.3rem);
-		grid-template-columns: auto minmax(0, 1fr) auto;
-		align-items: center;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-container);
 	}
 	.course-symbol {
 		display: grid;
@@ -262,19 +260,9 @@
 		.directory-section-heading :global(.directory-search) {
 			flex-basis: 100%;
 		}
-		.directory-module,
-		.directory-module:first-child {
-			grid-template-columns: 2.25rem minmax(0, 1fr);
-			gap: 0.4rem 0.8rem;
-		}
 		.course-symbol {
 			width: 2.25rem;
 			height: 2.25rem;
-		}
-		.directory-module :global(.directory-open) {
-			grid-column: 2;
-			padding-inline: 0;
-			justify-self: start;
 		}
 	}
 </style>
