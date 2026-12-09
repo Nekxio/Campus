@@ -344,6 +344,9 @@
 		{/snippet}
 	</Sheet.Trigger>
 	<Sheet.Content
+		showCloseButton={!pending}
+		escapeKeydownBehavior={pending ? 'ignore' : 'close'}
+		interactOutsideBehavior={pending ? 'ignore' : 'close'}
 		class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
 	>
 		<Sheet.Header class="shrink-0 pr-16">
@@ -362,6 +365,7 @@
 					use:transport.enhance
 					onsubmit={transport.handleSubmit(save)}
 					novalidate
+					aria-busy={pending}
 					class="min-w-0 space-y-4"
 				>
 					{#if problem}

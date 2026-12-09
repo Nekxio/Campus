@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Request, Response, Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Request, type Response, type Route } from '@playwright/test';
 
 const require = createRequire(import.meta.url);
 const devaluePath = require.resolve('devalue', {
@@ -11,6 +11,31 @@ const devalue = import(pathToFileURL(devaluePath).href) as Promise<{
 	parse: (value: string) => unknown;
 	stringify: (value: unknown) => string;
 }>;
+
+export const submitWithDelayedReceipt = async (page: Page, panel: Locator, action: string, name: string | RegExp) => {
+	const saved = Promise.withResolvers<number>();
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.search === action,
+		async (route) => {
+			const response = await route.fetch();
+			saved.resolve(response.status());
+			await release.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
+	try {
+		await panel.getByRole('button', { name }).click();
+		expect(await saved.promise).toBe(200);
+		await page.keyboard.press('Escape');
+		await page.mouse.click(10, 10);
+		await expect(panel.getByRole('button', { name: 'Fermer le panneau' })).toHaveCount(0);
+		await expect(panel).toBeVisible();
+	} finally {
+		release.resolve();
+	}
+};
 
 export const readFormActionCommand = async <T = Record<string, unknown>>(request: Request): Promise<T> => {
 	const body = request.postDataBuffer();

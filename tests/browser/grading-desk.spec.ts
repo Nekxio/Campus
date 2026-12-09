@@ -1,34 +1,9 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
-import { readFormActionCommand } from './support/form-actions.js';
+import { readFormActionCommand, submitWithDelayedReceipt } from './support/form-actions.js';
 import { activate } from './support/auth.js';
 import { showGradingContext } from './support/grading.js';
 import type { BrowserFixture } from './support/process.js';
-
-const submitWithDelayedReceipt = async (page: Page, panel: Locator, action: string, name: string | RegExp) => {
-	const saved = Promise.withResolvers<number>();
-	const release = Promise.withResolvers<void>();
-	await page.route(
-		(url) => url.search === action,
-		async (route) => {
-			const response = await route.fetch();
-			saved.resolve(response.status());
-			await release.promise;
-			await route.fulfill({ response });
-		},
-		{ times: 1 }
-	);
-	try {
-		await panel.getByRole('button', { name }).click();
-		expect(await saved.promise).toBe(200);
-		await page.keyboard.press('Escape');
-		await page.mouse.click(10, 10);
-		await expect(panel.getByRole('button', { name: 'Fermer le panneau' })).toHaveCount(0);
-		await expect(panel).toBeVisible();
-	} finally {
-		release.resolve();
-	}
-};
 
 const openDesk = async (page: Page, app: BrowserFixture, url: string) => {
 	page.setDefaultTimeout(15000);

@@ -6,7 +6,7 @@ import { createDatabase } from '../../src/lib/server/db/index.js';
 import { seedOralDefense } from '../../src/lib/server/db/testing/oral-defense-fixtures.js';
 import { getOralWorkspace, saveOralSchedule } from '../../src/lib/server/teaching/oral-defense.js';
 import { saveCorrection } from '../../src/lib/server/teaching/grading.js';
-import { readFormActionCommand } from './support/form-actions.js';
+import { readFormActionCommand, submitWithDelayedReceipt } from './support/form-actions.js';
 import type { OralGradeCommand } from '../../src/lib/domain/oral-defense.js';
 import { assessments, rubricLines } from '../../src/lib/server/db/schema.js';
 import { eq } from 'drizzle-orm';
@@ -312,7 +312,7 @@ test('opens a postponed planned passage, keeps a manual timer and reopens the sa
 		await planning.getByLabel('Durée (minutes)').fill('1');
 		await planning.getByRole('button', { name: 'Reporter sans date' }).click();
 		await planning.getByRole('button', { name: 'Ajouter une pause' }).click();
-		await planning.getByRole('button', { name: 'Enregistrer le planning' }).click();
+		await submitWithDelayedReceipt(page, planning, '?/saveSchedule', 'Enregistrer le planning');
 		await expect(planning.getByText('Planning enregistré.')).toBeVisible();
 		await expect(planning.getByText(/Reporté · à reprogrammer/)).toBeVisible();
 		const selected = await getOralWorkspace(db, f.contextId, f.oral.id, [f.members[2].id]);
