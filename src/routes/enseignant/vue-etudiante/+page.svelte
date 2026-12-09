@@ -124,8 +124,10 @@
 		align-items: center;
 		gap: 0.25rem 1rem;
 		justify-content: space-between;
-		border-bottom: 1px solid var(--border);
 		padding: 0.55rem 0;
+	}
+	.course-row + .course-row {
+		border-top: 1px solid var(--border);
 	}
 	.course-link {
 		display: inline-flex;

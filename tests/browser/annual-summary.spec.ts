@@ -525,8 +525,22 @@ test('annual summary retains archive, PDF, purge and empty-year lifecycle states
 		else await historyToggle.click({ timeout: 5000 });
 		await expect(history.getByText('Les données étudiantes ont été purgées.', { exact: false })).toBeVisible();
 		await expect(history.getByText('Aline Moreau', { exact: true })).toHaveCount(0);
+		const deadlines = history.getByRole('region', { name: 'Échéances conservées', exact: true }).getByRole('list');
+		const results = history.getByRole('region', { name: 'Résultats enregistrés', exact: true });
+		await expect(deadlines).toHaveCSS('border-bottom-width', '0px');
+		await expect(results).toHaveCSS('border-top-width', '1px');
 		await noOverflow(page, history);
 		await page.screenshot({ path: info.outputPath('annual-purged-history.png') });
+		if (info.project.name === 'mobile') {
+			const viewport = page.viewportSize()!;
+			await page.setViewportSize({ ...viewport, width: 320 });
+			await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+			await expect(page.locator('html')).toHaveClass(/dark/);
+			await noOverflow(page, history);
+			await page.screenshot({ path: info.outputPath('annual-purged-history-320-dark.png') });
+			await page.setViewportSize(viewport);
+			await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+		}
 		await page.keyboard.press('Escape');
 		await expect(history).toBeHidden();
 		expect((await request.get(`${app.origin}/modules/${app.ids.publicationContext}`)).status()).toBe(404);

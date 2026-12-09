@@ -71,9 +71,9 @@
 	<section aria-label="Calendrier conservé" class="flex min-w-0 flex-col gap-3">
 		<h3 class="text-sm font-semibold">Calendrier · {data.lessons.length} séances</h3>
 		{#if data.lessons.length}
-			<ul class="divide-y border-y">
+			<ul class="divide-y">
 				{#each data.lessons as lesson (lesson.id)}
-					<li class="flex min-w-0 flex-col gap-2 py-3">
+					<li class="flex min-w-0 flex-col gap-2 py-3 first:pt-0 last:pb-0">
 						<div class="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
 							<h4 class="min-w-0 text-sm font-medium wrap-anywhere">{lesson.title}</h4>
 							<p class="text-sm text-muted-foreground">
@@ -93,8 +93,10 @@
 	</section>
 	<section aria-label="Échéances conservées" class="flex min-w-0 flex-col gap-3">
 		<h3 class="text-sm font-semibold">Échéances · {data.deadlines.length}</h3>
-		{#if data.deadlines.length}<ul class="divide-y border-y">
-				{#each data.deadlines as deadline (deadline.id)}<li class="flex min-w-0 flex-col gap-2 py-3">
+		{#if data.deadlines.length}<ul class="divide-y">
+				{#each data.deadlines as deadline (deadline.id)}<li
+						class="flex min-w-0 flex-col gap-2 py-3 first:pt-0 last:pb-0"
+					>
 						<div class="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
 							<h4 class="min-w-0 text-sm font-medium wrap-anywhere">{deadline.title}</h4>
 							<p class="text-sm text-muted-foreground">{formatLessonDate(deadline.dueAt)}</p>
@@ -148,7 +150,7 @@
 					>
 				</Table.Root>
 			{:else}<p class="text-sm text-muted-foreground">Aucun résultat défini dans le barème.</p>{/if}
-			<div class="divide-y border-y">
+			<div class="divide-y">
 				{#each students as item (item.student.id)}
 					<details class="group min-w-0 py-1" open={expandedStudent === item.student.id}>
 						<summary
@@ -253,10 +255,6 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 1.5rem;
 	}
-	.annual-history > section:last-child {
-		border-top: 1px solid var(--border);
-		padding-block-start: 1.25rem;
-	}
 	.annual-history :global([data-slot='table-head']) {
 		background: var(--muted);
 	}
@@ -279,5 +277,7 @@
 	}
 	.annual-history > section[aria-label='Résultats enregistrés'] {
 		grid-column: 1 / -1;
+		border-top: 1px solid var(--border);
+		padding-block-start: 1rem;
 	}
 </style>
