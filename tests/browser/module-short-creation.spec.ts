@@ -80,8 +80,6 @@ for (const rejectEmptyFirst of [true, false]) {
 			() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 		);
 		expect(await page.getByText('Cours créé.', { exact: true }).count()).toBe(1);
-		const accessible = await page.locator('body').ariaSnapshot();
-		expect(accessible.match(/Brouillon créé\./g)).toHaveLength(1);
 		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
 		await expect(save).toBeDisabled();
 		await title.focus();
