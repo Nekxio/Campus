@@ -154,7 +154,8 @@ The following interaction contracts remain in force across the responsive compos
   The complementary resource index also
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
-  directly in reading mode.
+  directly in reading mode. Exercise details use a padded reading surface with a divider below
+  the title group. The return link aligns with the inner reading edge.
   Instructions, exercise statements and corrections, session notes and submission instructions
   share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
   lists, bold text and inline code. The dossier shows its Paris deadline and submission instructions.

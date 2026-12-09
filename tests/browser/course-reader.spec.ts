@@ -1130,7 +1130,15 @@ test('bare Markdown anchors retain the workshop and focus the target', async ({ 
 	});
 	const detail = url + '?tab=supports&atelier=' + workshop.id;
 	await page.goto(detail);
-	await expect(page.getByRole('heading', { name: workshop.title, exact: true })).toBeFocused();
+	const title = page.getByRole('heading', { name: workshop.title, exact: true });
+	const returnLink = page.getByRole('link', { name: 'Retour aux supports', exact: true });
+	await expect(title).toBeFocused();
+	await expect
+		.poll(async () => {
+			const [titleBox, iconBox] = await Promise.all([title.boundingBox(), returnLink.locator('svg').boundingBox()]);
+			return titleBox && iconBox ? Math.abs(titleBox.x - iconBox.x) : Number.POSITIVE_INFINITY;
+		})
+		.toBeLessThanOrEqual(1);
 	await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
 	await expect(page).toHaveURL(detail + '#details');
 	const heading = page.getByRole('heading', { name: 'Détails', exact: true });

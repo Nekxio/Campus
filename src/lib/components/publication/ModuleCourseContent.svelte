@@ -543,60 +543,75 @@
 						{resolveLink}
 					/>
 				{:else if selectedExercise}
-					<Button variant="ghost" class="w-fit px-0" href={href({ tab: 'supports' })} onclick={onCourseLink}>
-						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
-					</Button>
-					<WorkSurface element="div" padding={false} class="course-detail">
-						<h3
-							id={`${idPrefix}-exercise-title`}
-							tabindex="-1"
-							class="panel-title focus-visible:outline-2 focus-visible:outline-ring"
+					<div class="exercise-detail">
+						<Button
+							variant="ghost"
+							class="exercise-return w-fit"
+							href={href({ tab: 'supports' })}
+							onclick={onCourseLink}
 						>
-							{selectedExercise.title}
-						</h3>
-						<p class="mt-2 text-sm text-muted-foreground">Exercice non noté</p>
-						{@render crossLinks(workshopLinks)}
-						{#if hasCorrection}
-							<Tabs.Root bind:value={() => exerciseTab, selectExerciseTab} activationMode="manual" class="mt-6">
-								<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
-									<Tabs.Trigger value="instructions" class="flex-none px-0 data-active:font-semibold"
-										>Énoncé</Tabs.Trigger
-									>
-									<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold">Corrigé</Tabs.Trigger>
-								</Tabs.List>
-								<Tabs.Content value="instructions" class="pt-3 text-base leading-relaxed">
+							<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
+						</Button>
+						<WorkSurface element="div" padding={false} class="course-detail">
+							<header class="exercise-heading">
+								<h3
+									id={`${idPrefix}-exercise-title`}
+									tabindex="-1"
+									class="panel-title focus-visible:outline-2 focus-visible:outline-ring"
+								>
+									{selectedExercise.title}
+								</h3>
+								<p class="text-sm text-muted-foreground">Exercice non noté</p>
+								{@render crossLinks(workshopLinks)}
+							</header>
+							{#if hasCorrection}
+								<Tabs.Root
+									bind:value={() => exerciseTab, selectExerciseTab}
+									activationMode="manual"
+									class="exercise-block"
+								>
+									<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
+										<Tabs.Trigger value="instructions" class="flex-none px-0 data-active:font-semibold"
+											>Énoncé</Tabs.Trigger
+										>
+										<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold"
+											>Corrigé</Tabs.Trigger
+										>
+									</Tabs.List>
+									<Tabs.Content value="instructions" class="exercise-tab-panel text-base leading-relaxed">
+										<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
+									</Tabs.Content>
+									<Tabs.Content value="solution" class="exercise-tab-panel text-base leading-relaxed">
+										{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
+										{#if selectedExercise.code.trim()}
+											<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
+												<CourseCode
+													label={`Code de l’exercice · ${selectedExercise.title}`}
+													languageLabel="Code complémentaire"
+													block={getCourseCode(
+														createCourseCodePart(
+															selectedExercise.code,
+															/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
+														)
+													)}
+												/>
+											</div>
+										{/if}
+									</Tabs.Content>
+								</Tabs.Root>
+							{:else}
+								<div class="exercise-block">
 									<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
-								</Tabs.Content>
-								<Tabs.Content value="solution" class="pt-3 text-base leading-relaxed">
-									{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
-									{#if selectedExercise.code.trim()}
-										<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
-											<CourseCode
-												label={`Code de l’exercice · ${selectedExercise.title}`}
-												languageLabel="Code complémentaire"
-												block={getCourseCode(
-													createCourseCodePart(
-														selectedExercise.code,
-														/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
-													)
-												)}
-											/>
-										</div>
-									{/if}
-								</Tabs.Content>
-							</Tabs.Root>
-						{:else}
-							<div class="mt-6">
-								<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
-							</div>
-						{/if}
-						{#if exerciseLinks.length}
-							<section class="mt-6 flex flex-col gap-2" aria-label="Ressources de l’atelier">
-								<h4 class="item-title">Ressources de l’atelier</h4>
-								{@render resourceLinks(exerciseLinks)}
-							</section>
-						{/if}
-					</WorkSurface>
+								</div>
+							{/if}
+							{#if exerciseLinks.length}
+								<section class="exercise-block flex flex-col gap-2" aria-label="Ressources de l’atelier">
+									<h4 class="item-title">Ressources de l’atelier</h4>
+									{@render resourceLinks(exerciseLinks)}
+								</section>
+							{/if}
+						</WorkSurface>
+					</div>
 				{:else if courseLinks.length || snapshot.studentContent.exercises.length || course.referenceDocuments.length}
 					<CourseWorkshops
 						{snapshot}
@@ -914,14 +929,39 @@
 		}
 	}
 
-	.course-document :global(.course-detail) {
-		max-width: 68ch;
-		background: transparent;
+	.exercise-detail {
+		--exercise-inset: min(1.25rem, 4.5vw);
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+		max-width: var(--reading-measure);
 	}
-	.course-document :global(.course-detail h3) {
+	.exercise-detail :global(.exercise-return) {
+		margin-inline-start: var(--exercise-inset);
+		padding-inline: 0;
+	}
+	.exercise-detail :global(.course-detail) {
+		padding: 1.15rem var(--exercise-inset);
+	}
+	.exercise-heading {
+		display: grid;
+		gap: 0.35rem;
+		padding-block-end: 0.85rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.exercise-heading h3 {
 		font-family: var(--font-display, var(--font-ui));
 		font-size: clamp(1.45rem, 2.1vw, 2.05rem);
 		font-weight: 500;
 		line-height: 1.2;
+	}
+	.exercise-detail :global(.exercise-block) {
+		margin-block-start: 1.25rem;
+	}
+	.exercise-detail :global(.exercise-tab-panel) {
+		padding-block-start: 0.85rem;
+	}
+	.exercise-detail :global(.course-markdown) {
+		gap: 0.9rem;
 	}
 </style>
