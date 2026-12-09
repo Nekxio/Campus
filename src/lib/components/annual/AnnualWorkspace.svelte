@@ -688,7 +688,7 @@
 								</h2>
 							</div>
 							{#if selected.contexts.length}
-								<ul class="min-w-0 divide-y border-y">
+								<ul class="min-w-0 divide-y">
 									{#each selected.contexts as context (context.id)}
 										<li class="annual-context-row flex min-w-0 flex-col gap-3 py-4">
 											<div class="annual-pdf-row min-w-0">
@@ -771,7 +771,12 @@
 								>{/if}
 						</section>
 						<section aria-label="Décisions sur l’année">
-							<div class="flex min-w-0 flex-col gap-3 border-t pt-5">
+							<div
+								class={[
+									'flex min-w-0 flex-col gap-3',
+									(selected.status === 'archived' || reviewChoice === 'close') && 'border-t pt-5'
+								]}
+							>
 								<div class="flex flex-wrap items-center gap-4">
 									{#if selected.status === 'archived'}<form
 											method="POST"

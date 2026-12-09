@@ -95,7 +95,7 @@
 </script>
 
 {#snippet preparationList(items: (typeof preparation)[number][])}
-	<ul class="grid min-w-0 divide-y border-y">
+	<ul class="grid min-w-0 divide-y">
 		{#each items as item (item.id)}
 			{@const missingResources = !item.present && item.id === 'ressources'}
 			{@const action = item.present ? 'Modifier' : missingResources ? 'Ajouter' : 'Compléter'}
@@ -146,7 +146,7 @@
 {/snippet}
 
 {#if preview}
-	<div class="min-w-0 border-y py-2">
+	<div class="min-w-0 border-t pt-2">
 		{#if hydrated}
 			<Sheet.Root>
 				<Sheet.Trigger>

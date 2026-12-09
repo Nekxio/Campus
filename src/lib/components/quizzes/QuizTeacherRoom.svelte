@@ -1204,6 +1204,10 @@
 			border-top: 0;
 			padding-top: 0;
 		}
+		.privacy-detail {
+			border-top: 0;
+			padding-top: 0;
+		}
 		.room-context h2,
 		.stage-progress {
 			grid-column: 1;

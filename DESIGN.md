@@ -28,6 +28,7 @@ Instrument Sans is served locally for headings, object names and the wordmark. I
 - Preparation and correction use a local index beside a single object in focus. Context travels with the destination. On narrow screens the index becomes a named selector. The reader has its own neutral masthead, local section navigation, search and reading measure.
 - Search opens from the toolbar or Command/Ctrl K. Results are grouped by kind with their context. Arrow keys move among destinations, Enter opens the focused result and Escape restores focus.
 - Use 6 px corners on controls and 12 px on cards and dialogs. Light borders outline inputs and object cards. Group plain text with spacing. Only overlays need elevation. Give form fields a visible name, contextual help and local errors. Buttons on touch surfaces have 44 px targets. Layouts wrap before a translated title or native date field loses its value.
+- Use one divider at a section boundary. In plain lists, place dividers between rows and let spacing identify the beginning and end of the list.
 - Use the destructive variant for the final destructive action. Keep its description, affected scope and confirmation together. Errors, focus rings, checked states and selected destinations have an additional text, shape or structural cue.
 - Motion gives feedback to focus, menus and disclosure. Use the existing 140/220 ms tokens and respect reduced motion. Keep drafts mounted while an overlay opens. Progress only claims what the server has acknowledged.
 

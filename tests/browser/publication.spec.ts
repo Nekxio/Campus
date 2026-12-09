@@ -177,6 +177,9 @@ test('preparation checklist keeps preview and publication controls in place', as
 	const trigger = page.getByRole('button', { name: /^Vérifier la préparation/ });
 	await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
 	const review = page.locator('.review-sections');
+	await expect(trigger.locator('..')).toHaveCSS('border-bottom-width', '0px');
+	await expect(review).toHaveCSS('border-top-width', '1px');
+	await page.screenshot({ path: info.outputPath('publication-review.png'), animations: 'disabled' });
 	const reviewTop = () => review.evaluate((element) => (element as HTMLElement).offsetTop);
 	const beforeOpening = await reviewTop();
 	await trigger.focus();
