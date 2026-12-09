@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import { z } from 'zod';
+	import { Popover } from 'bits-ui';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { quizAccessCodeSchema, formatQuizAccessCode } from '#lib/domain/quiz-admission.js';
@@ -62,6 +63,7 @@
 	let connection = $state<'connecting' | 'live' | 'paused'>('connecting');
 	let selectedId = $state<string | null>(null);
 	let detailOpen = $state(false);
+	let hydrated = $state(false);
 	let personalAccess = $state.raw<{ id: string; code: string } | null>(null);
 	let loadingAccess = $state<string | null>(null);
 	let detailTrigger: HTMLElement | undefined;
@@ -256,6 +258,7 @@
 		stopHeartbeat = startQuizSocketHeartbeat(current, interrupted);
 	};
 	onMount(() => {
+		hydrated = true;
 		if (initial.view.status === 'closed' && page.url.searchParams.get('nouvelle-salle') === '1') void showNewRoom();
 		connect();
 		const timer = setInterval(() => {
@@ -469,6 +472,13 @@
 	});
 </script>
 
+{#snippet participationNotice()}
+	<PrivacyNotice>
+		Les noms, réponses, horaires et signalements servent au suivi et à l’évaluation du quiz. Les changements de fenêtre
+		et sorties du plein écran ne prouvent pas, à eux seuls, une fraude.
+	</PrivacyNotice>
+{/snippet}
+
 <section class="quiz-room">
 	<div class="room-toolbar" role="region" aria-label="Contexte et commandes du quiz" {@attach trackHeader}>
 		<div class="room-title">
@@ -555,12 +565,34 @@
 					liste de la classe.
 				</p>
 			{/if}
-			<details class="privacy-detail">
-				<summary>Données de participation</summary><PrivacyNotice>
-					Les noms, réponses, horaires et signalements servent au suivi et à l’évaluation du quiz. Les changements de
-					fenêtre et sorties du plein écran ne prouvent pas, à eux seuls, une fraude.
-				</PrivacyNotice>
-			</details>
+			<div class="privacy-detail">
+				{#if hydrated}
+					<Popover.Root>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} variant="ghost" class="min-h-11 px-2">Données de participation</Button>
+							{/snippet}
+						</Popover.Trigger>
+						<Popover.Portal>
+							<Popover.Content
+								role="dialog"
+								aria-label="Données de participation"
+								align="start"
+								sideOffset={6}
+								collisionPadding={12}
+								class="z-50 max-h-(--bits-popover-content-available-height) w-88 max-w-(--bits-popover-content-available-width) overflow-y-auto rounded-container border bg-popover px-4 text-popover-foreground shadow-sm"
+							>
+								{@render participationNotice()}
+							</Popover.Content>
+						</Popover.Portal>
+					</Popover.Root>
+				{:else}
+					<details>
+						<summary>Données de participation</summary>
+						{@render participationNotice()}
+					</details>
+				{/if}
+			</div>
 		</aside>
 		<div class="room-roster">
 			<h2>Participants</h2>
@@ -1169,6 +1201,8 @@
 		.room-context {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 			gap: 0.5rem 1.4rem;
+			border-top: 0;
+			padding-top: 0;
 		}
 		.room-context h2,
 		.stage-progress {
@@ -1181,8 +1215,7 @@
 		}
 		.room-distribution,
 		.room-context > p,
-		.room-context > div:not(.stage-progress, .student-links),
-		.privacy-detail {
+		.room-context > div:not(.stage-progress, .student-links) {
 			grid-column: 1/-1;
 		}
 	}

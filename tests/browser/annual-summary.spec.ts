@@ -12,6 +12,7 @@ import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fix
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readPdfText } from './support/pdf.js';
+import { personalQuizCode } from './support/quiz-admission.js';
 
 const year = '2026-2027';
 
@@ -124,7 +125,7 @@ test('annual quiz cleanup stays readable after a lost acknowledgement and resume
 	const quiz = await app.call<NativeQuizFixture>('native-quiz');
 	const post = (path: string, data: unknown) =>
 		page.request.post(app.origin + path, { headers: { Origin: app.origin }, data });
-	const admission = { participantId: quiz.roster[0].id, fullscreenConfirmed: true };
+	const participantId = quiz.roster[0].id;
 	const student = `/api/quizzes/${quiz.contextId}/rooms/${quiz.runId}`;
 	const teacher = `/api/teaching/quiz-rooms/${quiz.runId}`;
 	expect(
@@ -136,6 +137,10 @@ test('annual quiz cleanup stays readable after a lost acknowledgement and resume
 			})
 		).status()
 	).toBe(200);
+	const admission = {
+		code: await personalQuizCode(page.request, app.origin, quiz.runId, participantId),
+		fullscreenConfirmed: true
+	};
 	expect(
 		(await page.request.put(app.origin + student, { headers: { Origin: app.origin }, data: admission })).status()
 	).toBe(200);
@@ -146,7 +151,7 @@ test('annual quiz cleanup stays readable after a lost acknowledgement and resume
 	const start = await post(teacher, {
 		type: 'start',
 		requestId: crypto.randomUUID(),
-		review: { revision: roster.rosterRevision, participantIds: [admission.participantId] }
+		review: { revision: roster.rosterRevision, participantIds: [participantId] }
 	});
 	expect(start.status()).toBe(200);
 	expect((await post(teacher, { type: 'close', requestId: crypto.randomUUID() })).status()).toBe(200);
@@ -247,7 +252,6 @@ async function noOverflow(page: Page, dialog?: Locator) {
 
 async function summaryCounts(summary: Locator, preview: AnnualPreview) {
 	for (const [key, label] of [
-		['classes', 'classe'],
 		['students', 'étudiant'],
 		['corrections', 'correction'],
 		['comments', 'commentaire'],
@@ -255,6 +259,11 @@ async function summaryCounts(summary: Locator, preview: AnnualPreview) {
 	] as const) {
 		const count = preview.removed[key];
 		await expect(summary).toContainText(`${count} ${label}${count > 1 ? 's' : ''}`);
+	}
+	for (const item of preview.classes) {
+		await expect(summary.getByRole('listitem').filter({ hasText: item.name })).toContainText(
+			`${item.studentCount} étudiant${item.studentCount > 1 ? 's' : ''}`
+		);
 	}
 	await expect(summary).toContainText(`${preview.preserved.modules} module`);
 	await expect(summary).toContainText(
@@ -461,18 +470,35 @@ test('annual summary retains archive, PDF, purge and empty-year lifecycle states
 		expect((await archiveResponse).status()).toBe(200);
 		await expect(page.getByText('Année archivée', { exact: true })).toBeVisible();
 		await expect(consequences(page)).toContainText('Aucune donnée supprimée');
-		const historyToggle = page.locator(`[aria-controls="annual-history-${app.ids.currentContext}"]`);
-		await historyToggle.click();
-		const history = page.locator(`#annual-history-${app.ids.currentContext}`);
-		await expect(history.getByText('Lecture seule', { exact: true })).toBeVisible();
+		const historyToggle = page.getByRole('button', { name: /^Consulter l’historique de Application web · démo pour/ });
+		const decisions = page.locator('section[aria-label="Décisions sur l’année"]');
+		const decisionsTop = () => decisions.evaluate((element) => (element as HTMLElement).offsetTop);
+		const beforeHistory = await decisionsTop();
+		await historyToggle.focus();
+		await historyToggle.press('Enter');
+		const history = page.getByRole('dialog', { name: 'Historique du suivi', exact: true });
+		await expect(history).toHaveAccessibleDescription(/Lecture seule$/);
+		await expect(history.getByRole('heading', { name: 'Historique du suivi', exact: true })).toBeFocused();
 		await expect(history.getByText('Aline Moreau', { exact: true })).toBeVisible();
 		await expect(history.locator('input, textarea, select')).toHaveCount(0);
+		expect(Math.abs((await decisionsTop()) - beforeHistory)).toBeLessThanOrEqual(1);
+		await noOverflow(page, history);
+		const historyBody = history.getByRole('region', { name: 'Dossier du suivi', exact: true });
+		await expect
+			.poll(() => historyBody.evaluate((element) => element.scrollHeight - element.clientHeight))
+			.toBeGreaterThan(0);
+		await page.screenshot({ path: info.outputPath('annual-archived-history.png') });
+		await page.keyboard.press('Escape');
+		await expect(history).toBeHidden();
+		await expect(historyToggle).toBeFocused();
 		const download = page.waitForEvent('download');
 		await page.getByRole('button', { name: /^Télécharger le PDF Application web · démo pour/ }).click();
 		const pdfPath = info.outputPath('annual-archived.pdf');
 		await (await download).saveAs(pdfPath);
 		expect(await readPdfText(pdfPath)).toContain('Aline Moreau');
-		await page.screenshot({ path: info.outputPath('annual-archived-history.png'), fullPage: true });
+		const notifications = page.getByRole('region', { name: /^Notifications/ });
+		await expect(page.getByRole('status').filter({ hasText: /^PDF préparé pour les/ })).toBeVisible();
+		await expect(notifications.getByText(/^PDF de la classe préparé/)).toHaveCount(0);
 		await page.getByRole('button', { name: 'Rouvrir l’année', exact: true }).click();
 		await expect(page.getByText('Année active', { exact: true })).toBeVisible();
 		await chooseClose(page);
@@ -482,6 +508,8 @@ test('annual summary retains archive, PDF, purge and empty-year lifecycle states
 		await dialog.getByRole('button', { name: `Clôturer ${year}`, exact: true }).click();
 		await expect(dialog).not.toBeVisible();
 		await expect(page.getByText('Données étudiantes purgées', { exact: true })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'Données étudiantes supprimées' })).toBeVisible();
+		await expect(notifications.getByText(/ont été purgées/)).toHaveCount(0);
 		const purged = (await getAnnualData(db, app.ids.teacher, year)).selected!;
 		expect(Object.values(purged.removed)).toEqual([0, 0, 0, 0, 0, 0, 0]);
 		await expect(consequences(page)).toContainText(
@@ -493,15 +521,21 @@ test('annual summary retains archive, PDF, purge and empty-year lifecycle states
 		await expect(prepare(page)).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Rouvrir l’année', exact: true })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: /^Télécharger le PDF Application web · démo pour/ })).toBeDisabled();
-		await historyToggle.click();
+		if (info.project.name === 'mobile') await historyToggle.tap({ timeout: 5000 });
+		else await historyToggle.click({ timeout: 5000 });
 		await expect(history.getByText('Les données étudiantes ont été purgées.', { exact: false })).toBeVisible();
 		await expect(history.getByText('Aline Moreau', { exact: true })).toHaveCount(0);
-		await noOverflow(page);
-		await page.screenshot({ path: info.outputPath('annual-purged-history.png'), fullPage: true });
+		await noOverflow(page, history);
+		await page.screenshot({ path: info.outputPath('annual-purged-history.png') });
+		await page.keyboard.press('Escape');
+		await expect(history).toBeHidden();
 		expect((await request.get(`${app.origin}/modules/${app.ids.publicationContext}`)).status()).toBe(404);
 		expect((await request.get(`${app.origin}/classes/${app.ids.currentClass}`)).status()).toBe(404);
 		expect((await getAnnualData(db, app.ids.teacher, '2025-2026')).selected!.removed.students).toBe(1);
 		await page.getByLabel('Année à consulter', { exact: true }).selectOption('2024-2025');
+		await expect(
+			page.getByText('Aucune classe ni aucun suivi de module pour cette année.', { exact: false })
+		).toBeVisible();
 		const empty = (await getAnnualData(db, app.ids.teacher, '2024-2025')).selected!;
 		expect(empty.removed.students).toBe(0);
 		await expect(consequences(page)).toHaveCount(0);

@@ -27,6 +27,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import {
 		annualActionSchema,
 		annualQuizCleanupSchema,
@@ -159,6 +160,9 @@
 	let receipt = $state.raw<AnnualReceipt | null>(null);
 	let feedback: HTMLDivElement | null = null;
 	let openHistory = $state<string | null>(null);
+	let historyTrigger: HTMLElement | null = null;
+	let historyHeading = $state<HTMLElement | null>(null);
+	const historyContext = $derived(selected?.contexts.find((context) => context.id === openHistory));
 	let histories = $state.raw<Record<string, AnnualHistoryData>>({});
 	let historyErrors = $state.raw<Record<string, string>>({});
 	let pdfFeedback = $state.raw<Record<string, { message: string; failed: boolean }>>({});
@@ -293,7 +297,7 @@
 					? `L’année ${command.academicYear} est archivée. Ses données restent consultables.`
 					: command.action === 'reopen'
 						? `L’année ${command.academicYear} est rouverte pour le travail actif.`
-						: `Les données étudiantes de l’année ${command.academicYear} ont été purgées.`;
+						: '';
 			try {
 				await refreshAll();
 				await tick();
@@ -412,7 +416,6 @@
 				throw new Error('Unexpected export');
 			const { downloadGradePdf } = await import('#lib/client/grade-pdf.js');
 			await downloadGradePdf(document);
-			notify('PDF de la classe préparé. Conservez le fichier nécessaire.');
 			pdfFeedback = {
 				...pdfFeedback,
 				[context.id]: {
@@ -431,13 +434,8 @@
 			pdfPending = null;
 		}
 	}
-	async function inspect(context: AnnualPreview['contexts'][number]) {
+	async function loadHistory(context: AnnualPreview['contexts'][number]) {
 		if (busy || needsRefresh || retryCommand || !selected) return;
-		if (openHistory === context.id) {
-			openHistory = null;
-			return;
-		}
-		openHistory = context.id;
 		if (histories[context.id]) return;
 		historyPending = context.id;
 		historyErrors = { ...historyErrors, [context.id]: '' };
@@ -473,16 +471,23 @@
 						: 'Historique indisponible. Réessayez.'
 			};
 			notify(historyErrors[context.id], 'error');
-			await tick();
-			document.getElementById(`annual-history-error-${context.id}`)?.focus();
 			if (needsRefresh) errorMessage = 'Le contexte a changé. Actualisez le dossier avant toute nouvelle décision.';
 		} finally {
 			historyPending = null;
+			await tick();
+			if (openHistory === context.id && historyErrors[context.id])
+				document.getElementById('annual-history-error')?.focus();
 		}
 	}
+	const inspect = (context: AnnualPreview['contexts'][number], trigger: HTMLElement) => {
+		if (!hydrated || busy || needsRefresh || retryCommand) return;
+		historyTrigger = trigger;
+		openHistory = context.id;
+		void loadHistory(context);
+	};
 </script>
 
-<ActionNotice message={status} />
+<ActionNotice message={status} dismissOnClear />
 <form method="POST" use:purgeTransport.enhance hidden novalidate></form>
 
 <div class="annual-workspace page-sections">
@@ -548,7 +553,7 @@
 	{#if changingYear || refreshing}<p role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
 			<Spinner />{changingYear ? 'Chargement du dossier…' : 'Actualisation du dossier…'}
 		</p>{/if}
-	{#if errorMessage || status || needsRefresh || retryCommand}
+	{#if errorMessage || status || needsRefresh || retryCommand || receipt?.action === 'purge'}
 		<div {@attach feedbackElement} tabindex="-1" class="outline-none">
 			{#if !confirmOpen && (errorMessage || needsRefresh || retryCommand)}
 				<Alert.Root variant="destructive"
@@ -581,28 +586,28 @@
 					></Alert.Root
 				>
 			{/if}
-			{#if status && receipt?.action === 'purge'}<Alert.Root class="mt-3"
+			{#if receipt?.action === 'purge'}<Alert.Root class="mt-3" role="status"
 					><CircleCheckIcon aria-hidden="true" /><Alert.Title>Données étudiantes supprimées</Alert.Title
-					>{#if receipt?.action === 'purge'}<Alert.Description class="tabular-nums"
-							>Suppression enregistrée pour {receipt.academicYear}. {receipt.removed.students} étudiant{receipt.removed
-								.students > 1
+					><Alert.Description class="tabular-nums"
+						>Suppression enregistrée pour {receipt.academicYear}. {receipt.removed.students} étudiant{receipt.removed
+							.students > 1
+							? 's'
+							: ''}, {receipt.removed.corrections} correction{receipt.removed.corrections > 1 ? 's' : ''}, {receipt
+							.removed.scores} saisie{receipt.removed.scores > 1 ? 's' : ''} de points, {receipt.removed.comments} commentaire{receipt
+							.removed.comments > 1
+							? 's'
+							: ''}, {receipt.removed.proposals} proposition{receipt.removed.proposals > 1 ? 's' : ''} et {receipt
+							.removed.decisions} décision{receipt.removed.decisions > 1 ? 's' : ''}.
+						{#if receipt.calendar?.connection}
+							Calendrier effacé : {receipt.calendar.lessons} séance{receipt.calendar.lessons > 1 ? 's' : ''} importée{receipt
+								.calendar.lessons > 1
 								? 's'
-								: ''}, {receipt.removed.corrections} correction{receipt.removed.corrections > 1 ? 's' : ''}, {receipt
-								.removed.scores} saisie{receipt.removed.scores > 1 ? 's' : ''} de points, {receipt.removed.comments} commentaire{receipt
-								.removed.comments > 1
-								? 's'
-								: ''}, {receipt.removed.proposals} proposition{receipt.removed.proposals > 1 ? 's' : ''} et {receipt
-								.removed.decisions} décision{receipt.removed.decisions > 1 ? 's' : ''}.
-							{#if receipt.calendar?.connection}
-								Calendrier effacé : {receipt.calendar.lessons} séance{receipt.calendar.lessons > 1 ? 's' : ''} importée{receipt
-									.calendar.lessons > 1
-									? 's'
-									: ''}, toutes années confondues.
-							{:else if receipt.calendar}
-								Les préparations et les séances sont conservées. Les autres promotions peuvent continuer à synchroniser
-								leur calendrier.
-							{/if}</Alert.Description
-						>{/if}</Alert.Root
+								: ''}, toutes années confondues.
+						{:else if receipt.calendar}
+							Les préparations et les séances sont conservées. Les autres promotions peuvent continuer à synchroniser
+							leur calendrier.
+						{/if}</Alert.Description
+					></Alert.Root
 				>{/if}
 		</div>
 	{/if}
@@ -731,11 +736,12 @@
 														variant="ghost"
 														size="icon-lg"
 														class="size-11"
-														disabled={busy || needsRefresh || retryCommand !== null}
-														aria-expanded={openHistory === context.id}
-														aria-controls={`annual-history-${context.id}`}
-														aria-label={`${openHistory === context.id ? 'Masquer' : 'Consulter'} l’historique de ${context.moduleTitle} pour ${context.className}, ${selected.academicYear}`}
-														onclick={() => inspect(context)}><HistoryIcon aria-hidden="true" /></Button
+														aria-disabled={!hydrated || busy || needsRefresh || retryCommand !== null}
+														aria-haspopup="dialog"
+														aria-label={`Consulter l’historique de ${context.moduleTitle} pour ${context.className}, ${selected.academicYear}`}
+														title="Consulter l’historique"
+														onclick={(event) => inspect(context, event.currentTarget)}
+														><HistoryIcon aria-hidden="true" /></Button
 													>
 												</div>
 											</div>
@@ -753,33 +759,6 @@
 													>{:else}<p role="status" class="text-sm text-muted-foreground">
 														{pdfFeedback[context.id].message}
 													</p>{/if}{/if}
-											<div
-												id={`annual-history-${context.id}`}
-												hidden={openHistory !== context.id && !historyErrors[context.id]}
-											>
-												{#if openHistory === context.id || historyErrors[context.id]}{#if historyPending === context.id}<p
-															role="status"
-															class="flex min-h-11 items-center gap-2 text-sm text-muted-foreground"
-														>
-															<Spinner />Chargement de l’historique…
-														</p>{:else if historyErrors[context.id]}<Alert.Root
-															variant="destructive"
-															id={`annual-history-error-${context.id}`}
-															tabindex={-1}
-															><CircleAlertIcon aria-hidden="true" /><Alert.Title>Historique indisponible</Alert.Title
-															><Alert.Description class="flex flex-col gap-3"
-																><p>{historyErrors[context.id]}</p>
-																{#if !needsRefresh}<Button
-																		variant="outline"
-																		class="min-h-11 self-start"
-																		onclick={() => {
-																			openHistory = null;
-																			void inspect(context);
-																		}}>Réessayer</Button
-																	>{/if}</Alert.Description
-															></Alert.Root
-														>{:else if histories[context.id]}<AnnualHistory data={histories[context.id]} />{/if}{/if}
-											</div>
 										</li>
 									{/each}
 								</ul>
@@ -840,6 +819,66 @@
 		</div>
 	{/if}
 </div>
+
+<Sheet.Root
+	open={historyContext !== undefined}
+	onOpenChange={(open) => {
+		if (!open) openHistory = null;
+	}}
+>
+	<Sheet.Content
+		class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-4xl"
+		onOpenAutoFocus={(event) => {
+			if (!historyHeading) return;
+			event.preventDefault();
+			historyHeading.focus({ preventScroll: true });
+		}}
+		onCloseAutoFocus={(event) => {
+			event.preventDefault();
+			historyTrigger?.focus({ preventScroll: true });
+		}}
+	>
+		{#if historyContext}
+			{@const context = historyContext}
+			<Sheet.Header class="shrink-0 border-b pr-16 wrap-anywhere">
+				<Sheet.Title bind:ref={historyHeading} tabindex={-1} class="focus:outline-none">Historique du suivi</Sheet.Title
+				>
+				<Sheet.Description>
+					<span class="block">{context.moduleTitle} · {context.className}</span>
+					<span class="block">{selected?.academicYear} · Lecture seule</span>
+				</Sheet.Description>
+			</Sheet.Header>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the read-only history.) -->
+			<div
+				class="@container min-h-0 overflow-y-auto overscroll-contain px-4 py-4 focus-visible:-outline-offset-2 sm:px-6"
+				role="region"
+				aria-label="Dossier du suivi"
+				tabindex="0"
+			>
+				{#if historyPending === context.id}
+					<p role="status" class="flex min-h-11 items-center gap-2 text-sm text-muted-foreground">
+						<Spinner />Chargement de l’historique…
+					</p>
+				{:else if historyErrors[context.id]}
+					<Alert.Root variant="destructive" id="annual-history-error" tabindex={-1}>
+						<CircleAlertIcon aria-hidden="true" />
+						<Alert.Title>Historique indisponible</Alert.Title>
+						<Alert.Description class="flex flex-col gap-3">
+							<p>{historyErrors[context.id]}</p>
+							{#if !needsRefresh}
+								<Button variant="outline" class="min-h-11 self-start" onclick={() => loadHistory(context)}
+									>Réessayer</Button
+								>
+							{/if}
+						</Alert.Description>
+					</Alert.Root>
+				{:else if histories[context.id]}
+					<AnnualHistory data={histories[context.id]} />
+				{/if}
+			</div>
+		{/if}
+	</Sheet.Content>
+</Sheet.Root>
 
 {#if confirmOpen && selected}
 	<AnnualConfirmation

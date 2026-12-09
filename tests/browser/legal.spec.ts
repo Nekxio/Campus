@@ -92,13 +92,17 @@ test('legal information is public, readable without JavaScript and navigable', a
 			await expect(reader.getByRole('navigation', { name: 'Sommaire' })).toBeVisible();
 			const contents = reader.getByRole('navigation', { name: 'Sommaire' });
 			const toggle = contents.locator('summary');
-			await expect(contents.getByRole('list')).toBeHidden();
-			await toggle.focus();
-			await reader.keyboard.press('Enter');
-			await expect(contents.getByRole('list')).toBeVisible();
-			await reader.keyboard.press('Space');
-			await expect(contents.getByRole('list')).toBeHidden();
-			await toggle.click();
+			if (reader.viewportSize()!.width < 1024) {
+				await expect(contents.getByRole('list')).toBeHidden();
+				await toggle.focus();
+				await reader.keyboard.press('Enter');
+				await expect(contents.getByRole('list')).toBeVisible();
+				await reader.keyboard.press('Space');
+				await expect(contents.getByRole('list')).toBeHidden();
+				await toggle.click();
+			} else {
+				await expect(toggle).toBeHidden();
+			}
 			await expect(contents.getByRole('list')).toBeVisible();
 			await contents.getByRole('link').first().click();
 			await expect(reader.locator('.legal-copy section').first()).toBeInViewport();
@@ -111,7 +115,10 @@ test('legal information is public, readable without JavaScript and navigable', a
 		await noScript.close();
 	}
 	await page.goto(`${app.origin}/confidentialite`);
-	await page.getByRole('navigation', { name: 'Sommaire' }).locator('summary').click();
+	const compactContents = page.viewportSize()!.width < 1024;
+	const contents = page.getByRole('navigation', { name: 'Sommaire' });
+	const contentsToggle = contents.locator('summary');
+	if (compactContents) await contentsToggle.click();
 	await page
 		.getByRole('navigation', { name: 'Sommaire' })
 		.getByRole('link', { name: 'Cookies et stockage local' })
@@ -162,12 +169,13 @@ test('legal information is public, readable without JavaScript and navigable', a
 			});
 		for (const ratio of contrasts) expect(ratio).toBeGreaterThanOrEqual(4.5);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-		const contentsToggle = page.getByRole('navigation', { name: 'Sommaire' }).locator('summary');
-		await contentsToggle.click();
-		await expect(page.getByRole('navigation', { name: 'Sommaire' }).getByRole('list')).toBeVisible();
+		if (compactContents) await contentsToggle.click();
+		await expect(contents.getByRole('list')).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-		await contentsToggle.click();
-		await expect(page.getByRole('navigation', { name: 'Sommaire' }).getByRole('list')).toBeHidden();
+		if (compactContents) {
+			await contentsToggle.click();
+			await expect(contents.getByRole('list')).toBeHidden();
+		}
 	}
 	await page.setViewportSize({ width: 320, height: 844 });
 	for (const [path] of routes) {

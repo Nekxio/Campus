@@ -20,15 +20,19 @@ test('module tasks are explicit and published pages use the full library width',
 		.locator('.module-library')
 		.evaluate((element) => element.getBoundingClientRect().width);
 	if (info.project.name === 'mobile') {
-		const boxes = await tasks.getByRole('link').evaluateAll((elements) =>
-			elements.map((element) => {
-				const { top, width, height } = element.getBoundingClientRect();
-				return { top, width, height };
-			})
-		);
-		expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
-		expect(Math.max(...boxes.map((box) => box.width)) - Math.min(...boxes.map((box) => box.width))).toBeLessThan(1);
-		for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(44);
+		const mobileViewport = page.viewportSize()!;
+		for (const width of [320, mobileViewport.width]) {
+			await page.setViewportSize({ ...mobileViewport, width });
+			const boxes = await tasks.getByRole('link').evaluateAll((elements) =>
+				elements.map((element) => {
+					const { top, width, height } = element.getBoundingClientRect();
+					return { top, width, height };
+				})
+			);
+			expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
+			expect(Math.max(...boxes.map((box) => box.width)) - Math.min(...boxes.map((box) => box.width))).toBeLessThan(1);
+			for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(44);
+		}
 	}
 	await page.screenshot({ path: info.outputPath('module-actions.png'), fullPage: true });
 	await tasks.getByRole('link', { name: 'Partage', exact: true }).click();

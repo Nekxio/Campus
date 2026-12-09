@@ -90,7 +90,7 @@ test('keeps a conflicting oral draft until the teacher chooses which scores to s
 		const current = await getOralWorkspace(db, f.contextId, f.oral.id, [student.id]);
 		expect(current.participants[0].scores.map((score) => score.points)).toEqual([2, 3, null]);
 		expect(current.participants[0].revision).toBe(2);
-		await page.getByText('Planning indicatif', { exact: true }).click();
+		await page.getByRole('button', { name: 'Planning indicatif', exact: true }).click();
 		await page.getByRole('button', { name: 'Ajouter une date' }).click();
 		const start = page.getByLabel('Début de la séance');
 		await start.fill('2026-12-01T09:30');
@@ -265,13 +265,29 @@ test('opens a postponed planned passage, keeps a manual timer and reopens the sa
 		const f = await seedOralDefense(db);
 		await activate(page, app);
 		await page.goto(app.origin + '/enseignant/notation/' + f.contextId + '/soutenance/' + f.oral.id);
-		const summary = page.getByText('Planning indicatif', { exact: true });
-		await summary.click();
-		const planning = page
-			.locator('details')
-			.filter({ has: page.locator('summary').filter({ hasText: /^Planning indicatif/ }) });
+		const trigger = page.getByRole('button', { name: /^Planning indicatif/ });
+		await expect(trigger).toBeEnabled();
+		await page.evaluate(() => document.fonts.ready);
+		await trigger.scrollIntoViewIfNeeded();
+		const chooserLayout = page.locator('.chooser');
+		const before = await chooserLayout.boundingBox();
+		await trigger.click();
+		const planning = page.getByRole('dialog', { name: 'Planning indicatif', exact: true });
+		await expect(planning).toBeVisible();
+		expect(await chooserLayout.boundingBox()).toEqual(before);
 		await planning.getByRole('button', { name: 'Ajouter une date' }).click();
-		await planning.getByLabel('Début de la séance').fill('2026-12-04T09:00');
+		const startsAt = planning.getByLabel('Début de la séance');
+		await startsAt.fill('2026-12-04T09:00');
+		await page.keyboard.press('Escape');
+		await expect(planning).toBeHidden();
+		await expect(trigger).toBeFocused();
+		await trigger.click();
+		await expect(startsAt).toHaveValue('2026-12-04T09:00');
+		await planning.getByRole('button', { name: 'Annuler', exact: true }).click();
+		const confirmation = page.getByRole('alertdialog', { name: 'Abandonner les modifications du planning ?' });
+		await confirmation.getByRole('button', { name: 'Revenir au planning' }).click();
+		await expect(confirmation).toBeHidden();
+		await expect(startsAt).toHaveValue('2026-12-04T09:00');
 		await planning.getByRole('button', { name: 'Ajouter un passage' }).click();
 		await planning.getByRole('checkbox', { name: 'Lou', exact: true }).check();
 		await planning.getByLabel('Durée (minutes)').fill('1');

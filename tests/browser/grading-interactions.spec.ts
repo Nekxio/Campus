@@ -1,6 +1,12 @@
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
-import { returnToGradingClass, showGradingContext } from './support/grading.js';
+import {
+	classPdfPanel,
+	classPdfTrigger,
+	closeClassPdf,
+	returnToGradingClass,
+	showGradingContext
+} from './support/grading.js';
 
 test('module changes refresh the grid, student summary and export while ignoring a late export response', async ({
 	page,
@@ -18,7 +24,9 @@ test('module changes refresh the grid, student summary and export while ignoring
 		await expect(exportPanel).toContainText('0/12 étudiants', { timeout: 1000 });
 	}).toPass({ timeout: 60000 });
 	await expect(page).toHaveURL(new RegExp('module=' + app.ids.secondModule));
-	await expect(exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	await classPdfTrigger(page).click();
+	await expect(classPdfPanel(page).getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	await closeClassPdf(page);
 	const summary = page.locator('#selected-student-summary');
 	if (info.project.name === 'mobile')
 		await page.locator('.mobile-grid .student-row').first().getByRole('button').click();

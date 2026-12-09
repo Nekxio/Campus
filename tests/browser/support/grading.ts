@@ -3,6 +3,17 @@ import { expect, type Page } from '@playwright/test';
 export const gradingRows = (page: Page) =>
 	page.locator('.mobile-grid .student-row:visible, .desktop-grid tbody tr:visible');
 
+export const classPdfTrigger = (page: Page) =>
+	page.getByRole('button', { name: /^PDF de la classe ·/ }).and(page.locator('[aria-haspopup="dialog"]'));
+
+export const classPdfPanel = (page: Page) => page.getByRole('dialog', { name: 'PDF de la classe', exact: true });
+
+export const closeClassPdf = async (page: Page) => {
+	await page.keyboard.press('Escape');
+	await expect(classPdfPanel(page)).toBeHidden();
+	await expect(classPdfTrigger(page)).toBeFocused();
+};
+
 export async function showGradingContext(page: Page) {
 	const module = page.getByRole('combobox', { name: 'Module', exact: true });
 	const toggle = page.getByRole('button', { name: 'Changer le contexte', exact: true });

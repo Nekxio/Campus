@@ -1,7 +1,15 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
-import { gradingRows, openGradingFilters, returnToGradingClass, setGradingFilters } from './support/grading.js';
+import {
+	classPdfPanel,
+	classPdfTrigger,
+	closeClassPdf,
+	gradingRows,
+	openGradingFilters,
+	returnToGradingClass,
+	setGradingFilters
+} from './support/grading.js';
 
 const exportRegion = (page: Page) => page.getByRole('region', { name: 'Export PDF du module', exact: true });
 const filterTrigger = (page: Page) => page.getByRole('button', { name: 'Filtrer les étudiants', exact: true });
@@ -368,10 +376,11 @@ test('student deep links use a main-content detail and restore the class focus, 
 	await expect(
 		summary(page).getByRole('link', { name: 'Ouvrir la correction détaillée', exact: true })
 	).toHaveAttribute('href', '/enseignant/notation/' + app.ids.secondContext + '/' + app.ids.students[0]);
-	const exportDisclosure = exportRegion(page).locator('summary');
+	const exportDisclosure = classPdfTrigger(page);
 	await expect(exportDisclosure).toContainText('Indisponible');
 	await exportDisclosure.click();
-	await expect(exportRegion(page).getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	await expect(classPdfPanel(page).getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
+	await closeClassPdf(page);
 	await expect(
 		summary(page).getByRole('button', {
 			name: 'Télécharger le PDF individuel de Aline Moreau',

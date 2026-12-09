@@ -346,6 +346,26 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	expect(opened.status(), await opened.text()).toBe(200);
 	await expect(page).toHaveURL(new RegExp(`/enseignant/quiz/[a-f0-9-]{36}$`));
 	await expect(page.getByRole('heading', { name: `Quiz : ${fixture.content.title}`, exact: true })).toBeVisible();
+	const roomViewport = page.viewportSize()!;
+	if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: roomViewport.height });
+	const participation = page.getByRole('button', { name: 'Données de participation', exact: true });
+	const rosterTop = () =>
+		page
+			.getByRole('heading', { name: 'Participants', exact: true })
+			.evaluate((element) => (element as HTMLElement).offsetTop);
+	await expect(participation).toHaveAttribute('aria-haspopup', 'dialog');
+	await participation.scrollIntoViewIfNeeded();
+	const beforeNotice = await rosterTop();
+	await participation.focus();
+	await participation.press('Enter');
+	const notice = page.getByRole('dialog', { name: 'Données de participation', exact: true });
+	await expect(notice.getByRole('link', { name: /Protection des données/ })).toBeInViewport();
+	expect(Math.abs((await rosterTop()) - beforeNotice)).toBeLessThanOrEqual(1);
+	await page.screenshot({ path: info.outputPath('quiz-participation-notice.png') });
+	await page.keyboard.press('Escape');
+	await expect(notice).toBeHidden();
+	await expect(participation).toBeFocused();
+	await page.setViewportSize(roomViewport);
 	const runId = new URL(page.url()).pathname.split('/').at(-1)!;
 	const roomUrl = `${app.origin}/api/quizzes/${fixture.contextId}/rooms/${runId}`;
 	const start = page.getByRole('button', { name: 'Démarrer avec ces étudiants', exact: true });

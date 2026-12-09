@@ -55,7 +55,7 @@ Lucide icons identify actions. Four original three-dimensional teaching objects 
 
 The following interaction contracts remain in force across the responsive compositions.
 
-- **Teacher navigation and catalogue.** The sidebar collapses to a named icon rail and becomes a sheet on phones. Home resumes a specific lesson. The catalogue combines title search, class selection and working state. Preserve exact URLs and focus restoration.
+- **Teacher navigation and catalogue.** The sidebar collapses to a named icon rail and becomes a sheet on phones. Home resumes a specific lesson. The catalogue combines title search, class selection and working state. On compact cards, the three course shortcuts share one row in equal-width touch targets. Preserve exact URLs and focus restoration.
 - **Empty states:** distinguish first use from an empty search or missing selection. Name the
   missing content and the next available action; do not offer a selection from an empty list.
   Keep one primary creation action, and hide empty selectors and section indexes until they are
@@ -85,6 +85,10 @@ The following interaction contracts remain in force across the responsive compos
   on September 1. Creation assigns that year automatically; labels say “Classe”, without a year
   selector or repeated year suffix. A sole module class is static context, not a selection control.
   Keep the year explicit in annual management, historical reading and export/purge confirmation.
+  Open the selected module history in a read-only sheet with its own scrolling area. Keep the
+  annual dossier and its decisions in place, and return focus to the history action on close.
+  Show successful exports beside their controls and the purge receipt in the dossier so these
+  confirmations leave the mobile history action available.
   Historical module baselines remain intact when reusable teaching content is edited.
   Keep reviewed annual choices, actual counts and receipts. In a closed dossier with cleanup
   pending, show the remaining room count and a keyboard-accessible resume action beside the year
@@ -116,6 +120,8 @@ The following interaction contracts remain in force across the responsive compos
   64rem, internal desktop preview scrolling and mobile section sheet. Keep conflict drafts intact.
   Publication uses one publish command beside the class selector, without a duplicate decision
   panel in the rail. Refresh is secondary; unpublish remains a separate destructive action in the rail.
+  The preparation checklist opens in a sheet with missing and present content grouped, keeping
+  the student preview and publication actions in place.
 - **Public reading:** neutral header, flexible main and footer fill the viewport. Class search accompanies the list of published courses. From 64rem course contents share a two-column grid with the reader. A sticky index occupies the smaller column. Compact views open the section sheet and restore focus. The teacher preview uses the same content renderer. Preview omits public returns/footer.
   Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise/session
   detail. ContentCard retains neutral/learning/practice roles; external links announce a new tab.
@@ -183,7 +189,8 @@ The following interaction contracts remain in force across the responsive compos
   Library actions keep their column positions across quiz states. On narrow screens, the
   room or results action sits on a second line within the same cell.
   Wide monitoring retains its nonmodal 24rem inspector below the measured header; mobile uses a
-  modal sheet. Preserve student timer/save status, fullscreen fallback, question navigation,
+  modal sheet. Open the participation notice next to its trigger without moving the roster.
+  Preserve student timer/save status, fullscreen fallback, question navigation,
   pre-submission summary and confirmed submission after acknowledged saves.
 - **Personal review:** retain 15-minute expiry, one open correction, two-column option order,
   mobile icon placement, text/icon feedback, focus/visibility/print hiding and clearing private
