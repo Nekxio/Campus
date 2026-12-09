@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { idSchema } from '../../domain/contracts.js';
 import type { QuizGradeReceipt, QuizGradeWrite } from '../../domain/quiz-content.js';
 import { importFingerprint } from '../../domain/module-import.js';
-import { quizRoomOpenSchema } from '../../domain/quiz-session.js';
+import { quizRoomOpenSchema, quizRosterLimit } from '../../domain/quiz-session.js';
 import type {
 	QuizRetakeCreate,
 	QuizDelegatedRoomGuard,
@@ -48,6 +48,10 @@ type QuizRun = typeof quizRuns.$inferSelect;
 type GradeBaseline = Awaited<ReturnType<typeof getQuizGradeBaselines>>[number];
 type FollowUpCandidate = { baseline: GradeBaseline; kind: 'ungraded' | 'absence' };
 const conflict: () => never = () => error(409, 'La salle ou les notes ont changé. Actualisez avant de réessayer.');
+
+const requireQuizRosterCapacity = (size: number) => {
+	if (size > quizRosterLimit) error(422, `Une salle de quiz peut accueillir jusqu’à ${quizRosterLimit} étudiants.`);
+};
 
 const requirePublishedQuizContext = async (db: Pick<Database, 'select'>, contextId: string) => {
 	const [link] = await db
@@ -198,6 +202,7 @@ export const openQuizRoom = async (
 				.limit(1);
 			if (previous) conflict();
 		}
+		requireQuizRosterCapacity(selected.length);
 		const [created] = await tx
 			.insert(quizRuns)
 			.values({
@@ -400,6 +405,7 @@ const freezeStartingCohort = async (
 				)
 			: baselines;
 		if (!expected.length) error(422, 'Ajoutez les étudiants de cette classe avant de lancer le quiz.');
+		requireQuizRosterCapacity(expected.length);
 		const roster = getChangedReviewedRoster(expected, reviewedRoster);
 		if (roster) return { run, roster };
 		const [reserved] = await tx

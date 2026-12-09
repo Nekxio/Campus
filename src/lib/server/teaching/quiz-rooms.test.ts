@@ -878,6 +878,34 @@ describe('quiz room orchestration', () => {
 		expect(await db.select().from(t.quizRuns)).toEqual([]);
 		expect(states.size).toBe(0);
 	});
+
+	it('rejects more than 200 students without creating a room or reserving a starting cohort', async () => {
+		const extraQuizId = await addQuiz();
+		const students = Array.from({ length: 201 - ids.students.length }, (_, index) => ({
+			id: crypto.randomUUID(),
+			classId: ids.currentClass,
+			name: `Fictional student ${index + 1}`,
+			position: ids.students.length + index
+		}));
+		await db.insert(t.students).values(students.slice(0, -1));
+		const first = opening();
+		const room = await openQuizRoom(db, roomFor, ids.teacher, first, now);
+		expect(room.participants).toHaveLength(200);
+		await db.insert(t.students).values(students.at(-1)!);
+		const oversized = { ...opening(), quizId: extraQuizId };
+		const limit = {
+			status: 422,
+			body: { message: 'Une salle de quiz peut accueillir jusqu’à 200 étudiants.' }
+		};
+		await expect(openQuizRoom(db, roomFor, ids.teacher, oversized, now)).rejects.toMatchObject(limit);
+		expect(states.has(oversized.id)).toBe(false);
+		await expect(
+			commandQuizRoom(db, roomFor, ids.teacher, first.id, { type: 'start', requestId: crypto.randomUUID() })
+		).rejects.toMatchObject(limit);
+		expect(await db.select().from(t.quizRuns)).toMatchObject([{ id: first.id, status: 'lobby' }]);
+		expect((await roomFor(first.id).teacherState()).participants).toHaveLength(200);
+	});
+
 	it('refuses a malformed publication snapshot before initializing a room', async () => {
 		await client.execute({
 			sql: 'UPDATE module_publication SET snapshot = ? WHERE context_id = ?',
