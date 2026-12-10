@@ -5,10 +5,12 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import ThemeSwitcher from './ThemeSwitcher.svelte';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
-	import { Separator } from '#lib/components/ui/separator/index.js';
+
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import SearchTrigger from '#lib/components/shared/SearchTrigger.svelte';
+	import { useWorkspaceNavigation } from '#lib/components/teaching/workspace-navigation.svelte.js';
 
 	let {
 		title = 'Mon espace',
@@ -26,6 +28,7 @@
 		actions?: Snippet;
 	} = $props();
 	const sidebar = Sidebar.useSidebar();
+	const navigation = useWorkspaceNavigation();
 	const expanded = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
 	const toggleLabel = $derived(
 		sidebar.isMobile
@@ -33,46 +36,42 @@
 				? 'Fermer la navigation'
 				: 'Ouvrir la navigation'
 			: expanded
-				? 'Masquer la navigation'
-				: 'Afficher la navigation'
+				? 'Réduire la navigation'
+				: 'Déployer la navigation'
 	);
 </script>
 
-<header class={cn('teacher-header flex min-h-16 shrink-0 items-center border-b bg-card', className)}>
-	<div class="header-controls flex w-full min-w-0 items-center gap-1 px-4 lg:gap-2 lg:px-6">
-		{@render navigationToggle()}
-		<Separator orientation="vertical" class="mx-2 data-vertical:h-4 data-vertical:self-auto" />
+<header class={cn('teacher-header', className)}>
+	{@render navigationToggle()}
+	<span class="toolbar-separator" aria-hidden="true"></span>
+	<div class="header-location">
 		{#if parentLink}<Button
 				href={parentLink.href}
+				aria-label={parentLink.label}
+				title={parentLink.label}
 				variant="ghost"
-				size="icon"
-				class="header-parent shrink-0 sm:h-auto sm:w-auto sm:gap-2 sm:px-3"
-				><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /><span class="sr-only sm:not-sr-only"
-					>{parentLink.label}</span
-				></Button
-			><Separator orientation="vertical" class="mx-1 hidden sm:block data-vertical:h-4 data-vertical:self-auto" />{/if}
-		<div class="flex min-w-0 flex-1 items-center gap-2">
-			{#if context}
-				<div class="min-w-0 py-2">{@render context()}</div>
-			{:else}
-				<span class="min-w-0 text-sm font-medium wrap-anywhere">{title}</span>
-			{/if}
-			<div class="flex size-4 shrink-0 items-center justify-center">
-				{#if navigating.to}<span role="status" class="flex text-muted-foreground"
-						><Spinner /><span class="sr-only">Chargement de la page…</span></span
-					>{/if}
-			</div>
-		</div>
-		{@render actions?.()}
-		{#if demo}<Badge variant="outline" class="shrink-0">Données fictives</Badge>{/if}
-		<ThemeSwitcher />
+				class="header-parent"><ArrowLeftIcon aria-hidden="true" /><span>{parentLink.label}</span></Button
+			><span class="crumb-divider" aria-hidden="true">/</span>{/if}
+		{#if context}<div class="header-context">{@render context()}</div>{:else}<span class="header-title" {title}
+				>{title}</span
+			>{/if}
+		{#if navigating.to}<span role="status" class="flex shrink-0"
+				><Spinner /><span class="sr-only">Chargement de la page…</span></span
+			>{/if}
 	</div>
+	{@render actions?.()}
+	<SearchTrigger
+		disabled={!navigation.commandsReady}
+		label="Rechercher dans Campus"
+		onclick={() => (navigation.commandsOpen = true)}
+	/>
+	{#if demo}<Badge variant="outline">Données fictives</Badge>{/if}
+	<ThemeSwitcher />
 </header>
-
 {#snippet navigationToggle()}
 	<Sidebar.Trigger
 		id={context ? 'context-sidebar-toggle' : 'sidebar-toggle'}
-		class="-ms-1 size-11"
+		class="nav-toggle"
 		aria-label={toggleLabel}
 		aria-expanded={expanded}
 	/>
@@ -81,23 +80,70 @@
 <style>
 	.teacher-header {
 		position: sticky;
+		z-index: 24;
 		top: 0;
-		z-index: 20;
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		min-height: var(--workspace-band-height);
+		padding-inline: clamp(0.65rem, 2.4vw, 2.25rem);
+		background: var(--card);
+		border-bottom: 1px solid var(--border);
+		container: toolbar / inline-size;
 	}
-	@media (max-width: 767px) {
+	.header-location {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		flex: 1;
+		gap: 0.45rem;
+	}
+	.header-location :global(.header-parent) {
+		min-width: 44px;
+		min-height: 44px;
+		font-size: 0.81rem;
+		padding-inline: 0.4rem;
+		color: var(--muted-foreground);
+	}
+	.toolbar-separator {
+		width: 1px;
+		height: 1.15rem;
+		background: var(--border);
+		margin-right: 0.25rem;
+	}
+	.crumb-divider {
+		color: var(--muted-foreground);
+	}
+	.header-title {
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+		font-weight: 550;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		min-width: 0;
+	}
+	.teacher-header :global(.nav-toggle) {
+		min-height: 44px;
+		min-width: 44px;
+	}
+	@container toolbar (max-width:38rem) {
+		.header-location :global(.header-parent span),
+		.crumb-divider {
+			display: none;
+		}
+		.header-location :global(.header-parent) {
+			padding: 0;
+		}
+		.toolbar-separator {
+			margin: 0;
+		}
+	}
+	@media (max-width: 47.99rem) {
 		.teacher-header {
-			min-height: calc(3.25rem + env(safe-area-inset-top, 0px));
-			padding-top: env(safe-area-inset-top, 0px);
-		}
-		.header-controls :global(.header-parent) {
-			max-width: 40%;
-			white-space: normal;
-			text-align: left;
-		}
-		.header-controls {
-			/* Include the trigger's negative inline margin in the safe-area clearance. */
-			padding-left: max(1rem, calc(env(safe-area-inset-left, 0px) + 0.25rem));
-			padding-right: max(1rem, env(safe-area-inset-right, 0px));
+			padding: env(safe-area-inset-top, 0px) max(0.6rem, env(safe-area-inset-right, 0px)) 0
+				max(0.6rem, env(safe-area-inset-left, 0px));
+			gap: 0.15rem;
 		}
 	}
 </style>

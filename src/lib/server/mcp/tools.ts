@@ -81,6 +81,7 @@ export function requiredToolScopes(name: string, input: unknown): McpScope[] {
 		typeof input === 'object'
 	) {
 		const value = input as Record<string, unknown>;
+		if (value.shareSaved === true) scopes.push('publications:sync');
 		const remove = value.remove;
 		if (
 			value.rubric ||
@@ -235,7 +236,15 @@ export function createRemoteMcp(
 		'patch_module_draft',
 		patchModuleImportSchema,
 		'Modifier précisément le brouillon privé avec les IDs et révisions lus. Les champs et éléments omis sont préservés ; les suppressions sont explicites. Rejouer une requête identique après réponse perdue ; relire après HTTP 409. Ne publie pas.',
-		(input, approval) => patchModule(db, principal.teacherId, input, approval),
+		(input, approval) =>
+			patchModule(
+				db,
+				principal.teacherId,
+				input,
+				approval,
+				'patch_module_draft',
+				principal.scopes.includes('publications:sync')
+			),
 		false,
 		true,
 		true

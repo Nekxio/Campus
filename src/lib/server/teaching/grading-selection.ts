@@ -1,3 +1,4 @@
+import { gradeReviewToken } from './grade-finalization.js';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -228,7 +229,8 @@ export const loadGradeWorkspace = async (db: Store, selection: ResolvedGradeWork
 		moduleId && workspace.contextId
 			? await getGradeGrid(db, moduleId, workspace.contextId)
 			: { rubric: null, students: [] };
-	return { ...grid, ...workspace };
+	const result = { ...grid, ...workspace };
+	return workspace.contextId ? { ...result, reviewToken: await gradeReviewToken(result) } : result;
 };
 
 export const getGradeWorkspace = async (

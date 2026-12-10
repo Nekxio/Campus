@@ -142,6 +142,9 @@ export const getOralWorkspace = async (
 		const assessment = rubric.assessments.find((a) => a.id === assessmentId)!;
 		return {
 			contextId,
+			...(rubric.contexts.find((item) => item.id === contextId)?.gradeFinalizedAt
+				? { finalizedAt: rubric.contexts.find((item) => item.id === contextId)?.gradeFinalizedAt }
+				: {}),
 			contextRevision: context.revision,
 			rubricRevision: rubric.module.revision,
 			module: { id: rubric.module.id, title: rubric.module.title },

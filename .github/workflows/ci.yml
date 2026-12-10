@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
-    branches: ['**', '!automation/**']
+    branches: [develop, main, 'release/**']
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -19,7 +20,7 @@ env:
   CI: true
   WRANGLER_SEND_METRICS: false
   CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: false
-  CAMPUS_EXTENDED_CHECKS: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/') || github.base_ref == 'develop' || github.base_ref == 'main' || startsWith(github.head_ref, 'release/') }}
+  CAMPUS_EXTENDED_CHECKS: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && (github.base_ref == 'develop' || github.base_ref == 'main' || startsWith(github.head_ref, 'release/'))) }}
 
 jobs:
   quality:
@@ -100,11 +101,13 @@ jobs:
         run: pnpm check:browser
 
       - name: Install Playwright Chromium
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         env:
           PLAYWRIGHT_BROWSERS_PATH: '0'
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run critical browser workflows
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         timeout-minutes: 8
         env:
           PLAYWRIGHT_BROWSERS_PATH: '0'
@@ -243,7 +246,7 @@ jobs:
   deploy:
     name: Deploy production
     needs: quality
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Nekxio/Campus' && needs.quality.result == 'success' && vars.COURSELY_PRODUCTION_ENABLED == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Nekxio/Campus' && needs.quality.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Deployment uses repository variables and secrets, without a GitHub environment.
@@ -280,7 +283,6 @@ jobs:
         env:
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
           COURSELY_QUALITY_RESULT: ${{ needs.quality.result }}
-          COURSELY_PRODUCTION_ENABLED: ${{ vars.COURSELY_PRODUCTION_ENABLED }}
 
       - name: Build without production secrets
         run: pnpm build
@@ -313,7 +315,6 @@ jobs:
         env:
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
           COURSELY_QUALITY_RESULT: ${{ needs.quality.result }}
-          COURSELY_PRODUCTION_ENABLED: ${{ vars.COURSELY_PRODUCTION_ENABLED }}
           CAMPUS_PRODUCTION_DATABASE_URL: ${{ vars.CAMPUS_PRODUCTION_DATABASE_URL }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
@@ -343,7 +344,6 @@ jobs:
         env:
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
           COURSELY_QUALITY_RESULT: ${{ needs.quality.result }}
-          COURSELY_PRODUCTION_ENABLED: ${{ vars.COURSELY_PRODUCTION_ENABLED }}
           CAMPUS_PRODUCTION_DATABASE_URL: ${{ vars.CAMPUS_PRODUCTION_DATABASE_URL }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}

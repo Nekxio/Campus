@@ -93,7 +93,7 @@ export const publicQuizListSchema = z.array(
 	z.object({
 		id: z.uuid(),
 		title: z.string(),
-		lessonId: z.uuid(),
+		lessonId: z.uuid().nullable(),
 		durationSeconds: z.int().positive(),
 		status: z.enum(['locked', 'lobby', 'running', 'closed']),
 		runId: z.uuid().nullable()
@@ -104,9 +104,7 @@ const roomSchema = z.object({
 	id: z.uuid(),
 	title: z.string(),
 	status: quizStatusSchema,
-	roster: z.array(z.object({ id: z.uuid(), name: z.string() })),
-	joined: z.boolean(),
-	preparedParticipantId: z.uuid().nullable().default(null)
+	joined: z.boolean()
 });
 export type StudentQuizRoom = z.infer<typeof roomSchema>;
 
@@ -126,7 +124,7 @@ export const readQuizRoom = async (path: string, request: typeof fetch = fetch) 
 	readQuizResponse(await request(path, { credentials: 'same-origin', cache: 'no-store' }), roomSchema);
 export const joinQuizRoom = async (
 	path: string,
-	participantId: string,
+	code: string,
 	fullscreenConfirmed: boolean,
 	request: typeof fetch = fetch,
 	locks: Pick<LockManager, 'request'> | null | undefined = globalThis.navigator?.locks
@@ -140,7 +138,7 @@ export const joinQuizRoom = async (
 				credentials: 'same-origin',
 				cache: 'no-store',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ participantId, fullscreenConfirmed })
+				body: JSON.stringify({ code, fullscreenConfirmed })
 			});
 		await readQuizResponse(await send('PUT'), z.object({ prepared: z.literal(true) }));
 		return readQuizResponse(await send('POST'), z.object({ joined: z.literal(true) }));

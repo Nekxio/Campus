@@ -28,7 +28,7 @@
 		bind:this={ref}
 		data-slot="native-select"
 		data-size={size}
-		class="h-10 min-h-10 w-full min-w-0 appearance-none rounded-control border border-transparent bg-card py-1 pr-8 pl-3 text-base transition-[color,box-shadow,background-color] outline-none select-none selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground focus-visible:border-ring disabled:pointer-events-none disabled:cursor-not-allowed aria-invalid:border-destructive data-[size=sm]:h-8 data-[size=sm]:min-h-8 md:text-sm"
+		class="h-10 min-h-10 w-full min-w-0 appearance-none rounded-control border border-transparent bg-card bg-none py-1 pr-8 pl-3 text-base transition-[color,box-shadow,background-color] outline-none select-none selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground focus-visible:border-ring disabled:pointer-events-none disabled:cursor-not-allowed aria-invalid:border-destructive data-[size=sm]:h-8 data-[size=sm]:min-h-8 md:text-sm"
 		{...restProps}
 	>
 		{@render children?.()}

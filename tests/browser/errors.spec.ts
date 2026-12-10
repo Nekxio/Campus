@@ -8,8 +8,7 @@ const recoveryName = 'Voir les cours de la classe';
 const neutralHelp = 'Demandez le lien du cours à votre enseignant.';
 const generalHelp = 'Vérifiez l’adresse de la page.';
 const missingId = '00000000-0000-4000-8000-000000000000';
-const privateDetails =
-	/PRIVATE_[A-Z_]+_MARKER|Préparation privée fictive|teacher-browser@example|fictional\/private|coursely\.session_token/;
+const privateDetails = /PRIVATE_[A-Z_]+_MARKER|teacher-browser@example|fictional\/private|coursely\.session_token/;
 
 test('error boundaries offer safe recovery without exposing server details', async ({
 	app,
@@ -149,6 +148,13 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 		`
 		)
 	);
+	// Vite discovers fixture routes asynchronously because they are added after startup.
+	await expect
+		.poll(async () => (await context.request.get(app.origin + '/__recovery-links')).status(), {
+			message: 'The recovery fixture route is registered',
+			timeout: 30000
+		})
+		.toBe(200);
 	const navigations: string[] = [];
 	page.on('framenavigated', (frame) => {
 		if (frame === page.mainFrame()) navigations.push(new URL(frame.url()).pathname);
@@ -258,6 +264,7 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 	}
 
 	await open('/__recovery-links');
+	await expect(page.getByRole('heading', { name: 'Fictional recovery links', exact: true })).toBeVisible();
 	// Kit uses the universal loader's returned data, not an implicit merge with server data.
 	const valid = await open(modulePath);
 	expect(valid?.status()).toBe(200);

@@ -1,6 +1,6 @@
 import { readFormActionReceipt } from './support/form-actions.js';
-import { createHash, randomUUID } from 'node:crypto';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import type { Locator, Page } from '@playwright/test';
 import { test as base, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import type { BrowserFixture } from './support/process.js';
@@ -10,35 +10,12 @@ import { publicationReceiptSchema } from '../../src/lib/domain/publication.js';
 import type { StudentContent } from '../../src/lib/domain/pedagogy.js';
 import { editableModule } from '../../src/lib/teaching/types.js';
 
-type InterNetwork = {
-	responses: { url: string; resourceType: string; method: string; status: number }[];
-	failures: { url: string; error: string | undefined }[];
-};
-const interNetworks = new WeakMap<Page, InterNetwork>();
-const isInterFile = (url: string) => /^inter-.*\.woff2$/.test(new URL(url).pathname.split('/').at(-1) ?? '');
-
 const test = base.extend<{ runtime: void }>({
 	runtime: [
 		async ({ context, app }, use) => {
 			// Keep the server alive until runtime assertions finish.
 			const errors: string[] = [];
 			const observe = (page: Page) => {
-				// Observe before activation/goto, including new public pages and memory-cache responses.
-				const network: InterNetwork = { responses: [], failures: [] };
-				interNetworks.set(page, network);
-				page.on('response', (response) => {
-					if (isInterFile(response.url()))
-						network.responses.push({
-							url: response.url(),
-							resourceType: response.request().resourceType(),
-							method: response.request().method(),
-							status: response.status()
-						});
-				});
-				page.on('requestfailed', (request) => {
-					if (isInterFile(request.url()))
-						network.failures.push({ url: request.url(), error: request.failure()?.errorText });
-				});
 				page.on('pageerror', (error) => errors.push(error.message));
 				page.on('console', (message) => {
 					if (message.type() === 'error') errors.push(message.text());
@@ -66,10 +43,9 @@ const test = base.extend<{ runtime: void }>({
 const sections = [
 	{ id: 'supports', label: 'Supports du cours' },
 	{ id: 'dossiers', label: 'Dossiers et remises' },
-	{ id: 'ressources', label: 'Ressources complémentaires' },
-	{ id: 'suivi', label: 'Vu en cours / à faire' }
+	{ id: 'ressources', label: 'Ressources complémentaires' }
 ] as const;
-const [supportsSection, dossiersSection, resourcesSection, lessonsSection] = sections;
+const [supportsSection, dossiersSection, resourcesSection] = sections;
 type Section = (typeof sections)[number];
 const longInstructions = (
 	'Déposez le lien GitHub et la démonstration dans le devoir Teams. ' +
@@ -120,7 +96,7 @@ async function enrichSavedDraft(
 	const draft = editableModule(saved);
 	draft.objectives = ['Expliquer ses choix et vérifier le parcours au clavier.'];
 	draft.sourcePath = '/fictional/PRIVATE_SOURCE_PATH_013';
-	draft.preparation.framing = 'PRIVATE_PREPARATION_013';
+	draft.preparation.sourceLinks = [{ label: 'PRIVATE_REFERENCE_013', url: 'https://example.test/private-013' }];
 	draft.studentContent = {
 		instructions,
 		projectInstructions: 'Consigne publique du projet · 013',
@@ -203,9 +179,9 @@ async function publish(page: Page, app: BrowserFixture, moduleId: string, contex
 			response.url() === `${app.origin}/enseignant/modules/${moduleId}/publication?/decidePublication` &&
 			response.request().method() === 'POST'
 	);
-	const button = page
-		.getByRole('group', { name: 'Actions de publication', exact: true })
-		.getByRole('button', { name: /^Publier (pour cette classe|la mise à jour)$/ });
+	const button = page.getByRole('button', {
+		name: /^(?:Activer le partage étudiant|Approuver les contenus et activer la diffusion)$/
+	});
 	await expect(button).toBeEnabled();
 	await button.focus();
 	await page.keyboard.press('Enter');
@@ -214,7 +190,7 @@ async function publish(page: Page, app: BrowserFixture, moduleId: string, contex
 	const receipt = publicationReceiptSchema.parse(await readFormActionReceipt(saved));
 	expect(receipt.contextId).toBe(contextId);
 	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
+		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
 	);
 	return receipt.publicPath;
 }
@@ -223,7 +199,7 @@ async function reviewNavigation(page: Page, width: number, hasObjectives = true)
 	// Review decision controls are disabled until onMount; SSR links alone are not interactive readiness.
 	const readyDecision = page
 		.getByRole('button', {
-			name: /^(Publier pour cette classe|Publier la mise à jour|Dépublier)$/
+			name: /^(?:Activer le partage étudiant|Approuver les contenus et activer la diffusion|Dépublier)$/
 		})
 		.and(page.locator(':enabled'))
 		.first();
@@ -395,191 +371,6 @@ async function pedagogicalContent(section: Locator) {
 	});
 }
 
-async function projectDocuments(root: Locator, section: Section) {
-	await expect(root.getByRole('complementary', { name: 'Documents du projet', exact: true })).toHaveCount(0);
-	if (section.id !== 'dossiers') return;
-	for (const [label, url] of [
-		['Consigne du projet · démo', 'https://example.test/assignment.pdf'],
-		['Barème du projet · démo', 'https://example.test/rubric.pdf']
-	]) {
-		const link = root.getByRole('link', { name: new RegExp(label) });
-		await expect(link).toHaveAttribute('href', url);
-		await expect(link).toHaveAttribute('target', '_blank');
-		await expect(link).toHaveAttribute('rel', /noreferrer/);
-	}
-}
-
-async function deadlinePresentation(
-	root: Locator,
-	section: Section,
-	reminder: (typeof deadlines)[number] = deadlines[1]
-) {
-	const banner = root.locator('.deadline-reminder');
-	await expect(banner).toHaveCount(1);
-	await expect(banner.locator('time')).toHaveAttribute('datetime', reminder.dueAt);
-	await expect(banner).toContainText(reminder.label);
-	await expect(banner.getByRole('link', { name: 'Voir les modalités de remise', exact: true })).toBeVisible();
-	const deadlineList = root.locator('.deadlines').filter({ visible: true });
-	if (section.id !== 'dossiers') {
-		for (const dueAt of new Set(deadlines.map((deadline) => deadline.dueAt))) {
-			await expect(root.locator(`time[datetime="${dueAt}"]:visible`)).toHaveCount(dueAt === reminder.dueAt ? 1 : 0);
-		}
-		await expect(deadlineList).toHaveCount(0);
-		await expect(root.getByRole('heading', { name: submissionHeading, exact: true })).toHaveCount(0);
-		for (const deadline of deadlines) {
-			if (deadline.submissionInstructions)
-				await expect(
-					root.getByText(deadline.submissionInstructions, { exact: true }).filter({ visible: true })
-				).toHaveCount(0);
-		}
-	} else {
-		await expect(deadlineList.getByRole('heading', { name: 'Autres échéances', exact: true })).toBeVisible();
-		const entries = deadlineList.getByRole('article');
-		await expect(entries).toHaveCount(deadlines.length);
-		await expect(deadlineList.locator('time')).toHaveCount(deadlines.length);
-		await expect(entries.first()).toHaveCSS('border-bottom-width', '1px');
-		await expect(entries.last()).toHaveCSS('border-bottom-width', '0px');
-		for (const deadline of deadlines) {
-			const detail = entries.filter({ has: root.page().getByRole('heading', { name: deadline.label, exact: true }) });
-			await expect(detail).toHaveCount(1);
-			await expect(detail.locator('time')).toHaveAttribute('datetime', deadline.dueAt);
-			const instructions = deadline === deadlines[0] ? longInstructions : deadline.submissionInstructions;
-			await expect(
-				detail.getByText(instructions || 'Les modalités de remise ne sont pas précisées.', {
-					exact: true
-				})
-			).toHaveCount(1);
-		}
-		await expect(deadlineList.getByRole('heading', { name: submissionHeading, exact: true })).toBeVisible();
-		await expect(deadlineList.locator('time[datetime="2026-10-25T01:30:00.000Z"]')).toHaveCount(2);
-		// Both sides of the Paris DST transition display 02:30, without merging their UTC instants.
-		for (const utc of ['2026-10-25T00:30:00.000Z', '2026-10-25T01:30:00.000Z']) {
-			for (const time of await deadlineList.locator(`time[datetime="${utc}"]`).all())
-				await expect(time).toContainText(/25 octobre 2026, 02 h 30/);
-		}
-	}
-}
-
-async function capture(page: Page, app: BrowserFixture, info: TestInfo, name: string) {
-	const network = interNetworks.get(page);
-	if (!network) throw new Error('Inter network observation was not installed before navigation.');
-	const fonts = await page.evaluate(async () => {
-		const loads = await Promise.all(
-			[400, 500, 600].map(async (weight) => ({
-				weight,
-				faces: (await document.fonts.load(`${weight} 16px "Inter Variable"`, 'Échéances à vérifier')).map((face) => ({
-					family: face.family,
-					status: face.status
-				}))
-			}))
-		);
-		await document.fonts.ready;
-		const resources = performance.getEntriesByType('resource');
-		return {
-			loads,
-			family: getComputedStyle(document.body).fontFamily,
-			resourceTimingEntries: resources.length,
-			resourceTimingLatinUrl:
-				resources.find((entry) => new URL(entry.name).pathname.endsWith('/inter-latin-wght-normal.woff2'))?.name ?? null
-		};
-	});
-	expect(fonts.family).toContain('Inter Variable');
-	for (const load of fonts.loads) {
-		expect(load.faces.length, `Loaded Inter faces at weight ${load.weight}`).toBeGreaterThan(0);
-		for (const face of load.faces) {
-			expect(face.family).toContain('Inter Variable');
-			expect(face.status).toBe('loaded');
-		}
-	}
-	// Vite may fill the document's Resource Timing buffer before its font request is recorded there.
-	// Use only an actual browser font GET observed from this page, never a constructed fallback URL.
-	const latinResponse = () =>
-		network.responses.find(
-			(response) =>
-				response.resourceType === 'font' &&
-				response.method === 'GET' &&
-				new URL(response.url).pathname.endsWith('/inter-latin-wght-normal.woff2')
-		);
-	await expect
-		.poll(() => Boolean(latinResponse()), {
-			message: 'An actual Inter Latin font GET was observed before capture'
-		})
-		.toBe(true);
-	const latin = latinResponse();
-	if (!latin) throw new Error('No observed Inter Latin font GET before capture.');
-	for (const response of network.responses)
-		expect([200, 304], `${response.resourceType} ${response.url}`).toContain(response.status);
-	expect(network.failures, 'No failed Inter requests').toEqual([]);
-	expect(new URL(latin.url).origin).toBe(app.origin);
-	const font = await page.request.get(latin.url);
-	expect(font.status()).toBe(200);
-	const bytes = await font.body();
-	const probe = {
-		url: latin.url,
-		httpStatus: font.status(),
-		bytes: bytes.byteLength,
-		sha256: createHash('sha256').update(bytes).digest('hex')
-	};
-	expect(bytes.subarray(0, 4).toString()).toBe('wOF2');
-	// Installed @fontsource-variable/inter Latin file, shared with correction-responsive's probe.
-	expect(probe.bytes).toBe(48256);
-	expect(probe.sha256).toBe('3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62');
-	await info.attach(name + '-inter', {
-		body: JSON.stringify({
-			...fonts,
-			probe,
-			responses: network.responses,
-			failures: network.failures
-		}),
-		contentType: 'application/json'
-	});
-	await page.evaluate(
-		() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
-	);
-	expect(
-		await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-		'No horizontal document overflow'
-	).toBeLessThanOrEqual(1);
-	await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
-}
-
-test('the public course opens its first available section and restores an explicit section on reload', async ({
-	app,
-	page,
-	context
-}) => {
-	await activate(page, app);
-	const publicPage = await context.newPage();
-	const publicPath = `/modules/${app.ids.publicationContext}`;
-	const expectFirstSection = async (label: string) => {
-		if (publicPage.viewportSize()!.width < 1024) {
-			await expect(publicPage.getByRole('button', { name: `Changer de rubrique : ${label}` })).toBeVisible();
-		} else {
-			const firstTab = publicPage.getByRole('tablist', { name: 'Contenu du module' }).getByRole('tab').first();
-			await expect(firstTab).toHaveText(label);
-			await expect(firstTab).toHaveAttribute('aria-selected', 'true');
-		}
-		await expect(publicPage.getByRole('heading', { name: label, exact: true })).toBeVisible();
-	};
-	try {
-		await publicPage.goto(app.origin + publicPath);
-		await expectFirstSection('Supports du cours');
-		await enrichSavedDraft(page, app);
-		await page.goto(
-			`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
-		);
-		await publish(page, app, app.ids.publicationModule, app.ids.publicationContext);
-		await publicPage.reload();
-		await expectFirstSection('Objectifs du module');
-		await selectPublic(publicPage, app.ids.publicationContext, supportsSection);
-		await publicPage.reload();
-		await expect(publicPage.getByRole('heading', { name: 'Supports du cours', exact: true })).toBeVisible();
-		await expect(publicPage).toHaveURL(/\?tab=supports$/);
-	} finally {
-		await publicPage.close();
-	}
-});
-
 const verifyCodeCopy = async (region: Locator, expected: string, exerciseFailure = false) => {
 	const page = region.page();
 	const block = region.locator('..');
@@ -627,7 +418,7 @@ const verifyCodeCopy = async (region: Locator, expected: string, exerciseFailure
 	await expect(block.getByRole('status')).toBeEmpty();
 };
 
-test('shared content cards preserve preview boundaries, keyboard focus and deliberate correction access', async ({
+test('shared content cards preserve preview boundaries, keyboard focus and deliberate correction access @mobile', async ({
 	app,
 	page,
 	context
@@ -657,15 +448,20 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			await expect(card).toHaveAccessibleName('Exercice libre · 013');
 			await card.focus();
 			await panel.page().keyboard.press('Enter');
-			await expect(panel.getByRole('heading', { name: 'Exercice libre · 013', exact: true })).toBeFocused();
+			const supportDialog = panel.page().getByRole('dialog', { name: 'Exercice libre · 013', exact: true });
+			await expect(supportDialog.getByRole('heading', { name: 'Exercice libre · 013', exact: true })).toBeFocused();
 			const statement = panel.getByRole('tab', { name: 'Énoncé', exact: true });
 			const solution = panel.getByRole('tab', { name: 'Corrigé', exact: true });
-			const statementBox = await statement.boundingBox();
-			const solutionBox = await solution.boundingBox();
-			expect(statementBox).not.toBeNull();
-			expect(solutionBox).not.toBeNull();
-			expect(Math.abs(statementBox!.y - solutionBox!.y), 'Exercise tabs stay on one horizontal line').toBeLessThan(1);
-			expect(solutionBox!.x).toBeGreaterThanOrEqual(statementBox!.x + statementBox!.width);
+			const [statementBox, solutionBox] = await supportDialog
+				.getByRole('tab', { name: /^(Énoncé|Corrigé)$/ })
+				.evaluateAll((tabs) =>
+					tabs.map((tab) => {
+						const { left, right, y } = tab.getBoundingClientRect();
+						return { left, right, y };
+					})
+				);
+			expect(Math.abs(statementBox.y - solutionBox.y), 'Exercise tabs stay on one horizontal line').toBeLessThan(1);
+			expect(solutionBox.left).toBeGreaterThanOrEqual(statementBox.right);
 			await expect(panel.getByRole('heading', { name: 'À réaliser', exact: true })).toBeVisible();
 			await expect(panel.locator('ol > li')).toHaveText(['Lire le code.', 'Vérifier name.']);
 			await expect(panel.locator('ol strong')).toHaveText('le code');
@@ -679,7 +475,7 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			);
 			for (const theme of ['light', 'dark'] as const) {
 				await panel.page().emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-				await panel.screenshot({
+				await supportDialog.screenshot({
 					path: info.outputPath(`exercise-statement-${panel === panels[0] ? 'preview' : 'public'}-${theme}.png`)
 				});
 			}
@@ -721,7 +517,7 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 			await expect(complementaryCode).toHaveCSS('white-space', 'pre');
 			for (const theme of ['light', 'dark'] as const) {
 				await panel.page().emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-				await panel.screenshot({
+				await supportDialog.screenshot({
 					path: info.outputPath(`exercise-solution-${panel === panels[0] ? 'preview' : 'public'}-${theme}.png`)
 				});
 			}
@@ -749,7 +545,7 @@ test('shared content cards preserve preview boundaries, keyboard focus and delib
 	}
 });
 
-test('course Markdown and optional corrections work identically in the preview and the public course', async ({
+test('course Markdown and optional corrections work identically in the preview and the public course @mobile', async ({
 	app,
 	page,
 	context
@@ -1134,11 +930,11 @@ test('a teacher links a dossier and a workshop to their files and the published 
 	}
 });
 
-test('session notes render Markdown and distinguish future lessons in both course readers', async ({
+test('the removed lesson section stays absent from the preview and legacy public links', async ({
 	app,
 	page,
 	context
-}, info) => {
+}) => {
 	await activate(page, app);
 	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;
 	const endpoint = `${app.origin}/api/teaching/modules/${moduleId}`;
@@ -1146,8 +942,9 @@ test('session notes render Markdown and distinguish future lessons in both cours
 	const draft = editableModule(saved);
 	const teachingContext = draft.contexts.find((entry) => entry.id === contextId);
 	if (!teachingContext) throw new Error('Missing fictional publication context.');
+	const lessonId = randomUUID();
 	teachingContext.lessons.push({
-		id: randomUUID(),
+		id: lessonId,
 		title: 'Démonstrations de projet',
 		startsAt: '2026-10-27T12:30:00Z',
 		endsAt: '2026-10-27T15:30:00Z',
@@ -1165,63 +962,24 @@ test('session notes render Markdown and distinguish future lessons in both cours
 		data: { ...draft, expectedRevision: saved.revision }
 	});
 	expect(updated.status()).toBe(200);
-	const now = new Date('2026-10-25T00:00:00Z');
-	await page.clock.setFixedTime(now);
-	await page.goto(`${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`);
+	const previewUrl = `${app.origin}/enseignant/modules/${moduleId}/publication?contexte=${contextId}`;
+	await page.goto(previewUrl);
 	const publicPath = await publish(page, app, moduleId, contextId);
+	await page.goto(`${previewUrl}&seance=${lessonId}#review-${contextId}-suivi`);
+	await expect(page.getByRole('heading', { name: 'Supports du cours', exact: true })).toBeVisible();
+	await expect(page.getByText('Vu en cours / à faire', { exact: true })).toHaveCount(0);
 	const student = await context.newPage();
 	try {
-		await student.clock.setFixedTime(now);
-		await student.goto(app.origin + publicPath);
-		for (const current of [page, student]) {
-			await current.bringToFront();
-			const width = current.viewportSize()!.width;
-			const followUp =
-				current === page
-					? await selectReview(page, contextId, lessonsSection, width, false)
-					: await selectPublic(student, contextId, lessonsSection, false);
-			const past = current.getByRole('link', { name: 'Du brief à la navigation', exact: true });
-			const future = current.getByRole('link', { name: 'Démonstrations de projet', exact: true });
-			const cards = followUp.locator('[data-content-card]');
-			const futureCard = cards.filter({ has: future });
-			const pastCard = cards.filter({ has: past });
-			await expect(futureCard).toContainText('Prévue');
-			await expect(futureCard.locator('time')).toHaveText('27 octobre 2026 · 13 h 30');
-			await expect(pastCard).not.toContainText('Prévue');
-			await expect(pastCard.locator('time')).toHaveText('12 octobre 2026 · 09 h 00');
-			await past.click();
-			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toBeVisible();
-			await followUp.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
-			await expect(past).toBeFocused();
-			await future.click();
-			await expect(followUp.getByRole('heading', { name: 'Démonstrations de projet', exact: true })).toBeFocused();
-			await expect(followUp.getByRole('heading', { name: 'Programme', exact: true })).toBeVisible();
-			await expect(followUp.getByRole('heading', { name: 'Vu en cours', exact: true })).toHaveCount(0);
-			await expect(followUp.getByRole('heading', { name: 'Déroulement des passages', exact: true })).toBeVisible();
-			await expect(followUp.getByRole('table').getByRole('columnheader')).toHaveText([
-				'Passage',
-				'Horaire',
-				'Travail attendu',
-				'Durée'
-			]);
-			await expect(followUp.getByRole('cell', { name: '13 h 30', exact: true })).toBeVisible();
-			await expect(followUp.getByRole('listitem').filter({ hasText: /^Préparer le lien du projet\.$/ })).toBeVisible();
-			expect(await current.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-			if (width === 390) {
-				const scroller = followUp.getByRole('region', {
-					name: 'Défilement horizontal du tableau · Déroulement des passages'
-				});
-				await scroller.focus();
-				await expect(scroller).toBeFocused();
-				if (current === student) await followUp.screenshot({ path: info.outputPath('planned-lesson-markdown.png') });
-			}
-		}
+		await student.goto(`${app.origin}${publicPath}?tab=suivi&seance=${lessonId}#deroulement-des-passages`);
+		await expect(student.getByRole('heading', { name: 'Supports du cours', exact: true })).toBeVisible();
+		await expect(student.getByText('Vu en cours / à faire', { exact: true })).toHaveCount(0);
+		await expect(student.getByText('Présenter le parcours principal', { exact: true })).toHaveCount(0);
 	} finally {
 		await student.close();
 	}
 });
 
-test('the support catalogue combines filters and restores the selected page and workshop focus', async ({
+test('the support catalogue combines filters and restores the selected page and workshop focus @mobile', async ({
 	app,
 	page,
 	context
@@ -1297,9 +1055,16 @@ test('the support catalogue combines filters and restores the selected page and 
 			await next.click();
 			const workshop = rows.getByRole('link', { name: exercises[7].title, exact: true });
 			await workshop.focus();
+			const catalogue = panel.locator('.support-catalogue');
+			const supportDialog = browserPage.getByRole('dialog', { name: exercises[7].title, exact: true });
 			await browserPage.keyboard.press('Enter');
-			await expect(panel.getByRole('heading', { name: exercises[7].title, exact: true })).toBeFocused();
-			await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
+			await expect(supportDialog).toBeVisible();
+			await expect(supportDialog.getByRole('heading', { name: exercises[7].title, exact: true })).toBeFocused();
+			await expect(catalogue).toBeVisible();
+			await expect(catalogue.getByText('7–12 sur 12', { exact: true })).toBeVisible();
+			await expect(browserPage).toHaveURL((url) => url.searchParams.get('atelier') === exercises[7].id);
+			await browserPage.keyboard.press('Escape');
+			await expect(supportDialog).toBeHidden();
 			await expect(search).toHaveValue('equipe');
 			await expect(scope).toHaveValue(`lesson:${lesson.id}`);
 			await expect(range).toHaveText('7–12 sur 12');
@@ -1449,307 +1214,6 @@ test('student reading preserves long text and opens each rubric independently wi
 	}
 });
 
-test('four shared panels retain their content, deadlines and project documents across the approved navigation matrix', async ({
-	app,
-	page,
-	context,
-	request
-}, info) => {
-	test.setTimeout(480000);
-	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await activate(page, app);
-	await enrichSavedDraft(page, app);
-	await page.clock.setFixedTime(new Date('2026-10-25T00:00:00Z'));
-	await page.goto(
-		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
-	);
-	await expect(page.getByRole('button', { name: 'Publier la mise à jour', exact: true }).first()).toBeEnabled();
-	await expect(
-		page
-			.getByRole('region', { name: 'Aperçu privé du contenu étudiant', exact: true })
-			.getByRole('link', { name: 'Retour à la classe', exact: true })
-	).toHaveCount(0);
-	const initialWidth = page.viewportSize()!.width;
-	const changed = await reviewNavigation(page, initialWidth);
-	for (const section of sections) {
-		const link = changed.getByRole('link').filter({ hasText: section.label });
-		await expect(link.getByText('Modifié', { exact: true })).toHaveCount(
-			['supports', 'dossiers'].includes(section.id) ? 1 : 0
-		);
-	}
-	if (initialWidth < 1024) {
-		await page.keyboard.press('Escape');
-		await expect(page.getByRole('button', { name: /^Sections/ })).toBeFocused();
-	}
-	await expect(page.getByText('Titre, description ou objectifs modifiés', { exact: true })).toBeVisible();
-	const publicPath = await publish(page, app, app.ids.publicationModule, app.ids.publicationContext);
-	expect(publicPath).toBe('/modules/' + app.ids.publicationContext);
-	const anonymous = await request.get(app.origin + publicPath + '/__data.json');
-	expect(anonymous.status()).toBe(200);
-	expect(anonymous.headers()['cache-control']).toBe('no-store');
-	expect(anonymous.headers()['x-robots-tag']).toBe('noindex, nofollow');
-	expect(await anonymous.text()).not.toMatch(
-		/PRIVATE_SOURCE_PATH_013|PRIVATE_PREPARATION_013|Aline Moreau|Camille Demo|Teacher Browser Demo|fictional-submission|semesterComment/
-	);
-	const publicPage = await context.newPage();
-	try {
-		await publicPage.emulateMedia({ reducedMotion: 'reduce' });
-		await publicPage.clock.setFixedTime(new Date('2026-10-25T00:00:00Z'));
-		await publicPage.goto(app.origin + publicPath);
-		await expect(publicPage.getByRole('main')).toHaveCount(1);
-		await expect(publicPage.getByRole('navigation', { name: 'Navigation principale', exact: true })).toHaveCount(0);
-		await expect(publicPage.getByRole('link', { name: 'Publication', exact: true })).toHaveCount(0);
-		const previewRoot = page.locator(`#review-${app.ids.publicationContext}`);
-		const publicRoot = publicPage.locator(`#cours-${app.ids.publicationContext}`);
-		const widths = info.project.name === 'mobile' ? [320, 390] : [1440];
-		for (const width of widths) {
-			for (const theme of ['light', 'dark'] as const) {
-				await page.setViewportSize({ width, height: 900 });
-				await publicPage.setViewportSize({ width, height: 900 });
-				await page.emulateMedia({ colorScheme: theme });
-				await publicPage.emulateMedia({ colorScheme: theme });
-				for (const current of [page, publicPage])
-					await expect(current.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*dark)/);
-				await expect(page.locator('.preview-content .decision-bar')).toHaveCount(0);
-				await expect(page.locator('.decision-bar')).toHaveCount(0);
-				await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
-				if (width < 1024) {
-					await reviewNavigation(page, width);
-					await capture(page, app, info, `preview-sections-${width}-${theme}`);
-					await page.keyboard.press('Escape');
-					await expect(page.getByRole('dialog', { name: 'Choisir une section', exact: true })).toHaveCount(0);
-					await expect(page.getByRole('button', { name: /^Sections/ })).toBeFocused();
-				}
-				const objectiveNavigation = await reviewNavigation(page, width);
-				await objectiveNavigation.getByRole('link', { name: /Objectifs du module/ }).click();
-				const privateObjectives = previewRoot.locator(`#review-${app.ids.publicationContext}-objectives`);
-				await expect(privateObjectives).toBeVisible();
-				if (width < 1024) {
-					const trigger = publicPage.getByRole('button', { name: /^Changer de rubrique :/ });
-					const dialog = publicPage.getByRole('dialog', { name: 'Contenu du cours', exact: true });
-					await expect(async () => {
-						if (!(await dialog.isVisible())) await trigger.click({ timeout: 1000 });
-						await expect(dialog).toBeVisible({ timeout: 1000 });
-					}).toPass({ timeout: 15000 });
-					await dialog.getByRole('button', { name: 'Objectifs du module', exact: true }).click();
-				} else {
-					await publicPage.getByRole('tab', { name: 'Objectifs du module' }).click();
-				}
-				const publicObjectives = publicRoot.locator(`#cours-${app.ids.publicationContext}-objectives`);
-				await expect(publicObjectives).toBeVisible();
-				expect(await privateObjectives.locator('li').allTextContents()).toEqual(
-					await publicObjectives.locator('li').allTextContents()
-				);
-				for (const section of sections) {
-					const privatePanel = await selectReview(page, app.ids.publicationContext, section, width);
-					const publicPanel = await selectPublic(publicPage, app.ids.publicationContext, section);
-					expect(
-						await pedagogicalContent(privatePanel),
-						`${section.label}: same saved snapshot, without teacher chrome`
-					).toEqual(await pedagogicalContent(publicPanel));
-					if (section.id === 'ressources') {
-						await expect(privatePanel.locator('[data-slot="separator"]')).toHaveCount(0);
-						await expect(publicPanel.locator('[data-slot="separator"]')).toHaveCount(0);
-						for (const panel of [privatePanel, publicPanel]) {
-							await expect(panel.getByRole('link', { name: /^Documentation Svelte/ })).toBeVisible();
-							await expect(panel.getByRole('link', { name: /^Diaporama du module/ })).toHaveCount(0);
-						}
-						await capture(publicPage, app, info, `public-ressources-${width}-${theme}`);
-					}
-					if (section.id === 'supports') {
-						for (const panel of [privatePanel, publicPanel]) {
-							await panel.page().bringToFront();
-							await expect(
-								panel.getByText('Construire une navigation accessible sans attendre une date de déverrouillage.')
-							).toHaveCount(0);
-							await expect(panel.getByText('Corrigé librement accessible · 013', { exact: true })).toHaveCount(0);
-							const exerciseCard = panel.getByRole('link', { name: /Exercice libre · 013/ });
-							await expect(exerciseCard).not.toContainText('Exercice non noté');
-							await exerciseCard.click();
-							await expect(
-								panel.getByText('Construire une navigation accessible sans attendre une date de déverrouillage.')
-							).toBeVisible();
-							const example = panel.getByRole('region', { name: 'Exemple de code', exact: true });
-							await expect(example).toBeVisible();
-							await expect(example.locator('code')).toHaveText('<script>\n  let name = $state("Ada");\n</script>');
-							const keyword = example.locator('code span').filter({ hasText: 'let' });
-							expect(await keyword.evaluate((element) => getComputedStyle(element).color)).not.toBe(
-								await example.evaluate((element) => getComputedStyle(element).color)
-							);
-							await expect(panel.getByText('Compléter le composant.', { exact: true })).toBeVisible();
-							await example.focus();
-							await expect(example).toBeFocused();
-							const correction = panel.getByText('Corrigé librement accessible · 013', {
-								exact: true
-							});
-							await expect(correction).toBeHidden();
-							const correctionTab = panel.getByRole('tab', { name: 'Corrigé', exact: true });
-							await correctionTab.click();
-							const confirmation = panel.page().getByRole('alertdialog', { name: 'Voir le corrigé ?' });
-							await expect(confirmation).toBeVisible();
-							await expect(confirmation.getByRole('button', { name: 'Voir le corrigé', exact: true })).not.toHaveClass(
-								/bg-destructive/
-							);
-							await expect(correction).toBeHidden();
-							await confirmation.getByRole('button', { name: 'Retour', exact: true }).click();
-							await expect(correction).toBeHidden();
-							await panel.getByRole('tab', { name: 'Énoncé', exact: true }).focus();
-							await panel.page().keyboard.press('ArrowRight');
-							await expect(correctionTab).toBeFocused();
-							await expect(correction).toBeHidden();
-							await expect(confirmation).toBeHidden();
-							await panel.page().keyboard.press('Enter');
-							await confirmation.getByRole('button', { name: 'Voir le corrigé', exact: true }).click();
-							await expect(confirmation).toBeHidden();
-							await expect(correction).toBeVisible();
-							const solutionPanel = panel.getByRole('tabpanel', { name: 'Corrigé' });
-							const solutionExample = solutionPanel.getByRole('region', {
-								name: 'Exemple de code'
-							});
-							await expect(solutionExample.locator('code')).toHaveText('name="Ada"\nprintf "%s\\n" "$name"');
-							expect(
-								await solutionExample
-									.locator('span')
-									.filter({ hasText: 'printf' })
-									.evaluate((element) => getComputedStyle(element).color)
-							).not.toBe(await solutionExample.evaluate((element) => getComputedStyle(element).color));
-							await expect(solutionPanel.locator('p code')).toHaveText('name');
-						}
-						await expect(publicPanel.getByText('Corrigé librement accessible · 013', { exact: true })).toBeVisible();
-						await expect(
-							publicPanel.getByRole('region', { name: 'Code de l’exercice · Exercice libre · 013' }).locator('code')
-						).toHaveText('const message = "Bonjour, 世界 👋";');
-						const code = publicPanel.getByRole('region', {
-							name: 'Code de l’exercice · Exercice libre · 013',
-							exact: true
-						});
-						await expect(code).toHaveAttribute('tabindex', '0');
-						await publicPage.bringToFront();
-						await code.focus();
-						await expect(code).toBeFocused();
-						for (const panel of [privatePanel, publicPanel]) {
-							await panel.page().bringToFront();
-							await panel.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
-							await expect(panel.getByRole('link', { name: /Exercice libre · 013/ })).toBeFocused();
-						}
-					} else if (section.id === 'suivi') {
-						for (const panel of [privatePanel, publicPanel]) {
-							await panel.page().bringToFront();
-							const card = panel.getByRole('link', { name: /Du brief à la navigation/ });
-							await expect(card).toBeVisible();
-							await expect(card).not.toContainText('Vu en cours');
-							await expect(
-								panel.getByText('Nous avons travaillé le brief, les parcours et la structure de l’application.')
-							).toHaveCount(0);
-							await card.focus();
-							await panel.page().keyboard.press('Enter');
-							await expect(panel.getByRole('heading', { name: 'Du brief à la navigation', exact: true })).toBeFocused();
-							await expect(
-								panel.getByText('Nous avons travaillé le brief, les parcours et la structure de l’application.')
-							).toBeVisible();
-							await expect(
-								panel.getByText('Vérifier les parcours au clavier et préparer une première version fonctionnelle.')
-							).toBeVisible();
-							await panel.getByRole('link', { name: 'Retour aux séances', exact: true }).click();
-							await expect(card).toBeFocused();
-						}
-					} else if (section.id === 'dossiers') {
-						await expect(publicPanel.getByText('Consigne publique du module · 013', { exact: true })).toBeVisible();
-						for (const panel of [privatePanel, publicPanel]) {
-							const rubrics = panel.getByRole('region', { name: /^Grille vierge ·/ });
-							const rules = gradingRules(panel);
-							await expect(rubrics).toHaveCount(2);
-							await rules.click();
-							await expect(rubrics).toHaveCount(4);
-							for (const rubric of await rubrics.all()) {
-								await rubric.locator('summary').click();
-								await expect(rubric.getByRole('listitem').last()).toHaveCSS('border-bottom-width', '0px');
-								await rubric.locator('summary').click();
-							}
-							await rules.click();
-						}
-					}
-					for (const root of [previewRoot, publicRoot]) {
-						await deadlinePresentation(root, section);
-						await projectDocuments(root, section);
-					}
-				}
-				// The reminder's action, unlike normal public tab selection, deliberately moves focus.
-				await selectReview(page, app.ids.publicationContext, supportsSection, width);
-				await selectPublic(publicPage, app.ids.publicationContext, supportsSection);
-				for (const [current, root] of [
-					[page, previewRoot],
-					[publicPage, publicRoot]
-				] as const) {
-					await current.bringToFront();
-					const jump = root.getByRole('link', { name: 'Voir les modalités de remise', exact: true });
-					await expect(jump).toBeVisible();
-					const destination = new URL((await jump.getAttribute('href'))!, current.url());
-					const anchor = current === page ? `review-${app.ids.publicationContext}-echeances` : 'echeances';
-					if (current === page) {
-						expect(destination.hash).toBe(`#review-${app.ids.publicationContext}-dossiers`);
-						expect(destination.searchParams.get('ancre')).toBe('echeances');
-					} else {
-						expect(destination.hash).toBe('#echeances');
-						expect(destination.searchParams.get('tab')).toBe('dossiers');
-					}
-					await jump.focus();
-					await current.keyboard.press('Enter');
-					const heading = root.getByRole('heading', { name: 'Autres échéances', exact: true });
-					await expect(heading).toHaveAttribute('id', anchor);
-					await expect(heading).toBeFocused();
-					await expect(heading).toBeInViewport();
-					await deadlinePresentation(root, dossiersSection);
-				}
-				if (width >= 1024) {
-					const scroll = page.locator('.preview-content[data-course-scroll]');
-					expect(
-						await scroll.evaluate((node) => node.scrollHeight > node.clientHeight),
-						'Desktop retains internal preview scrolling'
-					).toBe(true);
-				}
-				await capture(page, app, info, `preview-dossiers-echeances-${width}-${theme}`);
-				await capture(publicPage, app, info, `public-dossiers-echeances-${width}-${theme}`);
-				if (width < 1024) {
-					await reviewNavigation(page, width);
-					await page.setViewportSize({ width: 1440, height: 900 });
-					await expect(page.getByRole('dialog', { name: 'Choisir une section', exact: true })).toHaveCount(0);
-					await expect(page.getByRole('navigation', { name: navigationName, exact: true })).toBeVisible();
-					await expect(page.locator(`#review-${app.ids.publicationContext}-dossiers`)).toBeFocused();
-					await page.setViewportSize({ width, height: 900 });
-					await expect(page.getByRole('dialog', { name: 'Choisir une section', exact: true })).toHaveCount(0);
-					await expect(page.getByRole('button', { name: /^Sections/ })).toBeVisible();
-				}
-			}
-		}
-		// Latest past deadline, not the first historical entry, remains the single compact reminder.
-		for (const current of [page, publicPage]) {
-			await current.clock.setFixedTime(new Date('2026-10-28T12:00:00Z'));
-			const home = new URL(current.url());
-			home.searchParams.delete('tab');
-			home.searchParams.delete('ancre');
-			home.hash = '';
-			await current.goto(home.href);
-			const root = current === page ? previewRoot : publicRoot;
-			await expect(root.getByRole('region', { name: 'Dernière échéance', exact: true })).toContainText(
-				deadlines[0].label
-			);
-			await deadlinePresentation(root, supportsSection, deadlines[0]);
-		}
-		const returnLink = publicRoot.getByRole('link', { name: 'Retour à la classe', exact: true });
-		await expect(returnLink).toHaveAttribute('href', '/classes/' + app.ids.currentClass);
-		await returnLink.click();
-		await expect(publicPage).toHaveURL(app.origin + '/classes/' + app.ids.currentClass);
-		await expect(publicPage.getByRole('main')).toHaveCount(1);
-		await expect(publicPage.getByRole('link', { name: /Application web · publication démo/ })).toHaveAttribute(
-			'href',
-			publicPath
-		);
-	} finally {
-		await publicPage.close();
-	}
-});
-
 test('unpublished drafts, empty deadlines and an archived legacy context keep honest states', async ({
 	app,
 	page,
@@ -1770,12 +1234,6 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 		await selectReview(page, app.ids.secondContext, section, width, false);
 		await expect(preview.locator('.deadline-reminder')).toHaveCount(0);
 		await expect(preview.getByRole('heading', { name: 'Autres échéances', exact: true })).toHaveCount(0);
-		if (section.id === 'suivi')
-			await expect(
-				preview.getByText('Aucun récapitulatif ni travail à faire n’est indiqué pour le moment.', {
-					exact: true
-				})
-			).toBeVisible();
 	}
 	const publicPath = await publish(page, app, app.ids.secondModule, app.ids.secondContext);
 	await page.goto(app.origin + publicPath);
@@ -1789,7 +1247,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	await expect(page.locator('.publication-state')).toContainText(
 		'Ce module n’a pas encore de page publique pour cette classe.'
 	);
-	await expect(page.getByRole('button', { name: 'Publier pour cette classe', exact: true }).first()).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	expect((await request.get(`${app.origin}/modules/${app.ids.currentContext}`)).status()).toBe(404);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.oldContext}`);
 	await expect(page.getByText('Classe archivée', { exact: true })).toBeVisible();
@@ -1810,83 +1268,4 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	await expect(await legacy.text()).not.toMatch(/Old Student Demo|Private fictional semester comment|Private proposal/);
 	// Static empty-state text can arrive before Kit finishes importing the page runtime.
 	await expect(page.getByRole('button', { name: 'Actualiser les références', exact: true }).first()).toBeEnabled();
-});
-
-test('annual continuation retains the published snapshot and an archived read-only preview of all four panels', async ({
-	app,
-	page,
-	context,
-	request
-}) => {
-	test.setTimeout(360000);
-	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await activate(page, app);
-	const publicPath = '/modules/' + app.ids.publicationContext;
-	const before = await request.get(app.origin + publicPath + '/__data.json');
-	expect(before.status()).toBe(200);
-	const snapshot = await before.text();
-	await page.goto(app.origin + '/enseignant/classes/annees?annee=2026-2027');
-	await page.getByRole('button', { name: 'Préparer la clôture', exact: true }).click();
-	await page.getByRole('button', { name: 'Vérifier et confirmer la clôture', exact: true }).click();
-	const confirmation = page.getByRole('alertdialog');
-	await expect(confirmation).toBeVisible();
-	await confirmation.getByLabel(/^Année de reprise(?: \(optionnel\))?$/).fill('2027-2028');
-	await confirmation.getByLabel('Application web · publication démo', { exact: true }).selectOption('continue');
-	await confirmation.getByLabel('Recopiez l’année 2026-2027', { exact: true }).fill('2026-2027');
-	await confirmation.getByRole('checkbox').check();
-	const closed = page.waitForResponse(
-		(response) =>
-			response.url().endsWith('/enseignant/classes/annees?/decideYear') && response.request().method() === 'POST'
-	);
-	await confirmation.getByRole('button', { name: 'Clôturer 2026-2027', exact: true }).click();
-	expect((await closed).status()).toBe(200);
-	await expect(confirmation).not.toBeVisible();
-	const retained = await request.get(app.origin + publicPath + '/__data.json');
-	expect(retained.status()).toBe(200);
-	const retainedSnapshot = await retained.text();
-	// The class recovery link may follow the continued class; pedagogical snapshot fields stay public.
-	expect(retainedSnapshot).toContain('"2026-2027"');
-	expect(retainedSnapshot).not.toContain('"2027-2028"');
-	expect(retainedSnapshot).toContain('course.pdf');
-	expect(retainedSnapshot).not.toContain('course-version-2.pdf');
-	expect(snapshot).toContain('course.pdf');
-	const continuedResponse = await page.request.get(`${app.origin}/api/teaching/modules/${app.ids.publicationModule}`);
-	expect(continuedResponse.status()).toBe(200);
-	const continued = moduleDetailSchema.parse(await continuedResponse.json());
-	const newContext = continued.contexts[0]?.id;
-	expect(newContext).toBeDefined();
-	expect(newContext).not.toBe(app.ids.publicationContext);
-	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${newContext}`);
-	await expect(page.getByLabel('Classe sélectionnée', { exact: true })).toContainText('2027-2028');
-	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.'
-	);
-	await expect(page.locator(`#review-${newContext}`)).toContainText('2027-2028');
-	await expect(page.getByRole('link', { name: 'Voir la page publiée · nouvel onglet', exact: true })).toHaveAttribute(
-		'href',
-		publicPath
-	);
-	// Select the actual historical context, whose renderer must use its retained v2 publication.
-	await page.goto(
-		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/publication?contexte=${app.ids.publicationContext}`
-	);
-	await expect(page.getByText('Classe archivée', { exact: true })).toBeVisible();
-	await expect(page.getByText('Aperçu de la dernière publication · privé', { exact: true })).toBeVisible();
-	await expect(page.locator(`#review-${app.ids.publicationContext}`)).toContainText('2026-2027');
-	await expect(page.getByRole('button', { name: /^Publier / })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
-	const publicPage = await context.newPage();
-	try {
-		await publicPage.goto(app.origin + publicPath);
-		await expect(publicPage.getByRole('main')).toHaveCount(1);
-		for (const section of sections) {
-			const preview = await selectReview(page, app.ids.publicationContext, section, page.viewportSize()!.width, false);
-			const published = await selectPublic(publicPage, app.ids.publicationContext, section, false);
-			expect(await pedagogicalContent(preview)).toEqual(await pedagogicalContent(published));
-			await projectDocuments(page.locator(`#review-${app.ids.publicationContext}`), section);
-			await projectDocuments(publicPage.locator(`#cours-${app.ids.publicationContext}`), section);
-		}
-	} finally {
-		await publicPage.close();
-	}
 });

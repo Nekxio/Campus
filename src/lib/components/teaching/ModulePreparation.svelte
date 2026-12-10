@@ -19,32 +19,9 @@
 	} = $props();
 </script>
 
-<SectionHeader
-	title="Notes privées"
-	description="Vos notes et références de travail restent dans l’espace enseignant."
-/>
+<SectionHeader title="Références privées" description="Réservées à l’espace enseignant." />
 <Field.FieldGroup class="mt-6 gap-6">
-	<EditorFields
-		id="module-framing"
-		label="Cadrage pédagogique"
-		required={false}
-		multiline
-		compact
-		{form}
-		name="preparation.framing"
-		maxlength={20000}
-	/>
-	<EditorFields
-		id="module-nextSteps"
-		label="Prochaines étapes"
-		required={false}
-		multiline
-		compact
-		{form}
-		name="preparation.nextSteps"
-		maxlength={20000}
-	/>
-	<details bind:open={referencesOpen} class="private-references group min-w-0">
+	<details bind:open={referencesOpen} class="group min-w-0">
 		<summary
 			class="flex min-h-11 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 			onpointerdown={retainActionPointer}
@@ -74,10 +51,3 @@
 		</Field.FieldGroup>
 	</details>
 </Field.FieldGroup>
-
-<style>
-	.private-references {
-		padding-block-start: 1.5rem;
-		border-block-start: 1px solid var(--border);
-	}
-</style>

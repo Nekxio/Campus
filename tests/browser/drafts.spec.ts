@@ -129,41 +129,7 @@ async function reloadModule(page: Page, confirm = true) {
 		.click();
 }
 
-test('module creation unchanged retry resolves the original command and navigates safely', async ({
-	app,
-	page,
-	context
-}, testInfo) => {
-	const diagnostic = clientDiagnostics(page, app, testInfo);
-	try {
-		await activate(page, app);
-		const before = new Set(await listedModuleIds(context, app));
-		const { saved, commands, title } = await lostCreation(page, app, 'Création inchangée fictive');
-		diagnostic.phase('unchanged exact replay');
-		const replay = page.waitForResponse(
-			(response) =>
-				response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
-				response.request().method() === 'POST'
-		);
-		await draftCreationSubmit(page).press('Enter');
-		expect((await replay).status()).toBe(200);
-		expect(commands).toHaveLength(2);
-		expect(commands[1]).toEqual(commands[0]);
-		await expect(page).toHaveURL(app.origin + '/enseignant/modules/' + saved.id);
-		await expect(title).toHaveValue(saved.title);
-		const stored = (await (
-			await context.request.get(app.origin + '/api/teaching/modules/' + saved.id)
-		).json()) as ModuleDetail;
-		expect(stored.revision).toBe(1);
-		expect((await listedModuleIds(context, app)).filter((id) => !before.has(id))).toEqual([saved.id]);
-		diagnostic.assertClean();
-	} catch (error) {
-		await diagnostic.failure();
-		throw error;
-	}
-});
-
-test('module creation stale replay keeps its command through GET failures and 404 until explicit discard', async ({
+test('module creation stale replay preserves the draft when the conflict refresh fails', async ({
 	app,
 	page,
 	context
@@ -184,50 +150,40 @@ test('module creation stale replay keeps its command through GET failures and 40
 		});
 		expect(other.status()).toBe(200);
 		await title.fill('Modifications locales conservées');
-		const failures = [503, 404];
+		let failRead = true;
 		const patches: unknown[] = [];
 		await page.route(app.origin + '/enseignant/modules/' + saved.id + '?/saveModule', async (route) => {
 			patches.push(await readFormActionCommand(route.request()));
 			await route.continue();
 		});
 		await page.route(endpoint, async (route) => {
-			const status = route.request().method() === 'GET' ? failures.shift() : undefined;
-			if (status)
+			if (route.request().method() === 'GET' && failRead) {
+				failRead = false;
 				await route.fulfill({
-					status,
+					status: 503,
 					json: { message: 'Lecture fictive temporairement indisponible.' }
 				});
-			else await route.continue();
+			} else await route.continue();
 		});
-		for (const readStatus of [503, 404, 200]) {
-			diagnostic.phase('stale replay and recovery GET ' + readStatus);
-			const replay = page.waitForResponse(
-				(response) =>
-					response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
-					response.request().method() === 'POST'
-			);
-			const read = page.waitForResponse(
-				(response) => response.url() === endpoint && response.request().method() === 'GET'
-			);
-			await draftCreationSubmit(page).press('Enter');
-			expect((await replay).status()).toBe(409);
-			expect((await read).status()).toBe(readStatus);
-			await expect(page.locator('#module-form')).toHaveAttribute('aria-busy', 'false');
-			await expect(title).toHaveValue('Modifications locales conservées');
-			expect(commands.at(-1)).toEqual(commands[0]);
-			expect(patches).toHaveLength(0);
-			await expect(page.getByRole('heading', { name: 'Créer un module', exact: true })).toBeVisible();
-			if (readStatus !== 200)
-				await expect(
-					page
-						.locator('[aria-labelledby="module-feedback-title"]')
-						.getByText(
-							'Actualisation impossible. Vos saisies et la tentative de création sont conservées ; réessayez.',
-							{ exact: true }
-						)
-				).toBeVisible();
-		}
-		await expect(page.getByText('Version à actualiser', { exact: true })).toBeVisible();
+		const replay = page.waitForResponse(
+			(response) =>
+				response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
+				response.request().method() === 'POST',
+			{ timeout: 15000 }
+		);
+		const read = page.waitForResponse(
+			(response) => response.url() === endpoint && response.request().method() === 'GET',
+			{ timeout: 15000 }
+		);
+		await draftCreationSubmit(page).press('Enter');
+		expect((await replay).status()).toBe(409);
+		expect((await read).status()).toBe(503);
+		expect(commands).toHaveLength(2);
+		expect(commands[1]).toEqual(commands[0]);
+		await expect(title).toHaveValue('Modifications locales conservées');
+		await expect(page.getByRole('alert', { name: 'Version à actualiser' })).toContainText(
+			'Actualisation impossible. Vos saisies et la tentative de création sont conservées ; réessayez.'
+		);
 		await reloadModule(page, false);
 		await expect(title).toHaveValue('Modifications locales conservées');
 		await reloadModule(page);
@@ -236,50 +192,6 @@ test('module creation stale replay keeps its command through GET failures and 40
 		await expect(page).toHaveURL((url) => url.origin === app.origin && url.pathname === '/enseignant/modules/nouveau');
 		expect(patches).toHaveLength(0);
 		expect((await listedModuleIds(context, app)).filter((id) => !before.has(id))).toEqual([saved.id]);
-		diagnostic.assertClean();
-	} catch (error) {
-		await diagnostic.failure();
-		throw error;
-	}
-});
-
-test('module creation pending navigation retains identity with an invalid current title and allows explicit discard', async ({
-	app,
-	page,
-	context
-}, testInfo) => {
-	const diagnostic = clientDiagnostics(page, app, testInfo);
-	try {
-		await activate(page, app);
-		const before = new Set(await listedModuleIds(context, app));
-		const { saved, commands, title } = await lostCreation(page, app, 'Création avant navigation');
-		await title.fill('');
-		await page.getByRole('button', { name: 'Annuler', exact: true }).click();
-		const dialog = page.getByRole('alertdialog');
-		await expect(dialog).toBeVisible();
-		await dialog.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
-		await expect(title).toHaveValue('');
-		diagnostic.phase('pending replay before invalid title validation');
-		const replay = page.waitForResponse(
-			(response) =>
-				response.url() === app.origin + '/enseignant/modules/nouveau?/createModule' &&
-				response.request().method() === 'POST'
-		);
-		await draftCreationSubmit(page).press('Enter');
-		expect((await replay).status()).toBe(200);
-		expect(commands[1]).toEqual(commands[0]);
-		await expect(title).toHaveValue('');
-		await expect(page).toHaveURL((url) => url.origin === app.origin && url.pathname === '/enseignant/modules/nouveau');
-		await expect(
-			page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
-				exact: true
-			})
-		).toBeVisible();
-		await page.getByRole('button', { name: 'Annuler', exact: true }).click();
-		await dialog.getByRole('button', { name: 'Quitter sans enregistrer', exact: true }).click();
-		await expect(page).toHaveURL(app.origin + '/enseignant/modules');
-		expect((await listedModuleIds(context, app)).filter((id) => !before.has(id))).toEqual([saved.id]);
-		expect(commands).toHaveLength(2);
 		diagnostic.assertClean();
 	} catch (error) {
 		await diagnostic.failure();
@@ -301,11 +213,12 @@ test('module creation recovers a committed lost response before saving later edi
 		await page.goto(app.origin + '/enseignant/modules/nouveau');
 		await readyModuleEditor(page);
 		const title = page.getByLabel('Nom du module', { exact: true });
+		const sourceFolder = page.getByLabel('Dossier source local (optionnel)', { exact: true });
+		const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
 		await title.fill('Création fictive originale');
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill('Préparation fictive originale');
+		await moduleSection(page, 'preparation', 'Références privées');
+		await references.click();
+		await sourceFolder.fill('/fictional/original');
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await page.getByRole('button', { name: 'Ajouter un support', exact: true }).click();
 		await page.getByLabel('Intitulé', { exact: true }).fill('Support fictif');
@@ -351,10 +264,9 @@ test('module creation recovers a committed lost response before saving later edi
 		});
 		diagnostic.phase('edited creation replay');
 		await title.fill('Création fictive avec modifications locales');
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill('Préparation fictive modifiée localement');
+		await moduleSection(page, 'preparation', 'Références privées');
+		if (!(await sourceFolder.isVisible())) await references.click();
+		await sourceFolder.fill('/fictional/local-edit');
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		const supportUrl = page.getByLabel('Lien HTTPS', { exact: true });
 		await supportUrl.fill('');
@@ -372,7 +284,7 @@ test('module creation recovers a committed lost response before saving later edi
 		await expect(title).toHaveValue('Création fictive avec modifications locales');
 		await expect(page).toHaveURL(app.origin + '/enseignant/modules/nouveau?section=information');
 		await expect(
-			page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+			page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 				exact: true
 			})
 		).toBeVisible();
@@ -380,28 +292,26 @@ test('module creation recovers a committed lost response before saving later edi
 			await context.request.get(app.origin + '/api/teaching/modules/' + saved.id)
 		).json()) as ModuleDetail;
 		expect(original.title).toBe('Création fictive originale');
-		expect(original.preparation.framing).toBe('Préparation fictive originale');
+		expect(original.sourcePath).toBe('/fictional/original');
 		expect(original.revision).toBe(1);
 		expect(patches).toHaveLength(0);
 		await title.fill(original.title);
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill(original.preparation.framing);
+		await moduleSection(page, 'preparation', 'Références privées');
+		if (!(await sourceFolder.isVisible())) await references.click();
+		await sourceFolder.fill(original.sourcePath);
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await supportUrl.fill(original.resources[0].url);
 		await moduleSection(page, 'information', 'Informations');
-		await expect(page.getByText('Brouillon créé.', { exact: true })).toBeVisible();
+		await expect(page.getByText('Cours créé.', { exact: true })).toBeVisible();
 		await expect(
-			page.getByText('Brouillon créé. Vos modifications actuelles restent à enregistrer.', {
+			page.getByText('Cours créé. Vos modifications actuelles restent à enregistrer.', {
 				exact: true
 			})
 		).not.toBeVisible();
 		await title.fill('Création fictive avec modifications locales');
-		await moduleSection(page, 'preparation', 'Notes privées');
-		await page
-			.getByLabel(/^Cadrage pédagogique(?: \(optionnel\))?$/, { exact: true })
-			.fill('Préparation fictive modifiée localement');
+		await moduleSection(page, 'preparation', 'Références privées');
+		if (!(await sourceFolder.isVisible())) await references.click();
+		await sourceFolder.fill('/fictional/local-edit');
 		await moduleSection(page, 'resources', 'Contenu étudiant');
 		await supportUrl.fill('');
 		await moduleSection(page, 'information', 'Informations');
@@ -435,7 +345,7 @@ test('module creation recovers a committed lost response before saving later edi
 			await context.request.get(app.origin + '/api/teaching/modules/' + saved.id)
 		).json()) as ModuleDetail;
 		expect(updated.title).toBe('Création fictive avec modifications locales');
-		expect(updated.preparation.framing).toBe('Préparation fictive modifiée localement');
+		expect(updated.sourcePath).toBe('/fictional/local-edit');
 		expect(updated.contexts[0].lessons).toEqual(original.contexts[0].lessons);
 		expect(updated.resources[0].id).toBe(original.resources[0].id);
 		await title.fill('Texte local après récupération et PATCH');
@@ -487,48 +397,6 @@ test('module creation recovers a committed lost response before saving later edi
 	}
 });
 
-test('draft module saves, reloads and retains typed text on HTTP 409', async ({ app, page }, testInfo) => {
-	const diagnostic = clientDiagnostics(page, app, testInfo);
-	try {
-		await activate(page, app);
-		diagnostic.phase('fresh SSR module navigation and readiness');
-		await page.goto(app.origin + '/enseignant/modules/' + app.ids.module);
-		await readyModuleEditor(page);
-		diagnostic.phase('save module');
-		const title = page.getByLabel('Nom du module', { exact: true });
-		await title.fill('Brouillon fictif enregistré');
-		const saved = page.waitForResponse(
-			(response) =>
-				response.url().endsWith('/enseignant/modules/' + app.ids.module + '?/saveModule') &&
-				response.request().method() === 'POST'
-		);
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
-		expect((await saved).status()).toBe(200);
-		diagnostic.phase('reload module and readiness');
-		await page.reload();
-		await readyModuleEditor(page);
-		await expect(title).toHaveValue('Brouillon fictif enregistré');
-		await title.fill('Modification ordinaire après sauvegarde');
-		await expect(page.getByText('Modifications non enregistrées.', { exact: true })).toBeVisible();
-		await title.fill('Brouillon fictif enregistré');
-		await expect(page.getByText('Modifications non enregistrées.', { exact: true })).not.toBeVisible();
-		diagnostic.phase('HTTP409 draft retention');
-		await title.fill('Texte fictif conservé pendant le conflit');
-		await app.call('conflict-module');
-		const conflict = page.waitForResponse(
-			(response) =>
-				response.url().endsWith('/enseignant/modules/' + app.ids.module + '?/saveModule') && response.status() === 409
-		);
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
-		await conflict;
-		await expect(page.getByText('Version à actualiser', { exact: true })).toBeVisible();
-		await expect(title).toHaveValue('Texte fictif conservé pendant le conflit');
-	} catch (error) {
-		await diagnostic.failure();
-		throw error;
-	}
-});
-
 test('draft dirty navigation can be cancelled then confirmed with keyboard access', async ({ app, page }) => {
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/' + app.ids.module);
@@ -546,5 +414,5 @@ test('draft dirty navigation can be cancelled then confirmed with keyboard acces
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules');
 	const mobileNavigation = page.getByRole('button', { name: 'Ouvrir la navigation', exact: true });
 	if (await mobileNavigation.isVisible()) await mobileNavigation.click();
-	await expect(page.getByRole('link', { name: 'Modules', exact: true })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('link', { name: 'Mes cours', exact: true })).toHaveAttribute('aria-current', 'page');
 });

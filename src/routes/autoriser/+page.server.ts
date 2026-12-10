@@ -23,7 +23,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			name: teacher.name,
 			issue:
 				cause.status === 400
-					? 'Votre décision ne peut plus être enregistrée. Relancez la connexion depuis Codex pour recevoir une nouvelle demande.'
+					? 'Votre décision ne peut plus être enregistrée. Relancez la connexion depuis l’application à l’origine de la demande pour recevoir une nouvelle demande.'
 					: 'La vérification de la demande est momentanément indisponible. Réessayez plus tard.'
 		};
 	}

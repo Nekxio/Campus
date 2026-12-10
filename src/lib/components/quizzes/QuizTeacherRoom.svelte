@@ -1,4 +1,5 @@
 <script lang="ts">
+	import QuizAdmissionCards from './QuizAdmissionCards.svelte';
 	import { isQuizSocketHeartbeat, startQuizSocketHeartbeat } from '#lib/quizzes/socket-heartbeat.js';
 	import { onMount, untrack } from 'svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
@@ -7,8 +8,10 @@
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import { z } from 'zod';
+	import { Popover } from 'bits-ui';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { quizAccessCodeSchema, formatQuizAccessCode } from '#lib/domain/quiz-admission.js';
 	import { quizDraftSchema } from '#lib/domain/quiz-content.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import { rosterHomonymNames, rosterNameKey, studentRosterMarker } from '#lib/domain/roster-import.js';
@@ -31,8 +34,8 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
-	import TeacherHeader from '#lib/components/teacher/TeacherHeader.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -60,6 +63,9 @@
 	let connection = $state<'connecting' | 'live' | 'paused'>('connecting');
 	let selectedId = $state<string | null>(null);
 	let detailOpen = $state(false);
+	let hydrated = $state(false);
+	let personalAccess = $state.raw<{ id: string; code: string } | null>(null);
+	let loadingAccess = $state<string | null>(null);
 	let detailTrigger: HTMLElement | undefined;
 	const wideScreen = new MediaQuery('(min-width: 1280px)');
 	let inspectorTop = $state(88);
@@ -81,6 +87,8 @@
 	let pending = $state(false);
 	let pendingCommand = $state.raw<QuizSessionCommand | null>(null);
 	let blocked = $state(false);
+	let abandonmentPending = $state(initial.abandonmentPending === true);
+	let initializationPending = $state(initial.initializationPending === true);
 	let refreshing = $state(false);
 	let confirmCommand = $state.raw<QuizSessionCommand | null>(null);
 	let confirmOpen = $state(false);
@@ -101,10 +109,40 @@
 	let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 	let stopped = false;
 	let retryCount = 0;
+	let rosterQuery = $state('');
+	let rosterFilter = $state('');
+	const filters = [
+		{ id: '', label: 'Toute la classe', states: [] },
+		{ id: 'admission', label: 'À admettre', states: ['not_joined', 'awaiting_admission'] },
+		{ id: 'ready', label: 'Prêts', states: ['lobby'] },
+		{ id: 'active', label: 'En cours', states: ['active'] },
+		{ id: 'incidents', label: 'Signalements', states: ['interrupted'] },
+		{ id: 'complete', label: 'Terminés', states: ['submitted', 'expired', 'closed'] },
+		{ id: 'absent', label: 'Absents', states: ['absent'] }
+	];
+	const filteredRoster = $derived.by(() => {
+		const filter = filters.find((entry) => entry.id === rosterFilter);
+		const query = rosterNameKey(rosterQuery);
+		return view.participants.filter(
+			(entry) =>
+				(!query || rosterNameKey(entry.name + ' ' + studentRosterMarker(entry.id)).includes(query)) &&
+				(!filter?.id ||
+					filter.states.includes(entry.status) ||
+					(filter.id === 'incidents' && entry.incidents.focus + entry.incidents.fullscreen > 0))
+		);
+	});
 	const homonyms = $derived(rosterHomonymNames(view.participants.map(({ name }) => name)));
 	const roomName = ({ id, name }: { id: string; name: string }) =>
 		homonyms.has(rosterNameKey(name)) ? `${name}, repère ${studentRosterMarker(id)}` : name;
 	const selected = $derived(view.participants.find((participant) => participant.id === selectedId));
+	const decisionName = $derived.by(() => {
+		const command = confirmCommand;
+		const person =
+			command && 'participantId' in command
+				? view.participants.find((entry) => entry.id === command.participantId)
+				: null;
+		return person ? roomName(person) : '';
+	});
 	const readyCount = $derived(view.participants.filter((participant) => participant.status === 'lobby').length);
 	const startReview = $derived({
 		revision: view.rosterRevision,
@@ -132,7 +170,11 @@
 		runId: initial.run.id
 	});
 	const busy = $derived(pending || !!pendingCommand || blocked);
+	const abandonDisabled = $derived(pending || !!pendingCommand || refreshing);
+	const abandoned = $derived(view.status === 'closed' && view.startedAt === null);
+	const followUpRunId = $derived(abandoned ? (initial.run.sourceRunId ?? initial.run.id) : initial.run.id);
 	const showDetail = (participantId: string, trigger: EventTarget | null) => {
+		personalAccess = null;
 		selectedId = participantId;
 		detailTrigger = trigger instanceof HTMLElement ? trigger : undefined;
 		detailOpen = true;
@@ -185,7 +227,7 @@
 	};
 	let stopHeartbeat: (() => void) | undefined;
 	const connect = () => {
-		if (stopped) return;
+		if (stopped || initializationPending) return;
 		clearTimeout(reconnectTimer);
 		if (socket) {
 			socket.onclose = null;
@@ -221,6 +263,7 @@
 		stopHeartbeat = startQuizSocketHeartbeat(current, interrupted);
 	};
 	onMount(() => {
+		hydrated = true;
 		if (initial.view.status === 'closed' && page.url.searchParams.get('nouvelle-salle') === '1') void showNewRoom();
 		connect();
 		const timer = setInterval(() => {
@@ -242,7 +285,12 @@
 		try {
 			const response = await fetch(endpoint, { credentials: 'same-origin' });
 			if (!response.ok) throw new Error('Unavailable room.');
-			acceptView(quizRoomPageSchema.parse(await response.json()).view);
+			const current = quizRoomPageSchema.parse(await response.json());
+			acceptView(current.view);
+			abandonmentPending = current.abandonmentPending === true;
+			const becameAvailable = initializationPending && !current.initializationPending;
+			initializationPending = current.initializationPending === true;
+			if (becameAvailable && view.status !== 'closed') connect();
 			blocked = false;
 			errorMessage = '';
 			notice = 'État de la salle actualisé.';
@@ -263,10 +311,21 @@
 				confirmQuizRoomCommand(initial.run.id, command, payload)
 			);
 			acceptView(result.view);
+			if (command.type === 'remove_lobby' || command.type === 'replace_device') personalAccess = null;
+			if (command.type === 'abandon_lobby') {
+				personalAccess = null;
+				blocked = false;
+				abandonmentPending = false;
+				initializationPending = false;
+			}
 			if (result.grades) grades = result.grades;
 			pendingCommand = null;
 			notice =
-				command.type === 'close' ? 'Quiz clôturé. Le transfert des notes a été vérifié.' : 'Décision enregistrée.';
+				command.type === 'close'
+					? 'Quiz clôturé. Le transfert des notes a été vérifié.'
+					: command.type === 'abandon_lobby'
+						? 'Salle abandonnée avant le départ.'
+						: 'Décision enregistrée.';
 		} catch (cause) {
 			errorMessage = cause instanceof Error ? cause.message : 'Action non confirmée. Réessayez.';
 			if (cause instanceof TeachingRequestError && command.type === 'add_time' && cause.fields.seconds)
@@ -287,15 +346,19 @@
 	const issue = (
 		command:
 			| Omit<Extract<QuizSessionCommand, { type: 'start' }>, 'requestId'>
-			| { type: 'close' }
+			| { type: 'close' | 'abandon_lobby' }
 			| {
-					type: 'admit_late' | 'interrupt' | 'remove_lobby' | 'remove_expected';
+					type: 'admit_late' | 'interrupt' | 'remove_lobby' | 'remove_expected' | 'replace_device';
 					participantId: string;
 			  }
 	) => {
-		if (busy) return;
+		if (command.type === 'abandon_lobby' ? abandonDisabled : busy) return;
 		const input: QuizSessionCommand = { ...command, requestId: crypto.randomUUID() };
-		if (['close', 'interrupt', 'remove_expected', 'remove_lobby'].includes(command.type)) {
+		if (
+			['close', 'abandon_lobby', 'interrupt', 'remove_expected', 'remove_lobby', 'replace_device'].includes(
+				command.type
+			)
+		) {
 			confirmCommand = input;
 			confirmOpen = true;
 		} else void execute(input);
@@ -318,6 +381,31 @@
 			expectedExtraSeconds: selected.extraSeconds
 		});
 	};
+	const revealAccess = async (id: string) => {
+		loadingAccess = id;
+		errorMessage = '';
+		try {
+			const response = await fetch(endpoint + '/admissions', {
+				method: 'POST',
+				credentials: 'same-origin',
+				cache: 'no-store',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ participantId: id })
+			});
+			if (!response.ok) throw new Error('Le code individuel est indisponible. Actualisez la salle et réessayez.');
+			const { code } = z.object({ code: quizAccessCodeSchema }).parse(await response.json());
+			if (selectedId === id && detailOpen) personalAccess = { id, code };
+		} catch (cause) {
+			if (selectedId === id) errorMessage = cause instanceof Error ? cause.message : 'Code indisponible.';
+		} finally {
+			if (loadingAccess === id) loadingAccess = null;
+		}
+	};
+	const copyPersonalLink = async (code: string) => {
+		const url = new SvelteURL(studentPath, window.location.origin);
+		url.hash = 'code=' + code;
+		await navigator.clipboard.writeText(url.href);
+	};
 	const copyLink = async () => {
 		errorMessage = '';
 		notice = '';
@@ -334,7 +422,9 @@
 		candidatesLoading = true;
 		candidatesError = '';
 		try {
-			const response = await fetch(`${endpoint}/candidates`, { credentials: 'same-origin' });
+			const response = await fetch(`/api/teaching/quiz-rooms/${followUpRunId}/candidates`, {
+				credentials: 'same-origin'
+			});
 			if (!response.ok) throw new Error('La liste des étudiants est indisponible. Réessayez.');
 			candidates = quizRoomCandidatesSchema.parse(await response.json());
 			$retakeData.participantIds = $retakeData.participantIds.filter((id) =>
@@ -370,13 +460,13 @@
 					id: crypto.randomUUID(),
 					quizId: quiz.id,
 					expectedQuizRevision: quiz.revision,
-					sourceRunId: initial.run.id,
+					sourceRunId: followUpRunId,
 					participantIds: [...checked.data.participantIds]
 				};
 			}
 			const opening = retakeInput;
 			const result = await retakeTransport.submit(
-				resolve('/enseignant/quiz/[runId]', { runId: initial.run.id }) + '?/createRetake',
+				resolve('/enseignant/quiz/[runId]', { runId: opening.sourceRunId }) + '?/createRetake',
 				opening,
 				(payload) => {
 					const projected = quizTeacherProjectionSchema.parse(payload);
@@ -408,61 +498,25 @@
 	});
 </script>
 
-<div
-	class="sticky top-0 z-20 hidden xl:block"
-	role="region"
-	aria-label="Contexte et commandes du quiz"
-	{@attach trackHeader}
->
-	<TeacherHeader
-		parentLink={{
-			href: resolve('/enseignant/modules/[moduleId]/quiz', { moduleId: initial.quiz.moduleId }),
-			label: 'Quiz du module'
-		}}
-	>
-		{#snippet context()}
-			<h1 class="truncate text-2xl leading-tight font-semibold tracking-tight" title={`Quiz : ${view.title}`}>
-				Quiz : {view.title}
-			</h1>
-			<p class="mt-1 max-w-prose text-sm leading-5 text-muted-foreground">
-				{classLabel}{initial.run.sourceRunId ? ' · Rattrapage' : ''} · {@render roomProgress()}
-			</p>
-		{/snippet}
-		{#snippet actions()}
-			<div class="flex shrink-0 items-center gap-3">
-				{@render studentLinks(true)}
-				{@render roomClock()}
-				{@render primaryAction()}
-			</div>
-		{/snippet}
-	</TeacherHeader>
-</div>
+{#snippet participationNotice()}
+	<PrivacyNotice>
+		Les noms, réponses, horaires et signalements servent au suivi et à l’évaluation du quiz. Les changements de fenêtre
+		et sorties du plein écran ne prouvent pas, à eux seuls, une fraude.
+	</PrivacyNotice>
+{/snippet}
 
-<section class="quiz-room flex flex-col gap-4 xl:px-10 xl:py-4">
-	<div class="flex flex-col gap-4 xl:hidden">
-		<a
-			class="inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-			href={resolve('/enseignant/modules/[moduleId]/quiz', { moduleId: initial.quiz.moduleId })}
-			><ArrowLeft class="size-4" />Quiz du module</a
-		>
-		<div class="flex flex-wrap items-start justify-between gap-4">
-			<div class="min-w-0 space-y-2">
-				<h1 class="page-title break-words">Quiz : {view.title}</h1>
-				<p class="text-sm text-muted-foreground">
-					{classLabel}{initial.run.sourceRunId ? ' · Rattrapage' : ''}
-				</p>
-			</div>
-			<div class="flex flex-wrap items-center gap-3">
-				{@render roomClock()}{@render primaryAction()}
-			</div>
+<section class="quiz-room">
+	<div class="room-toolbar" role="region" aria-label="Contexte et commandes du quiz" {@attach trackHeader}>
+		<div class="room-title">
+			<a href={resolve('/enseignant/modules/[moduleId]/quiz', { moduleId: initial.quiz.moduleId })}
+				><ArrowLeft aria-hidden="true" />Quiz du module</a
+			>
+			<h1>Quiz : {view.title}</h1>
+			<p>{classLabel}{initial.run.sourceRunId ? ' · Rattrapage' : ''}</p>
 		</div>
-		<div class="flex flex-wrap items-center justify-between gap-3 border-y py-3 text-sm">
-			<p class="text-muted-foreground">{@render roomProgress()}</p>
-			<div class="flex flex-wrap gap-2">
-				{@render studentLinks(false)}
-			</div>
-		</div>
+		<div class="room-live-actions">{@render roomClock()}{@render primaryAction()}</div>
 	</div>
+
 	{#if connection === 'paused' && view.status !== 'closed'}<Alert.Root
 			><CircleAlert /><Alert.Title>Le direct est interrompu</Alert.Title><Alert.Description
 				>Les réponses déjà confirmées restent enregistrées. L’état affiché peut être ancien.<Button
@@ -476,154 +530,221 @@
 				></Alert.Description
 			></Alert.Root
 		>{/if}
-	{#if errorMessage}<Alert.Root variant="destructive" role="alert"
-			><CircleAlert /><Alert.Title>Action à vérifier</Alert.Title><Alert.Description
-				><p>{errorMessage}</p>
-				<div class="mt-3 flex flex-wrap gap-2">
-					{#if pendingCommand}<Button
-							variant="outline"
-							disabled={pending}
-							onclick={() => pendingCommand && execute(pendingCommand)}
-							>{#if pending}<Spinner data-icon="inline-start" />{/if}Réessayer la même décision</Button
-						>{:else if blocked}<Button variant="outline" disabled={refreshing} onclick={refresh}
-							>Actualiser l’état de la salle</Button
-						>{/if}
-				</div></Alert.Description
-			></Alert.Root
-		>{/if}
+	{@render roomFeedback()}
 	<ActionNotice message={notice} />
 	<ActionNotice message={errorMessage} kind="error" />
-	{#if view.status === 'lobby'}<p class="text-sm text-muted-foreground">
-			Les étudiants choisissent leur nom puis attendent votre démarrage. Les questions et les réponses seront mélangées
-			pour chacun.
-		</p>{/if}
-	{#if view.status === 'closed'}
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<p class="text-sm text-muted-foreground">
-				{grades
-					? `${grades.reported} note${grades.reported > 1 ? 's' : ''} transférée${grades.reported > 1 ? 's' : ''}.`
-					: 'Les notes se vérifient dans la grille de notation.'}
-			</p>
-			<div class="flex flex-wrap gap-2">
-				<Button
-					variant="outline"
-					href={`${resolve('/enseignant/notation')}?${new URLSearchParams({ module: initial.quiz.moduleId, contexte: initial.run.contextId })}` as ResolvedPathname}
-					>Vérifier les notes</Button
-				><Button disabled={busy} onclick={showNewRoom}>Nouvelle salle</Button>
+	<div class="room-desk">
+		<aside class="room-context" aria-labelledby="room-stage">
+			<h2 id="room-stage">
+				{initializationPending
+					? 'Ouverture incomplète'
+					: view.status === 'lobby'
+						? 'Admission'
+						: view.status === 'running'
+							? 'Épreuve en cours'
+							: abandoned
+								? 'Salle abandonnée'
+								: 'Résultats'}
+			</h2>
+			<div class="stage-progress">{@render roomProgress()}</div>
+			{#if !abandoned && !initializationPending}<div class="student-links">
+					<Button variant="outline" size="sm" onclick={copyLink}
+						><Copy data-icon="inline-start" />Copier le lien étudiant</Button
+					>
+					<Button
+						variant="ghost"
+						size="sm"
+						href={studentPath}
+						target="_blank"
+						rel="noopener noreferrer"
+						aria-label="Ouvrir le quiz étudiant · nouvel onglet"><ExternalLink data-icon="inline-start" />Ouvrir</Button
+					>
+				</div>{/if}
+
+			{#if view.status === 'lobby' && !initializationPending}<div class="room-distribution">
+					<p class="text-sm text-muted-foreground">
+						Distribuez les codes individuels en privé, puis vérifiez les présences avant le démarrage.
+					</p>
+					<QuizAdmissionCards {endpoint} participants={view.participants} copyLink={copyPersonalLink} />
+				</div>{/if}
+			{#if view.status === 'closed'}
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<p class="text-sm text-muted-foreground">
+						{abandoned
+							? 'Aucune note ni absence enregistrée.'
+							: grades
+								? `${grades.reported} note${grades.reported > 1 ? 's' : ''} transférée${grades.reported > 1 ? 's' : ''}.`
+								: 'Les notes se vérifient dans la grille de notation.'}
+					</p>
+					<div class="flex flex-wrap gap-2">
+						{#if !abandoned}<Button
+								variant="outline"
+								href={`${resolve('/enseignant/notation')}?${new URLSearchParams({ module: initial.quiz.moduleId, contexte: initial.run.contextId })}` as ResolvedPathname}
+								>Vérifier les notes</Button
+							>{/if}<Button disabled={busy || abandonmentPending} onclick={showNewRoom}>Nouvelle salle</Button>
+					</div>
+				</div>
+				{#if grades?.conflicts.length}<Alert.Root variant="destructive"
+						><CircleAlert /><Alert.Title
+							>{grades.conflicts.length} note{grades.conflicts.length > 1 ? 's' : ''} à vérifier</Alert.Title
+						><Alert.Description
+							>Une note a été modifiée séparément. La valeur existante est conservée : {view.participants
+								.filter((entry) => grades?.conflicts.includes(entry.id))
+								.map((entry) => entry.name)
+								.join(', ')}. Vérifiez la grille avant de corriger.</Alert.Description
+						></Alert.Root
+					>{/if}
+			{/if}
+			{#if view.status === 'lobby' && !initializationPending}
+				<p class="text-sm text-muted-foreground" id="quiz-review-help">
+					Vérifiez les présents et décochez ceux à admettre plus tard. En cas d’homonymie, comparez les repères avec la
+					liste de la classe.
+				</p>
+			{/if}
+			<div class="privacy-detail">
+				{#if hydrated}
+					<Popover.Root>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} variant="ghost" class="min-h-11 px-2">Données de participation</Button>
+							{/snippet}
+						</Popover.Trigger>
+						<Popover.Portal>
+							<Popover.Content
+								role="dialog"
+								aria-label="Données de participation"
+								align="start"
+								sideOffset={6}
+								collisionPadding={12}
+								class="z-50 max-h-(--bits-popover-content-available-height) w-88 max-w-(--bits-popover-content-available-width) overflow-y-auto rounded-container border bg-popover px-4 text-popover-foreground shadow-sm"
+							>
+								{@render participationNotice()}
+							</Popover.Content>
+						</Popover.Portal>
+					</Popover.Root>
+				{:else}
+					<details>
+						<summary>Données de participation</summary>
+						{@render participationNotice()}
+					</details>
+				{/if}
+			</div>
+		</aside>
+		<div class="room-roster" hidden={initializationPending}>
+			<h2>Participants</h2>
+			{#if view.participants.length > 1}
+				<div class="grid gap-3 sm:grid-cols-[minmax(12rem,1fr)_auto]">
+					<label class="grid gap-1 text-sm font-medium"
+						>Rechercher un étudiant<Input type="search" bind:value={rosterQuery} placeholder="Nom ou repère" /></label
+					>
+					<label class="grid gap-1 text-sm font-medium"
+						>Suivi des étudiants<NativeSelect.Root bind:value={rosterFilter} class="w-full"
+							>{#each filters as filter (filter.id)}<NativeSelect.Option value={filter.id}
+									>{filter.label}</NativeSelect.Option
+								>{/each}</NativeSelect.Root
+						></label
+					>
+				</div>
+			{/if}
+			<div class="room-table">
+				<Table.Root
+					><Table.Caption class="sr-only">Suivi individuel du quiz {view.title}</Table.Caption><Table.Header
+						><Table.Row
+							><Table.Head>Étudiant</Table.Head><Table.Head>État</Table.Head><Table.Head class="hidden sm:table-cell"
+								>Progression</Table.Head
+							><Table.Head class="hidden md:table-cell"
+								>{view.status === 'closed' ? 'Points' : 'Temps restant'}</Table.Head
+							><Table.Head class="text-right"><span class="sr-only">Détail</span></Table.Head></Table.Row
+						></Table.Header
+					><Table.Body>
+						{#each filteredRoster as participant (participant.id)}<Table.Row
+								data-state={selectedId === participant.id && detailOpen ? 'selected' : undefined}
+								><Table.Cell class="max-w-72 whitespace-normal"
+									><button
+										type="button"
+										class="inline-flex min-h-11 min-w-11 items-center rounded-sm text-left font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+										aria-label={`Sélectionner ${roomName(participant)}`}
+										onclick={(event) => showDetail(participant.id, event.currentTarget)}>{participant.name}</button
+									>
+									<span class="block text-xs text-muted-foreground">Repère {studentRosterMarker(participant.id)}</span>
+									{#if view.status === 'lobby' && participant.status === 'lobby'}
+										<Field.Field orientation="horizontal" class="min-h-11 items-center gap-2">
+											<Checkbox
+												id={`review-${studentRosterMarker(participant.id)}`}
+												aria-describedby="quiz-review-help"
+												aria-label={`Inclure ${participant.name}, repère ${studentRosterMarker(participant.id)}`}
+												disabled={busy}
+												checked={!excludedIds.includes(participant.id)}
+												onCheckedChange={(checked) => {
+													excludedIds = checked
+														? excludedIds.filter((id) => id !== participant.id)
+														: [...excludedIds, participant.id];
+												}}
+											/>
+											<Field.FieldLabel
+												for={`review-${studentRosterMarker(participant.id)}`}
+												class="min-h-11 items-center"
+											>
+												Inclure au démarrage
+											</Field.FieldLabel>
+										</Field.Field>
+									{/if}
+									<span class="mt-1 block text-xs text-muted-foreground"
+										>{participant.connected ? 'Connecté' : 'Déconnecté'}</span
+									><span class="mt-1 block text-xs text-muted-foreground tabular-nums sm:hidden"
+										>{participant.answeredCount} / {view.maxPoints} réponses</span
+									><span class="mt-1 block text-xs text-muted-foreground tabular-nums md:hidden"
+										>{view.status === 'closed'
+											? `${participant.points ?? 'N/D'} / ${view.maxPoints} points`
+											: quizTimeRemaining(participant.deadlineAt, serverNow, participant.status, view.status)}</span
+									></Table.Cell
+								><Table.Cell
+									><Badge
+										class="max-w-28 whitespace-normal"
+										variant={participant.status === 'active' ? 'default' : 'secondary'}
+										>{quizParticipantLabels[participant.status]}</Badge
+									>{#if participant.incidents.focus + participant.incidents.fullscreen > 0}<span
+											class="mt-1 block text-xs text-muted-foreground"
+											>{participant.incidents.focus + participant.incidents.fullscreen} signalement{participant
+												.incidents.focus +
+												participant.incidents.fullscreen >
+											1
+												? 's'
+												: ''}</span
+										>{/if}</Table.Cell
+								><Table.Cell class="hidden tabular-nums sm:table-cell"
+									><span>{participant.answeredCount} / {view.maxPoints}</span>
+									<div class="mt-2 h-1.5 w-20 overflow-hidden rounded-control bg-muted" aria-hidden="true">
+										<div
+											class="h-full bg-primary"
+											style:width={`${(100 * participant.answeredCount) / view.maxPoints}%`}
+										></div>
+									</div></Table.Cell
+								><Table.Cell class="hidden tabular-nums md:table-cell"
+									>{view.status === 'closed'
+										? `${participant.points ?? 'N/D'} / ${view.maxPoints}`
+										: quizTimeRemaining(participant.deadlineAt, serverNow, participant.status, view.status)}</Table.Cell
+								><Table.Cell class="text-right"
+									><Button
+										variant="ghost"
+										size="sm"
+										aria-label={`Voir le détail de ${roomName(participant)}`}
+										onclick={(event) => showDetail(participant.id, event.currentTarget)}
+										><span class="sm:hidden">Détail</span><span class="hidden sm:inline">Voir le détail</span></Button
+									></Table.Cell
+								></Table.Row
+							>{/each}
+						{#if !filteredRoster.length}<Table.Row
+								><Table.Cell colspan={5} class="py-12 text-center text-muted-foreground"
+									>{view.participants.length
+										? 'Aucun étudiant ne correspond à la recherche et au filtre.'
+										: 'Aucun étudiant attendu. Vérifiez la liste de la classe.'}</Table.Cell
+								></Table.Row
+							>{/if}
+					</Table.Body></Table.Root
+				>
 			</div>
 		</div>
-		{#if grades?.conflicts.length}<Alert.Root variant="destructive"
-				><CircleAlert /><Alert.Title
-					>{grades.conflicts.length} note{grades.conflicts.length > 1 ? 's' : ''} à vérifier</Alert.Title
-				><Alert.Description
-					>Une note a été modifiée séparément. La valeur existante est conservée : {view.participants
-						.filter((entry) => grades?.conflicts.includes(entry.id))
-						.map((entry) => entry.name)
-						.join(', ')}. Vérifiez la grille avant de corriger.</Alert.Description
-				></Alert.Root
-			>{/if}
-	{/if}
-	{#if view.status === 'lobby'}
-		<p class="text-sm text-muted-foreground" id="quiz-review-help">
-			Vérifiez les présents et décochez ceux à admettre plus tard. En cas d’homonymie, comparez les repères avec la
-			liste de la classe.
-		</p>
-	{/if}
-	<PrivacyNotice>
-		Les noms, réponses, horaires et signalements servent au suivi et à l’évaluation du quiz. Les changements de fenêtre
-		et sorties du plein écran ne prouvent pas, à eux seuls, une fraude.
-	</PrivacyNotice>
-	<div class="overflow-hidden rounded-xl bg-card">
-		<Table.Root
-			><Table.Caption class="sr-only">Suivi individuel du quiz {view.title}</Table.Caption><Table.Header
-				><Table.Row
-					><Table.Head>Étudiant</Table.Head><Table.Head>État</Table.Head><Table.Head class="hidden sm:table-cell"
-						>Progression</Table.Head
-					><Table.Head class="hidden md:table-cell">{view.status === 'closed' ? 'Points' : 'Temps restant'}</Table.Head
-					><Table.Head class="text-right"><span class="sr-only">Détail</span></Table.Head></Table.Row
-				></Table.Header
-			><Table.Body>
-				{#each view.participants as participant (participant.id)}<Table.Row
-						data-state={selectedId === participant.id && detailOpen ? 'selected' : undefined}
-						><Table.Cell class="max-w-72 whitespace-normal"
-							><button
-								type="button"
-								class="inline-flex min-h-11 min-w-11 items-center rounded-sm text-left font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-								aria-label={`Sélectionner ${roomName(participant)}`}
-								onclick={(event) => showDetail(participant.id, event.currentTarget)}>{participant.name}</button
-							>
-							<span class="block text-xs text-muted-foreground">Repère {studentRosterMarker(participant.id)}</span>
-							{#if view.status === 'lobby' && participant.status === 'lobby'}
-								<Field.Field orientation="horizontal" class="min-h-11 items-center gap-2">
-									<Checkbox
-										id={`review-${studentRosterMarker(participant.id)}`}
-										aria-describedby="quiz-review-help"
-										aria-label={`Inclure ${participant.name}, repère ${studentRosterMarker(participant.id)}`}
-										disabled={busy}
-										checked={!excludedIds.includes(participant.id)}
-										onCheckedChange={(checked) => {
-											excludedIds = checked
-												? excludedIds.filter((id) => id !== participant.id)
-												: [...excludedIds, participant.id];
-										}}
-									/>
-									<Field.FieldLabel for={`review-${studentRosterMarker(participant.id)}`} class="min-h-11 items-center">
-										Inclure au démarrage
-									</Field.FieldLabel>
-								</Field.Field>
-							{/if}
-							<span class="mt-1 block text-xs text-muted-foreground"
-								>{participant.connected ? 'Connecté' : 'Déconnecté'}</span
-							><span class="mt-1 block text-xs text-muted-foreground tabular-nums sm:hidden"
-								>{participant.answeredCount} / {view.maxPoints} réponses</span
-							><span class="mt-1 block text-xs text-muted-foreground tabular-nums md:hidden"
-								>{view.status === 'closed'
-									? `${participant.points ?? 'N/D'} / ${view.maxPoints} points`
-									: quizTimeRemaining(participant.deadlineAt, serverNow, participant.status, view.status)}</span
-							></Table.Cell
-						><Table.Cell
-							><Badge
-								class="max-w-28 whitespace-normal"
-								variant={participant.status === 'active' ? 'default' : 'secondary'}
-								>{quizParticipantLabels[participant.status]}</Badge
-							>{#if participant.incidents.focus + participant.incidents.fullscreen > 0}<span
-									class="mt-1 block text-xs text-muted-foreground"
-									>{participant.incidents.focus + participant.incidents.fullscreen} signalement{participant.incidents
-										.focus +
-										participant.incidents.fullscreen >
-									1
-										? 's'
-										: ''}</span
-								>{/if}</Table.Cell
-						><Table.Cell class="hidden tabular-nums sm:table-cell"
-							><span>{participant.answeredCount} / {view.maxPoints}</span>
-							<div class="mt-2 h-1.5 w-20 overflow-hidden rounded-control bg-muted" aria-hidden="true">
-								<div
-									class="h-full bg-primary"
-									style:width={`${(100 * participant.answeredCount) / view.maxPoints}%`}
-								></div>
-							</div></Table.Cell
-						><Table.Cell class="hidden tabular-nums md:table-cell"
-							>{view.status === 'closed'
-								? `${participant.points ?? 'N/D'} / ${view.maxPoints}`
-								: quizTimeRemaining(participant.deadlineAt, serverNow, participant.status, view.status)}</Table.Cell
-						><Table.Cell class="text-right"
-							><Button
-								variant="ghost"
-								size="sm"
-								aria-label={`Voir le détail de ${roomName(participant)}`}
-								onclick={(event) => showDetail(participant.id, event.currentTarget)}
-								><span class="sm:hidden">Détail</span><span class="hidden sm:inline">Voir le détail</span></Button
-							></Table.Cell
-						></Table.Row
-					>{/each}
-				{#if !view.participants.length}<Table.Row
-						><Table.Cell colspan={5} class="py-12 text-center text-muted-foreground"
-							>Aucun étudiant attendu. Vérifiez la liste de la classe.</Table.Cell
-						></Table.Row
-					>{/if}
-			</Table.Body></Table.Root
-		>
 	</div>
 </section>
 
@@ -649,6 +770,40 @@
 		>
 		{#if selected}<div class="flex flex-col gap-4 px-6 pb-6">
 				{@render roomFeedback()}
+				{#if view.status !== 'closed' && ['not_joined', 'lobby', 'awaiting_admission', 'active'].includes(selected.status)}
+					<section class="grid gap-3 border-y py-4" aria-label="Admission individuelle">
+						<h3 class="font-semibold">Admission individuelle</h3>
+						{#if personalAccess?.id === selected.id}
+							<output class="font-mono text-lg font-semibold tracking-wider" aria-label="Code individuel"
+								>{formatQuizAccessCode(personalAccess.code)}</output
+							>
+							<Button
+								variant="outline"
+								onclick={async () => {
+									if (!personalAccess) return;
+									try {
+										await copyPersonalLink(personalAccess.code);
+										notice = 'Lien individuel copié.';
+									} catch {
+										errorMessage = 'Copie impossible. Remettez le code affiché à cet étudiant.';
+									}
+								}}>Copier le lien individuel</Button
+							>
+						{:else}<Button
+								variant="outline"
+								disabled={loadingAccess === selected.id || busy}
+								onclick={() => selected && revealAccess(selected.id)}
+								>{loadingAccess === selected.id ? 'Chargement…' : 'Afficher le code individuel'}</Button
+							>{/if}
+						{#if selected.status === 'active' || selected.status === 'not_joined'}<Button
+								size="sm"
+								variant="ghost"
+								disabled={busy}
+								onclick={() => selected && issue({ type: 'replace_device', participantId: selected.id })}
+								>{selected.status === 'active' ? 'Autoriser un nouvel appareil' : 'Remplacer le code perdu'}</Button
+							>{/if}
+					</section>
+				{/if}
 				<div class="flex flex-col gap-3">
 					<p class="text-sm font-medium">Progression actuelle</p>
 					<p class="text-sm text-muted-foreground">
@@ -760,27 +915,44 @@
 	><AlertDialog.Content
 		><AlertDialog.Header
 			><AlertDialog.Title
-				>{confirmCommand?.type === 'close'
-					? 'Clôturer ce quiz ?'
-					: confirmCommand?.type === 'interrupt'
-						? 'Interrompre avec zéro point ?'
-						: confirmCommand?.type === 'remove_lobby'
-							? 'Libérer cette identité ?'
-							: 'Retirer cet étudiant de la salle ?'}</AlertDialog.Title
-			><AlertDialog.Description
-				>{confirmCommand?.type === 'close'
-					? 'Les réponses confirmées sont notées, les absents reçoivent zéro et les notes sont transférées vers la grille. Les étudiants encore actifs ne pourront plus répondre.'
-					: confirmCommand?.type === 'interrupt'
-						? 'La tentative est arrêtée avec zéro point. Cette décision sera reportée à la clôture.'
-						: confirmCommand?.type === 'remove_lobby'
-							? 'L’accès actuel est révoqué. L’étudiant pourra reprendre son identité depuis le lien du quiz.'
-							: 'Cet étudiant sort de la cohorte à noter. Aucun zéro d’absence ne sera créé pour lui.'}</AlertDialog.Description
-			></AlertDialog.Header
-		><AlertDialog.Footer
+				>{confirmCommand?.type === 'abandon_lobby'
+					? 'Abandonner la salle « ' + view.title + ' » ?'
+					: confirmCommand?.type === 'close'
+						? 'Clôturer « ' + view.title + ' » ?'
+						: confirmCommand?.type === 'interrupt'
+							? 'Interrompre ' + decisionName + ' avec zéro point ?'
+							: confirmCommand?.type === 'remove_lobby'
+								? 'Libérer l’accès de ' + decisionName + ' ?'
+								: confirmCommand?.type === 'replace_device'
+									? 'Remplacer l’accès de ' + decisionName + ' ?'
+									: 'Retirer ' + decisionName + ' de la salle ?'}</AlertDialog.Title
+			>
+			<AlertDialog.Description
+				>{confirmCommand?.type === 'abandon_lobby'
+					? 'Les codes de cette salle seront désactivés. Aucune note ni absence ne sera enregistrée.'
+					: confirmCommand?.type === 'close'
+						? 'Les réponses confirmées seront notées. Les absents recevront zéro et les notes seront transférées vers la grille de ' +
+							classLabel +
+							'. Les étudiants encore actifs ne pourront plus répondre.'
+						: confirmCommand?.type === 'interrupt'
+							? decisionName + ' recevra zéro pour cette tentative à la clôture.'
+							: confirmCommand?.type === 'remove_lobby'
+								? 'L’ancien code et l’accès actuel seront révoqués. Remettez un nouveau code à ' +
+									decisionName +
+									' pour rejoindre la salle.'
+								: confirmCommand?.type === 'replace_device'
+									? 'L’ancien code et l’appareil précédent perdront leur accès. Remettez le nouveau code à ' +
+										decisionName +
+										'. Les réponses confirmées et le temps restant seront conservés.'
+									: decisionName +
+										' sortira de la cohorte à noter. Aucun zéro d’absence ne sera créé.'}</AlertDialog.Description
+			>
+		</AlertDialog.Header><AlertDialog.Footer
 			><AlertDialog.Cancel>Annuler</AlertDialog.Cancel><AlertDialog.Action
-				disabled={busy}
+				variant={confirmCommand?.type === 'abandon_lobby' ? 'destructive' : 'default'}
+				disabled={confirmCommand?.type === 'abandon_lobby' ? abandonDisabled : busy}
 				onclick={() => {
-					if (!confirmCommand || busy) return;
+					if (!confirmCommand || (confirmCommand.type === 'abandon_lobby' ? abandonDisabled : busy)) return;
 					const command = confirmCommand;
 					confirmOpen = false;
 					confirmCommand = null;
@@ -859,6 +1031,24 @@
 	></Sheet.Root
 >
 
+{#snippet roomFeedback()}
+	{#if errorMessage}<Alert.Root variant="destructive" role="alert"
+			><CircleAlert /><Alert.Title>Action à vérifier</Alert.Title><Alert.Description
+				><p>{errorMessage}</p>
+				<div class="mt-3 flex flex-wrap gap-2">
+					{#if pendingCommand}<Button
+							variant="outline"
+							disabled={pending}
+							onclick={() => pendingCommand && execute(pendingCommand)}
+							>{#if pending}<Spinner data-icon="inline-start" />{/if}Réessayer la même décision</Button
+						>{:else if blocked}<Button variant="outline" disabled={refreshing} onclick={refresh}
+							>Actualiser l’état de la salle</Button
+						>{/if}
+				</div></Alert.Description
+			></Alert.Root
+		>{/if}
+{/snippet}
+
 {#snippet roomClock()}
 	{#if view.status === 'running'}
 		<span class="text-xl font-semibold tabular-nums" aria-label="Temps restant maximal"
@@ -874,33 +1064,24 @@
 			onclick={() => issue({ type: 'start', review: startReview })}
 			><Play data-icon="inline-start" />Démarrer avec ces étudiants</Button
 		>
+		<Button variant="outline" disabled={abandonDisabled} onclick={() => issue({ type: 'abandon_lobby' })}>
+			Abandonner la salle
+		</Button>
 	{:else if view.status === 'running'}
 		<Button disabled={busy} onclick={() => issue({ type: 'close' })}>Clôturer le quiz</Button>
-	{:else}<Badge variant="secondary">Quiz clôturé</Badge>{/if}
-{/snippet}
-
-{#snippet studentLinks(compact: boolean)}
-	<Button
-		variant={compact ? 'ghost' : 'outline'}
-		size={compact ? 'icon' : 'sm'}
-		title={compact ? 'Copier le lien étudiant' : undefined}
-		onclick={copyLink}
-		><Copy data-icon="inline-start" /><span class={compact ? 'sr-only' : undefined}>Copier le lien étudiant</span
-		></Button
-	><Button
-		variant="ghost"
-		size={compact ? 'icon' : 'sm'}
-		title={compact ? 'Ouvrir le quiz étudiant · nouvel onglet' : undefined}
-		href={studentPath}
-		target="_blank"
-		rel="noopener noreferrer"
-		aria-label="Ouvrir le quiz étudiant · nouvel onglet"
-		><ExternalLink data-icon="inline-start" /><span class={compact ? 'sr-only' : undefined}>Ouvrir</span></Button
-	>
+	{:else if abandonmentPending}
+		<Button variant="outline" disabled={abandonDisabled} onclick={() => issue({ type: 'abandon_lobby' })}>
+			Terminer la fermeture de la salle
+		</Button>
+	{:else}<Badge variant="secondary">{abandoned ? 'Salle abandonnée' : 'Quiz clôturé'}</Badge>{/if}
 {/snippet}
 
 {#snippet roomProgress()}
-	{#if view.status === 'closed'}
+	{#if initializationPending}
+		<span>Cette salle n’a pas pu être ouverte. Abandonnez-la pour pouvoir ouvrir une nouvelle salle.</span>
+	{:else if abandoned}
+		<span>Quiz arrêté avant le départ</span>
+	{:else if view.status === 'closed'}
 		<span role="status" aria-label="Bilan du quiz">
 			{completedCount} copie{completedCount > 1 ? 's' : ''} terminée{completedCount > 1 ? 's' : ''} ·
 			{absentCount}
@@ -920,18 +1101,203 @@
 	{/if}
 {/snippet}
 
-{#snippet roomFeedback()}
-	{#if errorMessage}<Alert.Root variant="destructive" role="alert"
-			><CircleAlert /><Alert.Title>Action à vérifier</Alert.Title><Alert.Description
-				><p>{errorMessage}</p>
-				{#if pendingCommand}<Button
-						variant="outline"
-						class="mt-3"
-						disabled={pending}
-						onclick={() => pendingCommand && execute(pendingCommand)}>Réessayer la même décision</Button
-					>{:else if blocked}<Button variant="outline" class="mt-3" disabled={refreshing} onclick={refresh}
-						>Actualiser l’état de la salle</Button
-					>{/if}</Alert.Description
-			></Alert.Root
-		>{/if}
-{/snippet}
+<style>
+	.quiz-room {
+		container: quiz-room / inline-size;
+		max-width: 96rem;
+		margin: auto;
+		padding: 0 clamp(0rem, 2.4vw, 2.3rem) 2rem;
+		display: grid;
+		gap: 1.2rem;
+	}
+	.room-toolbar {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 1.5rem;
+		padding: 1.05rem 0;
+		background: var(--background);
+		border-bottom: 2px solid var(--workspace-divider);
+		z-index: 15;
+		min-width: 0;
+	}
+	.room-title {
+		min-width: 0;
+	}
+	.room-title a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		min-height: 2rem;
+		color: var(--muted-foreground);
+		font-size: 0.85rem;
+	}
+	.room-title a:hover {
+		text-decoration: underline;
+	}
+	.room-title a :global(svg) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.room-title h1 {
+		font: 500 clamp(1.7rem, 2.9vw, 3rem)/1.07 var(--font-reading);
+		letter-spacing: -0.03em;
+		overflow-wrap: anywhere;
+		margin: 0.22rem 0;
+	}
+	.room-title p {
+		font-size: 0.88rem;
+		color: var(--muted-foreground);
+	}
+	.room-live-actions,
+	.student-links {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.65rem;
+	}
+	.room-live-actions {
+		justify-content: flex-end;
+	}
+	.room-live-actions :global([aria-label='Temps restant maximal']) {
+		font-size: clamp(1.45rem, 2.4vw, 2.1rem);
+		font-variant-numeric: tabular-nums;
+	}
+	.room-desk {
+		display: grid;
+		grid-template-columns: clamp(13rem, 20vw, 20rem) minmax(0, 1fr);
+		align-items: start;
+		gap: clamp(1.6rem, 4vw, 4rem);
+	}
+	.room-context {
+		border-top: 1px solid var(--workspace-divider);
+		padding-top: 0.9rem;
+		display: grid;
+		gap: 1rem;
+		align-content: start;
+		min-width: 0;
+	}
+	.room-context h2,
+	.room-roster h2 {
+		font-size: 1.03rem;
+		font-weight: 650;
+	}
+	.stage-progress {
+		font-size: 1.08rem;
+		line-height: 1.45;
+		font-weight: 560;
+		font-variant-numeric: tabular-nums;
+	}
+	.room-distribution,
+	.privacy-detail {
+		padding-top: 0.9rem;
+		border-top: 1px solid var(--border);
+	}
+	.room-distribution {
+		display: grid;
+		justify-items: start;
+		gap: 0.65rem;
+	}
+	.privacy-detail summary {
+		font-size: 0.87rem;
+		font-weight: 600;
+		cursor: pointer;
+		min-height: 2.75rem;
+		align-content: center;
+	}
+	.room-roster:not([hidden]) {
+		display: grid;
+		gap: 1rem;
+		min-width: 0;
+	}
+	.room-roster > h2 {
+		border-top: 1px solid var(--workspace-divider);
+		padding-top: 0.9rem;
+	}
+	.room-table {
+		min-width: 0;
+		border-block: 1px solid var(--border);
+	}
+	.room-table :global(thead) {
+		background: var(--muted);
+	}
+	.room-table :global(tbody tr) {
+		background: transparent;
+	}
+	@container quiz-room (min-width: 56.01rem) {
+		@media (min-height: 38rem) {
+			.room-table :global([data-slot='table-container']) {
+				max-height: max(15rem, calc(100dvh - 23rem));
+				overflow: auto;
+				scrollbar-gutter: stable;
+				scroll-padding-block-start: 3rem;
+			}
+			.room-table :global(thead) {
+				position: sticky;
+				top: 0;
+				z-index: 1;
+			}
+		}
+	}
+	@media (min-width: 80rem) and (min-height: 38rem) {
+		.room-toolbar {
+			position: sticky;
+			top: var(--workspace-band-height, 3.5rem);
+		}
+	}
+	@container quiz-room (max-width: 56rem) {
+		.room-desk {
+			grid-template-columns: 1fr;
+			gap: 1.45rem;
+		}
+		.room-context {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 0.5rem 1.4rem;
+			border-top: 0;
+			padding-top: 0;
+		}
+		.privacy-detail {
+			border-top: 0;
+			padding-top: 0;
+		}
+		.room-context h2,
+		.stage-progress {
+			grid-column: 1;
+		}
+		.student-links {
+			grid-row: 1 / span 2;
+			grid-column: 2;
+			justify-content: flex-end;
+		}
+		.room-distribution,
+		.room-context > p,
+		.room-context > div:not(.stage-progress, .student-links) {
+			grid-column: 1/-1;
+		}
+	}
+	@media (max-width: 38rem) {
+		.quiz-room {
+			padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+		}
+		.room-toolbar {
+			align-items: flex-start;
+			flex-direction: column;
+			gap: 0.7rem;
+		}
+		.room-live-actions {
+			justify-content: flex-start;
+		}
+		.room-context {
+			grid-template-columns: 1fr;
+		}
+		.student-links {
+			grid-column: 1;
+			grid-row: auto;
+			justify-content: flex-start;
+		}
+		.room-context h2,
+		.room-roster h2 {
+			line-height: 1.3;
+		}
+	}
+</style>

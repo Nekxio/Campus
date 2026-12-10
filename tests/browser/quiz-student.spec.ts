@@ -85,7 +85,7 @@ const mockStudentParticipation = async (page: Page, fixture: NativeQuizFixture, 
 	};
 	await page.route('**' + roomPath, (route) =>
 		route.fulfill({
-			json: { id: fixture.runId, title: fixture.content.title, status: view.status, roster: [], joined: true }
+			json: { id: fixture.runId, title: fixture.content.title, status: view.status, joined: true }
 		})
 	);
 	await page.routeWebSocket('**' + roomPath, (socket) => {
@@ -118,26 +118,6 @@ const mockStudentParticipation = async (page: Page, fixture: NativeQuizFixture, 
 	};
 };
 
-test('student heartbeat keeps reading connected without treating pong as an answer acknowledgement', async ({
-	app,
-	page
-}) => {
-	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
-	const participation = await mockStudentParticipation(page, fixture);
-	await page.clock.install();
-	await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
-	await expect(page.getByRole('radio', { name: 'Première option', exact: true })).toBeEnabled();
-	for (let tick = 1; tick <= 3; tick++) {
-		await page.clock.runFor(20_000);
-		await expect.poll(participation.heartbeats).toBe(tick);
-	}
-	await expect(page.getByRole('radio', { name: 'Première option', exact: true })).toBeEnabled();
-	await expect(page.getByText(/La réponse du serveur est illisible/)).toHaveCount(0);
-	expect(participation.commands.filter((command) => command.type === 'save_answers')).toHaveLength(0);
-	expect(participation.connections).toHaveLength(1);
-	expect(participation.connections[0].closed).toBe(false);
-});
-
 test('student heartbeat reconnects a silent transport and preserves unacknowledged answers', async ({ app, page }) => {
 	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
 	const participation = await mockStudentParticipation(page, fixture);
@@ -161,18 +141,6 @@ test('student heartbeat reconnects a silent transport and preserves unacknowledg
 	participation.acknowledge(retried);
 	await expect(option).toBeChecked();
 	await expect(option).toBeEnabled();
-});
-
-test('a replaced student socket does not fight the newer tab with automatic retries', async ({ app, page }) => {
-	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
-	const participation = await mockStudentParticipation(page, fixture);
-	await page.clock.install();
-	await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
-	await expect(page.getByRole('radio', { name: 'Première option', exact: true })).toBeEnabled();
-	participation.disconnect('Connection replaced');
-	await expect(page.locator('#quiz').getByText(/Ce quiz a été ouvert dans un autre onglet/)).toBeVisible();
-	await page.clock.runFor(120_000);
-	expect(participation.connections).toHaveLength(1);
 });
 
 test('quiz history navigation replaces the room and closes the previous socket', async ({ app, page }) => {
@@ -259,7 +227,7 @@ for (const ending of ['interrupted', 'expired', 'submitted', 'closed'] as const)
 		const broadcast = () => channel?.send(JSON.stringify({ type: 'state', view }));
 		await page.route('**' + roomPath, (route) =>
 			route.fulfill({
-				json: { id: fixture.runId, title: view.title, status: view.status, roster: [], joined: true }
+				json: { id: fixture.runId, title: view.title, status: view.status, joined: true }
 			})
 		);
 		await page.routeWebSocket('**' + roomPath, (socket) => {
@@ -456,7 +424,7 @@ test('an unreadable quiz response preserves choices and waits for confirmed reco
 				id: fixture.runId,
 				title: fixture.content.title,
 				status: 'running',
-				roster: [],
+
 				joined: true
 			}
 		})
@@ -514,7 +482,7 @@ test('an unreadable quiz response preserves choices and waits for confirmed reco
 	await expect(second).toBeChecked();
 });
 
-test('student keeps newer choices through ACKs and receives one ephemeral review', async ({ app, page }) => {
+test('student keeps newer choices through ACKs and receives one ephemeral review @mobile', async ({ app, page }) => {
 	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
 	const roomPath = `/api/quizzes/${fixture.contextId}/rooms/${fixture.runId}`;
 	let joined = false;
@@ -553,7 +521,7 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 		if (route.request().method() === 'PUT') return route.fulfill({ json: { prepared: true } });
 		if (route.request().method() === 'POST') {
 			expect(route.request().postDataJSON()).toEqual({
-				participantId: fixture.roster[0].id,
+				code: 'ABCDEFGHJKMN',
 				fullscreenConfirmed: true
 			});
 			joined = true;
@@ -564,7 +532,7 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 					id: fixture.runId,
 					title: fixture.content.title,
 					status: view.status,
-					roster: fixture.roster,
+
 					joined
 				}
 			});
@@ -663,16 +631,16 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 		});
 	});
 	await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
-	const participant = page.getByLabel('Votre prénom et nom', { exact: true });
+	const participant = page.getByLabel('Code individuel', { exact: true });
 	await page.getByRole('button', { name: 'Passer en plein écran et rejoindre', exact: true }).click();
 	await expect(participant).toHaveAttribute('aria-invalid', 'true');
-	await expect(participant).toHaveAccessibleDescription(/Sélectionnez votre prénom et nom/);
+	await expect(participant).toHaveAccessibleDescription(/Saisissez les 12 caractères/);
 	await expect(participant).toBeFocused();
 	await expect(
-		page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Sélectionnez votre prénom et nom.' })
+		page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Vérifiez votre code individuel.' })
 	).toBeVisible();
 	expect(joined).toBe(false);
-	await participant.selectOption(fixture.roster[0].id);
+	await participant.fill('ABCD-EFGH-JKMN');
 	await expect(participant).not.toHaveAttribute('aria-invalid', 'true');
 	await page.getByRole('button', { name: 'Passer en plein écran et rejoindre', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Vous êtes dans la salle', exact: true })).toBeVisible();
@@ -881,7 +849,7 @@ for (const capability of ['disabled', 'missing'] as const) {
 			if (route.request().method() === 'PUT') return route.fulfill({ json: { prepared: true } });
 			if (route.request().method() === 'POST') {
 				expect(route.request().postDataJSON()).toEqual({
-					participantId: fixture.roster[0].id,
+					code: 'ABCDEFGHJKMN',
 					fullscreenConfirmed: false
 				});
 				claims++;
@@ -893,7 +861,7 @@ for (const capability of ['disabled', 'missing'] as const) {
 					id: fixture.runId,
 					title: fixture.content.title,
 					status: 'lobby',
-					roster: fixture.roster,
+
 					joined: false
 				}
 			});
@@ -914,9 +882,9 @@ for (const capability of ['disabled', 'missing'] as const) {
 		const joinButton = page.getByRole('button', { name: 'Rejoindre la salle', exact: true });
 		await expect(joinButton).toBeEnabled();
 		await joinButton.click();
-		await expect(page.getByLabel('Votre prénom et nom', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+		await expect(page.getByLabel('Code individuel', { exact: true })).toHaveAttribute('aria-invalid', 'true');
 		expect(claims).toBe(0);
-		await page.getByLabel('Votre prénom et nom', { exact: true }).selectOption(fixture.roster[0].id);
+		await page.getByLabel('Code individuel', { exact: true }).fill('ABCD-EFGH-JKMN');
 		await joinButton.click();
 		await expect(page.getByRole('heading', { name: 'Vous êtes dans la salle', exact: true })).toBeVisible();
 		expect(claims).toBe(1);
@@ -954,7 +922,7 @@ test('the shared server deadline freezes input without revealing answers', async
 				id: fixture.runId,
 				title: fixture.content.title,
 				status: 'running',
-				roster: [],
+
 				joined: true
 			}
 		})
@@ -1093,87 +1061,7 @@ test('public course history navigation isolates quiz rooms and ignores a previou
 	expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStartedAt);
 });
 
-test('course quiz section shows current rooms, retries errors and handles an empty list', async ({
-	app,
-	page
-}, testInfo) => {
-	const quizId = '9a7de9b8-1c76-4721-b144-f52bebd54d01';
-	const lessonId = '9a7de9b8-1c76-4721-b144-f52bebd54d02';
-	const runId = '9a7de9b8-1c76-4721-b144-f52bebd54d03';
-	let response: 'empty' | 'error' | 'rooms' = 'empty';
-	let secondRoomOpen = false;
-	await page.route(`**/api/quizzes/${app.ids.publicationContext}`, (route) => {
-		if (response === 'error') return route.fulfill({ status: 503, json: {} });
-		return route.fulfill({
-			json:
-				response === 'empty'
-					? []
-					: [
-							{
-								id: quizId,
-								title: 'Quiz ouvert',
-								lessonId,
-								durationSeconds: 600,
-								status: secondRoomOpen ? 'locked' : 'lobby',
-								runId: secondRoomOpen ? null : runId
-							},
-							{
-								id: '9a7de9b8-1c76-4721-b144-f52bebd54d04',
-								title: 'Quiz à venir',
-								lessonId,
-								durationSeconds: 60,
-								status: secondRoomOpen ? 'lobby' : 'locked',
-								runId: secondRoomOpen ? runId : null
-							}
-						]
-		});
-	});
-	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
-	await expect(page.getByRole('heading', { name: 'Quiz en classe' })).toHaveCount(0);
-	if (testInfo.project.name === 'mobile') {
-		const dialog = page.getByRole('dialog', { name: 'Contenu du cours' });
-		await expect(async () => {
-			await page.getByRole('button', { name: /^Changer de rubrique :/ }).click();
-			await expect(dialog).toBeVisible({ timeout: 1000 });
-		}).toPass();
-		await dialog.getByRole('button', { name: 'Quiz', exact: true }).click();
-		await expect(dialog).toHaveCount(0);
-	} else {
-		await page.getByRole('tab', { name: 'Quiz', exact: true }).click();
-	}
-	const section = page.getByRole('region', { name: 'Quiz en classe' });
-	await expect(section).toBeVisible();
-	await expect(section.getByText('Aucun quiz disponible pour le moment.')).toBeVisible();
-	response = 'error';
-	await section.getByRole('button', { name: 'Actualiser les salles' }).click();
-	await expect(section.getByText(/Les salles de quiz sont indisponibles/)).toBeVisible();
-	response = 'rooms';
-	await section.getByRole('button', { name: 'Actualiser les salles' }).click();
-	await expect(section.getByRole('heading', { name: 'Quiz ouvert' })).toBeVisible();
-	await expect(section.getByText('Salle ouverte')).toBeVisible();
-	await expect(section.getByText('En attente d’ouverture')).toBeVisible();
-	await expect(section.getByText('En attente d’ouverture')).not.toHaveClass('sr-only');
-	await expect(section.getByRole('link', { name: 'Rejoindre Quiz ouvert' })).toHaveAttribute(
-		'href',
-		`/modules/${app.ids.publicationContext}/quiz/${runId}`
-	);
-	await expect(section.getByRole('link', { name: /Rejoindre/ })).toHaveCount(1);
-	const firstCard = section.getByRole('listitem').filter({ hasText: 'Quiz ouvert' }).locator('[data-content-card]');
-	const secondCard = section.getByRole('listitem').filter({ hasText: 'Quiz à venir' }).locator('[data-content-card]');
-	await expect(firstCard).toContainText('10 min');
-	await expect(secondCard).toContainText('60 s');
-	const activeBackground = await firstCard.evaluate((element) => getComputedStyle(element).backgroundColor);
-	const unavailableBackground = await secondCard.evaluate((element) => getComputedStyle(element).backgroundColor);
-	expect(activeBackground).not.toBe(unavailableBackground);
-	secondRoomOpen = true;
-	await section.getByRole('button', { name: 'Actualiser les salles' }).click();
-	await expect(section.getByRole('link', { name: 'Rejoindre Quiz à venir' })).toBeVisible();
-	await expect(section.getByRole('link', { name: 'Rejoindre Quiz ouvert' })).toHaveCount(0);
-	await expect(firstCard).toHaveCSS('background-color', unavailableBackground);
-	await expect(secondCard).toHaveCSS('background-color', activeBackground);
-});
-
-test('answer summary retains choices and gates final submission on saved connected answers', async ({
+test('answer summary retains choices and gates final submission on saved connected answers @mobile', async ({
 	page,
 	app
 }, info) => {

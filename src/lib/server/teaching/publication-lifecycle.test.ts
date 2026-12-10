@@ -67,6 +67,31 @@ const purge = async (academicYear: string, decision: 'continue' | 'pause', nextA
 	});
 };
 
+it('continues only previously public teaching material and resets the annual dates on the stable course link', async () => {
+	await db.insert(t.lessons).values({
+		id: crypto.randomUUID(),
+		contextId: stableId,
+		title: 'Prior-year lesson',
+		startsAt: new Date('2026-10-10T09:00:00Z'),
+		endsAt: new Date('2026-10-10T10:00:00Z'),
+		recap: 'Prior-year recap'
+	});
+	await publicationDecision(stableId, 'publish');
+	const before = await getPublicModule(db, stableId);
+	expect(before.snapshot.lessonNotes).toHaveLength(1);
+	await db.update(t.modules).set({ description: 'UNAPPROVED' }).where(eq(t.modules.id, moduleId));
+	await purge('2026-2027', 'continue', '2027-2028');
+	const after = await getPublicModule(db, stableId);
+	expect(after.snapshot).toMatchObject({
+		academicYear: '2027-2028',
+		description: before.snapshot.description,
+		lessonNotes: [],
+		deadlines: []
+	});
+	expect(JSON.stringify(after)).not.toContain('UNAPPROVED');
+	expect(await db.select().from(t.lessons).where(eq(t.lessons.contextId, stableId))).toHaveLength(1);
+});
+
 it.each([
 	{ continuations: 1, explicitUnpublish: false },
 	{ continuations: 1, explicitUnpublish: true },
@@ -128,5 +153,59 @@ it.each([
 		expect(published.snapshot.studentContent.instructions).toBe(marker);
 		expect(JSON.stringify(published)).not.toContain('PRIVATE_FIXTURE_ONLY');
 		await expect(getPublicModule(db, annualId)).rejects.toMatchObject({ status: 404 });
+	}
+);
+
+it.each(['continue', 'pause'] as const)(
+	'retains independently editable quiz questions after a course is %s',
+	async (decision) => {
+		const correct = crypto.randomUUID();
+		const question = crypto.randomUUID();
+		const original = crypto.randomUUID();
+		await db.insert(t.quizDrafts).values({
+			id: original,
+			moduleId,
+			contextId: stableId,
+			content: {
+				version: 1,
+				title: 'Quiz à réutiliser',
+				durationSeconds: 600,
+				questions: [
+					{
+						id: question,
+						type: 'single',
+						prompt: 'Résultat de 1 + 1 ?',
+						code: '',
+						codeLanguage: '',
+						options: [
+							{ id: correct, text: '2' },
+							{ id: crypto.randomUUID(), text: '3' }
+						],
+						correctOptionIds: [correct]
+					}
+				]
+			}
+		});
+		await purge('2026-2027', decision, decision === 'continue' ? '2027-2028' : undefined);
+		if (decision === 'pause') {
+			const target = await createClass(db, { name: 'Reprise', academicYear: '2027-2028' });
+			const [record] = await db.select().from(t.modules).where(eq(t.modules.id, moduleId));
+			await attachModule(db, target.id, { moduleId, moduleRevision: record.revision, expectedRevision: 1 });
+		}
+		const contexts = await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.moduleId, moduleId));
+		const current = contexts.find((row) => !row.archivedAt)!;
+		const [copied] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.contextId, current.id));
+		expect(copied).toMatchObject({
+			lessonId: null,
+			assessmentId: null,
+			lineId: null,
+			content: { title: 'Quiz à réutiliser' }
+		});
+		expect(copied.id).not.toBe(original);
+		const item = copied.content.questions[0];
+		expect(item.id).not.toBe(question);
+		expect(item.correctOptionIds).toEqual([item.options[0].id]);
+		expect(item.correctOptionIds).not.toContain(correct);
+		expect(await db.select().from(t.quizRuns)).toEqual([]);
 	}
 );

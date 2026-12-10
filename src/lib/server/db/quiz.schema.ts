@@ -36,8 +36,8 @@ export const quizDrafts = sqliteTable(
 			.references(() => modules.id, { onDelete: 'restrict' }),
 		contextId: text('context_id').notNull(),
 		lessonId: text('lesson_id').references(() => lessons.id, { onDelete: 'set null' }),
-		assessmentId: text('assessment_id').notNull(),
-		lineId: text('line_id').notNull(),
+		assessmentId: text('assessment_id'),
+		lineId: text('line_id'),
 		content: text('content', { mode: 'json' }).$type<QuizContent>().notNull(),
 		revision: integer('revision').notNull().default(1),
 		needsReview: integer('needs_review', { mode: 'boolean' }).notNull().default(false),
@@ -59,6 +59,7 @@ export const quizDrafts = sqliteTable(
 		}).onDelete('restrict'),
 		uniqueIndex('quiz_draft_scoring_line').on(table.contextId, table.lineId),
 		index('quiz_draft_module').on(table.moduleId),
+		check('quiz_draft_grading_pair', sql`(${table.assessmentId} IS NULL) = (${table.lineId} IS NULL)`),
 		check('quiz_draft_revision_positive', sql`${table.revision} > 0`)
 	]
 );

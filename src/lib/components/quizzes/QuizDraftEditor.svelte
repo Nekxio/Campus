@@ -1,11 +1,14 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { reconcileCourseEdits, type CourseEditChoice } from '#lib/components/teaching/course-reconciliation.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import {
+		copyQuizContent,
 		quizDraftSchema,
 		quizDraftWriteSchema,
 		quizQuestionSchema,
@@ -33,7 +36,7 @@
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import Minus from '@lucide/svelte/icons/minus';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
+	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
@@ -85,16 +88,17 @@
 				(quiz) => quiz.contextId === snapshot.contextId && quiz.lineId === line.id && quiz.id !== snapshot.initial?.id
 			)
 	);
-	const firstLine = availableLines[0];
 	const input: QuizEditorInput = snapshot.initial
-		? quizEditorInput({ ...snapshot.initial, lessonId: snapshot.initial.lessonId ?? '' })
+		? quizEditorInput(snapshot.initial)
 		: {
 				moduleId: snapshot.data.module.id,
 				contextId: snapshot.contextId,
-				lessonId: context?.lessons[0]?.id ?? '',
-				assessmentId: firstLine?.assessmentId ?? '',
-				lineId: firstLine?.id ?? '',
-				content: { version: 1, title: '', durationSeconds: 600, questions: [createQuizQuestion()] }
+				lessonId: null,
+				assessmentId: null,
+				lineId: null,
+				content: snapshot.data.copyContent
+					? copyQuizContent(snapshot.data.copyContent, 'Copie · ' + snapshot.data.copyContent.title)
+					: { version: 1, title: '', durationSeconds: 600, questions: [createQuizQuestion()] }
 			};
 	const schema = quizDraftWriteSchema
 		.omit({ id: true, requestId: true, expectedRevision: true })
@@ -102,13 +106,13 @@
 			const line = availableLines.find(
 				(entry) => entry.id === value.lineId && entry.assessmentId === value.assessmentId
 			);
-			if (!line || line.maxPoints !== value.content.questions.length)
+			if (value.lineId && (!line || line.maxPoints !== value.content.questions.length))
 				ctx.addIssue({
 					code: 'custom',
 					path: ['lineId'],
 					message: 'Le maximum de cette ligne doit être égal au nombre de questions (un point par question).'
 				});
-			if (!context?.lessons.some((lesson) => lesson.id === value.lessonId))
+			if (value.lessonId && !context?.lessons.some((lesson) => lesson.id === value.lessonId))
 				ctx.addIssue({
 					code: 'custom',
 					path: ['lessonId'],
@@ -153,27 +157,86 @@
 	let revision = $state(snapshot.initial?.revision ?? 0);
 	let needsReview = $state(snapshot.initial?.needsReview ?? false);
 	let baseline = $state(JSON.stringify(quizEditorInput(input)));
+	let online = $state(true);
 	let pending = $state(false);
 	let pendingCommand = $state.raw<QuizDraftWrite | null>(null);
 	let conflict = $state(false);
+	let comparison = $state.raw<QuizDraft | null>(null);
+	let choices = $state<Record<string, CourseEditChoice>>({});
+	let compareOpen = $state(false);
+	const differences = $derived(
+		comparison
+			? reconcileCourseEdits<QuizEditorInput>(
+					JSON.parse(baseline),
+					quizEditorInput($formData),
+					quizEditorInput(comparison)
+				).conflicts
+			: []
+	);
+	const fieldTitle = (path: string[]) => {
+		const labels: Record<string, string> = {
+			title: 'Titre',
+			durationSeconds: 'Durée',
+			questions: 'Questions',
+			options: 'Réponses',
+			correctOptionIds: 'Bonnes réponses',
+			prompt: 'Énoncé',
+			code: 'Extrait de code',
+			codeLanguage: 'Langage',
+			type: 'Type de question',
+			text: 'Texte',
+			assessmentId: 'Section notée',
+			lineId: 'Ligne du barème',
+			lessonId: 'Séance'
+		};
+		return path
+			.filter((part) => part !== 'content')
+			.map((part) => {
+				if (labels[part]) return labels[part];
+				const collection = [...$formData.content.questions, ...(comparison?.content.questions ?? [])];
+				const question = collection.find((entry) => entry.id === part);
+				if (question) return question.prompt;
+				const option = collection.flatMap((entry) => entry.options).find((entry) => entry.id === part);
+				return option?.text ?? part;
+			})
+			.join(' › ');
+	};
+	const displayValue = (value: unknown, path: string[]) => {
+		if (value === null || value === undefined || value === '') return 'Non renseigné';
+		if (path.at(-1) === 'durationSeconds' && typeof value === 'number') return formatDurationSeconds(value);
+		if (typeof value === 'string') return fieldTitle([value]);
+		if (Array.isArray(value))
+			return value
+				.map((entry) => (typeof entry === 'string' ? fieldTitle([entry]) : (entry.prompt ?? entry.text ?? '')))
+				.join(' · ');
+		if (typeof value === 'object' && 'prompt' in value) return String(value.prompt);
+		if (typeof value === 'object' && 'text' in value) return String(value.text);
+		return String(value);
+	};
 	let errorMessage = $state('');
+	let failedSnapshot = $state<string | null>(null);
 	let notice = $state('');
 	let settingsOpen = $state(false);
 	let questionOpen = $state(false);
+	let interactive = $state(false);
 	let selectedQuestionId = $state<string | null>(null);
+	onMount(() => {
+		interactive = true;
+	});
 	let confirmOpen = $state(false);
 	let confirmKind = $state<'leave' | 'reload' | 'close'>('close');
 	let destination: ResolvedPathname = resolve('/');
 	let allowNavigation = false;
-	const dirty = $derived(
-		JSON.stringify(quizEditorInput($formData)) !== baseline || (durationEdited && durationSeconds === null)
-	);
+	const serialized = $derived(JSON.stringify(quizEditorInput($formData)));
+	const dirty = $derived(serialized !== baseline || (durationEdited && durationSeconds === null));
 	const questionIndex = $derived(
 		$formData.content.questions.findIndex((question) => question.id === selectedQuestionId)
 	);
 	const question = $derived($formData.content.questions[questionIndex]);
+	const previewIndex = $derived(Math.max(0, questionIndex));
+	const previewQuestion = $derived($formData.content.questions[previewIndex]);
 	const line = $derived(lines.find((entry) => entry.id === $formData.lineId));
-	const lineMismatch = $derived(!line || line.maxPoints !== $formData.content.questions.length);
+	const lineMismatch = $derived(!!line && line.maxPoints !== $formData.content.questions.length);
 	const errorMessages = $derived([...new Set($allErrors.flatMap((entry) => entry.messages))]);
 	const typeLabels: Record<QuizQuestion['type'], string> = {
 		single: 'Une réponse',
@@ -181,7 +244,7 @@
 		true_false: 'Vrai / Faux'
 	};
 	const lessonOptions = [
-		{ value: '', label: 'Choisir une séance' },
+		{ value: '', label: 'Aucune séance' },
 		...(context?.lessons.map((lesson) => ({ value: lesson.id, label: lesson.title })) ?? [])
 	];
 
@@ -200,20 +263,31 @@
 		if (element instanceof HTMLFormElement) await focusFirstInvalidField(element);
 	};
 
-	const save = async (event?: SubmitEvent) => {
+	const save = async (event?: SubmitEvent, automatic = false) => {
 		event?.preventDefault();
-		if (pending || conflict || frozen) return;
+		if (pending || conflict || frozen || !online) return;
+		if (
+			automatic &&
+			(needsReview ||
+				pendingCommand ||
+				durationSeconds === null ||
+				!schema.safeParse(quizEditorInput($formData)).success)
+		)
+			return;
+		pending = true;
 		if (!pendingCommand) {
 			const checked = await form.validateForm({ update: true, focusOnError: false });
 			if (durationEdited && durationSeconds === null) {
 				setError(checked, 'content.durationSeconds', 'Choisissez une durée de 0:30 à 240:00, par pas de 30 secondes.');
 				form.errors.set(checked.errors);
+				pending = false;
 				await revealErrors();
 				return;
 			}
 			if (!checked.valid) {
 				errorMessage = 'Corrigez les champs signalés. Vos saisies sont conservées.';
 				notify(errorMessage, 'error');
+				pending = false;
 				await revealErrors();
 				return;
 			}
@@ -225,7 +299,7 @@
 			};
 		}
 		const command = pendingCommand;
-		pending = true;
+		failedSnapshot = null;
 		errorMessage = '';
 		notice = '';
 		try {
@@ -240,8 +314,9 @@
 			needsReview = false;
 			pendingCommand = null;
 			onSaved({ id: command.id, ...saved.baseline, revision: saved.revision, needsReview: false, archived: false });
-			notice = 'Quiz enregistré.';
+			if (!automatic) notice = 'Quiz enregistré.';
 		} catch (cause) {
+			failedSnapshot = JSON.stringify(quizEditorInput(command));
 			errorMessage = cause instanceof Error ? cause.message : 'Enregistrement non confirmé. Réessayez.';
 			notify(errorMessage, 'error');
 			if (
@@ -268,6 +343,26 @@
 			pending = false;
 		}
 	};
+	$effect(() => {
+		const value = serialized;
+		if (
+			!online ||
+			!dirty ||
+			pending ||
+			pendingCommand ||
+			conflict ||
+			frozen ||
+			needsReview ||
+			durationSeconds === null ||
+			failedSnapshot === value
+		)
+			return;
+		const timer = window.setTimeout(() => {
+			void save(undefined, true);
+		}, 1200);
+		return () => window.clearTimeout(timer);
+	});
+
 	const editQuestion = (id: string) => {
 		selectedQuestionId = id;
 		questionOpen = true;
@@ -299,14 +394,64 @@
 	};
 	const changeLine = (lineId: string) => {
 		const next = availableLines.find((entry) => entry.id === lineId);
-		$formData.lineId = lineId;
-		$formData.assessmentId = next?.assessmentId ?? '';
+		$formData.lineId = next?.id ?? null;
+		$formData.assessmentId = next?.assessmentId ?? null;
 	};
 	const closeEditor = () => {
 		if (dirty || pendingCommand || pending) {
 			confirmKind = 'close';
 			confirmOpen = true;
 		} else onClose();
+	};
+	const readSaved = async () => {
+		const response = await fetch('/api/teaching/quizzes/' + quizId, { credentials: 'same-origin', cache: 'no-store' });
+		if (!response.ok) throw new Error('Unavailable saved quiz.');
+		const saved = quizDraftSchema.parse(await response.json());
+		if (saved.id !== quizId || saved.contextId !== snapshot.contextId || saved.moduleId !== snapshot.data.module.id)
+			throw new Error('Unexpected quiz.');
+		return saved;
+	};
+	const compare = async () => {
+		if (pending || !quizId) return;
+		pending = true;
+		try {
+			comparison = await readSaved();
+			choices = {};
+			compareOpen = true;
+		} catch {
+			errorMessage = 'Comparaison indisponible. Vos modifications sont conservées.';
+		} finally {
+			pending = false;
+		}
+	};
+	const merge = () => {
+		if (
+			!comparison ||
+			comparison.archived ||
+			comparison.revision <= revision ||
+			differences.some((entry) => !choices[entry.key])
+		)
+			return;
+		const saved = quizEditorInput(comparison);
+		const merged = reconcileCourseEdits<QuizEditorInput>(
+			JSON.parse(baseline),
+			quizEditorInput($formData),
+			saved,
+			choices
+		);
+		if (merged.conflicts.length) return;
+		$formData = merged.value;
+		if (!durationEdited || durationSeconds !== null)
+			durationInput = formatDurationInput(merged.value.content.durationSeconds);
+		baseline = JSON.stringify(saved);
+		revision = comparison.revision;
+		needsReview = comparison.needsReview;
+		onSaved(comparison);
+		failedSnapshot = null;
+		errorMessage = '';
+		conflict = false;
+		compareOpen = false;
+		comparison = null;
 	};
 	const confirmDiscard = async () => {
 		if (pending) return;
@@ -317,14 +462,8 @@
 			errorMessage = '';
 			notice = '';
 			try {
-				const response = await fetch(`/api/teaching/quizzes/${quizId}`, {
-					credentials: 'same-origin'
-				});
-				if (!response.ok) throw new Error('Unavailable saved quiz.');
-				const saved = quizDraftSchema.parse(await response.json());
-				if (saved.id !== quizId || saved.contextId !== snapshot.contextId || saved.moduleId !== snapshot.data.module.id)
-					throw new Error('Unexpected quiz.');
-				const next = quizEditorInput({ ...saved, lessonId: saved.lessonId ?? '' });
+				const saved = await readSaved();
+				const next = quizEditorInput(saved);
 				form.reset({ data: next });
 				durationInput = formatDurationInput(next.content.durationSeconds);
 				durationEdited = false;
@@ -364,8 +503,9 @@
 	});
 </script>
 
-<section class="space-y-6">
-	<div class="space-y-4">
+<svelte:window bind:online />
+<section class="quiz-composer">
+	<header class="composer-head">
 		<Button variant="ghost" class="-ml-3" onclick={closeEditor}
 			><ArrowLeft data-icon="inline-start" />Tous les quiz</Button
 		>
@@ -385,15 +525,15 @@
 				>{#if !frozen}<Button
 						type="submit"
 						form={formId}
-						disabled={pending || conflict || (!dirty && !needsReview && !pendingCommand && revision > 0)}
+						disabled={!online || pending || conflict || (!dirty && !needsReview && !pendingCommand && revision > 0)}
 						>{#if pending}<Spinner data-icon="inline-start" />{/if}{pendingCommand
 							? 'Réessayer l’enregistrement'
 							: 'Enregistrer le quiz'}</Button
 					>{/if}
 			</div>
 		</div>
-	</div>
-	<div class="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+	</header>
+	<div class="composer-status">
 		<p class="text-muted-foreground">
 			{$formData.content.questions.length} question{$formData.content.questions.length > 1 ? 's' : ''} · {formatDurationSeconds(
 				$formData.content.durationSeconds
@@ -404,15 +544,17 @@
 				? 'Archivé'
 				: frozen
 					? 'Version figée après ouverture d’une salle'
-					: pending
-						? 'Enregistrement…'
-						: pendingCommand
-							? 'Enregistrement à confirmer'
-							: dirty
-								? 'Modifications non enregistrées'
-								: revision > 0
-									? 'Enregistré'
-									: 'Nouveau brouillon'}</span
+					: !online && dirty
+						? 'Hors ligne · modifications en attente'
+						: pending
+							? 'Enregistrement…'
+							: pendingCommand
+								? 'Enregistrement à confirmer'
+								: dirty
+									? 'Modifications non enregistrées'
+									: revision > 0
+										? 'Enregistré'
+										: 'Nouveau brouillon'}</span
 		>
 	</div>
 	{#if needsReview && !initial?.archived}<Alert.Root
@@ -452,6 +594,12 @@
 					>
 						{#each errorMessages as message (message)}<li>{message}</li>{/each}
 					</ul>{/if}{#if conflict && quizId}<Button
+						type="button"
+						class="mt-3 mr-2"
+						variant="outline"
+						disabled={pending}
+						onclick={compare}>Comparer les versions</Button
+					><Button
 						variant="outline"
 						class="mt-3"
 						onclick={() => {
@@ -470,65 +618,96 @@
 		novalidate
 		class="space-y-4"
 	>
-		<div class="overflow-hidden rounded-xl bg-card">
-			<ol class="divide-y">
-				{#each $formData.content.questions as item, index (item.id)}<li
-						class="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-4 p-4 sm:grid-cols-[1.5rem_minmax(0,1fr)_auto] sm:p-5"
-					>
-						<span class="mt-1 w-6 shrink-0 text-sm text-muted-foreground tabular-nums">{index + 1}</span>
-						<div class="min-w-0 flex-1 space-y-2">
-							<div class="flex flex-wrap items-center gap-2">
-								<Badge variant="secondary">{typeLabels[item.type]}</Badge><span class="text-xs text-muted-foreground"
-									>1 point</span
+		<div class="questions-spread">
+			<div class="question-index">
+				<h2>Questions</h2>
+				<nav class="question-list" aria-label="Index des questions">
+					<ol>
+						{#each $formData.content.questions as item, index (item.id)}
+							<li>
+								<button
+									type="button"
+									class="question-link"
+									disabled={!interactive}
+									aria-label={'Question ' + (index + 1) + ' · ' + (item.prompt || 'Question à rédiger')}
+									aria-pressed={item.id === previewQuestion?.id}
+									aria-controls={formId + '-question-preview'}
+									onclick={() => (selectedQuestionId = item.id)}
 								>
-							</div>
-							<p class="max-w-prose font-medium break-words whitespace-pre-wrap">
-								{item.prompt || 'Question à rédiger'}
-							</p>
-							{#if item.code}
-								<!-- Scrollable code must be reachable by keyboard. -->
-								<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-								<pre
-									tabindex="0"
-									role="region"
-									aria-label={`Code de la question ${index + 1}`}
-									class="max-h-28 overflow-auto rounded-md bg-muted p-3 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><code
-										>{item.code}</code
-									></pre>{/if}
-							<p class="text-sm text-muted-foreground">
-								{item.options.length} choix · {item.correctOptionIds.length} bonne{item.correctOptionIds.length > 1
-									? 's'
-									: ''} réponse{item.correctOptionIds.length > 1 ? 's' : ''}
-							</p>
-						</div>
-						<div class="col-start-2 flex flex-wrap items-center gap-1 self-center sm:col-start-auto">
-							<Button variant="outline" size="sm" type="button" onclick={() => editQuestion(item.id)}
-								>{frozen ? 'Consulter' : 'Modifier'}<span class="sr-only"> la question {index + 1}</span></Button
-							>{#if !frozen}<Button
-									variant="ghost"
-									size="icon"
-									type="button"
-									disabled={index === 0}
-									aria-label={`Remonter la question ${index + 1}`}
-									onclick={() => moveQuestion(index, -1)}><ArrowUp /></Button
-								><Button
-									variant="ghost"
-									size="icon"
-									type="button"
-									disabled={index === $formData.content.questions.length - 1}
-									aria-label={`Descendre la question ${index + 1}`}
-									onclick={() => moveQuestion(index, 1)}><ArrowDown /></Button
-								>{/if}
-						</div>
-					</li>{/each}
-			</ol>
+									<span>{index + 1}</span><strong>{item.prompt || 'Question à rédiger'}</strong>
+								</button>
+							</li>
+						{/each}
+					</ol>
+				</nav>
+				<div class="question-picker">
+					<label class="text-sm font-medium" for="quiz-preview-select">Question à consulter</label>
+					<NativeSelect.Root
+						id="quiz-preview-select"
+						disabled={!interactive}
+						aria-controls={formId + '-question-preview'}
+						class="w-full"
+						value={previewQuestion?.id ?? ''}
+						onchange={(event) => (selectedQuestionId = event.currentTarget.value)}
+					>
+						{#each $formData.content.questions as item, index (item.id)}<NativeSelect.Option value={item.id}
+								>{index + 1}. {item.prompt || 'Question à rédiger'}</NativeSelect.Option
+							>{/each}
+					</NativeSelect.Root>
+				</div>
+				{#if !frozen}<Button
+						variant="outline"
+						type="button"
+						disabled={$formData.content.questions.length >= 200}
+						onclick={addQuestion}><Plus data-icon="inline-start" />Ajouter une question</Button
+					>{/if}
+			</div>
+			{#if previewQuestion}
+				<section class="question-proof" id={formId + '-question-preview'} aria-label="Aperçu de la question">
+					<div class="proof-meta">
+						<span aria-live="polite" aria-atomic="true"
+							>Question {previewIndex + 1} sur {$formData.content.questions.length}</span
+						><span>{typeLabels[previewQuestion.type]} · 1 point</span>
+					</div>
+					<h2>{previewQuestion.prompt || 'Question à rédiger'}</h2>
+					{#if previewQuestion.code}<CodeBlock
+							label={'Code de la question ' + (previewIndex + 1)}
+							language={previewQuestion.codeLanguage || undefined}>{previewQuestion.code}</CodeBlock
+						>{/if}
+					<ul aria-label="Réponses proposées">
+						{#each previewQuestion.options as option, index (option.id)}
+							<li>
+								<span>{option.text || 'Réponse ' + (index + 1) + ' à rédiger'}</span>
+								{#if previewQuestion.correctOptionIds.includes(option.id)}<strong>Bonne réponse</strong>{/if}
+							</li>
+						{/each}
+					</ul>
+					<div class="proof-tools">
+						<Button variant="outline" size="sm" type="button" onclick={() => editQuestion(previewQuestion.id)}>
+							{frozen ? 'Consulter' : 'Modifier'}<span class="sr-only"> la question {previewIndex + 1}</span>
+						</Button>
+						{#if !frozen}
+							<Button
+								variant="ghost"
+								size="icon"
+								type="button"
+								disabled={previewIndex === 0}
+								aria-label={'Remonter la question ' + (previewIndex + 1)}
+								onclick={() => moveQuestion(previewIndex, -1)}><ArrowUp /></Button
+							>
+							<Button
+								variant="ghost"
+								size="icon"
+								type="button"
+								disabled={previewIndex >= $formData.content.questions.length - 1}
+								aria-label={'Descendre la question ' + (previewIndex + 1)}
+								onclick={() => moveQuestion(previewIndex, 1)}><ArrowDown /></Button
+							>
+						{/if}
+					</div>
+				</section>
+			{/if}
 		</div>
-		{#if !frozen}<Button
-				variant="outline"
-				type="button"
-				disabled={$formData.content.questions.length >= 200}
-				onclick={addQuestion}><Plus data-icon="inline-start" />Ajouter une question</Button
-			>{/if}
 	</form>
 </section>
 
@@ -539,99 +718,111 @@
 				>{classLabel}. Les questions et réponses sont toujours mélangées individuellement.</Sheet.Description
 			></Sheet.Header
 		>
-		<div class="space-y-5 px-4 pb-6">
+		<div class="settings-fields">
 			{@render sheetFeedback()}
-			<CorrectionField
-				{form}
-				name="content.title"
-				id={`${formId}-title`}
-				label="Titre du quiz"
-				maxlength={200}
-				disabled={frozen}
-				required
-				{formId}
-			/>
-			<Form.Field {form} name="content.durationSeconds"
-				><Form.Control
-					>{#snippet children({ props })}<Form.Label>Durée du quiz</Form.Label>
-						<InputGroup.Root class="h-11">
-							<InputGroup.Input
+			<section class="settings-group">
+				<h3>Épreuve</h3>
+				<CorrectionField
+					{form}
+					name="content.title"
+					id={`${formId}-title`}
+					label="Titre du quiz"
+					maxlength={200}
+					disabled={frozen}
+					required
+					{formId}
+				/>
+				<Form.Field {form} name="content.durationSeconds"
+					><Form.Control
+						>{#snippet children({ props })}<Form.Label>Durée du quiz</Form.Label>
+							<InputGroup.Root class="h-11">
+								<InputGroup.Input
+									{...props}
+									form={formId}
+									type="text"
+									inputmode="text"
+									class="text-center tabular-nums"
+									value={durationInput}
+									disabled={frozen}
+									oninput={(event) => updateDuration(event.currentTarget.value)}
+									onblur={() => {
+										if (durationSeconds !== null) durationInput = formatDurationInput(durationSeconds);
+									}}
+								/>
+								<InputGroup.Addon class="py-0"
+									><Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										aria-label="Retirer 30 secondes"
+										disabled={frozen || (durationSeconds !== null && durationSeconds <= 30)}
+										onclick={() => stepDuration(-1)}><Minus /></Button
+									></InputGroup.Addon
+								>
+								<InputGroup.Addon align="inline-end" class="py-0"
+									><Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										aria-label="Ajouter 30 secondes"
+										disabled={frozen || (durationSeconds !== null && durationSeconds >= 14400)}
+										onclick={() => stepDuration(1)}><Plus /></Button
+									></InputGroup.Addon
+								>
+							</InputGroup.Root>{/snippet}</Form.Control
+					><Form.Description
+						>Minutes:secondes, de 0:30 à 240:00, par pas de 30 secondes (ex. 1:30). L’échéance est commune à la classe ;
+						un supplément individuel peut être accordé.</Form.Description
+					><Form.FieldErrors /></Form.Field
+				>
+			</section>
+			<section class="settings-group">
+				<h3>Rattachement au cours</h3>
+				{#if context?.lessons.length}
+					<Form.Field {form} name="lessonId"
+						><Form.Control>
+							{#snippet children({ props })}<Form.Label>Séance facultative</Form.Label>
+								<NativeSelect.Root
+									{...props}
+									form={formId}
+									value={$formData.lessonId ?? ''}
+									disabled={frozen}
+									onchange={(event) => ($formData.lessonId = event.currentTarget.value || null)}
+								>
+									{#each lessonOptions as option (option.value)}<NativeSelect.Option value={option.value}
+											>{option.label}</NativeSelect.Option
+										>{/each}
+								</NativeSelect.Root>{/snippet}</Form.Control
+						><Form.FieldErrors /></Form.Field
+					>
+				{/if}
+				<Form.Field {form} name="lineId"
+					><Form.Control
+						>{#snippet children({ props })}<Form.Label>Ligne du barème</Form.Label><NativeSelect.Root
 								{...props}
 								form={formId}
-								type="text"
-								inputmode="text"
-								class="text-center tabular-nums"
-								value={durationInput}
+								class="w-full"
+								value={$formData.lineId ?? ''}
 								disabled={frozen}
-								oninput={(event) => updateDuration(event.currentTarget.value)}
-								onblur={() => {
-									if (durationSeconds !== null) durationInput = formatDurationInput(durationSeconds);
-								}}
-							/>
-							<InputGroup.Addon class="py-0"
-								><Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									aria-label="Retirer 30 secondes"
-									disabled={frozen || (durationSeconds !== null && durationSeconds <= 30)}
-									onclick={() => stepDuration(-1)}><Minus /></Button
-								></InputGroup.Addon
-							>
-							<InputGroup.Addon align="inline-end" class="py-0"
-								><Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									aria-label="Ajouter 30 secondes"
-									disabled={frozen || (durationSeconds !== null && durationSeconds >= 14400)}
-									onclick={() => stepDuration(1)}><Plus /></Button
-								></InputGroup.Addon
-							>
-						</InputGroup.Root>{/snippet}</Form.Control
-				><Form.Description
-					>Minutes:secondes, de 0:30 à 240:00, par pas de 30 secondes (ex. 1:30). L’échéance est commune à la classe ;
-					un supplément individuel peut être accordé.</Form.Description
-				><Form.FieldErrors /></Form.Field
-			>
-			<CorrectionField
-				{form}
-				name="lessonId"
-				id={`${formId}-lesson`}
-				label="Séance"
-				options={lessonOptions}
-				disabled={frozen}
-				required
-				{formId}
-				description="Le quiz apparaît dans cette séance du cours publié."
-			/>
-			<Form.Field {form} name="lineId"
-				><Form.Control
-					>{#snippet children({ props })}<Form.Label>Ligne du barème</Form.Label><NativeSelect.Root
-							{...props}
-							form={formId}
-							class="w-full"
-							value={$formData.lineId}
-							disabled={frozen}
-							onchange={(event) => changeLine(event.currentTarget.value)}
-							><NativeSelect.Option value="">Choisir une ligne de quiz notée</NativeSelect.Option
-							>{#each availableLines as option (option.id)}<NativeSelect.Option value={option.id}
-									>{option.sectionTitle} · {option.label} / {option.maxPoints}</NativeSelect.Option
-								>{/each}</NativeSelect.Root
-						>{/snippet}</Form.Control
-				><Form.Description
-					>Une ligne par quiz. Le maximum doit être de {$formData.content.questions.length} point{$formData.content
-						.questions.length > 1
-						? 's'
-						: ''}, soit un point par question.</Form.Description
-				><Form.FieldErrors /></Form.Field
-			>
-			<Button
-				variant="outline"
-				href={resolve('/enseignant/modules/[moduleId]/bareme', {
-					moduleId: snapshot.data.module.id
-				})}>Gérer les lignes du barème</Button
-			>
+								onchange={(event) => changeLine(event.currentTarget.value)}
+								><NativeSelect.Option value="">Choisir plus tard</NativeSelect.Option
+								>{#each availableLines as option (option.id)}<NativeSelect.Option value={option.id}
+										>{option.sectionTitle} · {option.label} / {option.maxPoints}</NativeSelect.Option
+									>{/each}</NativeSelect.Root
+							>{/snippet}</Form.Control
+					><Form.Description
+						>Pour lancer une salle notée, choisissez ou créez une ligne depuis la bibliothèque. Son maximum est de {$formData
+							.content.questions.length} point{$formData.content.questions.length > 1 ? 's' : ''}, soit un point par
+						question.</Form.Description
+					><Form.FieldErrors /></Form.Field
+				>
+				<Button
+					variant="outline"
+					href={resolve('/enseignant/modules/[moduleId]/bareme', {
+						moduleId: snapshot.data.module.id
+					})}>Gérer les lignes du barème</Button
+				>
+			</section>
 			{#if !frozen}<Button type="submit" form={formId} disabled={pending || conflict}
 					>{pendingCommand ? 'Réessayer l’enregistrement' : 'Enregistrer le quiz'}</Button
 				>{/if}
@@ -803,6 +994,12 @@
 	{#if errorMessage}<Alert.Root variant="destructive" role="alert"
 			><CircleAlert /><Alert.Title>Enregistrement à vérifier</Alert.Title><Alert.Description
 				>{errorMessage}{#if conflict && quizId}<Button
+						type="button"
+						class="mt-3 mr-2"
+						variant="outline"
+						disabled={pending}
+						onclick={compare}>Comparer les versions</Button
+					><Button
 						variant="outline"
 						class="mt-3"
 						onclick={() => {
@@ -813,3 +1010,227 @@
 			></Alert.Root
 		>{/if}
 {/snippet}
+
+<Dialog.Root bind:open={compareOpen}>
+	<Dialog.Content class="max-h-[85dvh] overflow-y-auto">
+		<Dialog.Header
+			><Dialog.Title>Comparer les versions du quiz</Dialog.Title>
+			<Dialog.Description
+				>{comparison?.archived
+					? 'Ce quiz a été archivé. Votre saisie reste disponible dans l’éditeur.'
+					: comparison && comparison.revision <= revision
+						? 'Le contenu enregistré est identique à la version de départ. Le contexte du quiz doit être vérifié avant de reprendre.'
+						: 'Les modifications compatibles sont réunies. Choisissez la valeur à conserver lorsque les deux versions diffèrent.'}</Dialog.Description
+			>
+		</Dialog.Header>
+		{#if comparison && !comparison.archived && comparison.revision > revision}
+			{#each differences as diff (diff.key)}
+				<fieldset class="min-w-0 space-y-2 border-b pb-3">
+					<legend class="font-medium wrap-anywhere">{fieldTitle(diff.path)}</legend>
+					<details>
+						<summary>Version de départ</summary>
+						<p class="wrap-anywhere whitespace-pre-wrap">{displayValue(diff.base, diff.path)}</p>
+					</details>
+					{#each ['local', 'saved'] as which (which)}<label class="flex min-h-11 items-start gap-2"
+							><input
+								type="radio"
+								name={diff.key}
+								checked={choices[diff.key] === which}
+								onchange={() => (choices[diff.key] = which as CourseEditChoice)}
+							/><span
+								><strong>{which === 'local' ? 'Ma saisie' : 'Version enregistrée'}</strong><span
+									class="block wrap-anywhere whitespace-pre-wrap"
+									>{displayValue(which === 'local' ? diff.local : diff.saved, diff.path)}</span
+								></span
+							></label
+						>{/each}
+				</fieldset>
+			{:else}<p>Les deux versions sont compatibles.</p>{/each}
+		{/if}
+		<Dialog.Footer
+			><Button variant="outline" onclick={() => (compareOpen = false)}>Retour à ma saisie</Button
+			>{#if comparison && !comparison.archived && comparison.revision > revision}<Button
+					disabled={differences.some((entry) => !choices[entry.key])}
+					onclick={merge}>Appliquer mes choix</Button
+				>{/if}</Dialog.Footer
+		>
+	</Dialog.Content>
+</Dialog.Root>
+
+<style>
+	.settings-fields {
+		display: grid;
+		gap: 1.55rem;
+		padding: 0 1.25rem 1.25rem;
+	}
+	.settings-group {
+		display: grid;
+		gap: 1.1rem;
+		border-top: 1px solid var(--border);
+		padding-top: 1.05rem;
+	}
+	.settings-group h3 {
+		font-size: 0.92rem;
+		font-weight: 650;
+	}
+
+	.quiz-composer {
+		display: grid;
+		gap: 1.15rem;
+		max-width: 90rem;
+		margin: auto;
+	}
+	.composer-head {
+		display: grid;
+		gap: 0.45rem;
+		justify-items: start;
+	}
+	.composer-head > div {
+		width: 100%;
+	}
+	.composer-status {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.55rem 0.9rem;
+		padding-block: 0.9rem;
+		border-block: 1px solid var(--border);
+		font-size: 0.875rem;
+	}
+	.questions-spread {
+		display: grid;
+		grid-template-columns: clamp(13rem, 25vw, 23rem) minmax(0, 1fr);
+		align-items: start;
+		gap: clamp(1.6rem, 6vw, 6.6rem);
+	}
+	.question-index,
+	.question-proof {
+		min-width: 0;
+	}
+	.question-index {
+		display: grid;
+		gap: 1rem;
+		justify-items: start;
+	}
+	.question-index h2 {
+		font-weight: 650;
+	}
+	.question-list {
+		width: 100%;
+		max-height: min(65vh, 44rem);
+		overflow: auto;
+	}
+	.question-list li {
+		border-bottom: 1px solid var(--border);
+	}
+	.question-link {
+		display: grid;
+		grid-template-columns: 1.6rem minmax(0, 1fr);
+		align-items: baseline;
+		gap: 0.5rem;
+		text-align: start;
+		padding: 0.75rem 0.45rem;
+		min-height: 44px;
+		width: 100%;
+		color: var(--muted-foreground);
+	}
+	.question-link strong {
+		font-weight: 500;
+		overflow-wrap: anywhere;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.question-link span {
+		font-variant-numeric: tabular-nums;
+	}
+	.question-link[aria-pressed='true'] {
+		color: var(--accent-foreground);
+		background: var(--accent);
+	}
+	.question-link[aria-pressed='true'] strong {
+		font-weight: 650;
+	}
+	.question-link:hover {
+		background: var(--muted);
+	}
+	.question-link:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: -3px;
+	}
+	.question-picker {
+		display: none;
+	}
+	.question-proof {
+		display: grid;
+		align-content: start;
+		gap: 1.15rem;
+		border-top: 2px solid var(--workspace-divider);
+		padding-top: 0.8rem;
+	}
+	.proof-meta,
+	.proof-tools,
+	.question-proof li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.3rem 1rem;
+	}
+	.proof-meta {
+		font-size: 0.875rem;
+		color: var(--muted-foreground);
+		font-variant-numeric: tabular-nums;
+	}
+	.question-proof h2 {
+		font: 500 clamp(1.7rem, 2.7vw, 2.8rem)/1.15 var(--font-reading);
+		letter-spacing: -0.02em;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+	.question-proof li {
+		padding: 0.75rem 0;
+		border-bottom: 1px solid var(--border);
+		min-height: 44px;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+	.question-proof li strong {
+		font-size: 0.78rem;
+		color: var(--primary);
+		font-weight: 650;
+	}
+	.proof-tools {
+		justify-content: flex-start;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	@media (max-width: 50rem) {
+		.questions-spread {
+			grid-template-columns: 1fr;
+			gap: 1.45rem;
+		}
+		.question-index {
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: end;
+			gap: 0.7rem;
+		}
+		.question-picker {
+			display: grid;
+			gap: 0.35rem;
+			width: 100%;
+			min-width: 0;
+		}
+		.question-list,
+		.question-index h2 {
+			display: none;
+		}
+	}
+	@media (max-width: 34rem) {
+		.question-index {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

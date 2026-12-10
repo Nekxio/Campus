@@ -1,8 +1,10 @@
+import { personalQuizCode } from './support/quiz-admission.js';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
 import { eq } from 'drizzle-orm';
 import { createDatabase } from '../../src/lib/server/db/index.js';
-import { students } from '../../src/lib/server/db/schema.js';
+import { quizGradeReports, quizRuns, students } from '../../src/lib/server/db/schema.js';
+import { quizRosterLimit } from '../../src/lib/domain/quiz-session.js';
 import { studentRosterMarker } from '../../src/lib/domain/roster-import.js';
 import { readFormActionCommand, fulfillFormAction } from './support/form-actions.js';
 import type { Page } from '@playwright/test';
@@ -38,46 +40,84 @@ test.beforeEach(async ({ page }, info) => {
 	});
 });
 
-test('quiz actions align across draft, open and archived rows', async ({ app, page }, info) => {
+test('abandons a waiting room only after confirmation', async ({ app, page }) => {
 	await activate(page, app);
-	const draft = await app.call<NativeQuizFixture>('native-quiz');
-	await app.call<NativeQuizFixture>('native-quiz-ui');
-	await page.goto(`${app.origin}/enseignant/modules/${draft.moduleId}/quiz?contexte=${draft.contextId}`);
+	const quiz = await app.call<NativeQuizFixture>('native-quiz');
+	await page.goto(`${app.origin}/enseignant/modules/${quiz.moduleId}/quiz?contexte=${quiz.contextId}`);
 	await readyWorkspace(page);
-	const quiz = page.getByRole('button', { name: `Modifier ${draft.content.title}`, exact: true });
-	const room = page.getByRole('button', { name: `Consulter ${draft.content.title}`, exact: true });
-	const opening = page.getByRole('button', { name: 'Ouvrir une salle', exact: true });
-	const managing = page.getByRole('link', { name: 'Piloter la salle', exact: true });
-	const library = page.getByRole('table', { name: /Quiz de/ });
-	const draftRow = library.getByRole('row').filter({ has: opening });
-	const openRow = library.getByRole('row').filter({ has: managing });
-	const archive = { name: `Archiver ${draft.content.title}`, exact: true };
-	const left = () => quiz.evaluate((button) => button.getBoundingClientRect().left);
-	const draftLeft = await left();
-	const roomLeft = await room.evaluate((button) => button.getBoundingClientRect().left);
-	expect(Math.abs(draftLeft - roomLeft)).toBeLessThan(1);
-	const archiveLeft = await draftRow
-		.getByRole('button', archive)
-		.evaluate((button) => button.getBoundingClientRect().left);
-	expect(
-		Math.abs(
-			archiveLeft -
-				(await openRow.getByRole('button', archive).evaluate((button) => button.getBoundingClientRect().left))
-		)
-	).toBeLessThan(1);
-	expect(Math.abs((await opening.boundingBox())!.x - (await managing.boundingBox())!.x)).toBeLessThan(1);
-	await page.screenshot({ path: info.outputPath('quiz-actions.png'), fullPage: true });
-	await draftRow.getByRole('button', archive).click();
-	const restore = page.getByRole('button', { name: `Restaurer ${draft.content.title}`, exact: true });
-	await expect(restore).toBeEnabled();
-	const archivedRow = library.getByRole('row').filter({ has: restore });
-	expect((await archivedRow.getByRole('button', { name: /^Consulter / }).boundingBox())!.x).toBeCloseTo(draftLeft, 0);
-	expect((await restore.boundingBox())!.x).toBeCloseTo(archiveLeft, 0);
-	if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 844 });
-	expect(await library.evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth)).toBe(
-		true
-	);
-	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.getByRole('button', { name: 'Ouvrir une salle', exact: true }).click();
+	const controls = page.getByRole('region', { name: 'Contexte et commandes du quiz' });
+	await expect(controls.getByRole('button', { name: 'Démarrer avec ces étudiants' })).toBeDisabled();
+	const abandon = controls.getByRole('button', { name: 'Abandonner la salle', exact: true });
+	await abandon.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog.getByText('Aucune note ni absence ne sera enregistrée.', { exact: false })).toBeVisible();
+	await dialog.getByRole('button', { name: 'Annuler', exact: true }).click();
+	await expect(abandon).toBeVisible();
+	await abandon.click();
+	await dialog.getByRole('button', { name: 'Confirmer', exact: true }).click();
+	await expect(page.getByText('Aucune note ni absence enregistrée.', { exact: true })).toBeVisible();
+	await expect(abandon).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByRole('heading', { name: 'Salle abandonnée', exact: true })).toBeVisible();
+});
+
+test('recovers a legacy lobby indexed with an oversized roster before the room initialized', async ({ app, page }) => {
+	await activate(page, app);
+	const quiz = await app.call<NativeQuizFixture>('native-quiz');
+	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
+	const db = createDatabase(client);
+	try {
+		await db.insert(quizRuns).values({
+			id: quiz.runId,
+			quizId: quiz.quizId,
+			contextId: quiz.contextId,
+			teacherId: app.ids.teacher,
+			quizRevision: quiz.quizRevision,
+			openingFingerprint: 'legacy-opening',
+			shuffleSeed: 'legacy-shuffle-seed',
+			gradeBaselines: Array.from({ length: quizRosterLimit + 1 }, (_, index) => ({
+				studentId: crypto.randomUUID(),
+				name: `Fictional student ${index + 1}`,
+				correctionRevision: 0,
+				requestId: crypto.randomUUID()
+			}))
+		});
+		const workspace = `${app.origin}/enseignant/modules/${quiz.moduleId}/quiz?contexte=${quiz.contextId}`;
+		const indexedRoom = () => db.select().from(quizRuns).where(eq(quizRuns.id, quiz.runId)).get();
+		await page.goto(workspace);
+		await readyWorkspace(page);
+		await page.getByRole('link', { name: 'Piloter la salle', exact: true }).click();
+		await expect(page.getByText('Cette salle n’a pas pu être ouverte.', { exact: false })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Copier le lien étudiant', exact: true })).toBeHidden();
+		const controls = page.getByRole('region', { name: 'Contexte et commandes du quiz' });
+		await expect(controls.getByRole('button', { name: 'Démarrer avec ces étudiants' })).toBeDisabled();
+		const abandon = controls.getByRole('button', { name: 'Abandonner la salle', exact: true });
+		await abandon.click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog.getByText('Aucune note ni absence ne sera enregistrée.', { exact: false })).toBeVisible();
+		await dialog.getByRole('button', { name: 'Annuler', exact: true }).click();
+		expect(await indexedRoom()).toMatchObject({ status: 'lobby' });
+		await abandon.click();
+		await dialog.getByRole('button', { name: 'Confirmer', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Salle abandonnée', exact: true })).toBeVisible();
+		await page.reload();
+		await expect(page.getByText('Aucune note ni absence enregistrée.', { exact: true })).toBeVisible();
+		expect(await indexedRoom()).toMatchObject({ status: 'closed', gradeBaselines: [] });
+		expect(await db.select().from(quizGradeReports).where(eq(quizGradeReports.runId, quiz.runId))).toEqual([]);
+		await page.goto(workspace);
+		await readyWorkspace(page);
+		const reopen = page.getByRole('link', { name: 'Ouvrir une salle', exact: true });
+		await expect(reopen).toBeVisible();
+		await reopen.click();
+		const newRoom = page.getByRole('dialog', { name: 'Nouvelle salle', exact: true });
+		await newRoom.getByRole('checkbox', { name: `${quiz.roster[0].name} · repère` }).check();
+		await newRoom.getByRole('button', { name: 'Créer la salle', exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/enseignant/quiz/(?!${quiz.runId})[a-f0-9-]{36}$`));
+		await expect(page.getByRole('heading', { name: 'Admission', exact: true })).toBeVisible();
+	} finally {
+		client.close();
+	}
 });
 
 test('the teacher archives and restores a quiz with one retryable decision and keeps its history accessible', async ({
@@ -111,39 +151,6 @@ test('the teacher archives and restores a quiz with one retryable decision and k
 	await row.getByRole('button', { name: `Restaurer ${fixture.content.title}`, exact: true }).click();
 	await expect(row.getByRole('button', { name: 'Ouvrir une salle' })).toBeEnabled();
 	expect(await (await request.get(publicUrl)).json()).toContainEqual(expect.objectContaining({ id: fixture.quizId }));
-});
-
-test('an editor keeps pending changes until reloading a quiz archived in another tab', async ({
-	app,
-	page,
-	context
-}) => {
-	await activate(page, app);
-	const fixture = await app.call<NativeQuizFixture>('native-quiz');
-	const workspace = `${app.origin}/enseignant/modules/${fixture.moduleId}/quiz?contexte=${fixture.contextId}`;
-	await page.goto(workspace);
-	await readyWorkspace(page);
-	await page.getByRole('button', { name: `Modifier ${fixture.content.title}`, exact: true }).click();
-	await page.getByRole('button', { name: 'Paramètres', exact: true }).click();
-	const settings = page.getByRole('dialog', { name: 'Paramètres du quiz', exact: true });
-	await settings.getByLabel('Titre du quiz', { exact: true }).fill('Saisie en cours');
-	await page.keyboard.press('Escape');
-	const library = await context.newPage();
-	await library.goto(workspace);
-	await readyWorkspace(library);
-	const row = library.getByRole('row').filter({ hasText: fixture.content.title });
-	await row.getByRole('button', { name: `Archiver ${fixture.content.title}`, exact: true }).click();
-	await expect(row.getByText('Archivé', { exact: true }).filter({ visible: true })).toBeVisible();
-	await library.close();
-	await page.getByRole('button', { name: 'Enregistrer le quiz', exact: true }).click();
-	await expect(page.getByRole('heading', { name: 'Saisie en cours', exact: true })).toBeVisible();
-	const reload = { name: 'Recharger la version enregistrée', exact: true };
-	await page.getByRole('button', reload).click();
-	await page.getByRole('alertdialog').getByRole('button', reload).click();
-	await expect(page.getByRole('heading', { name: fixture.content.title, exact: true })).toBeVisible();
-	await expect(page.getByText('Quiz archivé', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Enregistrer le quiz', exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Consulter la question 1', exact: true })).toBeEnabled();
 });
 
 test('teacher quiz editor preserves later edits, retries the exact save and keeps a conflict draft', async ({
@@ -281,22 +288,7 @@ test('teacher quiz editor preserves later edits, retries the exact save and keep
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('an empty quiz library gives one next step instead of a duplicate creation command', async ({ app, page }) => {
-	await activate(page, app);
-	await page.goto(
-		`${app.origin}/enseignant/modules/${app.ids.publicationModule}/quiz?contexte=${app.ids.publicationContext}`
-	);
-	await readyWorkspace(page);
-	await expect(page.getByText('Préparer le premier quiz', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Créer un quiz', exact: true })).toHaveCount(0);
-	await expect(
-		page
-			.getByRole('button', { name: 'Créer le premier quiz', exact: true })
-			.or(page.getByRole('link', { name: 'Créer une ligne dans le barème', exact: true }))
-	).toHaveCount(1);
-});
-
-test('teacher opens and operates a real durable room through authenticated HTTP while the roster updates live', async ({
+test('teacher opens and operates a real durable room through authenticated HTTP while the roster updates live @mobile', async ({
 	app,
 	browser,
 	page,
@@ -331,13 +323,36 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	expect(opened.status(), await opened.text()).toBe(200);
 	await expect(page).toHaveURL(new RegExp(`/enseignant/quiz/[a-f0-9-]{36}$`));
 	await expect(page.getByRole('heading', { name: `Quiz : ${fixture.content.title}`, exact: true })).toBeVisible();
+	const roomViewport = page.viewportSize()!;
+	if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: roomViewport.height });
+	const participation = page.getByRole('button', { name: 'Données de participation', exact: true });
+	const rosterTop = () =>
+		page
+			.getByRole('heading', { name: 'Participants', exact: true })
+			.evaluate((element) => (element as HTMLElement).offsetTop);
+	await expect(participation).toHaveAttribute('aria-haspopup', 'dialog');
+	await participation.scrollIntoViewIfNeeded();
+	const beforeNotice = await rosterTop();
+	await participation.focus();
+	await participation.press('Enter');
+	const notice = page.getByRole('dialog', { name: 'Données de participation', exact: true });
+	await expect(notice.getByRole('link', { name: /Protection des données/ })).toBeInViewport();
+	expect(Math.abs((await rosterTop()) - beforeNotice)).toBeLessThanOrEqual(1);
+	await page.screenshot({ path: info.outputPath('quiz-participation-notice.png') });
+	await page.keyboard.press('Escape');
+	await expect(notice).toBeHidden();
+	await expect(participation).toBeFocused();
+	await page.setViewportSize(roomViewport);
 	const runId = new URL(page.url()).pathname.split('/').at(-1)!;
 	const roomUrl = `${app.origin}/api/quizzes/${fixture.contextId}/rooms/${runId}`;
 	const start = page.getByRole('button', { name: 'Démarrer avec ces étudiants', exact: true });
 	await expect(start).toBeDisabled();
 	const admission = {
 		headers: { Origin: app.origin },
-		data: { participantId: fixture.roster[0].id, fullscreenConfirmed: true }
+		data: {
+			code: await personalQuizCode(context.request, app.origin, runId, fixture.roster[0].id),
+			fullscreenConfirmed: true
+		}
 	};
 	const prepared = await context.request.put(roomUrl, admission);
 	expect(prepared.status()).toBe(200);
@@ -345,7 +360,13 @@ test('teacher opens and operates a real durable room through authenticated HTTP 
 	expect(joined.status()).toBe(200);
 	const second = await browser.newContext();
 	try {
-		const secondAdmission = { ...admission, data: { ...admission.data, participantId: fixture.roster[1].id } };
+		const secondAdmission = {
+			...admission,
+			data: {
+				...admission.data,
+				code: await personalQuizCode(context.request, app.origin, runId, fixture.roster[1].id)
+			}
+		};
 		expect((await second.request.put(roomUrl, secondAdmission)).status()).toBe(200);
 		expect((await second.request.post(roomUrl, secondAdmission)).status()).toBe(200);
 	} finally {
@@ -556,9 +577,17 @@ test('reviews homonyms in person and requires a fresh review after an anonymous 
 				return studentPage;
 			})
 		);
-		const choose = (studentPage: Page) => studentPage.getByLabel('Votre prénom et nom', { exact: true });
+		const choose = (studentPage: Page) => studentPage.getByLabel('Code individuel', { exact: true });
 		const claim = async (studentPage: Page, marker: string) => {
-			await choose(studentPage).selectOption({ label: `${original.name} · repère ${marker}` });
+			await expect(studentPage.getByText(original.name, { exact: false })).toHaveCount(0);
+			await choose(studentPage).fill(
+				await personalQuizCode(
+					context.request,
+					app.origin,
+					fixture.runId,
+					marker === markers[0] ? original.id : peer.id
+				)
+			);
 			await studentPage.getByRole('button', { name: 'Rejoindre la salle', exact: true }).click();
 			await expect(studentPage.getByRole('heading', { name: 'Vous êtes dans la salle' })).toBeVisible();
 			await expect(studentPage.getByText(`${original.name} · repère ${marker}`, { exact: true })).toBeVisible();

@@ -167,6 +167,8 @@ export const publicationSelectionSchema = z.strictObject({
 	status: z.enum(['draft', 'published', 'unpublished', 'legacy']),
 	publishedAt: z.iso.datetime({ offset: true }).nullable(),
 	unpublishedAt: z.iso.datetime({ offset: true }).nullable(),
+	continuous: z.boolean().optional(),
+	previous: publicationSnapshotSchema.nullable().optional(),
 	changed: z.boolean(),
 	// Public identities can outlive the annual context and class that first created them.
 	publicPath: publicationPathSchema('/modules/'),
@@ -235,6 +237,5 @@ export const publicClassPath = (classId: string) => `/classes/${classId}`;
 export const publicationSections = [
 	{ id: 'supports', label: 'Supports du cours' },
 	{ id: 'dossiers', label: 'Dossiers et remises' },
-	{ id: 'ressources', label: 'Ressources complémentaires' },
-	{ id: 'suivi', label: 'Vu en cours / à faire' }
+	{ id: 'ressources', label: 'Ressources complémentaires' }
 ] as const;

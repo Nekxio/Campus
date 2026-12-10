@@ -46,15 +46,21 @@ export const selectQuizCorrectOption = (question: QuizQuestion, optionId: string
 	};
 };
 
-export const quizEditorInput = (input: QuizEditorInput): QuizEditorInput =>
-	structuredClone({
-		moduleId: input.moduleId,
-		contextId: input.contextId,
-		lessonId: input.lessonId,
-		assessmentId: input.assessmentId,
-		lineId: input.lineId,
-		content: input.content
-	});
+export const quizEditorInput = (input: QuizEditorInput): QuizEditorInput => ({
+	moduleId: input.moduleId,
+	contextId: input.contextId,
+	lessonId: input.lessonId,
+	assessmentId: input.assessmentId,
+	lineId: input.lineId,
+	content: {
+		...input.content,
+		questions: input.content.questions.map((question) => ({
+			...question,
+			options: question.options.map((option) => ({ ...option })),
+			correctOptionIds: [...question.correctOptionIds]
+		}))
+	}
+});
 
 export const confirmQuizDraftSave = (command: QuizDraftWrite, value: unknown) => {
 	const receipt = quizDraftReceiptSchema.parse(value);

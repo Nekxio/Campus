@@ -47,6 +47,7 @@ export const finalGradeExportSchema = z
 		className: z.string().min(1).max(200),
 		academicYear: z.string().min(1).max(200),
 		exportedAt: z.iso.datetime(),
+		finalizedAt: z.iso.datetime().optional(),
 		sections: z.array(z.strictObject({ title: z.string(), weight: z.string() })).optional(),
 		results: z.array(z.string().min(1).max(200)).min(1).max(100),
 		students: z
@@ -78,7 +79,7 @@ export const finalGradeExportSchema = z
 	});
 export type FinalGradeExport = z.infer<typeof finalGradeExportSchema>;
 
-type GradeExportSource = Pick<GradeGridData, 'contextId' | 'rubric' | 'students'>;
+type GradeExportSource = Pick<GradeGridData, 'contextId' | 'rubric' | 'students' | 'finalization'>;
 
 export function gradeExportStatus(grid: GradeExportSource) {
 	const context = grid.rubric?.contexts.find((item) => item.id === grid.contextId);
@@ -88,7 +89,8 @@ export function gradeExportStatus(grid: GradeExportSource) {
 			grid.rubric?.assessments ?? [],
 			grid.rubric?.results ?? [],
 			student,
-			context?.deadlines
+			context?.deadlines,
+			context?.latenessPolicy
 		)
 	}));
 	const complete = calculated.filter((item) => item.calculation.complete).length;
@@ -100,16 +102,24 @@ export function gradeExportStatus(grid: GradeExportSource) {
 				: !grid.students.length
 					? 'Ajoutez les étudiants à cette classe.'
 					: complete !== grid.students.length
-						? 'Complétez les évaluations requises et les résultats à corriger avant l’export.'
+						? grid.finalization?.finalizedAt
+							? 'La classe a changé depuis la finalisation. Rouvrez la notation pour intégrer les nouveaux étudiants.'
+							: 'Complétez les évaluations requises et les résultats à corriger avant l’export.'
 						: '';
 	return { ready: reason === '', complete, total: grid.students.length, reason, calculated };
 }
 
-export const firstBlockingCorrection = (grid: GradeExportSource, status: ReturnType<typeof gradeExportStatus>) => {
+export const blockingCorrectionQueue = (grid: GradeExportSource, status: ReturnType<typeof gradeExportStatus>) => {
 	const rubric = grid.rubric;
 	const first = status.calculated[0];
-	if (status.ready || !first || !rubric?.results.length || !rubric.contexts.some(({ id }) => id === grid.contextId))
-		return null;
+	if (
+		status.ready ||
+		grid.finalization?.finalizedAt ||
+		!first ||
+		!rubric?.results.length ||
+		!rubric.contexts.some(({ id }) => id === grid.contextId)
+	)
+		return [];
 	const required = new Set(
 		rubric.results.flatMap(({ rule }) =>
 			rule.kind === 'weighted' ? rule.components.flatMap(({ assessmentIds }) => assessmentIds) : rule.assessmentIds
@@ -119,22 +129,33 @@ export const firstBlockingCorrection = (grid: GradeExportSource, status: ReturnT
 	// Let the existing result calculator validate the shared rules with every required grade satisfied.
 	for (const id of required) {
 		const grade = first.calculation.assessments[id];
-		if (!grade?.maxPoints) return null;
+		if (!grade?.maxPoints) return [];
 		readyGrades[id] = { ...grade, state: 'ready', mark: 0 };
 	}
 	if (rubric.results.some((result) => calculateResult(result, rubric.assessments, readyGrades).state !== 'ready'))
-		return null;
-	for (const { student, calculation } of status.calculated) {
-		if (calculation.complete) continue;
-		const justified = new Set(
-			student.corrections.filter(({ status }) => status === 'absent_justified').map(({ assessmentId }) => assessmentId)
-		);
-		const assessment = rubric.assessments.find(
-			({ id }) => required.has(id) && calculation.assessments[id].state !== 'ready' && !justified.has(id)
-		);
-		if (assessment) return { studentId: student.id, name: student.name, assessmentId: assessment.id };
-	}
-	return null;
+		return [];
+	return status.calculated.flatMap(({ student, calculation }) => {
+		if (calculation.complete) return [];
+		return rubric.assessments.flatMap((assessment) => {
+			const grade = calculation.assessments[assessment.id];
+			if (!required.has(assessment.id) || grade.state === 'ready') return [];
+			return [
+				{
+					studentId: student.id,
+					name: student.name,
+					assessmentId: assessment.id,
+					assessmentTitle: assessment.title,
+					reason: grade.issues.join(' '),
+					retake: student.corrections.some((c) => c.assessmentId === assessment.id && c.status === 'absent_justified')
+				}
+			];
+		});
+	});
+};
+
+export const firstBlockingCorrection = (grid: GradeExportSource, status: ReturnType<typeof gradeExportStatus>) => {
+	const first = blockingCorrectionQueue(grid, status).find((item) => !item.retake);
+	return first ? { studentId: first.studentId, name: first.name, assessmentId: first.assessmentId } : null;
 };
 
 // Only names and final marks may leave the grading service for the school document.
@@ -147,6 +168,7 @@ export function projectFinalGradeExport(grid: GradeGridData, exportedAt: Date): 
 		className: context.className,
 		academicYear: context.academicYear,
 		exportedAt: exportedAt.toISOString(),
+		...(grid.finalization?.finalizedAt ? { finalizedAt: grid.finalization.finalizedAt } : {}),
 		sections: grid.rubric.assessments.map((assessment) => ({
 			title: assessment.title,
 			weight: sectionWeightLabel(assessment, grid.rubric!.results, grid.rubric!.assessments)

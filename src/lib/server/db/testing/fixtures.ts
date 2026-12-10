@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import type { Database } from '../index.js';
 import * as schema from '../schema.js';
 import { modulePublicationSchema, resultRuleSchema, correctionProposalSchema } from '../../../domain/contracts.js';
@@ -41,9 +42,9 @@ export async function seedFoundationFixtures(db: Database) {
 				title: 'Demo · Application web',
 				description: 'Fictional module for local verification.',
 				preparation: {
-					framing: 'Teacher-only preparation.',
-					nextSteps: 'Review selected materials.',
-					sourceLinks: []
+					framing: '',
+					nextSteps: '',
+					sourceLinks: [{ label: 'Teacher-only reference.', url: 'https://example.test/teacher-reference' }]
 				}
 			},
 			{ id: ids.secondModule, title: 'Demo · Independent module' }
@@ -200,27 +201,25 @@ export async function seedFoundationFixtures(db: Database) {
 				semesterComment: 'Private proposal.'
 			})
 		});
-		await tx.insert(schema.modulePublications).values({
-			contextId: ids.oldContext,
-			sourceRevision: 1,
-			publishedAt: now,
-			snapshot: modulePublicationSchema.parse({
-				version: 1,
-				title: 'Demo · Application web',
-				description: 'Selected student material only.',
-				resources: [
-					{
-						id: ids.resource,
-						label: 'Demo · Course PDF',
-						url: 'https://example.test/course.pdf',
-						kind: 'course'
-					}
-				],
-				deadlines: [],
-				recap: '',
-				toDo: ''
-			})
+		const snapshot = modulePublicationSchema.parse({
+			version: 1,
+			title: 'Demo · Application web',
+			description: 'Selected student material only.',
+			resources: [
+				{
+					id: ids.resource,
+					label: 'Demo · Course PDF',
+					url: 'https://example.test/course.pdf',
+					kind: 'course'
+				}
+			],
+			deadlines: [],
+			recap: '',
+			toDo: ''
 		});
+		// This fixture also seeds historical journals, where only the original publication columns exist.
+		await tx.run(sql`INSERT INTO module_publication (id, context_id, snapshot, source_revision, published_at)
+			VALUES (${crypto.randomUUID()}, ${ids.oldContext}, ${JSON.stringify(snapshot)}, 1, ${now.getTime()})`);
 	});
 	return ids;
 }

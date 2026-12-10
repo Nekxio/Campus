@@ -3,7 +3,7 @@ import { idSchema } from './contracts.js';
 import { courseAnchorSchema, semesterSchema, type StudentContent } from './pedagogy.js';
 import type { publicationSections, PublicationSnapshot } from './publication.js';
 
-export type CourseTab = (typeof publicationSections)[number]['id'] | 'objectives' | 'quiz';
+export type CourseTab = (typeof publicationSections)[number]['id'] | 'objectives' | 'quiz' | 'suivi';
 const dossierSectionSchema = z.enum(['consignes', 'bareme', 'remise', 'fichiers']);
 export type DossierSection = z.infer<typeof dossierSectionSchema>;
 export type CourseDestination = {

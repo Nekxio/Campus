@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { error, isHttpError } from '@sveltejs/kit';
 import {
 	applyQuizSessionCommand,
+	createEmptyQuizLobby,
 	createQuizRetakeSession,
 	createQuizSession,
 	eraseQuizParticipant,
@@ -12,6 +13,7 @@ import {
 	projectQuizSessionForTeacher,
 	quizDelegatedRoomCommandSchema,
 	quizDelegatedRoomGuardSchema,
+	quizLobbyRetirementSchema,
 	quizSessionActorSchema,
 	quizSessionCommandSchema,
 	QuizSessionError,
@@ -44,6 +46,7 @@ import { reportQuizRoomGrade } from '../teaching/quiz-rooms.js';
 import { privateFailureReason } from '../auth/failure-reason.js';
 import { readQuizConnectionExpiry } from './connection-lease.js';
 import { reportGrantQuizRoomGrade } from './room-grant.js';
+import { createQuizAccessCode } from '../../domain/quiz-admission.js';
 
 type QuizRoomInput = Parameters<typeof createQuizSession>[0];
 type ParticipantActor = Extract<QuizSessionActor, { kind: 'participant' }>;
@@ -141,6 +144,24 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		const input = checked.data;
 		try {
 			switch (input.method) {
+				case 'admissionCodes':
+					return { ok: true, method: input.method, value: await this.#admissionCodes(input.exclude) };
+				case 'accessCode':
+					return { ok: true, method: input.method, value: await this.accessCode(input.participantId) };
+				case 'resolveAccessCode':
+					return { ok: true, method: input.method, value: this.#resolveAccessCode(input.code) };
+				case 'claimAccessCode': {
+					const admission = this.admissionState(input.actor);
+					await this.#execute(
+						input.actor,
+						{ type: admission.joined ? 'reconnect' : 'join', requestId: crypto.randomUUID() },
+						false,
+						undefined,
+						input.code
+					);
+					await this.#broadcast(input.actor.participantId);
+					return { ok: true, method: input.method, value: { joined: true } };
+				}
 				case 'initialize':
 					return { ok: true, method: input.method, value: await this.initialize(input.input) };
 				case 'teacherState':
@@ -167,7 +188,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 					return {
 						ok: true,
 						method: input.method,
-						value: await this.command(input.actor, input.command, input.delegated)
+						value: await this.command(input.actor, input.command, input.delegated, input.uninitializedLobby)
 					};
 				case 'createRetake':
 					return { ok: true, method: input.method, value: await this.createRetake(input.input) };
@@ -286,6 +307,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		const changed = this.ctx.storage.transactionSync(() => {
 			if (this.ctx.storage.kv.get(purgedKey)) return false;
 			if (!this.ctx.storage.kv.get(erasedKey)) this.ctx.storage.kv.put(erasedKey, true);
+			this.#revokeAccessCode(participantId);
 			const previous = this.ctx.storage.kv.get(stateKey) ? this.#load() : undefined;
 			const erased = previous && eraseQuizParticipant(previous, participantId);
 			const next = retirement ? retireEmptyQuizLobby(erased, retirement, Date.now()) : erased;
@@ -313,7 +335,12 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		return retirement || retired ? { retired } : null;
 	}
 
-	async command(actor: QuizSessionActor, command: QuizSessionCommand, delegated?: QuizDelegatedRoomGuard) {
+	async command(
+		actor: QuizSessionActor,
+		command: QuizSessionCommand,
+		delegated?: QuizDelegatedRoomGuard,
+		uninitializedLobby?: QuizLobbyRetirement
+	) {
 		if (
 			delegated &&
 			(actor.kind !== 'teacher' ||
@@ -321,7 +348,14 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				!quizDelegatedRoomCommandSchema.safeParse(command).success)
 		)
 			error(422, 'Cette commande ne relève pas du pilotage enseignant.');
-		const response = await this.#execute(actor, command, false, delegated);
+		if (uninitializedLobby) {
+			if (actor.kind !== 'teacher' || command.type !== 'abandon_lobby' || delegated)
+				error(422, 'Cette commande ne relève pas du pilotage enseignant.');
+			uninitializedLobby = quizLobbyRetirementSchema.parse(uninitializedLobby);
+			const rooms = this.env.QUIZ_ROOMS as DurableObjectNamespace<QuizRoom>;
+			if (!rooms.idFromName(uninitializedLobby.id).equals(this.ctx.id)) throw new Error('quiz_room_identity_conflict');
+		}
+		const response = await this.#execute(actor, command, false, delegated, undefined, uninitializedLobby);
 		await this.#broadcast(actor.kind === 'participant' ? actor.participantId : undefined);
 		return response;
 	}
@@ -394,6 +428,56 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				(participant.credentialHash === null || participant.credentialHash === parsed.credentialHash)
 		};
 	}
+
+	async accessCode(participantId: string) {
+		const state = this.#load();
+		if (state.status === 'closed' || !state.participants.some(({ id }) => id === participantId))
+			error(404, 'Admission indisponible.');
+		const code = this.ctx.storage.transactionSync(() => this.#codeFor(participantId));
+		await this.ctx.storage.sync();
+		return code;
+	}
+
+	#codeFor = (participantId: string) => {
+		const key = 'admission-participant:' + participantId;
+		const existing = this.ctx.storage.kv.get<string>(key);
+		if (existing) return existing;
+		let next = createQuizAccessCode();
+		while (this.ctx.storage.kv.get('admission-code:' + next)) next = createQuizAccessCode();
+		this.ctx.storage.kv.put(key, next);
+		this.ctx.storage.kv.put('admission-code:' + next, participantId);
+		return next;
+	};
+
+	#admissionCodes = async (excluded: string[]) => {
+		const state = this.#load();
+		if (state.status !== 'lobby') error(409, 'L’épreuve a déjà commencé.');
+		const excludedIds = new Set(excluded);
+		const codes = this.ctx.storage.transactionSync(() =>
+			state.participants
+				.filter(({ id, status }) => status === 'not_joined' && !excludedIds.has(id))
+				.map(({ id }) => ({ id, code: this.#codeFor(id) }))
+		);
+		await this.ctx.storage.sync();
+		return codes;
+	};
+
+	#resolveAccessCode = (code: string) => {
+		const state = this.#load();
+		const id = this.ctx.storage.kv.get<string>('admission-code:' + code);
+		if (!id || state.status === 'closed' || !state.participants.some((entry) => entry.id === id))
+			error(403, 'Code individuel invalide ou expiré. Vérifiez-le avec l’enseignant.');
+		return id;
+	};
+
+	#revokeAccessCode = (id: string) => {
+		const key = 'admission-participant:' + id;
+		const code = this.ctx.storage.kv.get<string>(key);
+		if (code) {
+			this.ctx.storage.kv.delete('admission-code:' + code);
+			this.ctx.storage.kv.delete(key);
+		}
+	};
 
 	async participantState(actor: ParticipantActor) {
 		const parsedActor = quizSessionActorSchema.parse(actor);
@@ -583,7 +667,9 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 		actor: QuizSessionActor,
 		command: QuizSessionCommand,
 		socketValidated = false,
-		delegated?: QuizDelegatedRoomGuard
+		delegated?: QuizDelegatedRoomGuard,
+		accessCode?: string,
+		uninitializedLobby?: QuizLobbyRetirement
 	) => {
 		const parsedActor = quizSessionActorSchema.parse(actor);
 		let parsedCommand = quizSessionCommandSchema.parse(command);
@@ -593,13 +679,32 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				: [];
 		const now = Date.now();
 		const result = this.ctx.storage.transactionSync(() => {
-			const previous = this.#load();
+			const recovered =
+				uninitializedLobby && !this.ctx.storage.kv.get(stateKey) && !this.ctx.storage.kv.get(purgedKey)
+					? createEmptyQuizLobby(uninitializedLobby)
+					: undefined;
+			const previous = recovered ?? this.#load();
+			if (
+				accessCode &&
+				(parsedActor.kind !== 'participant' || this.#resolveAccessCode(accessCode) !== parsedActor.participantId)
+			)
+				error(403, 'Code individuel invalide ou expiré.');
 			if (parsedCommand.type === 'set_roster')
 				parsedCommand = {
 					...parsedCommand,
 					roster: parsedCommand.roster.filter((_, index) => !this.ctx.storage.kv.get(rosterKeys[index]))
 				};
 			const transition = applyQuizSessionCommand(previous, parsedActor, parsedCommand, now, delegated);
+			if (
+				transition.receipt.sessionRevision > previous.revision &&
+				(parsedCommand.type === 'remove_lobby' ||
+					parsedCommand.type === 'remove_expected' ||
+					parsedCommand.type === 'replace_device')
+			)
+				this.#revokeAccessCode(parsedCommand.participantId);
+			if (parsedCommand.type === 'abandon_lobby' && transition.state.status === 'closed') {
+				for (const participant of previous.participants) this.#revokeAccessCode(participant.id);
+			}
 			// HTTP admission claims an identity, not a working realtime connection.
 			if (parsedActor.kind === 'participant' && ['join', 'reconnect'].includes(parsedCommand.type)) {
 				const participants = transition.state.participants.map((entry) =>
@@ -610,7 +715,7 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				if (participants.some((entry, index) => entry !== transition.state.participants[index]))
 					transition.state = { ...transition.state, participants };
 			}
-			this.#writeState(transition.state, previous);
+			this.#writeState(transition.state, recovered ? undefined : previous);
 			return transition;
 		});
 		// Publish only committed synchronous transactions. After an await, readers use the latest snapshot.

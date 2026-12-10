@@ -6,7 +6,7 @@
 	import { tick, untrack } from 'svelte';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
@@ -42,13 +42,14 @@
 	import RubricAssessmentEditor from './RubricAssessmentEditor.svelte';
 	import RubricSectionIndex from './RubricSectionIndex.svelte';
 	import RubricResults from './RubricResults.svelte';
+	import RubricSimulation from './RubricSimulation.svelte';
 	import RubricSummary from './RubricSummary.svelte';
 
-	let { data }: { data: RubricData } = $props();
+	let { data, scoreRanges }: { data: RubricData; scoreRanges: Record<string, number> } = $props();
 	// Route refreshes cannot replace the editable store. Only an explicit reload does so.
 	const initial = untrack(() => data);
 	let saved = $state.raw(initial);
-	let dates = savedDeadlineDates(initial);
+	let dates = $state.raw(savedDeadlineDates(initial));
 	const schema = rubricEditorSchema(() => dates);
 	const form = superForm<RubricEditorInput, string>(
 		defaults<RubricEditorInput, string>(rubricToInput(initial), zod4(schema)),
@@ -68,7 +69,27 @@
 	const actionTransport = createFormActionTransport(form);
 	const actionPath = resolve('/enseignant/modules/[moduleId]/bareme', { moduleId: initial.module.id }) + '?/saveRubric';
 	const { form: formData, errors, allErrors } = form;
-	let assessmentId = $state(initial.assessments[0]?.id ?? '');
+	const requestedSection = (parameter: string | null, sections: { id: string }[]) =>
+		sections.find((item) => item.id === parameter)?.id;
+	let assessmentId = $state(
+		untrack(
+			() =>
+				requestedSection(page.url.searchParams.get('evaluation'), initial.assessments) ??
+				initial.assessments[0]?.id ??
+				''
+		)
+	);
+	afterNavigate(async ({ from, to }) => {
+		if (!to || to.url.pathname !== page.url.pathname) return;
+		const target = requestedSection(to.url.searchParams.get('evaluation'), $formData.assessments);
+		if (!target || (from?.url.href === to.url.href && assessmentId === target)) return;
+		assessmentId = target;
+		const titleId = 'assessment-' + target + '-title';
+		if (to.url.hash === '#' + titleId) {
+			await tick();
+			document.getElementById(titleId)?.focus();
+		}
+	});
 	let expandedDescriptions = $state<string[]>([]);
 	let pending = $state(false);
 	let saveUnconfirmed = $state(false);
@@ -333,6 +354,14 @@
 			pending = false;
 		}
 	}
+	const focusRubricSection = (event: MouseEvent & { currentTarget: HTMLAnchorElement }) => {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		const section = document.getElementById(event.currentTarget.hash.slice(1));
+		if (!section) return;
+		event.preventDefault();
+		section.focus({ preventScroll: true });
+		section.scrollIntoView({ block: 'start' });
+	};
 	beforeNavigate((navigation) => {
 		if (allowNavigation || (!canSave && !pending)) return;
 		navigation.cancel();
@@ -448,6 +477,12 @@
 			</div>
 		</div>
 	</ModulePageNavigation>
+	<nav class="rubric-header-links" aria-label="Dans le barème">
+		<a href="#rubric-definition" onclick={focusRubricSection}>Évaluations et critères</a><a
+			href="#rubric-calculation"
+			onclick={focusRubricSection}>Calcul des résultats</a
+		><a href="#echeances" onclick={focusRubricSection}>Dates de remise</a>
+	</nav>
 	{#if errorMessage || errorEntries.length}
 		<Alert.Root
 			variant="destructive"
@@ -497,6 +532,7 @@
 			>
 		</Alert.Root>
 	{/if}
+	<form hidden id="rubric-simulation-inputs" onsubmit={(event) => event.preventDefault()}></form>
 	<form
 		method="POST"
 		id="rubric-form"
@@ -571,6 +607,7 @@
 					aria-label="Calcul des résultats"
 				>
 					<RubricSummary {form} />
+					<RubricSimulation rubric={rubricToDomain($formData, dates)} valid={!invalid} {scoreRanges} />
 					{#if $formData.calculationMode === 'custom'}
 						<details class="mt-6 min-w-0 border-t pt-3">
 							<summary class="min-h-11 cursor-pointer py-3 font-medium">Configurer les résultats existants</summary
@@ -754,14 +791,10 @@
 	.rubric-calculation,
 	.deadline-surface {
 		min-width: 0;
-		border-radius: var(--radius);
-		background: var(--card);
-		padding: var(--surface-padding);
 		scroll-margin-top: 5rem;
 	}
 	.rubric-calculation {
 		align-self: start;
-		background: var(--muted);
 	}
 	.rubric-calculation :global(section) {
 		border-bottom: 0;
@@ -815,5 +848,74 @@
 		.rubric-editor :global(select) {
 			font-size: 1rem;
 		}
+	}
+
+	.rubric-header-links {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 1rem;
+		padding-block: 0.3rem;
+		border-block: 1px solid var(--border);
+	}
+	.rubric-header-links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		font-size: 0.875rem;
+		font-weight: 550;
+		text-underline-offset: 0.22em;
+	}
+	.rubric-header-links a:hover {
+		text-decoration: underline;
+	}
+	.rubric-definition,
+	.rubric-calculation,
+	.deadline-surface {
+		padding: 0.75rem 0;
+		background: transparent;
+		border-radius: 0;
+	}
+	.rubric-calculation,
+	.deadline-surface {
+		border-top: 1px solid var(--border);
+	}
+	.rubric-calculation {
+		min-width: 0;
+	}
+	.rubric-editor :global(.section-index) {
+		border-top: 1px solid var(--border);
+		padding-top: 0.75rem;
+	}
+	@container rubric (min-width:68rem) {
+		.rubric-definition-layout {
+			grid-template-columns: minmax(0, 2.55fr) minmax(15rem, 0.82fr);
+			gap: clamp(1.5rem, 3vw, 3rem);
+			align-items: start;
+		}
+		.rubric-calculation {
+			position: sticky;
+			top: 5rem;
+			max-height: calc(100dvh - 6rem);
+			overflow: auto;
+			scrollbar-width: thin;
+		}
+		.rubric-editor :global(.assessment-workbench:has(.section-index)) {
+			grid-template-columns: clamp(9rem, 15%, 12rem) minmax(0, 1fr);
+			gap: 1.25rem;
+		}
+	}
+	.rubric-calculation {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		padding: 1rem;
+		background: var(--card);
+	}
+	.rubric-header-links {
+		border-top: 0;
+	}
+	.rubric-header-links a {
+		border-radius: var(--radius-sm);
+		padding-inline: 0.4rem;
 	}
 </style>

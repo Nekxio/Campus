@@ -1,3 +1,6 @@
+import { copyCourseQuizzes } from './quiz-library.js';
+import type { BatchItem } from 'drizzle-orm/batch';
+import { carryPublicCourse } from './publications.js';
 import { recordTeacherActivity, teacherActivityCompletion } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
 import { reviewAnnualAction } from '../mcp/teaching-impact.js';
@@ -7,7 +10,7 @@ import { batchTransaction, type Database } from '../db/index.js';
 import { batches, jsonIdSet, runWriteBatches } from '../db/batches.js';
 import { advanceQuizRoomCleanup, type QuizRoomCleanup } from '../quizzes/cleanup.js';
 import * as t from '../db/schema.js';
-import { academicYearSchema } from '../../domain/contracts.js';
+import { academicYearSchema, preparationReferences } from '../../domain/contracts.js';
 import {
 	annualActionSchema,
 	type AnnualAction,
@@ -17,6 +20,7 @@ import {
 	type AnnualHistory
 } from '../../domain/annual.js';
 import { getGradeGrid } from './grading.js';
+import { projectFrozenGrades, requireFrozenGradeState } from './grade-finalization-read.js';
 import type { GradeGridData } from '../../domain/grading.js';
 import { gradeExportStatus } from '../../domain/grade-export.js';
 import { importFingerprint } from '../../domain/module-import.js';
@@ -48,24 +52,15 @@ async function hash(value: unknown) {
 }
 type BatchStore = Store & Pick<Database, 'batch'>;
 type AnnualSnapshot = Awaited<ReturnType<typeof snapshot>>;
-const calendarSnapshot = async (db: BatchStore, teacherId: string) => {
-	const [[subscription], mappings, importedLessons] = await db.batch([
-		db.select().from(t.calendarSubscriptions).where(eq(t.calendarSubscriptions.teacherId, teacherId)),
-		db
-			.select()
-			.from(t.calendarMappings)
-			.where(eq(t.calendarMappings.teacherId, teacherId))
-			.orderBy(asc(t.calendarMappings.id)),
-		db
-			.select({ lesson: t.lessons, metadata: t.calendarLessons, context: t.teachingContexts })
-			.from(t.calendarLessons)
-			.innerJoin(t.calendarMappings, eq(t.calendarMappings.id, t.calendarLessons.mappingId))
-			.innerJoin(t.lessons, eq(t.lessons.id, t.calendarLessons.lessonId))
-			.innerJoin(t.teachingContexts, eq(t.teachingContexts.id, t.lessons.contextId))
-			.where(eq(t.calendarMappings.teacherId, teacherId))
-			.orderBy(asc(t.lessons.id))
-	]);
-	return { subscription: subscription ?? null, mappings, importedLessons };
+const calendarSnapshot = async (db: BatchStore, teacherId: string, academicYear: string) => {
+	const mappings = await db
+		.select({ mapping: t.calendarMappings })
+		.from(t.calendarMappings)
+		.innerJoin(t.teachingContexts, eq(t.teachingContexts.id, t.calendarMappings.contextId))
+		.where(and(eq(t.calendarMappings.teacherId, teacherId), eq(t.teachingContexts.academicYear, academicYear)))
+		.orderBy(asc(t.calendarMappings.id));
+	// Keep the empty pre-migration token shape. The teacher-wide feed is never part of a year's purge.
+	return { subscription: null, mappings: mappings.map(({ mapping }) => mapping), importedLessons: [] };
 };
 
 const snapshot = async (db: BatchStore, academicYear: string, teacherId: string) => {
@@ -233,8 +228,43 @@ const snapshot = async (db: BatchStore, academicYear: string, teacherId: string)
 			.orderBy(asc(t.publicClassLinks.id))
 	]);
 	// Keep the same property and row order for previously issued review tokens.
+	const [finalizations, [policy], previousPublications, quizSources] = await db.batch([
+		db
+			.select()
+			.from(t.gradeFinalizations)
+			.where(inArray(t.gradeFinalizations.contextId, contextScope))
+			.orderBy(asc(t.gradeFinalizations.contextId)),
+		db.select().from(t.annualGradePolicies).where(eq(t.annualGradePolicies.academicYear, academicYear)),
+		db
+			.select()
+			.from(t.modulePublications)
+			.where(
+				inArray(
+					t.modulePublications.contextId,
+					db
+						.select({ id: t.publicModuleLinks.publishedContextId })
+						.from(t.publicModuleLinks)
+						.where(
+							and(
+								inArray(t.publicModuleLinks.contextId, contextScope),
+								ne(t.publicModuleLinks.contextId, t.publicModuleLinks.publishedContextId)
+							)
+						)
+				)
+			)
+			.orderBy(asc(t.modulePublications.id)),
+		db
+			.select({ id: t.quizDrafts.id, contextId: t.quizDrafts.contextId, revision: t.quizDrafts.revision })
+			.from(t.quizDrafts)
+			.where(inArray(t.quizDrafts.contextId, contextScope))
+			.orderBy(asc(t.quizDrafts.id))
+	]);
 	const source = {
-		calendar: await calendarSnapshot(db, teacherId),
+		...(quizSources.length ? { quizSources } : {}),
+		...(finalizations.length ? { finalizations } : {}),
+		...(policy ? { policy } : {}),
+		...(previousPublications.length ? { previousPublications } : {}),
+		calendar: await calendarSnapshot(db, teacherId, academicYear),
 		oral: {
 			schedules: oralSchedules,
 			sessions: oralSessions,
@@ -272,7 +302,12 @@ const snapshot = async (db: BatchStore, academicYear: string, teacherId: string)
 			...row,
 			reader: JSON.stringify(row.reader) === '{}' ? undefined : row.reader
 		})),
-		publications: publications.map((row) => ({ ...row, legacyReader: row.legacyReader ?? undefined }))
+		publications: publications.map((row) => ({
+			...row,
+			legacyReader: row.legacyReader ?? undefined,
+			continuous: row.continuous || undefined,
+			previousSnapshot: row.previousSnapshot ?? undefined
+		}))
 	});
 	return { ...source, token };
 };
@@ -308,6 +343,7 @@ type CleanupRecord = Pick<typeof t.annualReceipts.$inferSelect, 'requestId' | 'p
 const finishAnnualQuizCleanup = async (
 	db: Pick<Database, 'select' | 'update' | 'batch'>,
 	teacherId: string,
+	academicYear: string,
 	record: CleanupRecord,
 	cleanup?: AnnualQuizCleanup
 ) => {
@@ -321,6 +357,39 @@ const finishAnnualQuizCleanup = async (
 		.from(t.annualReceipts)
 		.where(and(scope, sql`json_array_length(${pending}) = 0`));
 	return advanceQuizRoomCleanup(record.pendingQuizRunIds, cleanup.purgeQuizRun, async (runId) => {
+		const erasure = t.studentErasures;
+		const erasureScope = and(
+			inArray(
+				erasure.classId,
+				db.select({ id: t.classes.id }).from(t.classes).where(eq(t.classes.academicYear, academicYear))
+			),
+			sql`exists (select 1 from json_each(${erasure.pendingRoomIds}) where value = ${runId})`
+		);
+		const remainingRooms = sql`(select json_group_array(value) from json_each(${erasure.pendingRoomIds}) where value <> ${runId})`;
+		const affected = await db
+			.select({ target: erasure.target, fingerprint: erasure.commandFingerprint })
+			.from(erasure)
+			.where(erasureScope);
+		const activities = await Promise.all(
+			affected.map(async ({ target, fingerprint }) => ({
+				target,
+				replayHash: await importFingerprint(fingerprint)
+			}))
+		);
+		const completedActivities = activities.map(({ target, replayHash }) =>
+			teacherActivityCompletion(
+				db,
+				teacherId,
+				'delete_student',
+				replayHash,
+				exists(
+					db
+						.select({ target: erasure.target })
+						.from(erasure)
+						.where(and(eq(erasure.target, target), isNull(erasure.pendingParticipantId)))
+				)
+			)
+		);
 		const [[changed]] = await db.batch([
 			db
 				.update(t.annualReceipts)
@@ -329,7 +398,15 @@ const finishAnnualQuizCleanup = async (
 				})
 				.where(and(scope, sql`exists (select 1 from json_each(${pending}) where value = ${runId})`))
 				.returning({ pendingQuizRunIds: pending }),
-			teacherActivityCompletion(db, teacherId, 'decide_annual_year', replayHash, exists(cleared))
+			db
+				.update(erasure)
+				.set({
+					pendingRoomIds: remainingRooms,
+					pendingParticipantId: sql`case when json_array_length(${remainingRooms}) = 0 then null else ${erasure.pendingParticipantId} end`
+				})
+				.where(erasureScope),
+			teacherActivityCompletion(db, teacherId, 'decide_annual_year', replayHash, exists(cleared)),
+			...completedActivities
 		]);
 		if (changed) return changed.pendingQuizRunIds;
 		// A concurrent retry may have acknowledged this room while the RPC was in flight.
@@ -351,7 +428,7 @@ export const resumeAnnualQuizCleanup = async (
 		.where(annualPurgeReceipt(teacherId, annualYear(academicYear)))
 		.limit(1);
 	if (!record) error(404, 'Aucune clôture enregistrée pour cette année.');
-	return { remaining: await finishAnnualQuizCleanup(db, teacherId, record, cleanup) };
+	return { remaining: await finishAnnualQuizCleanup(db, teacherId, academicYear, record, cleanup) };
 };
 
 // Project the already consistent snapshot once, instead of rereading every module's entire roster.
@@ -408,6 +485,7 @@ function snapshotGrid(
 					className: context.className,
 					academicYear: context.academicYear,
 					expectedRevision: context.revision,
+					...(source.policy ? { latenessPolicy: { ...source.policy.policy, revision: source.policy.revision } } : {}),
 					deadlines: source.deadlines
 						.filter((row) => row.contextId === context.id && active.has(row.assessmentId))
 						.map(({ assessmentId, dueAt, submissionInstructions }) => ({
@@ -463,11 +541,38 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 				.where(annualPurgeReceipt(teacherId, academicYear))
 				.limit(1)
 		: [];
+	const rosters = Map.groupBy(source.members, (student) => student.classId);
+	const frozenContexts = new Map(
+		(source.state?.purgedAt ? [] : (source.finalizations ?? []))
+			.filter((row) => row.finalizedAt)
+			.map((row) => [row.contextId, row])
+	);
+	const frozenGrades = frozenContexts.size
+		? await db
+				.select()
+				.from(t.finalizedStudentGrades)
+				.where(inArray(t.finalizedStudentGrades.contextId, jsonIdSet([...frozenContexts.keys()])))
+		: [];
+	const frozenGradesByContext = Map.groupBy(frozenGrades, (grade) => grade.contextId);
 	const contexts: AnnualPreview['contexts'] = [];
 	for (const context of source.contexts) {
-		const retained = !!context.classId && source.classRows.some((row) => row.id === context.classId);
+		const retained =
+			!source.state?.purgedAt && !!context.classId && source.classRows.some((row) => row.id === context.classId);
+		const frozen = frozenContexts.get(context.id);
+		const gradesByStudent = new Map(frozenGradesByContext.get(context.id)?.map((grade) => [grade.studentId, grade]));
 		const status = retained
-			? gradeExportStatus(snapshotGrid(source, context))
+			? gradeExportStatus(
+					frozen
+						? projectFrozenGrades(
+								requireFrozenGradeState(frozen),
+								(rosters.get(context.classId!) ?? []).map(({ id, name }) => ({
+									id,
+									name,
+									snapshot: gradesByStudent.get(id) ?? null
+								}))
+							)
+						: snapshotGrid(source, context)
+				)
 			: {
 					ready: false,
 					reason: 'Données étudiantes supprimées : aucun PDF ne peut être régénéré.',
@@ -497,10 +602,10 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 		classes: source.classRows.map((row) => ({
 			id: row.id,
 			name: row.name,
-			studentCount: source.members.filter((member) => member.classId === row.id).length
+			studentCount: rosters.get(row.id)?.length ?? 0
 		})),
 		removed: {
-			classes: source.classRows.length,
+			classes: 0,
 			students: source.members.length,
 			corrections: source.correctionRows.length,
 			scores: source.points.length,
@@ -508,12 +613,7 @@ async function preview(db: BatchStore, academicYear: string, teacherId: string):
 			proposals: source.proposals.length,
 			decisions: source.decisions.length
 		},
-		calendarCleanup: {
-			connection: !!source.calendar.subscription,
-			lessons: source.calendar.importedLessons.length,
-			otherYearLessons: source.calendar.importedLessons.filter(({ context }) => context.academicYear !== academicYear)
-				.length
-		},
+		calendarCleanup: { connection: false, lessons: 0, otherYearLessons: 0 },
 		preserved: {
 			modules: source.moduleRows.length,
 			contexts: source.contexts.length,
@@ -596,12 +696,10 @@ const annualPurgeStatements = async (
 		return context;
 	});
 	await validateAnnualQuizCleanup(tx, source, quizCleanup);
-	const continuedClassIds = new Set(continuedContexts.map(({ classId }) => classId));
 	const names = new Set(targetClasses.map(({ name }) => name.toLocaleLowerCase('fr')));
 	const continuedClasses = new Map<string, typeof t.classes.$inferInsert & { id: string }>();
 	for (const { id, name } of source.classRows) {
-		if (!continuedClassIds.has(id)) continue;
-		if (!nextYear) error(422, 'Choisissez l’année de reprise.');
+		if (!nextYear) continue;
 		const normalized = name.toLocaleLowerCase('fr');
 		if (names.has(normalized))
 			error(
@@ -635,7 +733,12 @@ const annualPurgeStatements = async (
 	);
 	const contextMoves = [...nextContexts].map(([oldId, row]): [string, string] => [oldId, row.id]);
 	const existingLinks = new Map(contextLinks.map((link) => [link.contextId, link]));
-	const publications = new Map(source.publications.map((publication) => [publication.contextId, publication]));
+	const publications = new Map(
+		[...source.publications, ...(source.previousPublications ?? [])].map((publication) => [
+			publication.contextId,
+			publication
+		])
+	);
 	const newContextLinks = source.contexts.flatMap(({ id, moduleId }) => {
 		if (existingLinks.has(id)) return [];
 		const publication = publications.get(id);
@@ -649,6 +752,26 @@ const annualPurgeStatements = async (
 			}
 		];
 	});
+	const carried = [...nextContexts].flatMap(([oldId, context]) => {
+		const link = existingLinks.get(oldId);
+		if (link && !link.enabled) return [];
+		const previous = publications.get(link?.publishedContextId ?? oldId);
+		if (!previous || previous.unpublishedAt) return [];
+		const snapshot = carryPublicCourse(previous, link?.id ?? oldId, context.academicYear, context.className);
+		return snapshot
+			? [
+					{
+						contextId: context.id,
+						snapshot,
+						sourceRevision: previous.sourceRevision,
+						publishedAt: now,
+						sourceClassRevision: 1,
+						sourceContextRevision: 1,
+						continuous: previous.continuous
+					}
+				]
+			: [];
+	});
 	const pausedContexts = source.contexts.flatMap(({ id, moduleId }) => {
 		const link = existingLinks.get(id);
 		return choices.get(moduleId) === 'pause' && (!link || link.moduleId === moduleId) ? [id] : [];
@@ -656,20 +779,7 @@ const annualPurgeStatements = async (
 	const pausedModules = [...choices].flatMap(([moduleId, choice]) =>
 		choice === 'pause' && !occupiedModules.has(moduleId) ? [moduleId] : []
 	);
-	// The feed changes every school year: closing any year retires this teacher's entire connection.
-	const calendarLessonIds = tx
-		.select({ id: t.calendarLessons.lessonId })
-		.from(t.calendarLessons)
-		.innerJoin(t.calendarMappings, eq(t.calendarMappings.id, t.calendarLessons.mappingId))
-		.where(eq(t.calendarMappings.teacherId, teacherId));
-	const annualContextIds = new Set(source.contexts.map(({ id }) => id));
-	const calendarContexts = [...new Set(source.calendar.importedLessons.map(({ context }) => context.id))].filter(
-		(id) => !annualContextIds.has(id)
-	);
-	const calendarModules = [...new Set(source.calendar.importedLessons.map(({ context }) => context.moduleId))].filter(
-		(id) => !choices.has(id)
-	);
-	return [
+	const statements: BatchItem<'sqlite'>[] = [
 		...batches([...continuedClasses.values()]).map((rows) => tx.insert(t.classes).values(rows)),
 		...batches(newClassLinks).map((rows) => tx.insert(t.publicClassLinks).values(rows)),
 		...batches(classMoves).map((rows) =>
@@ -685,6 +795,7 @@ const annualPurgeStatements = async (
 		),
 		...batches([...nextContexts.values()]).map((rows) => tx.insert(t.teachingContexts).values(rows)),
 		...batches(newContextLinks).map((rows) => tx.insert(t.publicModuleLinks).values(rows)),
+		...batches(carried).map((rows) => tx.insert(t.modulePublications).values(rows)),
 		...batches(contextMoves).map((rows) =>
 			tx
 				.update(t.publicModuleLinks)
@@ -697,13 +808,19 @@ const annualPurgeStatements = async (
 				)
 		),
 		tx
+			.update(t.publicModuleLinks)
+			.set({ enabled: false, publishedContextId: null })
+			.where(inArray(t.publicModuleLinks.contextId, jsonIdSet([...nextContexts.values()].map(({ id }) => id)))),
+		tx
+			.update(t.publicModuleLinks)
+			.set({ enabled: true, publishedContextId: sql`${t.publicModuleLinks.contextId}` })
+			.where(inArray(t.publicModuleLinks.contextId, jsonIdSet(carried.map(({ contextId }) => contextId)))),
+		tx
 			.update(t.modules)
 			.set({
 				pausedAt: null,
 				needsReview: true,
-				agentChanges: [
-					'Nouvelle promotion : planning et échéances à renseigner ; publication précédente conservée jusqu’à votre décision'
-				]
+				agentChanges: ['Nouvelle promotion. Vérifiez le calendrier et les échéances de cette année.']
 			})
 			.where(inArray(t.modules.id, jsonIdSet(continuedModules))),
 		tx
@@ -714,18 +831,13 @@ const annualPurgeStatements = async (
 			.update(t.publicModuleLinks)
 			.set({ enabled: false })
 			.where(inArray(t.publicModuleLinks.contextId, jsonIdSet(pausedContexts))),
-		tx.delete(t.lessons).where(inArray(t.lessons.id, calendarLessonIds)),
-		tx.delete(t.calendarMappings).where(eq(t.calendarMappings.teacherId, teacherId)),
-		tx.delete(t.calendarSubscriptions).where(eq(t.calendarSubscriptions.teacherId, teacherId)),
 		tx
-			.update(t.teachingContexts)
-			.set({ revision: sql`${t.teachingContexts.revision} + 1` })
-			.where(inArray(t.teachingContexts.id, jsonIdSet(calendarContexts))),
-		tx
-			.update(t.modules)
-			.set({ revision: sql`${t.modules.revision} + 1` })
-			.where(inArray(t.modules.id, jsonIdSet(calendarModules))),
+			.update(t.calendarMappings)
+			.set({ active: false })
+			.where(and(eq(t.calendarMappings.teacherId, teacherId), inArray(t.calendarMappings.contextId, contexts))),
 		// Explicitly remove context-owned private records, including malformed legacy roster links.
+		tx.delete(t.gradingDraftReceipts).where(inArray(t.gradingDraftReceipts.contextId, contexts)),
+		tx.delete(t.gradeFinalizations).where(inArray(t.gradeFinalizations.contextId, contexts)),
 		tx.delete(t.oralSchedules).where(inArray(t.oralSchedules.contextId, contexts)),
 		tx.delete(t.oralReceipts).where(inArray(t.oralReceipts.contextId, contexts)),
 		tx.delete(t.quizRuns).where(inArray(t.quizRuns.contextId, contexts)),
@@ -734,8 +846,13 @@ const annualPurgeStatements = async (
 		tx.delete(t.correctionProposals).where(inArray(t.correctionProposals.contextId, contexts)),
 		tx.delete(t.semesterComments).where(inArray(t.semesterComments.contextId, contexts)),
 		tx.delete(t.corrections).where(inArray(t.corrections.contextId, contexts)),
-		tx.delete(t.classes).where(eq(t.classes.academicYear, input.academicYear))
+		tx.delete(t.students).where(inArray(t.students.classId, jsonIdSet(source.classRows.map(({ id }) => id)))),
+		tx
+			.update(t.classes)
+			.set({ revision: sql`${t.classes.revision} + 1` })
+			.where(eq(t.classes.academicYear, input.academicYear))
 	];
+	return { statements, nextContexts };
 };
 
 export async function decideAnnualYear(
@@ -768,14 +885,14 @@ export async function decideAnnualYear(
 		if (!source.classRows.length && !source.contexts.length) conflict();
 		requireClosedAnnualQuizzes(source, input.action);
 		const now = new Date();
-		const purgeStatements =
-			input.action === 'purge' ? await annualPurgeStatements(tx, source, teacherId, input, now, quizCleanup) : [];
+		const purge =
+			input.action === 'purge' ? await annualPurgeStatements(tx, source, teacherId, input, now, quizCleanup) : null;
 		const contextIds = jsonIdSet(source.contexts.map(({ id }) => id));
 		const moduleIds = jsonIdSet(source.moduleRows.map(({ id }) => id));
 		const removed =
 			input.action === 'purge'
 				? {
-						classes: source.classRows.length,
+						classes: 0,
 						students: source.members.length,
 						corrections: source.correctionRows.length,
 						scores: source.points.length,
@@ -791,9 +908,7 @@ export async function decideAnnualYear(
 			action: input.action,
 			completedAt: now.toISOString(),
 			removed,
-			...(input.action === 'purge'
-				? { calendar: { connection: !!source.calendar.subscription, lessons: source.calendar.importedLessons.length } }
-				: {})
+			...(input.action === 'purge' ? { calendar: { connection: false, lessons: 0 } } : {})
 		};
 		const archivedAt = input.action === 'reopen' ? null : now;
 		const purgedAt = input.action === 'purge' ? now : null;
@@ -812,15 +927,19 @@ export async function decideAnnualYear(
 				}),
 			tx
 				.update(t.teachingContexts)
-				.set({ archivedAt, revision: sql`${t.teachingContexts.revision} + 1` })
+				.set({
+					archivedAt,
+					...(input.action === 'purge' ? { classId: null } : {}),
+					revision: sql`${t.teachingContexts.revision} + 1`
+				})
 				.where(inArray(t.teachingContexts.id, contextIds)),
 			// Invalidate older module/MCP drafts even when they omitted the just-archived context.
 			tx
 				.update(t.modules)
 				.set({ revision: sql`${t.modules.revision} + 1` })
 				.where(inArray(t.modules.id, moduleIds)),
-			...(input.action === 'purge'
-				? purgeStatements
+			...(purge
+				? purge.statements
 				: [
 						tx
 							.update(t.classes)
@@ -835,6 +954,11 @@ export async function decideAnnualYear(
 				pendingQuizRunIds
 			})
 		]);
+		const quizContexts = new Set(source.quizSources?.map((quiz) => quiz.contextId));
+		for (const [sourceId, context] of purge?.nextContexts ?? []) {
+			if (!quizContexts.has(sourceId)) continue;
+			await copyCourseQuizzes(tx, sourceId, { moduleId: context.moduleId, contextId: context.id });
+		}
 		await recordTeacherActivity(tx, 'decide_annual_year', {
 			teacherId,
 			now,
@@ -843,7 +967,8 @@ export async function decideAnnualYear(
 		});
 		return { receipt, requestId: input.requestId, pendingQuizRunIds };
 	});
-	if (await finishAnnualQuizCleanup(db, teacherId, result, quizCleanup)) error(503, quizCleanupPendingMessage);
+	if (await finishAnnualQuizCleanup(db, teacherId, input.academicYear, result, quizCleanup))
+		error(503, quizCleanupPendingMessage);
 	return result.receipt;
 }
 export function getAnnualHistory(
@@ -859,7 +984,7 @@ export function getAnnualHistory(
 		if (!context) error(404, 'Historique indisponible pour cette année.');
 		const [module] = await tx.select().from(t.modules).where(eq(t.modules.id, context.moduleId));
 		const schedule = await tx
-			.select()
+			.select({ id: t.lessons.id, title: t.lessons.title, startsAt: t.lessons.startsAt, endsAt: t.lessons.endsAt })
 			.from(t.lessons)
 			.where(eq(t.lessons.contextId, contextId))
 			.orderBy(asc(t.lessons.startsAt));
@@ -878,14 +1003,14 @@ export function getAnnualHistory(
 			academicYear,
 			className: context.className,
 			moduleTitle: module.title,
-			preparation: context.preparation,
-			lessons: schedule.map(({ id, title, startsAt, endsAt, recap, toDo }) => ({
+			preparation: preparationReferences(context.preparation.sourceLinks),
+			lessons: schedule.map(({ id, title, startsAt, endsAt }) => ({
 				id,
 				title,
 				startsAt: startsAt.toISOString(),
 				endsAt: endsAt.toISOString(),
-				recap,
-				toDo
+				recap: '',
+				toDo: ''
 			})),
 			deadlines: deadlines.map(({ deadline, title }) => ({
 				id: deadline.id,

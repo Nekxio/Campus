@@ -15,6 +15,7 @@ import { decidePublication, getPublicationReview } from './publications.js';
 import { requirePublicQuizRun } from './quiz-public.js';
 import { changeStudent } from './service.js';
 import { listTeacherActivity, recordTeacherActivity, withTeacherActivity } from '../mcp/activity.js';
+import { decideAnnualYear, getAnnualData } from './annual.js';
 import {
 	applyQuizSessionCommand,
 	createQuizRetakeSession,
@@ -155,6 +156,23 @@ afterEach(() => {
 	client.close();
 });
 const opening = () => ({ id: crypto.randomUUID(), quizId, expectedQuizRevision: 1 });
+it('opens and starts a graded quiz without a lesson, and refuses an unbound quiz before creating a room', async () => {
+	await db.update(t.quizDrafts).set({ lessonId: null }).where(eq(t.quizDrafts.id, quizId));
+	const command = opening();
+	const lobby = await openQuizRoom(db, roomFor, ids.teacher, command, now);
+	expect(lobby.status).toBe('lobby');
+	expect(
+		(await commandQuizRoom(db, roomFor, ids.teacher, lobby.id, { type: 'start', requestId: crypto.randomUUID() })).view
+			.status
+	).toBe('running');
+	const [source] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
+	const separate = { ...source, id: crypto.randomUUID(), lessonId: null, lineId: null, assessmentId: null };
+	await db.insert(t.quizDrafts).values(separate);
+	await expect(
+		openQuizRoom(db, roomFor, ids.teacher, { ...opening(), quizId: separate.id }, now)
+	).rejects.toMatchObject({ status: 422 });
+	expect(await db.select().from(t.quizRuns).where(eq(t.quizRuns.quizId, separate.id))).toHaveLength(0);
+});
 const close = (id: string) =>
 	commandQuizRoom(db, roomFor, ids.teacher, id, {
 		type: 'close',
@@ -277,7 +295,7 @@ const finishFirstRoom = async () => {
 
 const addQuiz = async () => {
 	const [quiz] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
-	const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId));
+	const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId!));
 	const id = crypto.randomUUID();
 	const lineId = crypto.randomUUID();
 	await db.insert(t.rubricLines).values({
@@ -308,10 +326,8 @@ const startRoom = async (input: Parameters<typeof openQuizRoom>[3]) => {
 };
 
 const saveManualCorrection = async (points: number | null, status: CorrectionWrite['status'] = 'to_evaluate') => {
-	const { rubric, students } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
-	const correction = students
-		.find((student) => student.id === ids.students[0])!
-		.corrections.find((entry) => entry.assessmentId === ids.quiz);
+	const { rubric, student } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
+	const correction = student.corrections.find((entry) => entry.assessmentId === ids.quiz);
 	const assessment = rubric.assessments.find((entry) => entry.id === ids.quiz)!;
 	const [quiz] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
 	return saveCorrection(db, ids.currentContext, ids.students[0], ids.quiz, {
@@ -448,7 +464,7 @@ describe('quiz room orchestration', () => {
 			reports: await db.select().from(t.quizGradeReports),
 			receipts: await db.select().from(t.quizGradeReceipts),
 			corrections: await db.select().from(t.corrections).where(eq(t.corrections.assessmentId, ids.quiz)),
-			scores: await db.select().from(t.scores).where(eq(t.scores.lineId, quiz.lineId))
+			scores: await db.select().from(t.scores).where(eq(t.scores.lineId, quiz.lineId!))
 		});
 		let committed = 0;
 		let loseResponse = true;
@@ -588,9 +604,7 @@ describe('quiz room orchestration', () => {
 			const before = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
 			expect((await close(first.id)).grades).toEqual({ reported: 11, conflicts: [ids.students[0]] });
 			const after = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
-			expect(after.students.find((student) => student.id === ids.students[0])).toEqual(
-				before.students.find((student) => student.id === ids.students[0])
-			);
+			expect(after.student).toEqual(before.student);
 			const receipts = await db.select().from(t.quizGradeReceipts);
 			await saveManualCorrection(1);
 			const manual = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
@@ -609,12 +623,8 @@ describe('quiz room orchestration', () => {
 			await close(second.id);
 			await saveManualCorrection(null, status);
 			expect((await close(first.id)).grades).toEqual({ reported: 11, conflicts: [ids.students[0]] });
-			const { students } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
-			expect(
-				students
-					.find((student) => student.id === ids.students[0])!
-					.corrections.find((entry) => entry.assessmentId === ids.quiz)?.status
-			).toBe(status);
+			const { student } = await getDetailedCorrection(db, ids.currentContext, ids.students[0]);
+			expect(student.corrections.find((entry) => entry.assessmentId === ids.quiz)?.status).toBe(status);
 		}
 	);
 
@@ -686,7 +696,7 @@ describe('quiz room orchestration', () => {
 			studentId,
 			assessmentId: ids.quiz
 		});
-		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId, points });
+		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId!, points });
 		expect((await getQuizRoomCandidates(db, source.id, ids.teacher)).some((entry) => entry.id === studentId)).toBe(
 			false
 		);
@@ -705,7 +715,7 @@ describe('quiz room orchestration', () => {
 		const source = await finishFirstRoom();
 		const studentId = await addStudent('Newcomer with another quiz mark');
 		const [quiz] = await db.select().from(t.quizDrafts).where(eq(t.quizDrafts.id, quizId));
-		const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId));
+		const [line] = await db.select().from(t.rubricLines).where(eq(t.rubricLines.id, quiz.lineId!));
 		const otherLineId = crypto.randomUUID();
 		await db.insert(t.rubricLines).values({
 			id: otherLineId,
@@ -748,7 +758,7 @@ describe('quiz room orchestration', () => {
 		expect((await close(room.id)).grades).toEqual({ reported: 1, conflicts: [] });
 		const marks = await db.select().from(t.scores).where(eq(t.scores.correctionId, correctionId));
 		expect(marks.find((entry) => entry.lineId === otherLineId)?.points).toBe(4);
-		expect(marks.find((entry) => entry.lineId === quiz.lineId)?.points).toBe(0);
+		expect(marks.find((entry) => entry.lineId === quiz.lineId!)?.points).toBe(0);
 	});
 
 	it('keeps candidate identities private and rejects students from another class', async () => {
@@ -779,7 +789,7 @@ describe('quiz room orchestration', () => {
 		expect(await getQuizRoomCandidates(db, source.id, ids.teacher)).toEqual([]);
 	});
 
-	it('rechecks a newcomer mark at first start and preserves the waiting room on conflict', async () => {
+	it('lets the teacher abandon an ineligible follow-up without changing grades or blocking annual closure', async () => {
 		const source = await finishFirstRoom();
 		const studentId = await addStudent('Newcomer graded before start');
 		const room = await openQuizRoom(
@@ -798,7 +808,7 @@ describe('quiz room orchestration', () => {
 			studentId,
 			assessmentId: ids.quiz
 		});
-		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId, points: 0 });
+		await db.insert(t.scores).values({ correctionId, assessmentId: ids.quiz, lineId: quiz.lineId!, points: 0 });
 		await roomFor(room.id).command(
 			{
 				kind: 'participant',
@@ -816,6 +826,39 @@ describe('quiz room orchestration', () => {
 			})
 		).rejects.toMatchObject({ status: 409 });
 		expect(states.get(room.id)?.status).toBe('lobby');
+		const reports = await db.select().from(t.quizGradeReports);
+		const scores = await db.select().from(t.scores);
+		const abandon = { type: 'abandon_lobby' as const, requestId: crypto.randomUUID() };
+		await client.execute(
+			"CREATE TRIGGER fail_abandonment BEFORE UPDATE OF status ON quiz_run BEGIN SELECT RAISE(ABORT, 'fictional index failure'); END"
+		);
+		await expect(commandQuizRoom(db, roomFor, ids.teacher, room.id, abandon)).rejects.toMatchObject({
+			cause: { message: expect.stringContaining('fictional index failure') }
+		});
+		const [pending] = await db.select().from(t.quizRuns).where(eq(t.quizRuns.id, room.id));
+		expect(pending.status).toBe('lobby');
+		expect(await roomFor(room.id).teacherState()).toMatchObject({
+			status: 'closed',
+			startedAt: null,
+			participants: []
+		});
+		await client.execute('DROP TRIGGER fail_abandonment');
+		const answer = await commandQuizRoom(db, roomFor, ids.teacher, room.id, abandon);
+		expect(answer.view).toMatchObject({ status: 'closed', startedAt: null, participants: [] });
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, room.id, abandon)).receipt).toEqual(answer.receipt);
+		expect(await db.select().from(t.quizGradeReports)).toEqual(reports);
+		expect(await db.select().from(t.scores)).toEqual(scores);
+		const { selected } = await getAnnualData(db, ids.teacher, '2026-2027');
+		await expect(
+			decideAnnualYear(db, ids.teacher, {
+				academicYear: '2026-2027',
+				action: 'archive',
+				requestId: crypto.randomUUID(),
+				reviewToken: selected!.reviewToken,
+				typedYear: '',
+				pdfsKept: false
+			})
+		).resolves.toMatchObject({ action: 'archive' });
 	});
 
 	it('refuses an unpublished course before creating or freezing a room', async () => {
@@ -827,6 +870,34 @@ describe('quiz room orchestration', () => {
 		expect(await db.select().from(t.quizRuns)).toEqual([]);
 		expect(states.size).toBe(0);
 	});
+
+	it('rejects more than 200 students without creating a room or reserving a starting cohort', async () => {
+		const extraQuizId = await addQuiz();
+		const students = Array.from({ length: 201 - ids.students.length }, (_, index) => ({
+			id: crypto.randomUUID(),
+			classId: ids.currentClass,
+			name: `Fictional student ${index + 1}`,
+			position: ids.students.length + index
+		}));
+		await db.insert(t.students).values(students.slice(0, -1));
+		const first = opening();
+		const room = await openQuizRoom(db, roomFor, ids.teacher, first, now);
+		expect(room.participants).toHaveLength(200);
+		await db.insert(t.students).values(students.at(-1)!);
+		const oversized = { ...opening(), quizId: extraQuizId };
+		const limit = {
+			status: 422,
+			body: { message: 'Une salle de quiz peut accueillir jusqu’à 200 étudiants.' }
+		};
+		await expect(openQuizRoom(db, roomFor, ids.teacher, oversized, now)).rejects.toMatchObject(limit);
+		expect(states.has(oversized.id)).toBe(false);
+		await expect(
+			commandQuizRoom(db, roomFor, ids.teacher, first.id, { type: 'start', requestId: crypto.randomUUID() })
+		).rejects.toMatchObject(limit);
+		expect(await db.select().from(t.quizRuns)).toMatchObject([{ id: first.id, status: 'lobby' }]);
+		expect((await roomFor(first.id).teacherState()).participants).toHaveLength(200);
+	});
+
 	it('refuses a malformed publication snapshot before initializing a room', async () => {
 		await client.execute({
 			sql: 'UPDATE module_publication SET snapshot = ? WHERE context_id = ?',

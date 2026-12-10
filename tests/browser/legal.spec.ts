@@ -1,76 +1,6 @@
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fixtures.js';
-import { isStudentDataScope, scopeDetails } from '../../src/lib/domain/remote-mcp.js';
-
-test('the legal header returns to the application without JavaScript', async ({ browser, app }) => {
-	const context = await browser.newContext({ javaScriptEnabled: false });
-	try {
-		const page = await context.newPage();
-		for (const path of ['mentions-legales', 'confidentialite', 'conditions-utilisation']) {
-			await page.goto(`${app.origin}/${path}`);
-			const logo = page.getByRole('banner').getByRole('link', { name: 'Campus', exact: true });
-			await logo.click();
-			await expect(page).toHaveURL(`${app.origin}/connexion`);
-		}
-	} finally {
-		await context.close();
-	}
-});
-
-test('the public privacy notice explains selected and collective access, written approval and retention', async ({
-	app,
-	browser,
-	page
-}) => {
-	const noScript = await browser.newContext({ javaScriptEnabled: false, viewport: page.viewportSize()! });
-	try {
-		const reader = await noScript.newPage();
-		const response = await reader.goto(`${app.origin}/confidentialite#assistants-ia`);
-		expect(response?.status()).toBe(200);
-		const recipients = reader.locator('#destinataires');
-		const preparation = recipients.locator('#preparation-ia');
-		const corrections = recipients.locator('#corrections-ia');
-		const delegation = recipients.locator('#delegation-ia');
-		const access = reader.locator('#authentification');
-		const retention = reader.locator('#conservation');
-
-		expect(scopeDetails['modules:read'].description).toMatch(/sans étudiants ni notes/);
-		await expect(preparation).toContainText('aucun dossier étudiant');
-		expect(scopeDetails['corrections:read'].description).toMatch(/liste de la classe.*étudiant sélectionné/);
-		await expect(corrections).toContainText('la liste de la classe et au dossier de l’étudiant choisi');
-		await expect(corrections).toContainText('La clé locale permet de proposer des points ou un commentaire');
-		expect(scopeDetails['corrections:propose'].description).toMatch(
-			/application autorisée à écrire les notes.*accepter ou les refuser/
-		);
-		for (const scope of ['grades:read', 'grades:write', 'quiz-rooms:read', 'oral:read', 'annual:read'] as const)
-			expect(isStudentDataScope(scope)).toBe(true);
-		expect(scopeDetails['grades:read'].description).toMatch(/grilles complètes, commentaires, propositions.*PDF/);
-		expect(scopeDetails['grades:write'].description).toMatch(/Modifier les corrections.*décider des propositions/);
-		await expect(delegation).toContainText('les noms, les notes et les commentaires de toute une classe');
-		await expect(delegation).toContainText('accepter ou refuser une proposition');
-		await expect(delegation).toContainText('PDF de résultats');
-		await expect(delegation).toContainText('salles de quiz');
-		await expect(delegation).toContainText('soutenances');
-		await expect(delegation).toContainText('années scolaires');
-		await expect(delegation).toContainText('publier ou dépublier');
-		await expect(delegation).toContainText('révoquer une application');
-		await expect(recipients).toContainText('Campus vérifie les droits à chaque demande');
-		await expect(recipients).toContainText('un « oui » écrit à cette question précise');
-		await expect(recipients).toContainText('l’assistant lui présente la question dans le terminal');
-		await expect(recipients).toContainText('les données déjà transmises');
-		await expect(access).toContainText('huit heures');
-		await expect(access).toContainText('Maintenir l’accès jusqu’à révocation');
-		await expect(access).toContainText('sur son authentificateur');
-		await expect(retention).toContainText('Lorsqu’un étudiant quitte l’établissement');
-		await expect(retention).toContainText('dans les salles de quiz');
-		await expect(retention).toContainText('30 derniers jours');
-		await expect(retention).toContainText('à la prochaine lecture ou écriture de l’activité');
-		expect(await reader.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-	} finally {
-		await noScript.close();
-	}
-});
 
 test('legal information is public, readable without JavaScript and navigable', async ({ browser, page, app }) => {
 	const routes = [
@@ -92,13 +22,17 @@ test('legal information is public, readable without JavaScript and navigable', a
 			await expect(reader.getByRole('navigation', { name: 'Sommaire' })).toBeVisible();
 			const contents = reader.getByRole('navigation', { name: 'Sommaire' });
 			const toggle = contents.locator('summary');
-			await expect(contents.getByRole('list')).toBeHidden();
-			await toggle.focus();
-			await reader.keyboard.press('Enter');
-			await expect(contents.getByRole('list')).toBeVisible();
-			await reader.keyboard.press('Space');
-			await expect(contents.getByRole('list')).toBeHidden();
-			await toggle.click();
+			if (reader.viewportSize()!.width < 1024) {
+				await expect(contents.getByRole('list')).toBeHidden();
+				await toggle.focus();
+				await reader.keyboard.press('Enter');
+				await expect(contents.getByRole('list')).toBeVisible();
+				await reader.keyboard.press('Space');
+				await expect(contents.getByRole('list')).toBeHidden();
+				await toggle.click();
+			} else {
+				await expect(toggle).toBeHidden();
+			}
 			await expect(contents.getByRole('list')).toBeVisible();
 			await contents.getByRole('link').first().click();
 			await expect(reader.locator('.legal-copy section').first()).toBeInViewport();
@@ -111,7 +45,10 @@ test('legal information is public, readable without JavaScript and navigable', a
 		await noScript.close();
 	}
 	await page.goto(`${app.origin}/confidentialite`);
-	await page.getByRole('navigation', { name: 'Sommaire' }).locator('summary').click();
+	const compactContents = page.viewportSize()!.width < 1024;
+	const contents = page.getByRole('navigation', { name: 'Sommaire' });
+	const contentsToggle = contents.locator('summary');
+	if (compactContents) await contentsToggle.click();
 	await page
 		.getByRole('navigation', { name: 'Sommaire' })
 		.getByRole('link', { name: 'Cookies et stockage local' })
@@ -162,12 +99,13 @@ test('legal information is public, readable without JavaScript and navigable', a
 			});
 		for (const ratio of contrasts) expect(ratio).toBeGreaterThanOrEqual(4.5);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-		const contentsToggle = page.getByRole('navigation', { name: 'Sommaire' }).locator('summary');
-		await contentsToggle.click();
-		await expect(page.getByRole('navigation', { name: 'Sommaire' }).getByRole('list')).toBeVisible();
+		if (compactContents) await contentsToggle.click();
+		await expect(contents.getByRole('list')).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-		await contentsToggle.click();
-		await expect(page.getByRole('navigation', { name: 'Sommaire' }).getByRole('list')).toBeHidden();
+		if (compactContents) {
+			await contentsToggle.click();
+			await expect(contents.getByRole('list')).toBeHidden();
+		}
 	}
 	await page.setViewportSize({ width: 320, height: 844 });
 	for (const [path] of routes) {

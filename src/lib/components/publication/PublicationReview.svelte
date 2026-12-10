@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { comparePublicCourses } from '#lib/domain/publication-differences.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
@@ -65,6 +66,13 @@
 	const contextLabel = $derived(
 		selected ? `${selected.context.className}${historicalContext ? ` · ${selected.context.academicYear}` : ''}` : ''
 	);
+	const decisionDate = $derived(
+		selected?.status === 'published'
+			? selected.publishedAt
+			: selected?.status === 'unpublished'
+				? selected.unpublishedAt
+				: null
+	);
 	const preview = $derived(selected?.draft ?? selected?.published ?? null);
 	const publicationMode = $derived(
 		selected?.context.archived
@@ -72,7 +80,9 @@
 			: selected?.status === 'draft'
 				? 'Première publication'
 				: selected?.status === 'published'
-					? 'Mise à jour de la publication'
+					? selected.continuous
+						? 'Diffusion automatique'
+						: 'Activation de la diffusion'
 					: 'Remise en ligne'
 	);
 	const idPrefix = $derived(`review-${selected?.context.id ?? review.module.id}`);
@@ -87,11 +97,14 @@
 			: null
 	);
 
+	const comparisonBase = $derived(selected?.changed ? selected.published : (selected?.previous ?? null));
+	let differenceLimit = $state(30);
+	const differences = $derived(comparisonBase && preview ? comparePublicCourses(comparisonBase, preview) : []);
 	const identityChanged = $derived(
 		!!selected?.draft &&
-			!!selected.published &&
+			!!comparisonBase &&
 			JSON.stringify([selected.draft.title, selected.draft.description, selected.draft.objectives]) !==
-				JSON.stringify([selected.published.title, selected.published.description, selected.published.objectives])
+				JSON.stringify([comparisonBase.title, comparisonBase.description, comparisonBase.objectives])
 	);
 	const initialCommand = untrack(() => commandFor(data.selected, 'publish', '00000000-0000-4000-8000-000000000000'));
 	const decisionForm = superForm<PublicationDecision>(defaults(initialCommand, zod4Client(publicationDecisionSchema)), {
@@ -244,9 +257,18 @@
 		return 'Non publié';
 	}
 	function sectionChanged(id: string) {
-		if (!selected?.draft || !selected.published) return false;
-		const before = selected.published;
-		const after = selected.draft;
+		if (!preview || !comparisonBase) return false;
+		const before = comparisonBase;
+		const after = preview;
+		const readerParts = (row: PublicationSnapshot) =>
+			id === 'supports'
+				? [row.reader?.exerciseLinks, row.reader?.moduleHeadings]
+				: id === 'dossiers'
+					? [row.reader?.dossiers, row.reader?.assessmentNote, row.reader?.pdfTemplate]
+					: id === 'ressources'
+						? [row.reader?.resourceDescriptions, row.reader?.watchResources]
+						: undefined;
+		if (JSON.stringify(readerParts(before)) !== JSON.stringify(readerParts(after))) return true;
 		if (id === 'objectives') return JSON.stringify(before.objectives) !== JSON.stringify(after.objectives);
 		const supports = ({ studentContent, lessonNotes }: PublicationSnapshot) => [
 			studentContent.exercises,
@@ -267,11 +289,6 @@
 			return (
 				JSON.stringify([complementaryResources(before), before.studentContent.resourceGroups]) !==
 				JSON.stringify([complementaryResources(after), after.studentContent.resourceGroups])
-			);
-		if (id === 'suivi')
-			return (
-				JSON.stringify([before.recap, before.toDo, before.lessonNotes]) !==
-				JSON.stringify([after.recap, after.toDo, after.lessonNotes])
 			);
 		const kinds = id === 'supports' ? ['course'] : ['instructions', 'rubric'];
 		return (
@@ -410,17 +427,13 @@
 <svelte:window onresize={closeDesktopSections} onhashchange={restoreHashSection} />
 
 {#snippet publishButton()}
-	{#if selected && !selected.context.archived}
-		<Button
-			type="submit"
-			class="min-h-11"
-			disabled={!canPublish || (selected.status === 'published' && !selected.changed)}
-		>
+	{#if selected && !selected.continuous && !selected.context.archived}
+		<Button type="submit" class="min-h-11" disabled={!canPublish}>
 			{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
 				? 'Enregistrement…'
 				: selected.status === 'published'
-					? 'Publier la mise à jour'
-					: 'Publier pour cette classe'}<ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+					? 'Approuver les contenus et activer la diffusion'
+					: 'Activer le partage étudiant'}<ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
 		</Button>
 	{/if}
 {/snippet}
@@ -460,11 +473,7 @@
 				activeSection === section.id && 'bg-accent font-medium text-accent-foreground'
 			)}
 		>
-			<span class="min-w-0 flex-1"
-				>{section.label}{#if section.id === 'suivi'}<span class="mt-1 block text-xs text-muted-foreground"
-						>Facultatif</span
-					>{/if}</span
-			>
+			<span class="min-w-0 flex-1">{section.label}</span>
 			{#if sectionChanged(section.id)}<Badge variant="secondary">Modifié</Badge>{/if}
 		</a>
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -486,7 +495,7 @@
 	>
 		<div class="flex flex-wrap items-start justify-between gap-4">
 			<div class="flex min-w-0 flex-col gap-2">
-				<h1 class="page-title">Publication du module</h1>
+				<h1 class="page-title">Partage du cours</h1>
 				<p class="text-sm text-muted-foreground">{review.module.title}</p>
 			</div>
 			{#if !selected}{@render refreshButton()}{/if}
@@ -600,13 +609,21 @@
 					</Form.Field>
 				</Field.Field>
 				<div class="scope-actions" role="group" aria-label="Actions de publication">
+					{#if preview}<a
+							href="#course-preview"
+							class="inline-flex min-h-11 items-center text-sm underline lg:hidden"
+							onclick={(event) => {
+								event.preventDefault();
+								const frame = document.getElementById('course-preview');
+								frame?.focus();
+								frame?.scrollIntoView({ block: 'start' });
+							}}>Consulter l’aperçu étudiant</a
+						>{/if}
 					{@render refreshButton()}
-					{@render publishButton()}
+					<div class="hidden lg:block">{@render publishButton()}</div>
 				</div>
 			</Field.FieldGroup>
-			{#if preview}
-				<PublicationPreparationReview moduleId={review.module.id} selection={selected} {returnSection} {busy} />
-			{/if}
+
 			{#if selected.context.archived}
 				<Alert.Root
 					><Alert.Title>Classe archivée</Alert.Title><Alert.Description
@@ -627,16 +644,18 @@
 					<div class="publication-state flex flex-col items-start gap-2">
 						<h2 class="text-lg font-semibold tracking-tight">{publicationMode}</h2>
 						<Badge variant={selected.status === 'published' ? 'outline' : 'secondary'}>
-							{stateLabel(selected)}{#if selected.status === 'published' && selected.publishedAt}
-								le <time datetime={selected.publishedAt}>{formatTeachingDate(selected.publishedAt)}</time
-								>{:else if selected.status === 'unpublished' && selected.unpublishedAt}
-								le <time datetime={selected.unpublishedAt}>{formatTeachingDate(selected.unpublishedAt)}</time>{/if}
+							<span>{stateLabel(selected)}</span>
+							{#if decisionDate}
+								<span>le <time datetime={decisionDate}>{formatTeachingDate(decisionDate)}</time></span>
+							{/if}
 						</Badge>
 						{#if selected.status === 'published'}
 							<p class="state-copy text-muted-foreground">
-								{selected.changed
-									? 'Le brouillon a changé. La version publiée reste visible jusqu’à votre décision.'
-									: 'Le brouillon enregistré correspond à la version publiée.'}
+								{selected.continuous
+									? 'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
+									: selected.changed
+										? 'Des modifications privées sont en attente. Comparez les versions avant d’activer leur diffusion.'
+										: 'Le lien présente les contenus approuvés. Vous pouvez activer leur actualisation automatique.'}
 							</p>
 						{:else if selected.status === 'unpublished'}
 							<p class="state-copy text-muted-foreground">La page du module n’est plus consultable.</p>
@@ -697,8 +716,77 @@
 							{/if}
 						</div>
 					</div>
+					{#if preview}
+						<PublicationPreparationReview
+							moduleId={review.module.id}
+							selection={selected}
+							{returnSection}
+							{busy}
+							{hydrated}
+						/>
+					{/if}
 					<div class="review-sections flex flex-col gap-3">
 						<h2 class="text-lg font-semibold tracking-tight">Contenu à vérifier</h2>
+						{#if differences.length}
+							{@const comparisonTitle = selected.changed
+								? 'Comparer avec la page en ligne'
+								: 'Dernières modifications diffusées'}
+							<Sheet.Root>
+								<Sheet.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											type="button"
+											variant="outline"
+											disabled={!hydrated}
+											class="h-auto min-h-11 w-full min-w-0 justify-start text-start whitespace-normal"
+											>{comparisonTitle} ({differences.length})</Button
+										>
+									{/snippet}
+								</Sheet.Trigger>
+								<Sheet.Content
+									class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+								>
+									<Sheet.Header class="shrink-0 pr-16">
+										<Sheet.Title>{comparisonTitle}</Sheet.Title>
+										<Sheet.Description>{contextLabel}</Sheet.Description>
+									</Sheet.Header>
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the comparison even without interactive controls.) -->
+									<div
+										role="region"
+										aria-label="Détail des modifications"
+										tabindex="0"
+										class="min-h-0 overflow-y-auto overscroll-contain border-t px-4 pb-6 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-6"
+									>
+										<ul class="divide-y text-sm">
+											{#each differences.slice(0, differenceLimit) as change, index (index)}
+												<li class="grid gap-3 py-4">
+													<strong class="wrap-anywhere">{change.path}</strong>
+													<dl class="grid items-start gap-3 sm:grid-cols-2 sm:gap-4">
+														<div class="min-w-0 rounded-control bg-muted/50 p-3">
+															<dt class="mb-1 text-xs font-medium text-muted-foreground">Avant</dt>
+															<dd class="wrap-anywhere whitespace-pre-wrap">{change.before}</dd>
+														</div>
+														<div class="min-w-0 rounded-control bg-muted/50 p-3">
+															<dt class="mb-1 text-xs font-medium text-muted-foreground">
+																{selected.changed ? 'Après activation' : 'En ligne'}
+															</dt>
+															<dd class="wrap-anywhere whitespace-pre-wrap">{change.after}</dd>
+														</div>
+													</dl>
+												</li>
+											{/each}
+										</ul>
+										{#if differences.length > differenceLimit}
+											<Button type="button" class="min-h-11" variant="outline" onclick={() => (differenceLimit += 30)}
+												>Afficher la suite</Button
+											>
+										{/if}
+									</div>
+								</Sheet.Content>
+							</Sheet.Root>
+						{/if}
+
 						{#if identityChanged}<Badge variant="secondary">Titre, description ou objectifs modifiés</Badge>{/if}
 						{#if preview}
 							<nav aria-label="Sections de l’aperçu" class="desktop-sections flex-col gap-1">
@@ -772,12 +860,17 @@
 						</div>
 					{/if}
 				</aside>
-				<section class="preview-frame min-w-0" aria-label="Aperçu privé du contenu étudiant">
+				<section
+					id="course-preview"
+					tabindex="-1"
+					class="preview-frame min-w-0"
+					aria-label="Aperçu privé du contenu étudiant"
+				>
 					<div class="preview-label flex min-h-11 flex-wrap items-center gap-2 text-xs text-muted-foreground">
 						<LockKeyholeIcon class="size-4" aria-hidden="true" />{selected.draft
-							? 'Aperçu du brouillon enregistré · privé'
+							? 'Aperçu étudiant du contenu enregistré'
 							: 'Aperçu de la dernière publication · privé'}{#if selected.changed}<Badge variant="secondary"
-								>Modifications à publier</Badge
+								>Changements à approuver</Badge
 							>{/if}
 					</div>
 					<!-- The desktop scroll region must be directly reachable by keyboard. -->
@@ -809,6 +902,7 @@
 					</div>
 				</section>
 			</div>
+			<div class="flex justify-end lg:hidden">{@render publishButton()}</div>
 		</form>
 	{/if}
 	<p role="status" aria-live="polite" class={cn('text-sm text-muted-foreground', !busy && !status && 'sr-only')}>
@@ -868,28 +962,28 @@
 		gap: 0.5rem;
 	}
 	.review-rail {
-		padding: 1.25rem;
-		border-radius: var(--radius-container);
-		background: var(--card);
+		padding: 0.25rem 0 1rem;
+		background: transparent;
 	}
 	.review-sections {
 		padding-top: 0.5rem;
 	}
 	.preview-frame {
-		border-radius: var(--radius-container);
+		border-top: 1px solid var(--border);
 		background: var(--card);
-		overflow: hidden;
+		overflow: clip;
 	}
 	.preview-label {
 		padding: 0.75rem var(--surface-padding);
 		background: var(--muted);
+		color: var(--foreground);
 	}
 	.preview-content {
 		padding: var(--surface-padding);
 	}
 	@media (max-width: 39.99rem) {
 		.review-rail {
-			padding: 1rem;
+			padding: 0;
 		}
 	}
 	.publication-review {
@@ -968,8 +1062,8 @@
 			display: none;
 		}
 		.review-layout {
-			grid-template-columns: minmax(0, 1fr) 18rem;
-			grid-template-areas: 'preview rail';
+			grid-template-columns: minmax(15rem, 0.82fr) minmax(0, 2fr);
+			grid-template-areas: 'rail preview';
 			grid-template-rows: auto;
 			align-items: start;
 		}
@@ -982,7 +1076,7 @@
 	}
 	@media (min-width: 80rem) {
 		.review-layout {
-			grid-template-columns: minmax(0, 1fr) 20rem;
+			grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 2fr);
 			gap: 2rem;
 			align-items: start;
 		}
@@ -1002,5 +1096,24 @@
 		.publication-review :global([data-slot='native-select']) {
 			font-size: 0.875rem;
 		}
+	}
+
+	.publication-state h2 {
+		font: 500 clamp(1.5rem, 2.4vw, 2rem)/1.16 var(--font-display, var(--font-ui));
+	}
+	.review-sections {
+		border-top: 1px solid var(--border);
+		padding-top: 1rem;
+	}
+	.state-copy {
+		max-width: 65ch;
+	}
+	.scope-actions {
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.publication-removal {
+		border-top: 1px solid var(--border);
+		margin-top: 0.25rem;
 	}
 </style>

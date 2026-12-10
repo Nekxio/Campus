@@ -513,7 +513,7 @@
 				</Table.Header>
 				<Table.Body>
 					{#each visibleStudents as student (student.id)}
-						<Table.Row>
+						<Table.Row id={'student-' + student.id} tabindex={-1}>
 							<Table.Cell class="py-1">
 								<Avatar.Root class="size-7" aria-hidden="true"
 									><Avatar.Fallback>{initials(student.name)}</Avatar.Fallback></Avatar.Root

@@ -77,8 +77,9 @@
 </Form.ElementField>
 
 <style>
-	:global(.criterion-score:nth-child(even)) {
-		background: color-mix(in oklab, var(--muted) 45%, var(--card));
+	:global(.criterion-score) {
+		border-bottom: 1px solid var(--border);
+		padding-block: 0.55rem;
 	}
 	:global(.criterion-score:focus-within) {
 		background: var(--accent);
@@ -90,7 +91,7 @@
 		justify-content: space-between;
 		gap: 1rem;
 		min-width: 0;
-		max-width: 48rem;
+		width: 100%;
 	}
 	.criterion-copy {
 		display: flex;

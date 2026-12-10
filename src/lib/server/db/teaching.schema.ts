@@ -403,6 +403,8 @@ export const modulePublications = sqliteTable(
 			.references(() => teachingContexts.id, { onDelete: 'cascade' }),
 		snapshot: text('snapshot', { mode: 'json' }).$type<ModulePublication | PublicationSnapshot>().notNull(),
 		legacyReader: text('legacy_reader'),
+		previousSnapshot: text('previous_snapshot', { mode: 'json' }).$type<PublicationSnapshot>(),
+		continuous: integer('continuous', { mode: 'boolean' }).notNull().default(false),
 		sourceRevision: integer('source_revision').notNull(),
 		sourceContextRevision: integer('source_context_revision').notNull().default(0),
 		sourceClassRevision: integer('source_class_revision').notNull().default(0),

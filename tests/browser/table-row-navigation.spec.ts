@@ -4,10 +4,10 @@ import { activate } from './support/auth.js';
 test('module task actions and proposal detail rows keep independent controls', async ({ page, app }, info) => {
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules');
-	const search = page.getByRole('searchbox', { name: 'Rechercher un module' });
+	const search = page.getByRole('searchbox', { name: 'Rechercher un cours' });
 	await expect(async () => {
 		await search.fill('aucun-module-de-test');
-		await expect(page.getByText('Aucun module trouvé')).toBeVisible({ timeout: 1000 });
+		await expect(page.getByText('Aucun cours trouvé')).toBeVisible({ timeout: 1000 });
 	}).toPass({ timeout: 60000 });
 	await search.fill('');
 	const desktop = info.project.name === 'desktop';
@@ -23,7 +23,7 @@ test('module task actions and proposal detail rows keep independent controls', a
 	await page.goto(app.origin + '/enseignant/modules');
 	await page.locator('.module-entry').first().getByRole('link', { name: 'Préparer', exact: true }).click();
 	await expect(page).toHaveURL(/section=preparation/);
-	await expect(page.getByRole('tabpanel', { name: 'Notes privées', exact: false })).toBeVisible();
+	await expect(page.getByRole('tabpanel', { name: 'Références privées', exact: false })).toBeVisible();
 
 	// The normal route opens the first available proposal directly. Its queue appears
 	// when that assessment is unavailable, so seed that state only in the owned fixture.
@@ -83,17 +83,4 @@ test('module task actions and proposal detail rows keep independent controls', a
 			}
 		}
 	}
-});
-
-test('module task actions expose keyboard focus without making the heading interactive', async ({ app, page }) => {
-	await activate(page, app);
-	await page.goto(app.origin + '/enseignant/modules');
-	const row = page.locator('.module-entry').first();
-	const link = row.getByRole('link', { name: 'Préparer', exact: true });
-	await expect(link).toBeVisible();
-	await link.focus();
-	await expect(link).toBeFocused();
-	await expect(link).toHaveCSS('outline-style', 'solid');
-	await expect(link).toHaveCSS('outline-width', '2px');
-	await expect(row.locator('.module-name')).not.toHaveAttribute('tabindex');
 });

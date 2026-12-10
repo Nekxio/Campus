@@ -17,6 +17,7 @@ const requestId = '10000000-0000-4000-8000-000000000004';
 const locks = { request: (_name: string, operation: () => Promise<unknown>) => operation() } as unknown as LockManager;
 const answer = (optionId: string) => [{ questionId, optionIds: [optionId] }];
 
+const accessCode = 'ABCDEFGHJKMN';
 describe('student quiz answer delivery', () => {
 	it('keeps a later choice while an earlier answer is acknowledged', () => {
 		const changed = setQuizAnswer(createQuizAnswerDraft(), questionId, [firstOption]);
@@ -69,7 +70,7 @@ describe('student room requests', () => {
 			.fn<typeof fetch>()
 			.mockResolvedValueOnce(new Response('{"prepared":true}'))
 			.mockResolvedValueOnce(new Response('{"joined":true}'));
-		await joinQuizRoom('/room', questionId, true, request, locks);
+		await joinQuizRoom('/room', accessCode, true, request, locks);
 		expect(request.mock.calls.map(([path, input]) => [path, input?.method])).toEqual([
 			['/room', 'PUT'],
 			['/room', 'POST']
@@ -83,14 +84,14 @@ describe('student room requests', () => {
 				.fn<typeof fetch>()
 				.mockResolvedValueOnce(new Response('{"prepared":true}'))
 				.mockResolvedValueOnce(new Response('{"joined":true}'));
-			await joinQuizRoom('/api/quizzes/context/rooms/run', questionId, fullscreenConfirmed, request, locks);
+			await joinQuizRoom('/api/quizzes/context/rooms/run', accessCode, fullscreenConfirmed, request, locks);
 			expect(request).toHaveBeenCalledWith(
 				'/api/quizzes/context/rooms/run',
 				expect.objectContaining({
 					method: 'POST',
 					credentials: 'same-origin',
 					cache: 'no-store',
-					body: JSON.stringify({ participantId: questionId, fullscreenConfirmed })
+					body: JSON.stringify({ code: accessCode, fullscreenConfirmed })
 				})
 			);
 		}
@@ -98,13 +99,13 @@ describe('student room requests', () => {
 
 	it('does not claim when preparation fails or its HTTP response is lost', async () => {
 		const request = vi.fn<typeof fetch>().mockRejectedValue(new Error('Response lost'));
-		await expect(joinQuizRoom('/room', questionId, true, request, locks)).rejects.toThrow('Response lost');
+		await expect(joinQuizRoom('/room', accessCode, true, request, locks)).rejects.toThrow('Response lost');
 		expect(request).toHaveBeenCalledTimes(1);
 		expect(request.mock.calls[0][1]?.method).toBe('PUT');
 	});
 	it('refuses an unsafe concurrent fallback when browser locks are unavailable', async () => {
 		const request = vi.fn<typeof fetch>();
-		await expect(joinQuizRoom('/room', questionId, true, request, null)).rejects.toThrow('navigateur');
+		await expect(joinQuizRoom('/room', accessCode, true, request, null)).rejects.toThrow('navigateur');
 		expect(request).not.toHaveBeenCalled();
 	});
 	it('surfaces a refused claim and does not interpret an error as a room', async () => {

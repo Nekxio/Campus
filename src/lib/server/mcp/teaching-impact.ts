@@ -474,7 +474,6 @@ export const reviewAnnualAction = async (
 	const { academicYear, reviewToken } = command;
 	const { selected } = await getAnnualData(db, teacherId, academicYear);
 	if (!selected || selected.status === 'purged' || selected.reviewToken !== reviewToken) return staleImpact();
-	const calendar = await readCalendarImpact(db, teacherId);
 	const contextIds = selected.contexts.map(({ id }) => id);
 	const [rooms, publicLinks, publications, oralSchedules] = await Promise.all([
 		db
@@ -514,7 +513,7 @@ export const reviewAnnualAction = async (
 		error(422, 'Choisissez explicitement Reprendre ou Mettre de côté pour chaque module.');
 	const items = [
 		...selected.classes.map(({ id, name, studentCount }) =>
-			affected('annual-roster', id, name, `classe et données de ses ${studentCount} étudiant(s) effacées`)
+			affected('annual-roster', id, name, `classe conservée, données de ${studentCount} étudiant(s) effacées`)
 		),
 		...selected.contexts.map((context) => {
 			const pause = choices.get(context.moduleId) === 'pause';
@@ -541,23 +540,8 @@ export const reviewAnnualAction = async (
 				selected.contexts.find(({ id }) => id === contextId)!.moduleTitle,
 				'planning et dossiers privés de soutenance effacés'
 			)
-		),
-		...calendar.mappings.map(({ id, course }) =>
-			affected('calendar-mapping', id, course, 'association du calendrier supprimée')
-		),
-		...calendar.lessons.map(({ id, title, year }) =>
-			affected('calendar-lesson', id, `${title} · ${year}`, 'séance importée supprimée')
 		)
 	];
-	if (calendar.source)
-		items.push(
-			affected(
-				'calendar-source',
-				calendar.source.generation,
-				'Calendrier de l’établissement',
-				'connexion et aperçu supprimés pour toutes les années concernées'
-			)
-		);
 	const { corrections, scores, comments, proposals, decisions } = selected.removed;
 	items.push(
 		affected(
@@ -574,7 +558,6 @@ export const reviewAnnualAction = async (
 		command,
 		evidence: {
 			reviewToken,
-			calendar,
 			rooms: byImpactId(rooms),
 			publicLinks: byImpactId(publicLinks),
 			publications: byImpactId(publications)

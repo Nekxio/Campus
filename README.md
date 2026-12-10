@@ -257,11 +257,11 @@ old mutation inventories; reproduce a distinguishing behavioral case with the cu
 Local browser tests use the installed **Google Chrome Stable** through Playwright's `channel: 'chrome'`
 for both desktop and mobile emulation. Each scenario logs and annotates the browser version.
 Playwright uses a temporary isolated profile. GitHub CI installs the Chromium version pinned by
-Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows on both profiles:
-native application actions, short module creation, PDF export and live quiz runtime. Run the full
-suite locally before opening a PR into `develop`. The pre-push hook also runs it for `develop` and
-`release/*` pushes.
-Run `pnpm check:browser`, then `pnpm test:browser --project=desktop --project=mobile`. The runner
+Playwright with `PLAYWRIGHT_BROWSERS_PATH=0` and runs four critical workflows:
+native application actions, short module creation, PDF export and live quiz runtime.
+The `@mobile` tag selects the short creation and PDF scenarios for an additional mobile run.
+To validate the full suite locally, run `pnpm check:browser`, then
+`pnpm test:browser --project=desktop --project=mobile`. The runner
 creates an isolated environment and each scenario creates its own fictional source/database copy;
 see [Fictional browser workflows](#fictional-browser-workflows). Mobile emulation does not replace
 Safari or a physical-phone acceptance test.
@@ -279,9 +279,7 @@ automatically regenerate Workers types.
 
 ## Teacher Workspace
 
-The selected “Prochaine intervention” home composition uses stored module summaries and the next
-lesson. Its module search opens the actual draft editor. Narrow layouts use a module list and a
-mobile navigation sheet. Notation opens the private grade grid.
+The teacher home connects the next lesson, course workshops and classes. Open `/enseignant/modules/[moduleId]/atelier` to find teaching material, the class context, grading and quizzes. The private command menu searches across courses and opens scoped destinations. `/enseignant/quiz` searches the reusable quiz library. Narrow screens expose the same destinations from the mobile menu.
 
 `/enseignant/classes` selects a class from the current Paris academic year (September 1 boundary),
 with its common roster beside associated modules. New web classes receive that year automatically.
@@ -302,12 +300,10 @@ is a textual reference; the website does not read the Mac's files. Paris lesson 
 in UTC, and invalid or ambiguous daylight-saving times are reported instead of silently adjusted.
 
 Forms retain a draft on failed saves. Optimistic revisions prevent an older window from replacing
-a newer edit, and reloading a conflicting module asks before discarding local changes. Retried
-module creation uses the same request key to avoid duplicate drafts. Saving does not publish a
-student page or modify Drive sharing.
+a newer edit. Existing courses save after a pause and show the acknowledged result. A conflicting window retains local input and compares the shared baseline, local edit and server value. Retried
+module creation uses the same request key to avoid duplicate drafts. An authorized course save updates an active continuous student link in the same transaction. The first activation, greater visibility and historical divergences require a sharing decision. Drive permissions belong to Drive.
 
-The shell retains the dashboard-01 arrangement and luma theme: an inset page, a header toggle and
-an 18rem offcanvas sidebar. The authenticated name and initials appear beside the account menu,
+The teacher shell uses the Campus green ink palette, an inset workspace, a keyboard search command and a collapsible sidebar. The student reader uses a paper surface and serif course headings. The authenticated name and initials appear beside the account menu,
 which supports sign-out. Its light/dark/system selector uses `mode-watcher` and the shadcn-svelte
 Toggle Group; system mode follows operating-system changes.
 
@@ -325,8 +321,7 @@ absence, delay and retained-history rules; [GLOSSARY.md](GLOSSARY.md) defines th
 `/enseignant/notation` selects a module and annual class; `module` and `contexte` query parameters
 retain this context. Search and completion filters narrow the roster. Open
 `/enseignant/notation/[contextId]/[studentId]` for criterion points, submission details and direct
-previous/next student navigation. Save corrections explicitly; save or copy the private semester
-comment separately. Dirty navigation asks before discarding edits; save errors and HTTP 409 retain
+previous/next student navigation. The grading workspace saves valid private edits with revision checks and provides separate controls for the copyable semester comment. Its blocking queue links to the specific student and assessment. Dirty navigation asks before discarding edits; save errors and HTTP 409 retain
 the draft. [DESIGN.md](DESIGN.md#approved-compositions) defines the grading layouts. Keep concise
 summary issue counts and complete, deduplicated diagnostics in the work body; Formsnap associates
 each input with its rubric description, maximum/range guidance and errors.
@@ -336,15 +331,17 @@ separate semester comment. They require the same origin and strict payloads, sco
 and assessment identities, and transaction-backed revision checks for rubrics, contexts, corrections
 and comments. [Final PDF export](#final-pdf-export) uses saved, revalidated results.
 
-### Module Publication and Student View
+### Course sharing and student view
 
-Open **Publication** from a saved module to review its student-facing sections for one class/year.
+A course starts private. On activation the teacher reviews the public projection for that class. In continuous mode, a successful authorized save updates public fields transactionally. Private-only changes do not replace the student projection. Migration 0024 retains every existing snapshot and marks older links for explicit opt-in. The teacher can compare against the page in use or the previous public version, including internal reading links. Withdrawing the link remains an explicit decision.
+
+Open **Partage** from a saved course to review its student-facing sections for one class/year.
 The private review and public page share the snapshot-content renderer; their layouts follow
 [DESIGN.md](DESIGN.md#approved-compositions). Live quiz-room status is separate from the reviewed
 snapshot. Document labels and actions remain distinct; a PDF badge requires evidence in the selected
 URL. Formsnap/Superforms/Zod handle context selection and explicit publish/unpublish decisions.
 
-The previous snapshot stays public during draft edits. Module/context/class/publication revisions
+A legacy or withheld snapshot stays public until a reviewed transition. Continuous authorized edits advance the student projection and retain the preceding public version for review. Module/context/class/publication revisions
 prevent an older review from publishing unseen changes, and identical retries have transactional
 receipts. HTTP 409 retains the reviewed preview until explicit refresh. Public
 `/modules/[contextId]` and `/classes/[classId]` pages expose only validated published content,
@@ -355,6 +352,8 @@ external-file boundaries.
 
 ### Final PDF export
 
+The teacher’s grading workspace can explicitly finalize complete results or reopen them. Finalization freezes the rubric, rule inputs, class roster and calculated results. Saved class and individual PDF projections use those frozen values. The selected year’s configurable Paris calendar delay policy is shared by the simulator, grading and export.
+
 Use the export controls below the module/class selectors and above filters. The complete-class and
 individual document scopes are defined in [PRODUCT.md](PRODUCT.md#current-approved-scope).
 
@@ -364,6 +363,8 @@ block export. Browser PDF rendering reuses the calculation rules, one-decimal fo
 fonts and lazy loading; no rendering service or server-side PDF storage is used.
 
 ### Annual lifecycle
+
+Closure retains classes, teaching preparation and lessons. It deactivates only the selected year’s calendar associations. Continuing a course copies its approved durable public material into a clean context and carries reusable quiz content with fresh identities. The stable public link addresses the new cohort. Historical deadlines and session notes stay with their original year. A paused course becomes unavailable at its student link.
 
 Select the year explicitly. Archived years retain read-only history and PDF access and can be
 reopened. Annual closure reviews every module's continue/pause decision, requires the exact typed
@@ -548,12 +549,15 @@ and daylight-saving validation remain in `@internationalized/date`.
 
 ## Continuous Integration
 
-The [workflow](.github/workflows/ci.yml) checks every branch push (except reserved
-`automation/**` refs) and every pull request. Standard checks use the frozen lockfile and run
-formatting, lint, application/operator/browser-test types, unit tests and local integrations.
-PRs into `develop` or `main`, release branches and pushes to `develop`/`main` also run Worker
-tests, the Cloudflare build, a credentials-free bundle dry run and local HTTP privacy/CSRF probes.
-The critical browser scenarios gate CI and mutation testing remains an explicit diagnostic.
+The [workflow](.github/workflows/ci.yml) checks pull requests and pushes to `develop`, `main`
+and `release/**`. Pushing to a feature branch with an open PR updates the PR check.
+Every run uses the frozen lockfile and checks formatting, lint, application/operator/browser-test
+types, unit tests and local integrations. Ready-for-review PRs, pushes covered by CI and manual
+runs also exercise the critical browser scenarios. Marking a PR ready starts these checks, and
+returning it to draft starts the shorter run.
+Ready PRs into `develop` or `main`, ready PRs from release branches, pushes covered by CI and
+manual runs also run Worker tests, the Cloudflare build, a credentials-free bundle dry run and
+local HTTP privacy/CSRF probes. Mutation testing remains an explicit diagnostic.
 
 Node comes from `.node-version`, pnpm from `packageManager`, and Actions are pinned by SHA.
 Superseded quality runs may stop. Deployments use separate serialized queues per environment,
@@ -563,16 +567,10 @@ final upload, using private ephemeral files. Neither tests nor deployments migra
 
 ### Local Git hooks
 
-Campus does not run quality checks before commit; GitButler's own guards remain intact.
-The legacy `.githooks/pre-commit` is a no-op for already installed delegates. The pre-push hook checks
-formatting/lint on an isolated copy of each exact pushed commit. Pushes to `develop` and
-`release/*` additionally run the complete desktop/mobile browser suite against that copy.
-Install the pre-push hook with `pnpm hooks:install`. The installer leaves commit hooks untouched and refuses
-unrelated existing hooks rather than replacing them. Hooks can be bypassed, so they do not
-replace server checks.
-Before opening a PR into `develop`, run `pnpm check:browser` and `pnpm test:browser` locally,
-even when its source branch is a feature branch. Git has no local hook for a PR opened on GitHub.
-Temporary source copies use the system temporary directory; no environment file is copied.
+Campus quality checks run in CI. The tracked `.githooks/pre-commit` and `.githooks/pre-push`
+delegates return immediately for existing installations. GitButler's own guards still apply.
+For local validation, use the commands in [Browser and type checks](#browser-and-type-checks) and
+the development commands above.
 
 ### Release lifecycle
 
@@ -589,8 +587,8 @@ version to `.github/release-plan.json`. Commit both files. It does not upgrade p
 push or deploy. Release PRs into `main` must use a real merge commit; squash/rebase merges,
 feature PRs into `main` and direct pushes without release provenance cannot deploy.
 
-After the merged `main` commit passes checks, production deploys when
-`COURSELY_PRODUCTION_ENABLED=true`. The independent Gitflow job tags that exact commit as
+After the merged release commit on `main` passes checks, production deploys automatically.
+The independent Gitflow job tags that exact commit as
 `v<version>` and merges the release into `develop`, with `package.json.version` already set to
 the explicit next SNAPSHOT in the same merge commit. Its message is exactly
 `📷 <next-development-version>`. Existing tags are never moved.
@@ -619,7 +617,7 @@ preview after successful checks; the last successful serialized upload wins. Ope
 not deploy. Manual checks do not deploy production.
 
 Repository variables: `CLOUDFLARE_ACCOUNT_ID`, `COURSELY_PRODUCTION_ORIGIN`,
-`COURSELY_PRODUCTION_ENABLED`, `CAMPUS_PREVIEW_ORIGIN`, `CAMPUS_PREVIEW_ENABLED`.
+`CAMPUS_PREVIEW_ORIGIN`, `CAMPUS_PREVIEW_ENABLED`.
 The existing production secrets remain `BETTER_AUTH_SECRET`, `TURSO_DATABASE_URL`,
 `TURSO_AUTH_TOKEN` and `CLOUDFLARE_API_TOKEN`. Preview uses separate
 `CAMPUS_PREVIEW_CLOUDFLARE_API_TOKEN`, `CAMPUS_PREVIEW_AUTH_SECRET`,
@@ -633,9 +631,9 @@ change before enabling it. There is no fallback to the production token. Its qui
 to the separate Worker, without a production `script_name`. Prepare its config with
 `pnpm preview:prepare`, after setting the non-secret account and preview-origin variables.
 
-Before enabling either deployment flag, verify the selected database migration journal and
-configure its credentials/origin. A first upload creates the preview Worker. Its public HTTPS
-address still requires teacher passkeys for private pages. Preview uploads finish with HTTPS
+Before merging a release for production or enabling preview deployment, verify the target
+database migration journal and configure its credentials and origin. A first upload creates the
+preview Worker. Its public HTTPS address still requires teacher passkeys for private pages. Preview uploads finish with HTTPS
 checks of anonymous privacy and database-backed reads of randomly absent public links.
 Each route is logged before its request. Transport failures and HTTP 502/503/504 responses
 receive at most three attempts, each with a 15-second timeout and a one- then two-second delay.
@@ -662,8 +660,9 @@ seconds. HTTP 404, 502, 503 and 504 and transport errors are retried. Other unex
 fail the job immediately. A post-upload failure leaves the deployed version active for operator
 review. Qualify the live check during an authorized production deployment.
 
-Disable the relevant deployment flag to pause uploads; restoring a compatible prior Worker version
-does not restore SQL or quiz-room data. Do not change stable production origin/rpID/auth secrets.
+Keep the release PR open to defer production deployment. To pause preview uploads, set
+`CAMPUS_PREVIEW_ENABLED=false`. Restoring a compatible prior Worker version does not restore
+SQL or quiz-room data. Do not change stable production origin/rpID/auth secrets.
 
 ## Cloudflare
 
@@ -926,11 +925,15 @@ The operation snapshot taken before this selective reintegration is
 Install frozen dependencies and ensure Google Chrome Stable is installed. The suite uses
 Playwright's `channel: 'chrome'`; no bundled Chromium download is required.
 
-Run the complete desktop (1440×900) and mobile (390×844, touch emulation) suite with:
+Run the browser suite on desktop (1440×900) and mobile (390×844, touch emulation) with:
 
 ```sh
 pnpm test:browser
 ```
+
+The desktop project runs every scenario. Add `@mobile` to the scenario title when it needs a second
+run for mobile-specific controls, navigation, layout or touch behavior. Keep viewport-independent
+persistence, access and protocol scenarios on desktop.
 
 `pnpm check:browser` checks the runner and fixture tooling. `pnpm test` continues to run the
 original Vitest suite. Filter browser cases with `pnpm test:browser --grep 'authentication'`;

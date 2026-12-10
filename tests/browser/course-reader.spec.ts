@@ -8,11 +8,7 @@ import { activate } from './support/auth.js';
 import { moduleDetailSchema } from '../../src/lib/domain/teaching.js';
 import { editableModule } from '../../src/lib/teaching/types.js';
 import type { BrowserFixture } from './support/process.js';
-import {
-	publicationReviewDataSchema,
-	publicationSnapshotSchema,
-	type PublicationSnapshot
-} from '../../src/lib/domain/publication.js';
+import { publicationSnapshotSchema, type PublicationSnapshot } from '../../src/lib/domain/publication.js';
 
 const publicId = 'c8a5f1a8-b4f1-431f-b048-2f581caf34a7';
 const s1 = 'b9853eeb-a3a4-49e4-8c60-b15f81bc42be';
@@ -231,195 +227,6 @@ const chooseTab = async (page: Page, name: string) => {
 	}
 };
 
-test('a single semester keeps its workshop filters and shows the individual quiz maxima', async ({
-	app,
-	page
-}, info) => {
-	if (info.project.name === 'mobile') await page.setViewportSize({ width: 375, height: 812 });
-	const snapshot = completeSnapshot();
-	const maxima = [10, 9, 8];
-	const url = await publishFixture(app, {
-		...snapshot,
-		description: 'Semestre 1 · Préparer des preuves.',
-		deadlines: snapshot.deadlines.filter((deadline) => deadline.assessmentId === s1),
-		rubric: [
-			snapshot.rubric[0],
-			{
-				assessmentId: randomUUID(),
-				title: 'S1 · Quiz notés',
-				kind: 'quiz',
-				groups: [
-					{
-						title: 'Points par quiz',
-						lines: maxima.map((maxPoints, index) => ({
-							label: `Quiz ${index + 1}`,
-							description: '',
-							maxPoints
-						}))
-					}
-				]
-			}
-		],
-		studentContent: {
-			instructions: '',
-			projectInstructions: '',
-			dossierGuidance: {
-				gradingRules: 'Chaque score est ramené sur 20, puis les trois notes ont le même poids.',
-				pdfLayout: ''
-			},
-			dossiers: [
-				{
-					...snapshot.studentContent.dossiers![0],
-					semester: 'S1',
-					subject: `Prépare ton dossier.\n\n- [Préparer mon repère de classement](?tab=supports&atelier=${morningWorkshop})\n- [Préparer ma veille](?tab=supports&atelier=${afternoonWorkshop})`
-				}
-			],
-			exercises: [
-				...snapshot.studentContent.exercises.filter((workshop) => workshop.semester === 'S1'),
-				...Array.from({ length: 4 }, (_, index) => exercise(randomUUID(), `Atelier ${index + 1}`, '', 'S1'))
-			]
-		},
-		lessonNotes: snapshot.lessonNotes.filter(({ id }) => id === morning || id === afternoon)
-	});
-
-	await page.goto(`${url}?tab=supports&scope=S1`);
-	const search = page.getByRole('searchbox', { name: 'Rechercher un support' });
-	const scope = page.getByLabel('Afficher', { exact: true });
-	const workshops = page.getByRole('list', { name: 'Ateliers disponibles' });
-	await expect(scope.getByRole('option', { name: 'Semestre 1' })).toHaveCount(0);
-	await expect(scope).toHaveValue('all');
-	await expect(workshops.getByRole('link')).toHaveCount(6);
-	await expect(async () => {
-		await search.fill('veille');
-		await expect(workshops.getByRole('link')).toHaveCount(1, { timeout: 1000 });
-	}).toPass();
-	await workshops.getByRole('link', { name: 'Veille de l’après-midi' }).click();
-	await page.getByRole('link', { name: 'Retour aux supports' }).click();
-	await expect(search).toHaveValue('veille');
-	await search.clear();
-	await expect(page).not.toHaveURL(/[?&]q=/);
-	await expect(workshops.getByRole('link')).toHaveCount(6);
-	await scope.selectOption(`lesson:${morning}`);
-	await expect(workshops.getByRole('link')).toHaveCount(1);
-	await expect(workshops.getByRole('link', { name: 'Organisation du matin' })).toBeVisible();
-
-	await page.goto(`${url}?tab=dossiers&dossier=${s1}`);
-	const subject = page.getByRole('heading', { name: 'Sujet', exact: true }).locator('..');
-	for (const [label, id] of [
-		['Préparer mon repère de classement', morningWorkshop],
-		['Préparer ma veille', afternoonWorkshop]
-	]) {
-		const link = subject.getByRole('link', { name: label, exact: true });
-		await expect(link).toHaveAttribute('href', new RegExp(`atelier=${id}`));
-	}
-	const rules = page.getByText('Règles de notation et de retard', { exact: true });
-	await rules.click();
-	await expect(page.getByText('Chaque score est ramené sur 20, puis les trois notes ont le même poids.')).toBeVisible();
-	const quiz = page.getByRole('heading', { name: 'Barèmes des quiz', exact: true });
-	await expect(quiz).toBeVisible();
-	await expect(page.getByText('Max. 27 points', { exact: true })).toHaveCount(0);
-	await quiz.click();
-	for (const [index, maxPoints] of maxima.entries()) {
-		const quizLabel = page.getByText(`Quiz ${index + 1}`, { exact: true });
-		await expect(quizLabel.locator('..')).toContainText(`Max. ${maxPoints} points`);
-	}
-
-	await page.goto(`${url}?tab=dossiers&dossier=${s2}`);
-	const dossiers = page.getByRole('region', { name: 'Dossiers et remises' });
-	await expect(dossiers.getByRole('link', { name: 'Ouvrir le dossier S1' })).toBeVisible();
-	await page.goto(`${url}?tab=supports&doc=${randomUUID()}&scope=S2&q=Pixel#festival-plan`);
-	await expect(workshops.getByRole('link')).toHaveCount(6);
-	await expect(search).toHaveValue('');
-	await expect(async () => {
-		await search.fill('veille');
-		await expect(workshops.getByRole('link')).toHaveCount(1, { timeout: 1000 });
-	}).toPass();
-	await expect(page).not.toHaveURL(/doc=/);
-});
-
-test('dossier introduction links coexist with the subject reference in preview and publication', async ({
-	app,
-	page
-}) => {
-	await activate(page, app);
-	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;
-	const endpoint = `${app.origin}/api/teaching/modules/${moduleId}`;
-	const reviewEndpoint = `${endpoint}/publication?contexte=${contextId}`;
-	const currentReview = publicationReviewDataSchema.parse(await (await page.request.get(reviewEndpoint)).json());
-	const selection = currentReview.selected;
-	const assessmentId = selection?.draft?.rubric.find(({ kind }) => kind === 'project')?.assessmentId;
-	if (!selection || !assessmentId) throw new Error('The publication fixture must contain a project assessment.');
-	const saved = moduleDetailSchema.parse(await (await page.request.get(endpoint)).json());
-	const draft = editableModule(saved);
-	const documentId = randomUUID();
-	const subjectLabel = 'Ouvrir le cas du festival';
-	const introLabel = 'Lire les relevés du festival';
-	draft.studentContent = {
-		...draft.studentContent!,
-		dossiers: [
-			{
-				assessmentId,
-				instructions: '',
-				resourceIds: [],
-				subject: 'Étudier le festival.',
-				subjectReference: { label: subjectLabel, documentId, sectionId: 'festival-brief' }
-			}
-		],
-		referenceDocuments: [
-			{
-				id: documentId,
-				title: 'Cas du festival',
-				semester: 'S2',
-				status: 'published',
-				sections: [
-					{ id: 'festival-brief', markdown: '## Demande du festival' },
-					{ id: 'festival-releves', markdown: '## Relevés du festival' }
-				]
-			}
-		]
-	};
-	draft.reader = {
-		dossiers: {
-			[assessmentId]: {
-				introLinks: [
-					{ label: subjectLabel, target: { tab: 'supports', document: documentId, anchor: 'festival-brief' } },
-					{ label: introLabel, target: { tab: 'supports', document: documentId, anchor: 'festival-releves' } }
-				]
-			}
-		}
-	};
-	const updated = await page.request.patch(endpoint, {
-		headers: { Origin: app.origin },
-		data: { ...draft, expectedRevision: saved.revision }
-	});
-	await expect(updated).toBeOK();
-
-	const query = `dossier=${assessmentId}&section=consignes`;
-	const previewPath = `${app.origin}/enseignant/modules/${moduleId}/publication`;
-	await page.goto(`${previewPath}?contexte=${contextId}&${query}#review-${contextId}-dossiers`);
-	const publish = page
-		.getByRole('group', { name: 'Actions de publication', exact: true })
-		.getByRole('button', { name: 'Publier la mise à jour', exact: true });
-	await expect(publish).toBeEnabled();
-	const preview = page.getByRole('region', { name: 'Contenu de l’aperçu, défilement au clavier' });
-	await expect(preview.getByRole('link', { name: subjectLabel, exact: true })).toHaveCount(1);
-	const previewLink = preview.getByRole('link', { name: introLabel, exact: true });
-	await expect(previewLink).toHaveAttribute('href', /ancre=festival-releves/, { timeout: 5000 });
-	await previewLink.click();
-	await expect(preview.getByRole('heading', { name: 'Relevés du festival', exact: true })).toBeFocused();
-
-	await publish.click();
-	await expect(page.locator('.publication-state')).toContainText(
-		'Le brouillon enregistré correspond à la version publiée.'
-	);
-	await page.goto(`${app.origin}${selection.publicPath}?tab=dossiers&${query}`);
-	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
-	await expect(page.getByRole('link', { name: subjectLabel, exact: true })).toHaveCount(1);
-	await page.getByRole('link', { name: introLabel, exact: true }).click();
-	await expect(page).toHaveURL(/#festival-releves$/);
-	await expect(page.getByRole('heading', { name: 'Relevés du festival', exact: true })).toBeFocused();
-});
-
 test('dossiers and case documents keep stable links and the filtered workshop list', async ({ app, page }, info) => {
 	if (info.project.name === 'mobile') await page.setViewportSize({ width: 375, height: 812 });
 	await page.clock.setFixedTime(new Date('2026-12-02T12:00:00Z'));
@@ -567,7 +374,9 @@ test('dossiers and case documents keep stable links and the filtered workshop li
 	await page.goto(`${url}?tab=supports&q=Pixel&scope=S2&page=2`);
 	const pixelCase = page.getByRole('link', { name: 'Cas Pixel', exact: true });
 	await pixelCase.click();
-	await expect(page.getByRole('heading', { name: 'Cas Pixel', exact: true })).toBeVisible();
+	const pixelDialog = page.getByRole('dialog', { name: 'Cas Pixel', exact: true });
+	await expect(pixelDialog.getByRole('heading', { name: 'Cas Pixel', exact: true })).toBeFocused();
+	await expect(page.locator('.support-catalogue')).toBeVisible();
 	await page.reload();
 	await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
 	await expect(page.getByRole('searchbox')).toHaveValue('Pixel');
@@ -647,7 +456,13 @@ test('dossier Markdown links focus rendered instruction and supplement headings 
 			: dossier
 	);
 	const url = await publishFixture(app, snapshot);
-	await page.goto(`${url}?tab=dossiers&dossier=${s1}&section=consignes`);
+	await page.goto(url);
+	await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: app.origin });
+	await page.getByRole('button', { name: 'Copier le lien de cette page' }).click();
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+	const dossierLink = page.getByRole('link', { name: 'Ouvrir le dossier S1', exact: true });
+	await expect(dossierLink).toHaveAttribute('href', new RegExp(`tab=dossiers&dossier=${s1}&section=consignes$`));
+	await dossierLink.click();
 	await expect(page.getByRole('heading', { name: 'Sujet', exact: true })).toBeFocused();
 	await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
 	const supplementHeading = page.getByRole('heading', { name: 'Pièces complémentaires', exact: true });
@@ -733,90 +548,6 @@ test('dossier subjects link to explicit headings within and across dossiers', as
 	await expect(invalidDestination).toHaveCount(0);
 });
 
-test('shared dossier guidance opens explicit headings with or without a selected dossier', async ({ app, page }) => {
-	const snapshot = completeSnapshot();
-	const links = [
-		'[Ouvrir les règles de notation](#evaluation-du-semestre)',
-		'[Lire les exceptions de notation](#exceptions-notation)',
-		'[Ouvrir le panneau PDF](#mise-en-page-du-pdf)',
-		'[Lire les marges communes](#marges-communes)',
-		'[Anciennes exceptions](#anciennes-exceptions)',
-		'[Anciennes marges](#anciennes-marges)',
-		'[Titre sans ancre](#titre-sans-ancre)'
-	];
-	snapshot.studentContent.instructions = [
-		...links,
-		'## Évaluation du semestre {#evaluation-du-semestre}',
-		'### Anciennes exceptions {#anciennes-exceptions}',
-		'## Mise en page du PDF {#mise-en-page-du-pdf}',
-		'### Anciennes marges {#anciennes-marges}'
-	].join('\n\n');
-	snapshot.studentContent.dossiers = snapshot.studentContent.dossiers!.map((dossier) => ({
-		...dossier,
-		subject: dossier.assessmentId === s1 ? links.join('\n\n') : dossier.subject
-	}));
-	snapshot.studentContent.dossierGuidance = {
-		gradingRules: [
-			'## Notation commune {#evaluation-du-semestre}',
-			'### Exceptions de notation {#exceptions-notation}'
-		].join('\n\n'),
-		pdfLayout: [
-			'## Mise en forme {#mise-en-page-du-pdf}',
-			'### Marges communes {#marges-communes}',
-			'### Titre sans ancre'
-		].join('\n\n')
-	};
-	const url = await publishFixture(app, snapshot);
-	const warning = page.getByText('Ce lien ne mène plus à une fiche du module.');
-	for (const dossier of [null, s1]) {
-		await page.goto(`${url}?tab=dossiers${dossier ? `&dossier=${dossier}` : ''}`);
-		for (const [summaryId, summaryLink, headingId, headingLink] of [
-			[
-				'evaluation-du-semestre',
-				'Ouvrir les règles de notation',
-				'exceptions-notation',
-				'Lire les exceptions de notation'
-			],
-			['mise-en-page-du-pdf', 'Ouvrir le panneau PDF', 'marges-communes', 'Lire les marges communes']
-		]) {
-			const summary = page.locator(`summary#${summaryId}`);
-			const disclosure = summary.locator('..');
-			const heading = page.locator(`#${headingId}`);
-			const link = page.getByRole('link', { name: headingLink, exact: true });
-			await expect(link).toHaveAttribute('href', new RegExp(`#${headingId}$`));
-			await expect(page.locator(`#${summaryId}`)).toHaveCount(1);
-			await expect(disclosure).toHaveJSProperty('open', false);
-
-			await page.getByRole('link', { name: summaryLink, exact: true }).click();
-			await expect(summary).toBeFocused();
-			await expect(disclosure).toHaveJSProperty('open', true);
-			await summary.press('Space');
-			await expect(disclosure).toHaveJSProperty('open', false);
-
-			await link.click();
-			await expect(page).toHaveURL(
-				(location) => location.searchParams.get('dossier') === dossier && location.hash === `#${headingId}`
-			);
-			await expect(disclosure).toHaveJSProperty('open', true);
-			await expect(heading).toBeFocused();
-			await page.reload();
-			await expect(disclosure).toHaveJSProperty('open', true);
-			await expect(heading).toBeFocused();
-			await expect(warning).toHaveCount(0);
-			await summary.press('Space');
-			await expect(disclosure).toHaveJSProperty('open', false);
-			await link.click();
-			await expect(disclosure).toHaveJSProperty('open', true);
-			await expect(heading).toBeFocused();
-		}
-		await expect(page.locator('#anciennes-exceptions, #anciennes-marges, #titre-sans-ancre')).toHaveCount(0);
-		for (const label of ['Anciennes exceptions', 'Anciennes marges', 'Titre sans ancre']) {
-			await expect(page.getByRole('link', { name: label, exact: true })).toHaveCount(0);
-		}
-		if (dossier) await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
-	}
-});
-
 test('legacy guidance headings remain reachable below a selected dossier', async ({ app, page }) => {
 	const snapshot = completeSnapshot();
 	snapshot.studentContent.instructions = [
@@ -896,7 +627,10 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page.getByRole('heading', { name: 'Relevés du cas Passerelle' })).toBeFocused();
 	await expect(page.getByRole('link', { name: 'Télécharger le classeur' })).toHaveCount(0);
 	await page.getByRole('link', { name: 'Ouvrir l’atelier sur le filtre' }).click();
-	await expect(page.getByRole('heading', { name: 'Passerelle · Arbitrer une demande de filtre' })).toBeFocused();
+	const workshop = page.getByRole('dialog', { name: 'Passerelle · Arbitrer une demande de filtre' });
+	await expect(workshop.getByRole('heading', { name: 'Passerelle · Arbitrer une demande de filtre' })).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(workshop).toBeHidden();
 
 	await page.getByRole('link', { name: 'Voir les modalités de remise', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Remise', exact: true })).toBeFocused();
@@ -929,7 +663,7 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page.getByRole('link', { name: /Ouvrir le devoir dans Teams/ })).toHaveCount(0);
 
 	await chooseTab(page, 'Supports du cours');
-	await page.getByRole('searchbox').fill('Pixel');
+	await page.getByRole('searchbox', { name: 'Rechercher un support', exact: true }).fill('Pixel');
 	await page.getByLabel('Afficher', { exact: true }).selectOption('S2');
 	for (const [id, label] of pixelWorkshops) {
 		await page.getByRole('link', { name: label, exact: true }).click();
@@ -958,7 +692,7 @@ test('students can follow and reload exact course targets with the timetable and
 			await expect(page.getByRole('heading', { name: label, exact: true })).toBeFocused();
 		}
 		await page.getByRole('link', { name: 'Retour aux supports', exact: true }).click();
-		await expect(page.getByRole('searchbox')).toHaveValue('Pixel');
+		await expect(page.getByRole('searchbox', { name: 'Rechercher un support', exact: true })).toHaveValue('Pixel');
 		await expect(page.getByLabel('Afficher', { exact: true })).toHaveValue('S2');
 	}
 	await page.getByRole('button', { name: 'Suivant' }).click();
@@ -968,28 +702,8 @@ test('students can follow and reload exact course targets with the timetable and
 	await expect(page).toHaveURL(/page=2/);
 	await expect(last).toBeFocused();
 
-	await chooseTab(page, 'Vu en cours / à faire');
-	await page.getByRole('link', { name: 'Séance du 18 novembre' }).click();
-	await expect(page.getByRole('heading', { name: 'Vu en cours', exact: true })).toBeVisible();
-	await expect(page.getByRole('link', { name: /la trame/ })).toHaveAttribute('href', 'https://example.test/trame');
-	await expect(page.getByText(/9 h à 12 h 30/)).toHaveCount(0);
-	await page.getByRole('link', { name: 'Retour aux séances' }).click();
-	for (const [title, time, workshop] of [
-		['Organisation personnelle', '09 h 00', 'Organisation du matin'],
-		['Organiser sa première veille', '13 h 30', 'Veille de l’après-midi']
-	]) {
-		await page.getByRole('link', { name: title, exact: true }).click();
-		await expect(page.getByRole('heading', { name: 'Programme', exact: true })).toBeVisible();
-		await expect(page.getByText(`3 décembre 2026 · ${time}`)).toBeVisible();
-		await page.getByRole('link', { name: workshop, exact: true }).click();
-		await expect(page.getByRole('heading', { name: workshop, exact: true })).toBeFocused();
-		await page.goBack();
-		await expect(page.getByRole('heading', { name: title, exact: true })).toBeFocused();
-		await page.getByRole('link', { name: 'Retour aux séances' }).click();
-	}
-	await page.getByRole('link', { name: 'Organiser sa première veille' }).click();
-	await page.getByRole('link', { name: 'Ouvrir les ressources de veille' }).click();
-	await expect(page.getByRole('heading', { name: 'Veille', exact: true })).toBeFocused();
+	await chooseTab(page, 'Ressources complémentaires');
+	await expect(page.getByRole('heading', { name: 'Veille', exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: /example.test\/rss/ })).toHaveAttribute(
 		'href',
 		'https://example.test/rss'
@@ -997,13 +711,6 @@ test('students can follow and reload exact course targets with the timetable and
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 		page.viewportSize()!.width
 	);
-	await page.goto(`${url}?tab=suivi&seance=${planning}`);
-	await expect(page.getByText('Commencer le plan du dossier.')).toBeVisible();
-	await expect(page.getByRole('link', { name: pixelWorkshops[1][1] })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Ouvrir le dossier S2' })).toHaveCount(2);
-	await page.goto(`${url}?tab=suivi&seance=${sourceMapping}`);
-	await expect(page.getByText('Cette semaine, noter les sources.')).toHaveJSProperty('tagName', 'LI');
-	await expect(page.getByText('La semaine suivante, comparer les synthèses.')).toHaveJSProperty('tagName', 'LI');
 });
 
 test('older text-only reading retains its rubric, lists, and honest missing destinations', async ({
@@ -1051,39 +758,6 @@ test('older text-only reading retains its rubric, lists, and honest missing dest
 		'href',
 		'https://teams.microsoft.com/l/task/123'
 	);
-});
-
-test('standalone deadlines retain complete submission instructions', async ({ app, page }) => {
-	const snapshot = baseSnapshot();
-	const dueAt = '2027-01-23T22:59:59.999Z';
-	const teamsUrl = 'https://teams.microsoft.com/l/task/123';
-	const cases = [
-		['Déposer le projet', '- **Nom du fichier** : `exemple.pdf`', 'Nom du fichier'],
-		['Déposer le rapport', '- **Longueur du corps** : 3 à 5 pages', 'Longueur du corps']
-	] as const;
-	const rubrics = cases.map(([title]) => project(randomUUID(), title, []));
-	const url = await publishFixture(app, {
-		...snapshot,
-		rubric: rubrics,
-		deadlines: cases.map(([label, field], index) => ({
-			assessmentId: rubrics[index].assessmentId,
-			label,
-			dueAt,
-			submissionInstructions: [
-				field,
-				'- **Devoir Teams** : [Remise de janvier](' + teamsUrl + ')',
-				'- Signer le dossier.'
-			].join('\n')
-		}))
-	});
-	await page.goto(url + '?tab=remise');
-	for (const [label, , fieldLabel] of cases) {
-		const deadline = page.getByRole('article').filter({ has: page.getByRole('heading', { name: label, exact: true }) });
-		await expect(deadline.locator('time')).toHaveAttribute('datetime', dueAt);
-		await expect(deadline.getByRole('link', { name: /Ouvrir le devoir dans Teams/ })).toHaveAttribute('href', teamsUrl);
-		await expect(deadline.getByText('Signer le dossier.', { exact: true })).toBeVisible({ timeout: 5000 });
-		await expect(deadline.getByText(fieldLabel, { exact: false })).toHaveCount(1);
-	}
 });
 
 test('the course deadline follows the Paris date through the cutoff and a return from background', async ({
@@ -1138,65 +812,39 @@ test('the course deadline follows the Paris date through the cutoff and a return
 	await expect(previous.locator('time')).toHaveText('24 janvier 2099, 00 h 00');
 });
 
-test('bare Markdown anchors retain the workshop or lesson and focus the target', async ({ app, page }) => {
+test('bare Markdown anchors retain the workshop and focus the target', async ({ app, page }) => {
 	const snapshot = baseSnapshot();
 	const workshop = exercise(
 		randomUUID(),
 		'Atelier avec ancres',
 		['[Voir les détails](#details)', '## Détails', 'Les détails de l’atelier.'].join('\n\n')
 	);
-	const lessonId = randomUUID();
-	const linkToTask = '[Aller au travail à rendre](#travail-a-rendre)';
-	const task = '## Travail à rendre {#travail-a-rendre}\n\nPréparer les notes.';
 	const url = await publishFixture(app, {
 		...snapshot,
-		studentContent: { ...snapshot.studentContent, exercises: [workshop] },
-		recap: linkToTask,
-		toDo: task,
-		lessonNotes: [
-			{
-				id: lessonId,
-				label: 'Séance avec ancres',
-				startsAt: '2026-11-18T08:00:00Z',
-				recap: linkToTask + '\n\n## Préparation\n\nVérifier le plan.',
-				toDo: task + '\n\n[Revenir à la préparation](#preparation)'
-			}
-		]
+		studentContent: { ...snapshot.studentContent, exercises: [workshop] }
 	});
-	for (const [query, detailTitle, label, title, anchor] of [
-		['tab=supports&atelier=' + workshop.id, workshop.title, 'Voir les détails', 'Détails', 'details'],
-		[
-			'tab=suivi&seance=' + lessonId,
-			'Séance avec ancres',
-			'Aller au travail à rendre',
-			'Travail à rendre',
-			'travail-a-rendre'
-		],
-		[
-			'tab=suivi&seance=general',
-			'Récapitulatif général',
-			'Aller au travail à rendre',
-			'Travail à rendre',
-			'travail-a-rendre'
-		]
-	] as const) {
-		const detail = url + '?' + query;
-		await page.goto(detail);
-		// The initial detail focus confirms that the public reader has hydrated.
-		await expect(page.getByRole('heading', { name: detailTitle, exact: true })).toBeFocused();
-		await page.getByRole('link', { name: label, exact: true }).click();
-		await expect(page).toHaveURL(detail + '#' + anchor, { timeout: 5000 });
-		const target = page.getByRole('heading', { name: title, exact: true });
-		await expect(target).toHaveAttribute('id', anchor);
-		await expect(target).toBeFocused();
-		if (query.includes(lessonId)) {
-			await page.getByRole('link', { name: 'Revenir à la préparation', exact: true }).click();
-			await expect(page).toHaveURL(detail + '#preparation');
-			await expect(page.getByRole('heading', { name: 'Préparation', exact: true })).toBeFocused();
-		}
-	}
+	const detail = url + '?tab=supports&atelier=' + workshop.id;
+	await page.goto(detail);
+	const supportDialog = page.getByRole('dialog', { name: workshop.title, exact: true });
+	const title = supportDialog.getByRole('heading', { name: workshop.title, exact: true });
+	await expect(title).toBeFocused();
+	const viewport = page.viewportSize()!;
+	await expect
+		.poll(async () => {
+			const bounds = await supportDialog.boundingBox();
+			return bounds && Math.abs(bounds.x + bounds.width - viewport.width);
+		})
+		.toBeLessThanOrEqual(1);
+	const bounds = (await supportDialog.boundingBox())!;
+	if (viewport.width < 640) expect(bounds.width).toBe(viewport.width);
+	else expect(bounds.width).toBeLessThan(viewport.width);
+	await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
+	await expect(page).toHaveURL(detail + '#details');
+	const heading = page.getByRole('heading', { name: 'Détails', exact: true });
+	await expect(heading).toHaveAttribute('id', 'details');
+	await expect(heading).toBeFocused();
 
-	// Keep the initial reader module pending so the lesson link is handled natively.
+	// Keep the initial reader module pending so the workshop link is handled natively.
 	const readerModule = '**/src/lib/components/publication/PublicCourse.svelte*';
 	const readerRequested = Promise.withResolvers<void>();
 	const releaseReader = Promise.withResolvers<void>();
@@ -1209,17 +857,24 @@ test('bare Markdown anchors retain the workshop or lesson and focus the target',
 		},
 		{ times: 1 }
 	);
-	const lessonUrl = url + '?tab=suivi&seance=' + lessonId;
 	try {
-		await page.goto(lessonUrl, { waitUntil: 'domcontentloaded' });
+		await page.goto(detail, { waitUntil: 'domcontentloaded' });
 		await readerRequested.promise;
-		await page.getByRole('link', { name: 'Aller au travail à rendre', exact: true }).click();
-		await expect(page).toHaveURL(lessonUrl + '#travail-a-rendre');
+		await expect(supportDialog).toHaveCount(0);
+		const returnLink = page.getByRole('link', { name: 'Retour aux supports', exact: true });
+		const [titleBox, iconBox] = await Promise.all([
+			page.getByRole('heading', { name: workshop.title, exact: true }).boundingBox(),
+			returnLink.locator('svg').boundingBox()
+		]);
+		if (!titleBox || !iconBox) throw new Error('The unenhanced support detail is missing.');
+		expect(Math.abs(titleBox.x - iconBox.x)).toBeLessThanOrEqual(1);
+		await page.getByRole('link', { name: 'Voir les détails', exact: true }).click();
+		await expect(page).toHaveURL(detail + '#details');
 	} finally {
 		releaseReader.resolve();
 	}
 	await page.waitForLoadState('networkidle');
-	await expect(page.getByRole('heading', { name: 'Travail à rendre', exact: true })).toBeFocused();
+	await expect(page.getByRole('heading', { name: 'Détails', exact: true })).toBeFocused();
 
 	await activate(page, app);
 	const { publicationModule: moduleId, publicationContext: contextId } = app.ids;

@@ -11,11 +11,7 @@ for (const hydrateConflict of [false, true]) {
 		browser,
 		context,
 		request
-	}, info) => {
-		const capture = async (target: typeof page, name: string) => {
-			await target.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-			await target.screenshot({ path: info.outputPath(name + '.png'), fullPage: true });
-		};
+	}) => {
 		await activate(page, app);
 		const callback = 'http://127.0.0.1:47913/callback';
 		const registered = await request.post(app.origin + '/api/auth/oauth2/register', {
@@ -61,7 +57,6 @@ for (const hydrateConflict of [false, true]) {
 			await nativePage.goto(await pending());
 			await expect(nativePage.getByRole('heading', { name: 'Autoriser Native fixture', exact: true })).toBeVisible();
 			await expect(nativePage.getByText('Identifiant : ' + clientId, { exact: true })).toHaveCount(0);
-			if (hydrateConflict) await capture(nativePage, 'consent');
 			await nativePage.getByRole('button', { name: 'Refuser', exact: true }).click();
 			await expect(nativePage).toHaveURL(/^http:\/\/127\.0\.0\.1:47913\/callback\?/);
 			expect(new URL(nativePage.url()).searchParams.get('error')).toBe('access_denied');
@@ -111,13 +106,11 @@ for (const hydrateConflict of [false, true]) {
 			await expect(grantPage.getByText('Identifiant : ' + clientId, { exact: true })).toHaveCount(0);
 			await grantPage.getByText(/^Accordée le /).click();
 			await expect(grantPage.locator('form[action="?/revokeApplication"]')).toBeHidden();
-			if (hydrateConflict) await capture(grantPage, 'application-grant');
 			await grantPage.locator('summary', { hasText: 'Révoquer l’accès' }).click();
 			await expect(grantPage.locator('form[action="?/revokeApplication"]')).toBeVisible();
 			if (hydrateConflict) {
 				await expect(grantPage.locator('summary', { hasText: 'Révoquer l’accès' })).toBeHidden();
 				await expect(grantPage.getByRole('link', { name: 'Conserver l’accès', exact: true })).toBeFocused();
-				await capture(grantPage, 'revocation-confirmation');
 			}
 			const reviewed = await grantPage.locator('input[name="reviewedVersion"]').inputValue();
 			const db = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
@@ -150,9 +143,10 @@ for (const hydrateConflict of [false, true]) {
 			await expect(grantPage.locator('input[name="reviewedVersion"]')).not.toHaveValue(reviewed);
 			await grantPage.getByRole('button', { name: 'Révoquer l’accès', exact: true }).click();
 			await expect(grantPage.getByRole('heading', { name: 'Aucune application autorisée' })).toBeVisible();
-			await expect(
-				hydrateConflict ? grantPage.locator('[data-sonner-toast][data-type="success"]') : grantPage.getByRole('status')
-			).toContainText('a été révoqué');
+			const notice = hydrateConflict
+				? grantPage.locator('[data-sonner-toast][data-type="success"]')
+				: grantPage.getByRole('status').filter({ hasText: 'a été révoqué' });
+			await expect(notice).toContainText('a été révoqué');
 		} finally {
 			await native.close();
 		}

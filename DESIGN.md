@@ -1,150 +1,67 @@
 # Campus design system
 
-## Direction
+## Overview
 
-A calm, warm teaching workspace: cobalt actions, warm paper surfaces and clear course reading.
-Campus itself is the reference. Keep the approved home, sidebar, preparation, grading and public
-course compositions. One teacher prepares, assesses and publishes; students read courses without
-an account. No promotional sections, invented evidence, stock photography or external reference.
+Campus pairs the shadcn-svelte workspace with the art direction of Prompt Library. The teacher navigates between stable destinations in a light sidebar, then works on one course, class or assessment in context. The public course opens directly to reading. The same warm surfaces, typography and icons identify both spaces.
 
 ## Colors
 
-All colors live in semantic variables in src/routes/layout.css, including syntax, quiz feedback,
-overlays and shadows. Components never introduce raw colors. No decorative gradients.
-The self-contained fatal-error HTML mirrors these core variables with a system-font fallback;
-it must remain readable when the application bundle cannot load. Static identity assets derive
-their colors from the same palette.
+| Role             | Token                | Light     | Dark      |
+| ---------------- | -------------------- | --------- | --------- |
+| Canvas           | `--background`       | `#f5f4f0` | `#1c1b1a` |
+| Content surface  | `--card`             | `#fdfcf9` | `#252422` |
+| Ink              | `--foreground`       | `#262528` | `#f4f1ed` |
+| Secondary text   | `--muted-foreground` | `#5d5a58` | `#c3bfb9` |
+| Action and focus | `--primary`          | `#aa391d` | `#ffa184` |
+| Selected context | `--accent`           | `#f6e5db` | `#4a3128` |
+| Divider          | `--border`           | `#d7d3cc` | `#4b4742` |
 
-| Role                            | Light                | Dark                  |
-| ------------------------------- | -------------------- | --------------------- |
-| Primary cobalt                  | oklch(0.48 0.19 263) | oklch(0.78 0.111 260) |
-| Primary text                    | #FFFFFF              | #17253F               |
-| Primary hover                   | oklch(0.42 0.18 263) | oklch(0.85 0.074 260) |
-| Background                      | #F7F6F2              | #202226               |
-| Card / input                    | #FFFFFF              | #292C31               |
-| Foreground                      | #282C33              | #F2F1ED               |
-| Muted surface                   | #EEEDE7              | #303338               |
-| Supporting text                 | #5A6068              | #B3B6BE               |
-| Sidebar                         | #EEEDE7              | #1B1D21               |
-| Separator                       | #D5D4CC              | #4D5157               |
-| Control border                  | #8B8E95              | #8B9098               |
-| Selected action surface         | #E8EDFC              | #283B5D               |
-| Selected action text            | #1E43B8              | primary               |
-| Amber accent / deadline text    | #805416              | #E7C47F               |
-| Amber accent / deadline surface | #FCF0D7              | #3B3222               |
-| Practice text / surface         | #43536A / #E9EDF2    | #C4CFDF / #333A45     |
-| Incorrect / destructive text    | #B32E29              | #FFA59A               |
-| Destructive action / text       | #B32E29 / #FFFFFF    | #A92B27 / #FFFFFF     |
-| Correct quiz answer             | #17623B              | #8CDDB0               |
-| Modal scrim                     | rgb(20 24 30 / 35%)  | rgb(0 0 0 / 55%)      |
-| Floating shadow color           | rgb(20 24 30 / 16%)  | rgb(0 0 0 / 30%)      |
+The theme menu presents a compact row of Coral, Blue, Green and Violet swatches below System. Coral is the default. Each palette adapts action, focus and selected-context tokens to the active appearance. The browser remembers the accent independently of Light, Dark or System.
 
-Cobalt identifies actions, links, focus and active navigation. Amber is the single warm accent,
-used for real deadlines. Practice, correctness and destructive roles convey content or state;
-labels and icons repeat their meaning. Syntax uses primary for tags/keywords, correct-answer ink
-for strings, supporting ink for comments and amber for numbers. The shadcn accent token means
-selection, not a second brand accent. Secondary buttons use card/foreground. Chart tokens reuse
-existing roles. Long-form ink mixes 75% foreground and 25% supporting ink.
-Content cards use muted fill by default, selection fill for learning resources and a quiet blue-gray
-practice fill for exercises. Hover and keyboard focus mix 8% semantic ink into that fill; pressing mixes 10%.
+## Typography
 
-## Typography and writing
+Instrument Sans is served locally for headings, object names and the wordmark. Inter Variable handles controls, forms and tables. Scores and times use tabular figures. Use a single main heading, 32–53 px depending on viewport, with a tighter display line height. Working headings range from 16 to 24 px. Student prose has a 68-character measure. French interface labels name the action and its object. Keep private and shared copy distinct. Preserve user-authored text, blank scores, explicit zeroes and acknowledged save states.
 
-- Bundled **Inter Variable** throughout; existing system monospace only for code and commands.
-  No additional font dependency.
-- Sizes: page titles 32px (28px below 48rem), sections 24px, panels/results 20px, body/items 16px,
-  labels/supporting text 14px, captions/table headings 12px. Correction titles retain 20px,
-  growing to 24px at 40rem. The Campus wordmark uses 24px, weight 600 in both spaces.
-- Weights: 400 prose, 500 labels, 600 headings/emphasis. Heading tracking between -0.035em and 0;
-  body line height 1.55, reading text 1.65, maximum measure 75ch. Paragraphs use pretty wrapping
-  to reduce isolated words. Scores use tabular figures.
-- French interface, **vous** in instructions; personal actions may use “Me connecter” or “Mon atelier”.
-  Name the task, object and consequence. Prefer one short sentence per instruction.
-- No “Transformez votre business”, “Libérez votre potentiel”, “La solution tout-en-un”, “Boostez”,
-  “révolutionnaire”, “sans effort”, adjective triplets or em-dash punctuation. Use a middle dot
-  in page titles and a colon within a label. Preserve authored course wording and line breaks.
-- Missing results use “N/D” in compact tables and remain distinct from zero; unentered points
-  remain blank. Preserve precise save, validation and conflict messages.
-- Legal unknowns are explicitly labelled [À COMPLÉTER]; never infer a legal basis or provider fact.
+## Layout
 
-## Shapes, spacing and controls
+- The shadcn sidebar occupies 14.5rem when expanded and 3.5rem as an icon rail. The Campus masthead and workspace toolbar share the same height and divider. The masthead, destinations and account control center on the same axis in the rail, with 44px targets. Each collapsed destination retains its name and tooltip. Below 48rem the navigation becomes a sheet. The single toolbar contains the parent destination, current location, command search and theme menu.
+- On the home page, the next lesson opens its exact preparation. Upcoming work and the monthly calendar remain distinct. Courses and classes are short lists. Use a compact invitation to resume work when the calendar is empty.
+- The course catalogue has an illustrated two-column grid when its actual container allows, a single column on smaller screens, a class filter and a status filter. The query and selected class survive returning from a course. Quiz cards use the same object language.
+- Preparation and correction use a local index beside a single object in focus. Context travels with the destination. On narrow screens the index becomes a named selector. The reader has its own neutral masthead, local section navigation, search and reading measure.
+- In the public course introduction, the class return link sits above the title at the leading edge. Dossier links and the copy-link action share a neutral, start-aligned column beside the title. On narrow screens the actions follow the course description.
+- Search opens from the toolbar or Command/Ctrl K. Results are grouped by kind with their context. Arrow keys move among destinations, Enter opens the focused result and Escape restores focus.
+- Use 6 px corners on controls and 12 px on cards and dialogs. Light borders outline inputs and object cards. Group plain text with spacing. Only overlays need elevation. Give form fields a visible name, contextual help and local errors. Buttons on touch surfaces have 44 px targets. Layouts wrap before a translated title or native date field loses its value.
+- Use one divider at a section boundary. In plain lists, place dividers between rows and let spacing identify the beginning and end of the list.
+- Use the destructive variant for the final destructive action. Keep its description, affected scope and confirmation together. Errors, focus rings, checked states and selected destinations have an additional text, shape or structural cue.
+- Motion gives feedback to focus, menus and disclosure. Use the existing 140/220 ms tokens and respect reduced motion. Keep drafts mounted while an overlay opens. Progress only claims what the server has acknowledged.
 
-- **One 8px radius** for controls, badges, avatars, cards and overlays. Legacy radius names alias
-  it. Filled work surfaces have no decorative border; nested surfaces use the existing card,
-  muted or semantic fills. Table joins and edge-to-edge rows stay square inside their rounded
-  container; circles inside icons/calendar dots are geometry. Keep essential control boundaries.
-- **4px spacing grid:** 4, 8, 12, 16, 20, 24, 32, 40px. Spacing expresses proximity rather
-  than applying the same margin everywhere: compact metadata uses 4px; title/description and
-  label/control pairs use 8px; small action groups use 8–12px; related content and its next action
-  use 16px; fields and subgroups use 24px. Major sections, including the gap after a page heading,
-  use 32px, increasing to 40px from 40rem. Reuse `--space-label`, `--space-content`,
-  `--space-fields`, `--space-groups`, `--space-sections` and their layout utilities. Filled work
-  surfaces use `--surface-padding`: 20px, increasing to 32px from 48rem. Compact rails, tables
-  and correction panels retain their task-specific density. Borders 1px; keyboard focus 2px.
-- One cobalt primary button, one bordered secondary button. Outline and secondary variants share
-  the latter. Quiet icon controls/text links remain quiet; destructive variants retain their
-  semantic color. No pill controls. Long labels wrap.
-- Touch targets at least 44px; narrow/coarse-pointer fields use at least 16px text and 44px height.
-  Desktop inputs retain 40px, or 32/36px in compact editors. Keep visible labels, descriptions and field errors.
-  Toolbars align fields and buttons at 44px. Date/time fields must show their complete value;
-  let their grid wrap before compressing native date controls. Textareas grow with their content.
-  Checkbox marks occupy 20px with a 44px hit area; badges have at least 24px height and wrap.
-- Flat persistent surfaces. Only floating content uses 0 12px 40px var(--shadow-color).
-  Modal scrims dim without backdrop blur. Selection, caret, scrollbars and focus use palette tokens.
-- Use spacing before separators. A group boundary has at most one divider; filled work surfaces
-  do not need enclosing rules. Embedded alerts use the surrounding surface and retain their icon,
-  heading and semantic color. Student complementary resources use space without dividers. Interactive
-  state belongs to the actual target, not static headings.
-- Main actions sit at the trailing edge of the content heading or selected context. Long forms
-  repeat the same command in their existing bottom save bar, with one form and one pending state.
-  Cancel precedes confirmation. Row actions end with edit then delete. Destructive page actions
-  occupy a separate group; final destructive confirmations use the solid red button. Correction
-  summaries, live-quiz controls, local item actions and dialog footers retain their task-specific positions.
-  Row deletion uses the quiet destructive button: destructive ink, transparent rest state and
-  a 10% destructive fill on hover. Dialog visual order follows DOM order on mobile and desktop.
-  Editable fields darken their neutral border on pointer hover, retain cobalt keyboard focus and
-  use full destructive ink for errors in both themes. Read-only fields use the muted fill.
-  Compact module creation keeps its single action directly after its short set of fields.
+## Identity and delivery
 
-## Icons, identity and metadata
+The open-book mark is shared by the shell, favicon and installed-app icons. Run `pnpm assets:identity` after changing its tokens. Open Graph uses a 1200 × 630 local illustration and generic product text. Only data in the public projection can personalize an individual public title. Keep all private metadata and exports within their current authorization boundaries.
 
-- **Lucide**, 16px and 2px stroke throughout interface controls and content. No emoji icons.
-  Student course section headings repeat their navigation icon, size and primary ink. Their
-  20px headings use a 12px icon gap and 20px before content across all course views.
-  Existing Codex/Claude marks identify real integrations and retain their licenses.
-- Campus wordmark and a simple cobalt **C** monogram. SVG favicon; 16/32/48px PNGs and ICO fallback;
-  180px Apple touch icon, 192/512px app PNGs. Raster assets derive from the same vector.
-  The teacher navigation's Campus wordmark pairs its 24px text with a 24px book icon.
-  Run `pnpm assets:identity` after changing palette tokens to refresh the SVG colors and raster assets.
-- Open Graph: 1200 × 630, warm background, Campus wordmark, “Préparer, évaluer, partager les cours.”
-  No photo, testimonial, metric or private record. All assets stay local.
-- Each page has a useful title and description. Private share cards stay generic; only published
-  class/course titles and descriptions may personalize public cards. Preserve noindex/no-store.
-  Resolve assets against the deployment origin, including the chosen workers.dev address.
+## Course navigation and decisions
 
-## Motion
+The home groups the selected day, courses and classes. The course workshop opens preparation, resources, quiz, rubric, correction and student sharing with a retained class and year. The search command is available from the shell and with Command-K or Control-K. It restores focus and supports keyboard navigation. The public module header opens the same search dialog with results drawn only from the current validated course snapshot. The class directory searches its own published courses.
 
-Only useful feedback: color/opacity at **140ms**, panels/overlays at **220ms**, using
-cubic-bezier(0.22, 1, 0.36, 1). Panels fade without vertical travel. Commands may depress 1px;
-menu triggers do not. Sheet movement and disclosure chevrons communicate opening/closing.
-Internal content cards have no directional chevron. External-link symbols stay beside their
-content, without a dedicated footer or directional movement. Disclosure and return icons remain.
-Spinners/pulses run only while loading. No scroll entrance, parallax, bounce, custom cursor or
-route snapshots. Reduced motion removes animation/transition duration. Focus and actions never
-wait; motion never remounts an editor or resets a draft.
+In the public class directory, the module count and search sit above the cards in a centered reading column up to 58rem wide. The search uses the full column width on phones. Each card is one course link with a focus outline and a two-line description preview.
 
-## Approved compositions
+Keep progress local to the edits. Ordinary course saves debounce, with a manual retry and visible offline, pending, acknowledged and conflict states. A conflict names the field, displays each revision and keeps both choices reachable. Active public links show the most recent student-visible changes next to their preview. Calendar confirmations appear in the content flow.
 
-Keep existing layouts and the product/access/grading contracts in PRODUCT.md and AGENTS.md.
+The grading workstation keeps context available, supports assessment and student modes, and links to the next unresolved item. The simulator is private and uses fictional scores. Finalization, reopening, annual purge and removal each have their own confirmation and consequences. The oral desk retains the rubric, timing and individual participant context during a passage. Quiz admissions display a single private invite to the teacher for each participant.
 
-- **Teacher shell:** persistent collapsible 13.5rem rail; 100rem work-region cap; horizontal padding
-  16/28/40px. Below 48rem use the compact header and navigation sheet. Preserve skip links, measured
-  headers, contextual quiz header and the reserved loading slot. Below 40rem, show the parent
-  return as a 44px icon button with its accessible label retained, leaving room for the page title.
-- **Home/library:** next lesson beside calendar, compact empty state, actual drafts; preserve
-  calendar URL state. Module library uses searchable divided rows and precise task links;
-  module titles are static. Mobile rows show three equal task actions with icons and visible labels.
-  Published-page lists share the library's available width, row spacing and interaction grammar.
+## Components
+
+Use the local shadcn components registered in `components.json`. The sidebar, sheet, menu, dialog, fields, buttons, tabs, cards and alerts own their interactive states. Compose them around the task. The catalogue can use one card per course. A correction criterion, a roster row or an article paragraph belongs in the work surface it describes.
+
+### Icons and illustrations
+
+Lucide icons identify actions. Four original three-dimensional teaching objects identify content at catalogue scale. The coral book stands for a course, indigo volumes for reference material, a teal folder for a class and a violet tile for a quiz. Render a visible text label alongside an object. The illustration has no separate accessible name. Forms, live grading and timers keep their controls text-led. The sprite and fonts are bundled with the app.
+
+### Approved compositions
+
+The following interaction contracts remain in force across the responsive compositions.
+
+- **Teacher navigation and catalogue.** The sidebar collapses to a named icon rail and becomes a sheet on phones. Home resumes a specific lesson. The catalogue combines title search, class selection and working state. On compact cards, the three course shortcuts share one row in equal-width touch targets. Preserve exact URLs and focus restoration.
 - **Empty states:** distinguish first use from an empty search or missing selection. Name the
   missing content and the next available action; do not offer a selection from an empty list.
   Keep one primary creation action, and hide empty selectors and section indexes until they are
@@ -161,12 +78,11 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   own their padding and radius; avoid duplicated padding and decorative dashed borders.
   Keep an empty state's explanation and next action 16px apart; empty validation containers
   must not introduce an extra layout gap.
-- **Preparation/navigation:** 13rem task rail from 64rem, labelled native selector below. Preserve
-  the four preparation sections, private-reference disclosure and manual tab activation.
+- **Preparation/navigation:** the workbench pairs a material index with one active item. The editor uses a task rail from 64rem and a labelled native selector below. Preserve
+  the four preparation sections, the _Références privées_ disclosure for the local source folder and private links, and manual tab activation.
   Module destinations stay Préparer, Quiz, Barème, Notation, Publication, with desktop links/mobile
   bottom sheet, retained class/context/year/section, and existing dirty-navigation guards.
-  Lesson forms place title/start/end in the first row and recap/to-do in the second row, with
-  a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.
+  Lesson forms group the title, start and end times, with a single-column fallback. Removal belongs to the lesson heading, not a separate empty row.
   Under Contenu étudiant, Présentation du cours uses the existing module save and Formsnap fieldsets.
   Labelled checkboxes hide resources. Each reader link has an origin, display text and destination,
   with contextual anchor and dossier fields. Link controls stack in a single column on narrow screens.
@@ -174,6 +90,10 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   on September 1. Creation assigns that year automatically; labels say “Classe”, without a year
   selector or repeated year suffix. A sole module class is static context, not a selection control.
   Keep the year explicit in annual management, historical reading and export/purge confirmation.
+  Open the selected module history in a read-only sheet with its own scrolling area. Keep the
+  annual dossier and its decisions in place, and return focus to the history action on close.
+  Show successful exports beside their controls and the purge receipt in the dossier so these
+  confirmations leave the mobile history action available.
   Historical module baselines remain intact when reusable teaching content is edited.
   Keep reviewed annual choices, actual counts and receipts. In a closed dossier with cleanup
   pending, show the remaining room count and a keyboard-accessible resume action beside the year
@@ -182,22 +102,25 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   use destructive treatment. Roster rows expose edit and delete directly, with deletion confirmation.
   Place the short identity marker beside the student name. The same marker accompanies the room
   roster and student name selection. In a quiz lobby, use labelled presence checkboxes on claimed
-  rows and a single start action. In an import preview, give each duplicate line its own labelled
+  rows and a single primary start action. Place the secondary abandon action beside start, with a
+  confirmation explaining that room codes are disabled and no grades or absences are recorded.
+  In an import preview, give each duplicate line its own labelled
   checkbox and keep all such lines unchecked by default.
 - **Grading:** preserve rubric-table, grid-split, correction-bottom-summary, visible desktop
   context/summary and internal history scrolling. Separate roster and student summary by 24px.
-  The rubric uses a 13rem section index beside expanded criterion entry from 58rem container width,
-  and a labelled native section selector below. Index choices are 44px with a 20rem vertical scroll
-  cap only for long lists; no horizontal overflow or clipped focus. Calculations and deadlines follow
-  the entry surface, without the intermediate three-link navigation. Fieldset legends sit inside
+  The rubric has a section index beside criterion entry from 58rem of container width. From 68rem, an adjacent calculation inspector shares the work area. Narrow screens use a labelled section selector. Index choices are 44px with a 20rem vertical scroll
+  cap only for long lists; no horizontal overflow or clipped focus. Calculation and deadline destinations share the rubric toolbar. Fieldset legends sit inside
   their surface; the outer surface owns background and padding. The expanded criterion editor
   provides a collapsible, live Markdown preview of the unsaved description.
   Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
+  On mobile, the grading modes share one row with wrapping labels. The filter trigger sits beside the student-list heading.
 - **Oral defenses.** The Notation workspace opens a passage
   from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
   show one rubric criterion per row and one student per column. Use an individual sheet for a
   solo passage or a narrow screen. Keep the active names, criteria and individual observations
-  together. The group chooser can collapse once a passage is open on mobile. Switching views
+  together. During an active passage, place the roster in a scrollable sheet so opening it
+  keeps the scoring area in place. On narrow screens, put the passage switch beside the active
+  names and the timer directly below. Switching views
   preserves every draft value and field error. Keep the timer and « Appliquer au groupe »
   secondary to saving. The save summary identifies whose grades will be finalized
   and whose corrections will stay « À évaluer ». One explicit submission saves those choices together
@@ -206,17 +129,13 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   64rem, internal desktop preview scrolling and mobile section sheet. Keep conflict drafts intact.
   Publication uses one publish command beside the class selector, without a duplicate decision
   panel in the rail. Refresh is secondary; unpublish remains a separate destructive action in the rail.
-- **Public reading:** neutral header, flexible main and footer fill the viewport. Class search and
-  divided modules share one work surface. Course pages retain 13rem rail from 64rem, section bottom
-  sheet below, focus restoration and shared teacher preview. Preview omits public returns/footer.
-  Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise/session
-  detail. ContentCard retains neutral/learning/practice roles; external links announce a new tab.
-  Session and dossier cards share a height across their respective grids, with titles wrapping at
-  the top. Session numbers and Paris dates and times sit at the bottom and stack on narrow cards.
-  Upcoming sessions show “Prévue” on the card and “Programme” above their notes. Keep the date,
-  session content, to-do notes and titles of related workshops distinct in the detail view. Dossier
-  criteria counts, totals and deadlines sit at the bottom as well. Keep the session icon in the
-  section heading. Filled cards expose hover, active and full-card keyboard focus.
+  The preparation checklist opens in a sheet with missing and present content grouped, keeping
+  the student preview and publication actions in place.
+- **Public reading:** neutral header, flexible main and footer fill the viewport. Class search accompanies the list of published courses. From 64rem course contents share a two-column grid with the reader. A sticky index occupies the smaller column. Compact views open the section sheet and restore focus. The teacher preview uses the same content renderer. Preview omits public returns/footer.
+  Keep expanded instructions, objectives, blank-rubric disclosures, deadlines and exercise detail.
+  ContentCard retains neutral/learning/practice roles; external links announce a new tab.
+  Dossier cards share a height, with titles wrapping at the top and criteria counts, totals and
+  deadlines at the bottom. Filled cards expose hover, active and full-card keyboard focus.
   CodeBlock remains keyboard-scrollable; revealing a correction is an ordinary action.
   Course materials keep case documents beside the workshop catalogue where the reading surface
   fits two columns. At narrow widths the two blocks stack. They share search and filters. Only
@@ -225,8 +144,10 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   lesson title and date under each title when linked. Unscheduled workshops remain available.
   Search matches titles and lesson names regardless of case or accents and combines with a native
   scope for available types, semesters and lessons. Search and scope reset pagination. Course links
-  address the tab, persistent detail ID and section in the URL. Returning from a workshop or case
-  restores the query, scope, page and focus. Following a detail link focuses its target heading.
+  address the tab, persistent detail ID and section in the URL. Workshops and case documents open
+  in a right-hand sheet over the catalogue. The sheet fills the viewport on phones, and direct
+  links render inline before hydration. Closing the sheet restores the query, scope, page and focus.
+  Following a detail link focuses its target heading.
   The introduction preserves paragraph breaks and links to the available dossiers. The Dossiers
   et remises tab lists the dossier cards in semester order and restores focus to the card on return.
   Each dossier puts its section shortcuts immediately after the title, then shows Sujet, À rendre
@@ -235,7 +156,8 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   The complementary resource index also
   lists each associated instruction, rubric and resource link once. An exercise with a correction
   uses horizontally aligned Énoncé and Corrigé tabs. An exercise with only a statement opens
-  directly in reading mode.
+  directly in reading mode. The exercise title sits above the reading surface. In the inline
+  fallback, the return link aligns with the inner reading edge.
   Instructions, exercise statements and corrections, session notes and submission instructions
   share a Markdown reader with a 75ch reading measure, semantic headings and tables, HTTPS links,
   lists, bold text and inline code. The dossier shows its Paris deadline and submission instructions.
@@ -263,25 +185,25 @@ Keep existing layouts and the product/access/grading contracts in PRODUCT.md and
   Account routes share one persistent shell with two views: personal information/access, and
   connected applications (calendar and MCP). Keep existing URLs and native form actions. Protect
   unsaved profile and calendar input when changing views; retain route titles and active navigation.
-  Show the selectable Codex and Claude Code commands at the top of the existing applications
-  surface, above the granted rights and calendar. Use a native disclosure for the optional Codex
+  Keep granted rights and recent activity together. Place the selectable Codex and Claude Code commands in the adjacent connection panel and the calendar below. Use a native disclosure for the optional Codex
   command that requests all available rights. Clipboard feedback confirms the copy only.
-- **Legal:** existing public shell, 70ch article, paragraphs and privacy notices capped at 58ch,
-  collapsed native contents with 44px links, divided definitions and readable cookie inventory.
+- **Legal:** public shell with a desktop contents rail, a 65ch article and 58ch paragraphs,
+  mobile contents disclosure with 44px links, divided definitions and readable cookie inventory.
   The footer belongs to public course, legal and error pages. Private workspaces, access and the
   fatal fallback use their established shells. Keep truthful disclosures of connected AI tools
   and data processing.
-- **Quizzes:** keep visible library actions, contextual drawers, explicit saves/frozen state,
+- **Quizzes:** keep visible library actions, contextual drawers, acknowledged autosaves with reconciliation, an explicit room opening and a visible frozen state,
   eligible-student selection with loading/error/empty states, and factual incident wording.
   Library actions keep their column positions across quiz states. On narrow screens, the
   room or results action sits on a second line within the same cell.
   Wide monitoring retains its nonmodal 24rem inspector below the measured header; mobile uses a
-  modal sheet. Preserve student timer/save status, fullscreen fallback, question navigation,
+  modal sheet. Open the participation notice next to its trigger without moving the roster.
+  Preserve student timer/save status, fullscreen fallback, question navigation,
   pre-submission summary and confirmed submission after acknowledged saves.
 - **Personal review:** retain 15-minute expiry, one open correction, two-column option order,
   mobile icon placement, text/icon feedback, focus/visibility/print hiding and clearing private
   state before full-page return. Never claim screenshot prevention.
-- **Forms/time:** preserve Formsnap/Superforms, integer entry, blank versus zero, explicit saves,
+- **Forms/time:** preserve Formsnap/Superforms, integer entry, blank versus zero, acknowledged draft saves and explicit consequential decisions,
   independent comments, HTTP 409 drafts, field-error focus and action toasts. Save bars stay in
   flow on narrow/coarse-pointer layouts; keep safe areas. Preserve French/Paris dates, seconds
   through 60 seconds and existing quiz-duration steps/bounds.

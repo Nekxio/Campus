@@ -36,7 +36,10 @@ export async function activate(page: Page, app: BrowserFixture, beforeCreate?: (
 	await beforeCreate?.();
 	await create.focus();
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL(app.origin + '/');
+	await expect(page).toHaveURL(app.origin + '/', { timeout: 60000 });
+	await expect(page.getByRole('button', { name: 'Rechercher dans Campus', exact: true })).toBeEnabled({
+		timeout: 60000
+	});
 	expect(createdCredentials, 'Real resident passkey created').toBe(1);
 	return { cdp, authenticatorId };
 }

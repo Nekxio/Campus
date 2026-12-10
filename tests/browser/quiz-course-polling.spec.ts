@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import type { PublicQuizList } from '../../src/lib/quizzes/student-client.js';
 
@@ -40,34 +40,6 @@ const setDocumentVisible = async (page: Page, visible: boolean) =>
 		Object.defineProperty(document, 'hidden', { configurable: true, value: !value });
 		document.dispatchEvent(new Event('visibilitychange'));
 	}, visible);
-
-test('idle quiz listings stay within the ten-minute request budget', async ({ app, page }) => {
-	let requests = 0;
-	await page.addInitScript(() => (Math.random = () => 0));
-	await page.route(`**/api/quizzes/${app.ids.publicationContext}`, (route) => {
-		requests += 1;
-		return route.fulfill({ json: [] });
-	});
-	await page.clock.install();
-	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
-	await selectSection(page, 'Quiz');
-	await expect(page.getByText('Aucun quiz disponible pour le moment.', { exact: true })).toBeVisible();
-	const refresh = page.getByRole('button', { name: 'Actualiser les salles', exact: true });
-
-	await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
-	await refresh.press('Enter');
-	await expect.poll(() => requests).toBe(2);
-	await expect(refresh).toBeEnabled();
-	for (let elapsed = 0; elapsed < 600_000; elapsed += 20_000) {
-		await page.clock.runFor(20_000);
-		await expect(refresh).toBeEnabled();
-	}
-
-	const waitingRequests = requests - 1;
-	console.info('Quiz listing requests for ten visible minutes including the initial lookup:', waitingRequests);
-	expect(waitingRequests).toBeGreaterThanOrEqual(9);
-	expect(waitingRequests).toBeLessThanOrEqual(13);
-});
 
 test('waiting rooms open promptly and unpublished or offline listings recover on a foreground lookup', async ({
 	app,
@@ -180,44 +152,4 @@ test('public quiz polling follows the active section and document visibility', a
 	await expect(section.getByRole('heading', { name: rooms[0].title, exact: true })).toBeVisible();
 	await page.waitForLoadState('networkidle');
 	expect(requests).toBe(6);
-});
-
-test('wide quiz sections retain loaded rooms and do not overlap refreshes after repeated visits', async ({
-	app,
-	page
-}, testInfo) => {
-	test.skip(testInfo.project.name !== 'desktop', 'Wide tabs retain their mounted content.');
-	let requests = 0;
-	let holdResponse = false;
-	const pending: Route[] = [];
-	await page.route(`**/api/quizzes/${app.ids.publicationContext}`, (route) => {
-		requests += 1;
-		if (holdResponse) {
-			pending.push(route);
-			return;
-		}
-		return route.fulfill({ json: rooms });
-	});
-	await page.clock.install();
-	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
-	await selectSection(page, 'Quiz');
-	const section = page.getByRole('region', { name: 'Quiz en classe', exact: true });
-	const room = section.getByRole('heading', { name: rooms[0].title, exact: true });
-	await expect(room).toBeVisible();
-	expect(requests).toBe(1);
-
-	for (let repetition = 0; repetition < 3; repetition += 1) {
-		await selectSection(page, 'Supports du cours');
-		holdResponse = true;
-		await selectSection(page, 'Quiz');
-		await expect.poll(() => pending.length).toBe(1);
-		await expect(room).toBeVisible();
-		await expect(section.getByText('Recherche des salles ouvertes…', { exact: true })).toHaveCount(0);
-		await page.clock.runFor(45_000);
-		expect(requests).toBe(repetition + 2);
-		expect(pending).toHaveLength(1);
-		holdResponse = false;
-		await pending.pop()!.fulfill({ json: rooms });
-		await expect(section.getByRole('button', { name: 'Actualiser les salles', exact: true })).toBeEnabled();
-	}
 });

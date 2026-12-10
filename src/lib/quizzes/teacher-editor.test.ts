@@ -3,11 +3,40 @@ import {
 	changeQuizQuestionType,
 	confirmQuizDraftSave,
 	createQuizQuestion,
+	quizEditorInput,
 	selectQuizCorrectOption
 } from './teacher-editor.js';
-import type { QuizDraftWrite } from '#lib/domain/quiz-content.js';
+import { copyQuizContent, type QuizDraftWrite } from '#lib/domain/quiz-content.js';
 
 describe('quiz teacher editing', () => {
+	it('reuses questions with independent identities and preserves every correct option', () => {
+		const question = createQuizQuestion('multiple');
+		question.correctOptionIds = question.options.map((option) => option.id);
+		const source = { version: 1 as const, title: 'Source', durationSeconds: 100, questions: [question] };
+		const copy = copyQuizContent(source);
+		expect(copy.questions[0].id).not.toBe(question.id);
+		expect(copy.questions[0].options[0].id).not.toBe(question.options[0].id);
+		expect(copy.questions[0].correctOptionIds).toEqual(copy.questions[0].options.map((option) => option.id));
+		expect(copy.durationSeconds).toBe(source.durationSeconds);
+	});
+	it('captures question data supplied by a reactive editor independently from later edits', () => {
+		const question = createQuizQuestion();
+		const content = new Proxy(
+			{ version: 1 as const, title: 'Interactive copy', durationSeconds: 30, questions: [new Proxy(question, {})] },
+			{}
+		);
+		const snapshot = quizEditorInput({
+			moduleId: 'course',
+			contextId: 'context',
+			lessonId: null,
+			lineId: null,
+			assessmentId: null,
+			content
+		});
+		question.options[0].text = 'Changed later';
+		expect(snapshot.content.questions[0].options[0].text).toBe('');
+		expect(snapshot.content.title).toBe(content.title);
+	});
 	it('lets a teacher write an incomplete question without inventing a correct answer', () => {
 		const question = createQuizQuestion('single');
 		expect(question.prompt).toBe('');

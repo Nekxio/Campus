@@ -12,10 +12,7 @@
 		idPrefix?: string;
 		title?: string;
 	} = $props();
-	const preservedLessons = $derived(
-		preview.preserved.lessons -
-			(closing ? preview.calendarCleanup.lessons - preview.calendarCleanup.otherYearLessons : 0)
-	);
+	const preservedLessons = $derived(preview.preserved.lessons);
 </script>
 
 <section aria-labelledby={`${idPrefix}-consequences-title`} class="annual-summary flex min-w-0 flex-col gap-4 text-sm">
@@ -45,15 +42,15 @@
 					.deadlines} échéance{preview.preserved.deadlines > 1 ? 's' : ''}.
 			</p>
 			<p class="text-muted-foreground">
-				Préparations de module, objectifs, sources, ressources et liens, barèmes, séances manuelles et échéances restent
-				disponibles. Les accès enseignant, passkeys et agent sont conservés.
+				Les classes, objectifs, ressources, barèmes, séances préparées et échéances restent disponibles. Les accès
+				enseignant, passkeys et agent sont conservés.
 			</p>
 			<p class="text-muted-foreground tabular-nums">
 				{preview.preserved.publications} version{preview.preserved.publications > 1 ? 's' : ''} publiée{preview
 					.preserved.publications > 1
 					? 's'
-					: ''} conservée{preview.preserved.publications > 1 ? 's' : ''}. Leurs dates publiées restent inchangées
-				jusqu’à une nouvelle publication ou un retrait.
+					: ''} conservée{preview.preserved.publications > 1 ? 's' : ''}. Lors d’une reprise, seuls les contenus
+				durables déjà visibles accompagnent la nouvelle promotion.
 			</p>
 			{#if !closing && preview.status !== 'purged'}<p class="text-muted-foreground">
 					Les classes, étudiants, corrections, points, remises, commentaires privés et propositions sont également
@@ -67,10 +64,8 @@
 				</h3>
 				{#if closing}
 					<p class="tabular-nums">
-						{preview.removed.classes} classe{preview.removed.classes > 1 ? 's' : ''} · {preview.removed.students} étudiant{preview
-							.removed.students > 1
-							? 's'
-							: ''} · {preview.removed.corrections} correction{preview.removed.corrections > 1
+						{preview.removed.students} étudiant{preview.removed.students > 1 ? 's' : ''} · {preview.removed.corrections} correction{preview
+							.removed.corrections > 1
 							? 's'
 							: ''}/remise{preview.removed.corrections > 1 ? 's' : ''} · {preview.removed.scores} saisie{preview.removed
 							.scores > 1
@@ -91,16 +86,8 @@
 						dans une promotion vide ou mis de côté ; ses liens publics dépendront de ce choix.
 					</p>
 					<p class="text-muted-foreground tabular-nums">
-						<strong class="font-medium text-foreground"
-							>Calendrier iCalendar : toutes les années sont concernées.</strong
-						>
-						{preview.calendarCleanup.lessons} séance{preview.calendarCleanup.lessons > 1 ? 's' : ''} importée{preview
-							.calendarCleanup.lessons > 1
-							? 's'
-							: ''}
-						et leur préparation seront supprimées, dont {preview.calendarCleanup.otherYearLessons} d’une autre année. Le lien,
-						l’aperçu et les associations seront effacés ; la synchronisation sera arrêtée. Il faudra connecter le nouveau
-						lien pour l’année suivante.
+						Les préparations et les événements de chaque année sont conservés. Le calendrier reste connecté pour les
+						autres promotions.
 					</p>
 				{:else}<p class="text-muted-foreground">
 						L’archivage est réversible. Les données annuelles restent dans Campus et les PDF éligibles restent

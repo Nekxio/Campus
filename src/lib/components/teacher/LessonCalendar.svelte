@@ -3,6 +3,7 @@
 	import { tick } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -23,6 +24,8 @@
 	let loading = $state(false);
 	let error = $state('');
 	let openDay = $state<string | null>(null);
+	let selectedDay = $state<string | null>(null);
+	const selectedLessons = $derived(selectedDay ? (data.lessonTimes?.[selectedDay] ?? []) : []);
 	const lessonTimeLabel = (lesson: { startsAt: string; endsAt: string }) => {
 		const start = formatTeachingDate(lesson.startsAt, 'full');
 		const end = formatTeachingDate(lesson.endsAt, 'full');
@@ -93,7 +96,9 @@
 						}}
 						onclick={() => {
 							openDay = openDay === day.toString() ? null : day.toString();
+							selectedDay = selectedDay === day.toString() ? null : day.toString();
 						}}
+						aria-expanded={selectedDay === day.toString()}
 					>
 						<span aria-hidden="true">{day.day}</span>
 						<span class="sr-only"
@@ -120,6 +125,29 @@
 			{/if}
 		{/snippet}
 	</Calendar>
+	{#if selectedDay && selectedLessons.length}
+		<div aria-live="polite" class="mt-3 border-t pt-2">
+			<p class="text-sm font-semibold">
+				{formatTeachingDate(parseDate(selectedDay).toDate(teachingTimeZone).toISOString(), 'full')}
+			</p>
+			<ul>
+				{#each selectedLessons as lesson, index (lesson.id ?? index)}<li>
+						{#if lesson.moduleId}<a
+								class="flex min-h-11 flex-col justify-center py-1 text-sm text-primary hover:underline"
+								href={resolve(
+									`/enseignant/modules/[moduleId]/atelier?contexte=${lesson.contextId}&classe=${lesson.classId}&seance=${lesson.id}`,
+									{ moduleId: lesson.moduleId }
+								)}
+							>
+								<strong>{lesson.moduleTitle}</strong><span
+									>{lessonTimeLabel(lesson)} · {lesson.className} · {lesson.title}</span
+								></a
+							>
+						{:else}<span class="text-sm">{lessonTimeLabel(lesson)}</span>{/if}
+					</li>{/each}
+			</ul>
+		</div>
+	{/if}
 	{#if error}<p role="alert" class="mt-3 text-sm text-destructive">{error}</p>{/if}
 	{#if loading}<p role="status" class="mt-3 text-center text-xs text-muted-foreground">
 			Chargement des séances…

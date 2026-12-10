@@ -1,6 +1,5 @@
 <script lang="ts">
 	import CourseMarkdown from './CourseMarkdown.svelte';
-	import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import CourseAssignments from './CourseAssignments.svelte';
 	import CourseDossierRubric from './CourseDossierRubric.svelte';
@@ -8,7 +7,6 @@
 	import CourseWorkshops from './CourseWorkshops.svelte';
 	import {
 		formatCourseDeadline,
-		isUpcomingLesson,
 		publicRubricTotals,
 		referenceInSupportSelection,
 		type CourseReferenceDocumentData,
@@ -22,10 +20,8 @@
 		type CourseLocation
 	} from './course-navigation.js';
 	import {
-		courseLessonRecap,
 		courseDownloadFile,
 		gradingRulesAnchor,
-		hasGeneralCourseNotes,
 		otherDeadlinesAnchor,
 		pdfLayoutAnchor,
 		resolveCourseReference,
@@ -34,20 +30,15 @@
 		type CourseReader
 	} from './course-reader.js';
 	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
-	import ContentCard from '#lib/components/shared/ContentCard.svelte';
 	import CourseCode from './CourseCode.svelte';
-	import {
-		anchorCourseMarkdown,
-		createCourseCodePart,
-		getCourseCode,
-		type CourseBlock
-	} from './exercise-instructions.js';
+	import { anchorCourseMarkdown, createCourseCodePart, getCourseCode } from './exercise-instructions.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import XIcon from '@lucide/svelte/icons/x';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import LinkIcon from '@lucide/svelte/icons/link';
-	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -58,7 +49,6 @@
 	let {
 		snapshot,
 		idPrefix,
-		renderedAt,
 		onlySection,
 		course,
 		references,
@@ -66,18 +56,23 @@
 		href,
 		anchorId,
 		onCourseLink,
+		showSupportPanel,
+		onSupportOpenAutoFocus,
+		onSupportClose,
 		updateSupports
 	}: {
 		snapshot: PublicationSnapshot;
 		idPrefix: string;
-		renderedAt: number;
-		onlySection: 'supports' | 'dossiers' | 'ressources' | 'suivi';
+		onlySection: 'supports' | 'dossiers' | 'ressources';
 		course: CourseReader;
 		references: CourseReaderReferences;
 		location: CourseLocation;
 		href: CourseHref;
 		anchorId: (anchor: string) => string;
 		onCourseLink: CourseLinkClick;
+		showSupportPanel: boolean;
+		onSupportOpenAutoFocus: (event: Event) => void;
+		onSupportClose: (path: string) => void;
 		updateSupports: (selection: CourseSupportSelection, replace: boolean) => Promise<void>;
 	} = $props();
 
@@ -118,15 +113,6 @@
 			(link) => !dossierResourceIds.has(link.id) && (link.kind === 'instructions' || link.kind === 'rubric')
 		)
 	);
-	const hasGeneralNotes = $derived(hasGeneralCourseNotes(snapshot));
-	const selectedLesson = $derived(course.lessons.find((note) => note.id === location.lesson));
-	const lessonExercises = $derived(
-		(selectedLesson?.exerciseIds ?? []).flatMap((id) => {
-			const exercise = snapshot.studentContent.exercises.find((item) => item.id === id);
-			return exercise ? [exercise] : [];
-		})
-	);
-
 	const referenceLink = (reference: CourseReferenceDocumentData) => {
 		const dossier = course.dossiers.find(({ id }) => id === location.documentOrigin);
 		if (dossier)
@@ -143,6 +129,16 @@
 			),
 			label: 'Retour aux supports'
 		};
+	};
+	const supportReturn = $derived(
+		selectedReference
+			? referenceLink(selectedReference)
+			: selectedExercise
+				? { url: href({ tab: 'supports' }), label: 'Retour aux supports' }
+				: undefined
+	);
+	const changeSupportPanel = (open: boolean) => {
+		if (!open && supportReturn) onSupportClose(supportReturn.url);
 	};
 	const contentHref = (destination: CourseDestination) =>
 		href(destination, {
@@ -167,18 +163,17 @@
 							dossier: onlySection === 'dossiers' ? selectedDossier?.id : undefined,
 							document: selectedReference?.id,
 							exercise: onlySection === 'supports' && !selectedReference ? selectedExercise?.id : undefined,
-							lesson: onlySection === 'suivi' ? location.lesson : undefined,
 							anchor
 						};
 		} else {
-			const { tab, dossier, exercise, document, lesson, section, anchor } = courseLocation(
+			const { tab, dossier, exercise, document, section, anchor } = courseLocation(
 				new URL(link, 'https://course.invalid')
 			);
 			if (!tab) return;
-			target = { tab, dossier, exercise, document, lesson, section, anchor };
+			target = { tab, dossier, exercise, document, section, anchor };
 		}
 		const destination = resolveCourseReference(target, course, snapshot);
-		return destination ? contentHref(destination) : undefined;
+		return destination && destination.tab !== 'suivi' ? contentHref(destination) : undefined;
 	};
 	const downloadForSection = (dossier: CourseDossier, anchor: string) => {
 		const download = dossier.reference?.sectionDownloads?.[anchor];
@@ -211,7 +206,7 @@
 	{@const destinations = new Map(
 		(links ?? []).flatMap(({ label, target }) => {
 			const destination = resolveCourseReference(target, course, snapshot);
-			if (!destination) return [];
+			if (!destination || destination.tab === 'suivi') return [];
 			const url = contentHref(destination);
 			return [[JSON.stringify([label, url]), { url, label }]] as const;
 		})
@@ -257,19 +252,6 @@
 			</li>
 		{/each}
 	</ul>
-{/snippet}
-
-{#snippet lessonDateTime(value: string)}
-	<time class="tabular-nums" datetime={value}>{formatTeachingDate(value)} · {formatTeachingTime(value)}</time>
-{/snippet}
-
-{#snippet instructionText(document: CourseBlock[], title: string)}
-	<div class="instruction-block">
-		<h4 class="item-title">{title}</h4>
-		<div class="instruction-copy">
-			<CourseMarkdown {document} headingLevel={5} {anchorId} {resolveLink} {onCourseLink} />
-		</div>
-	</div>
 {/snippet}
 
 {#snippet submissionInstructions(submission: NonNullable<CourseDossier['submission']>)}
@@ -557,6 +539,86 @@
 	</h2>
 {/snippet}
 
+{#snippet supportDetail(inPanel: boolean)}
+	{#if selectedReference && supportReturn}
+		<CourseReferenceDocument
+			reference={selectedReference}
+			{idPrefix}
+			documentOrigin={location.documentOrigin}
+			returnLink={supportReturn}
+			showHeading={!inPanel}
+			{href}
+			{onCourseLink}
+			{anchorId}
+			{resolveLink}
+		/>
+	{:else if selectedExercise && supportReturn}
+		<div class="exercise-detail">
+			{#if !inPanel}
+				<Button variant="ghost" class="exercise-return w-fit" href={supportReturn.url} onclick={onCourseLink}>
+					<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+					{supportReturn.label}
+				</Button>
+			{/if}
+			<WorkSurface element="div" padding={false} class="course-detail">
+				{#if inPanel}
+					{@render crossLinks(workshopLinks)}
+				{:else}
+					<header class="exercise-heading">
+						<h3
+							id={`${idPrefix}-exercise-title`}
+							tabindex="-1"
+							class="panel-title focus-visible:outline-2 focus-visible:outline-ring"
+						>
+							{selectedExercise.title}
+						</h3>
+						<p class="text-sm text-muted-foreground">Exercice non noté</p>
+						{@render crossLinks(workshopLinks)}
+					</header>
+				{/if}
+				{#if hasCorrection}
+					<Tabs.Root bind:value={() => exerciseTab, selectExerciseTab} activationMode="manual" class="exercise-block">
+						<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
+							<Tabs.Trigger value="instructions" class="flex-none px-0 data-active:font-semibold">Énoncé</Tabs.Trigger>
+							<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold">Corrigé</Tabs.Trigger>
+						</Tabs.List>
+						<Tabs.Content value="instructions" class="exercise-tab-panel text-base leading-relaxed">
+							<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
+						</Tabs.Content>
+						<Tabs.Content value="solution" class="exercise-tab-panel text-base leading-relaxed">
+							{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
+							{#if selectedExercise.code.trim()}
+								<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
+									<CourseCode
+										label={`Code de l’exercice · ${selectedExercise.title}`}
+										languageLabel="Code complémentaire"
+										block={getCourseCode(
+											createCourseCodePart(
+												selectedExercise.code,
+												/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
+											)
+										)}
+									/>
+								</div>
+							{/if}
+						</Tabs.Content>
+					</Tabs.Root>
+				{:else}
+					<div class="exercise-block">
+						<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
+					</div>
+				{/if}
+				{#if exerciseLinks.length}
+					<section class="exercise-block flex flex-col gap-2" aria-label="Ressources de l’atelier">
+						<h4 class="item-title">Ressources de l’atelier</h4>
+						{@render resourceLinks(exerciseLinks)}
+					</section>
+				{/if}
+			</WorkSurface>
+		</div>
+	{/if}
+{/snippet}
+
 <div class="course-document">
 	<section
 		id={`${idPrefix}-${onlySection}`}
@@ -565,74 +627,10 @@
 		class="course-section"
 	>
 		{#if onlySection === 'supports'}
-			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !!(selectedExercise || selectedReference))}
+			{@render sectionHeading(BookOpenIcon, 'Supports du cours', !showSupportPanel && Boolean(supportReturn))}
 			<div class="section-body">
-				{#if selectedReference}
-					<CourseReferenceDocument
-						reference={selectedReference}
-						{idPrefix}
-						documentOrigin={location.documentOrigin}
-						returnLink={referenceLink(selectedReference)}
-						{href}
-						{onCourseLink}
-						{anchorId}
-						{resolveLink}
-					/>
-				{:else if selectedExercise}
-					<Button variant="ghost" class="w-fit px-0" href={href({ tab: 'supports' })} onclick={onCourseLink}>
-						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux supports
-					</Button>
-					<WorkSurface element="div" padding={false} class="course-detail">
-						<h3
-							id={`${idPrefix}-exercise-title`}
-							tabindex="-1"
-							class="panel-title focus-visible:outline-2 focus-visible:outline-ring"
-						>
-							{selectedExercise.title}
-						</h3>
-						<p class="mt-2 text-sm text-muted-foreground">Exercice non noté</p>
-						{@render crossLinks(workshopLinks)}
-						{#if hasCorrection}
-							<Tabs.Root bind:value={() => exerciseTab, selectExerciseTab} activationMode="manual" class="mt-6">
-								<Tabs.List aria-label="Contenu de l’exercice" variant="line" class="w-full gap-6">
-									<Tabs.Trigger value="instructions" class="flex-none px-0 data-active:font-semibold"
-										>Énoncé</Tabs.Trigger
-									>
-									<Tabs.Trigger value="solution" class="flex-none px-0 data-active:font-semibold">Corrigé</Tabs.Trigger>
-								</Tabs.List>
-								<Tabs.Content value="instructions" class="pt-3 text-base leading-relaxed">
-									<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
-								</Tabs.Content>
-								<Tabs.Content value="solution" class="pt-3 text-base leading-relaxed">
-									{#if selectedExercise.solution.trim()}<CourseMarkdown text={selectedExercise.solution} />{/if}
-									{#if selectedExercise.code.trim()}
-										<div class={{ 'mt-4': Boolean(selectedExercise.solution.trim()) }}>
-											<CourseCode
-												label={`Code de l’exercice · ${selectedExercise.title}`}
-												languageLabel="Code complémentaire"
-												block={getCourseCode(
-													createCourseCodePart(
-														selectedExercise.code,
-														/^\s*<(?:!doctype\s+html|html)\b/i.test(selectedExercise.code) ? 'html' : ''
-													)
-												)}
-											/>
-										</div>
-									{/if}
-								</Tabs.Content>
-							</Tabs.Root>
-						{:else}
-							<div class="mt-6">
-								<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
-							</div>
-						{/if}
-						{#if exerciseLinks.length}
-							<section class="mt-6 flex flex-col gap-2" aria-label="Ressources de l’atelier">
-								<h4 class="item-title">Ressources de l’atelier</h4>
-								{@render resourceLinks(exerciseLinks)}
-							</section>
-						{/if}
-					</WorkSurface>
+				{#if !showSupportPanel && supportReturn}
+					{@render supportDetail(false)}
 				{:else if courseLinks.length || snapshot.studentContent.exercises.length || course.referenceDocuments.length}
 					<CourseWorkshops
 						{snapshot}
@@ -647,6 +645,50 @@
 					<p class="empty-copy">Aucun support de cours n’est indiqué pour le moment.</p>
 				{/if}
 			</div>
+			{#if showSupportPanel}
+				<Sheet.Root bind:open={() => Boolean(supportReturn), changeSupportPanel}>
+					<Sheet.Content
+						portalProps={{ disabled: true }}
+						showCloseButton={false}
+						onOpenAutoFocus={onSupportOpenAutoFocus}
+						onCloseAutoFocus={(event) => event.preventDefault()}
+						class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full motion-reduce:animate-none motion-reduce:transition-none data-[side=right]:sm:w-4/5 data-[side=right]:sm:max-w-3xl"
+					>
+						{#if supportReturn}
+							<Sheet.Header
+								class="relative shrink-0 border-b pt-[calc(1rem+env(safe-area-inset-top))] pr-[calc(4rem+env(safe-area-inset-right))] pb-4 pl-[max(1rem,env(safe-area-inset-left))] text-left sm:pl-[max(1.5rem,env(safe-area-inset-left))]"
+							>
+								<Sheet.Title
+									id={`${idPrefix}-${selectedReference ? 'reference' : 'exercise'}-title`}
+									level={3}
+									tabindex={-1}
+									class="font-display text-2xl leading-tight wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring sm:text-3xl"
+								>
+									{selectedReference?.title ?? selectedExercise?.title}
+								</Sheet.Title>
+								<Sheet.Description class={selectedReference ? 'sr-only' : undefined}>
+									{selectedReference ? 'Document du cours' : 'Exercice non noté'}
+								</Sheet.Description>
+								<Button
+									variant="ghost"
+									size="icon"
+									class="absolute top-[calc(1rem+env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] size-11 bg-secondary"
+									href={supportReturn.url}
+									onclick={onCourseLink}
+								>
+									<XIcon aria-hidden="true" />
+									<span class="sr-only">{supportReturn.label}</span>
+								</Button>
+							</Sheet.Header>
+							<div
+								class="support-panel-body min-h-0 min-w-0 overflow-y-auto overscroll-contain pt-5 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] text-base leading-relaxed sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))]"
+							>
+								{@render supportDetail(true)}
+							</div>
+						{/if}
+					</Sheet.Content>
+				</Sheet.Root>
+			{/if}
 		{:else if onlySection === 'dossiers'}
 			{@render sectionHeading(ListChecksIcon, 'Dossiers et remises')}
 			<div class="section-body">
@@ -681,85 +723,6 @@
 					{@render resourceLinks(course.resources)}
 				{:else if !course.resourceGroups.length}
 					<p class="empty-copy">Aucune ressource complémentaire n’est indiquée pour le moment.</p>
-				{/if}
-			</div>
-		{:else}
-			{@const showLesson = selectedLesson || (location.lesson === 'general' && hasGeneralNotes)}
-			{@render sectionHeading(NotebookPenIcon, 'Vu en cours / à faire', !!showLesson)}
-			<div class="section-body">
-				{#if showLesson}
-					{@const recap = selectedLesson ? courseLessonRecap(selectedLesson) : snapshot.recap}
-					{@const toDo = selectedLesson?.toDo ?? snapshot.toDo}
-					{@const [recapDocument, toDoDocument] = anchorCourseMarkdown(recap, toDo)}
-					{@const planned = selectedLesson && isUpcomingLesson(selectedLesson, renderedAt)}
-					<Button href={href({ tab: 'suivi' })} onclick={onCourseLink} variant="ghost" class="w-fit px-0">
-						<ArrowLeftIcon data-icon="inline-start" aria-hidden="true" /> Retour aux séances
-					</Button>
-					<WorkSurface element="div" padding={false} class="course-detail flex min-w-0 flex-col gap-4">
-						<h3 id={`${idPrefix}-lesson-detail-title`} tabindex="-1" class="lesson-detail-title panel-title">
-							{selectedLesson?.label ?? 'Récapitulatif général'}
-						</h3>
-						{#if selectedLesson?.startsAt}
-							<p class="text-sm text-muted-foreground">
-								{planned ? 'Prévue le ' : ''}{@render lessonDateTime(selectedLesson.startsAt)}
-							</p>
-						{/if}
-						{#if recap.trim()}{@render instructionText(recapDocument, planned ? 'Programme' : 'Vu en cours')}{/if}
-						{#if toDo.trim()}{@render instructionText(toDoDocument, 'À faire')}{/if}
-						{#if selectedLesson}{@render crossLinks(references.lessonLinks?.[selectedLesson.id])}{/if}
-						{#if lessonExercises.length}
-							<section class="flex flex-col gap-2">
-								<h4 class="item-title">Ateliers de cette séance</h4>
-								<ul class="flex flex-col gap-1">
-									{#each lessonExercises as exercise (exercise.id)}
-										<li>
-											<Button
-												href={href({ tab: 'supports', exercise: exercise.id })}
-												onclick={onCourseLink}
-												variant="link"
-												class="min-h-11 px-0 text-left underline underline-offset-4">{exercise.title}</Button
-											>
-										</li>
-									{/each}
-								</ul>
-							</section>
-						{/if}
-					</WorkSurface>
-				{:else if course.lessons.length || hasGeneralNotes}
-					<div class="lesson-grid">
-						{#each course.lessons as note, index (note.id)}
-							<ContentCard
-								kind="link"
-								id={`${idPrefix}-lesson-card-${note.id}`}
-								title={note.label}
-								tone="practice"
-								metadataAtBottom
-								href={href({ tab: 'suivi', lesson: note.id })}
-								onclick={onCourseLink}
-							>
-								{#snippet metadata()}
-									<span class="lesson-metadata">
-										<span class="tabular-nums"
-											>Séance {index + 1}{isUpcomingLesson(note, renderedAt) ? ' · Prévue' : ''}</span
-										>
-										{#if note.startsAt}{@render lessonDateTime(note.startsAt)}{/if}
-									</span>
-								{/snippet}
-							</ContentCard>
-						{/each}
-						{#if hasGeneralNotes}
-							<ContentCard
-								kind="link"
-								id={`${idPrefix}-lesson-card-general`}
-								title="Récapitulatif général"
-								tone="practice"
-								href={href({ tab: 'suivi', lesson: 'general' })}
-								onclick={onCourseLink}
-							/>
-						{/if}
-					</div>
-				{:else}
-					<p class="empty-copy">Aucun récapitulatif ni travail à faire n’est indiqué pour le moment.</p>
 				{/if}
 			</div>
 		{/if}
@@ -830,30 +793,6 @@
 		text-decoration: underline;
 		text-underline-offset: 4px;
 	}
-	.lesson-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-		grid-auto-rows: 1fr;
-		gap: 1rem;
-	}
-	.lesson-metadata {
-		display: flex;
-		flex-direction: column;
-		gap: 0 0.75rem;
-	}
-	@container card-header (min-width: 14rem) {
-		.lesson-metadata {
-			flex-direction: row;
-			flex-wrap: wrap;
-		}
-	}
-	.lesson-detail-title:focus-visible {
-		outline: 2px solid var(--ring);
-		outline-offset: 2px;
-	}
-	.lesson-detail-title {
-		overflow-wrap: anywhere;
-	}
 	.deadlines {
 		display: flex;
 		flex-direction: column;
@@ -889,11 +828,14 @@
 		gap: 1rem;
 	}
 	.course-section-heading {
+		font: 450 clamp(1.8rem, 2.5vw, 2.7rem)/1.12 var(--font-display, var(--font-ui));
+		letter-spacing: -0.025em;
 		display: flex;
 		align-items: baseline;
 		gap: 0.75rem;
 	}
 	.course-section-heading :global(svg) {
+		display: none;
 		width: var(--icon-size);
 		height: var(--icon-size);
 		flex-shrink: 0;
@@ -911,7 +853,7 @@
 		margin-top: 0.75rem;
 	}
 	.instruction-copy {
-		color: color-mix(in oklch, var(--foreground) 75%, var(--muted-foreground));
+		color: var(--foreground);
 		min-width: 0;
 		font-weight: 400;
 		text-wrap: pretty;
@@ -1025,7 +967,6 @@
 		margin-block-start: 0.25rem;
 	}
 	.course-section h2,
-	.lesson-detail-title,
 	.layout-summary {
 		scroll-margin-block-start: 1.5rem;
 	}
@@ -1049,5 +990,50 @@
 		.inline-resource:hover {
 			text-decoration-thickness: 2px;
 		}
+	}
+
+	.exercise-detail {
+		--exercise-inset: min(1.25rem, 4.5vw);
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+		max-width: var(--reading-measure);
+	}
+	.exercise-detail :global(.exercise-return) {
+		margin-inline-start: var(--exercise-inset);
+		padding-inline: 0;
+	}
+	.exercise-detail :global(.course-detail) {
+		padding: 1.15rem var(--exercise-inset);
+	}
+	.exercise-heading {
+		display: grid;
+		gap: 0.35rem;
+		padding-block-end: 0.85rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.exercise-heading h3 {
+		font-family: var(--font-display, var(--font-ui));
+		font-size: clamp(1.45rem, 2.1vw, 2.05rem);
+		font-weight: 500;
+		line-height: 1.2;
+	}
+	.exercise-detail :global(.exercise-block) {
+		margin-block-start: 1.25rem;
+	}
+	.exercise-detail :global(.exercise-tab-panel) {
+		padding-block-start: 0.85rem;
+	}
+	.exercise-detail :global(.course-markdown) {
+		gap: 0.9rem;
+	}
+
+	.support-panel-body :global(.course-detail) {
+		border: 0;
+		background: transparent;
+		padding: 0;
+	}
+	.support-panel-body :global(.exercise-block:first-child) {
+		margin-block-start: 0;
 	}
 </style>

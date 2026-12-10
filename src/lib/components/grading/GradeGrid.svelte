@@ -2,6 +2,9 @@
 	import { tick } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { page } from '$app/state';
+	import GradeDecision from './GradeDecision.svelte';
+	import AnnualGradePolicy from './AnnualGradePolicy.svelte';
+	import CorrectionQueue from './CorrectionQueue.svelte';
 	import GradeExport from './GradeExport.svelte';
 	import ModulePageNavigation from '#lib/components/teaching/ModulePageNavigation.svelte';
 	import StudentGradeSummary from './StudentGradeSummary.svelte';
@@ -44,6 +47,16 @@
 	const activeFilterCount = $derived(Number(Boolean(search)) + Number(filter !== 'all'));
 	// Kit 3 keeps page.url on the loaded page during shallow student selection.
 	const selectionUrl = $derived(page.shallow?.url ?? page.url);
+	const view = $derived(selectionUrl.searchParams.get('vue') ?? 'etudiants');
+	const viewHref = (mode: string, assessmentId?: string) => {
+		const query = new SvelteURLSearchParams(selectionUrl.search);
+		query.delete('etudiant');
+		if (mode === 'etudiants') query.delete('vue');
+		else query.set('vue', mode);
+		if (assessmentId) query.set('evaluation', assessmentId);
+		else query.delete('evaluation');
+		return (resolve('/enseignant/notation') + '?' + query) as ResolvedPathname;
+	};
 	const selectedId = $derived(selectionUrl.searchParams.get('etudiant'));
 	let pending = $state(false);
 	let errorMessage = $state('');
@@ -79,7 +92,13 @@
 	const calculatedStudents = $derived(
 		(rubric ? data.students : []).map((student) => ({
 			student,
-			calculation: calculateStudent(rubric?.assessments ?? [], rubric?.results ?? [], student, context?.deadlines)
+			calculation: calculateStudent(
+				rubric?.assessments ?? [],
+				rubric?.results ?? [],
+				student,
+				context?.deadlines,
+				context?.latenessPolicy
+			)
 		}))
 	);
 	const filtered = $derived(
@@ -309,7 +328,6 @@
 		<header class="grading-heading flex flex-wrap items-start justify-between gap-4">
 			<div class="flex min-w-0 flex-col gap-2">
 				<h1 class="page-title">Notation</h1>
-				<p class="text-sm text-muted-foreground">Consultez les notes et ouvrez une correction.</p>
 			</div>
 			<Button
 				variant="outline"
@@ -336,28 +354,7 @@
 	{:else}
 		{@render gridHeading()}
 	{/if}
-	{#if completeContext}
-		<div class="grading-identity flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-			<div class="min-w-0 flex-1">
-				<p class="font-semibold wrap-anywhere">{data.rubric?.module.title}</p>
-				<p class="text-sm wrap-anywhere text-muted-foreground">
-					{context?.className}
-				</p>
-			</div>
-			<Button
-				id="grading-context-toggle"
-				type="button"
-				variant="ghost"
-				class="mobile-control min-h-11 whitespace-normal"
-				aria-label="Changer le contexte"
-				aria-expanded={contextExpanded}
-				aria-controls="grading-context-controls"
-				onclick={toggleContext}
-			>
-				Changer<ChevronDownIcon data-icon="inline-end" />
-			</Button>
-		</div>
-	{/if}
+
 	{#if errorMessage}<Alert.Root variant="destructive"
 			><CircleAlertIcon aria-hidden="true" /><Alert.Title>Grille indisponible</Alert.Title><Alert.Description
 				>{errorMessage}</Alert.Description
@@ -369,6 +366,28 @@
 	<div class="grading-workbench">
 		{#if data.academicYear}
 			<aside class="grading-scope" aria-label="Classe de travail et export">
+				{#if completeContext}
+					<div class="grading-identity flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+						<div class="min-w-0 flex-1">
+							<p class="font-semibold wrap-anywhere">{data.rubric?.module.title}</p>
+							<p class="text-sm wrap-anywhere text-muted-foreground">
+								{context?.className}
+							</p>
+						</div>
+						<Button
+							id="grading-context-toggle"
+							type="button"
+							variant="ghost"
+							class="mobile-control min-h-11 whitespace-normal"
+							aria-label="Changer le contexte"
+							aria-expanded={contextExpanded}
+							aria-controls="grading-context-controls grading-decisions"
+							onclick={toggleContext}
+						>
+							Changer<ChevronDownIcon data-icon="inline-end" />
+						</Button>
+					</div>
+				{/if}
 				<section
 					id="grading-context-controls"
 					class="context-controls"
@@ -422,8 +441,15 @@
 					</Field.FieldGroup>
 				</section>
 				{#if rubric && data.contextId}{#key data.contextId}<GradeExport {data} compact />{/key}{/if}
+				<div id="grading-decisions" class="grading-decisions" data-expanded={contextExpanded || !completeContext}>
+					{#if rubric && data.contextId}{#key data.contextId}<GradeDecision {data} />{/key}{/if}
+					{#if context && !data.finalization?.finalizedAt}{#key context.academicYear}<AnnualGradePolicy
+								year={context.academicYear}
+								initial={context.latenessPolicy}
+							/>{/key}{/if}
+				</div>
 				{#if rubric && context}
-					<section aria-labelledby="grading-orals-title" class="grid min-w-0 gap-2">
+					<section aria-labelledby="grading-orals-title" class="oral-links grid min-w-0 gap-2">
 						<h2 id="grading-orals-title" class="text-sm font-semibold">Soutenance</h2>
 						{#each oralAssessments as oral (oral.id)}
 							<Button
@@ -524,188 +550,210 @@
 					></Empty.Root
 				>
 			{:else}
-				<div class="class-tools flex min-w-0 flex-col gap-3">
-					<div class="desktop-filters">{@render filterControls('desktop')}</div>
-					<div class="flex flex-wrap items-center justify-between gap-3">
-						<div class="flex min-w-0 flex-col gap-1">
-							<h2 id="student-list-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h2>
-							<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-								{filtered.length} / {data.students.length} étudiant{data.students.length > 1 ? 's' : ''} ·
-								{completeCount}
-								résultat{completeCount > 1 ? 's complets' : ' complet'}
-							</p>
-						</div>
-						<Sheet.Root bind:open={filtersOpen}>
-							<Sheet.Trigger>
-								{#snippet child({ props })}
-									<Button
-										{...props}
-										id="grading-filter-trigger"
-										variant="outline"
-										class="mobile-control min-h-11"
-										aria-label="Filtrer les étudiants"
-									>
-										<SlidersHorizontalIcon data-icon="inline-start" />Filtrer{activeFilterCount
-											? ` (${activeFilterCount})`
-											: ''}
-									</Button>
-								{/snippet}
-							</Sheet.Trigger>
-							<Sheet.Content
-								side="bottom"
-								class="grade-filter-sheet max-h-dvh min-h-0 motion-reduce:animate-none motion-reduce:transition-none"
-								onCloseAutoFocus={closeFiltersFocus}
-							>
-								<Sheet.Header class="shrink-0 pr-16">
-									<Sheet.Title>Filtrer les étudiants</Sheet.Title>
-									<Sheet.Description>Les résultats se mettent à jour pendant la saisie.</Sheet.Description>
-								</Sheet.Header>
-								<div class="min-h-0 overflow-y-auto overscroll-contain px-6 py-2">
-									{@render filterControls('mobile')}
-								</div>
-								<Sheet.Footer class="shrink-0">
-									<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-										{filtered.length} / {data.students.length} étudiants
-									</p>
-									<Sheet.Close>
-										{#snippet child({ props })}
-											<Button {...props} class="min-h-11">Voir les résultats</Button>
-										{/snippet}
-									</Sheet.Close>
-								</Sheet.Footer>
-							</Sheet.Content>
-						</Sheet.Root>
-					</div>
-					{#if activeFilterCount}
-						<div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-							<p class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
-								{search ? `Recherche : « ${search} »` : ''}{search && filter !== 'all' ? ' · ' : ''}{filter !== 'all'
-									? filterLabels[filter]
-									: ''}
-							</p>
-							{#if filtered.length > 0}
-								<Button type="button" variant="ghost" class="min-h-11 whitespace-normal" onclick={resetFilters}
-									>Réinitialiser les filtres</Button
-								>
-							{/if}
-						</div>
-					{/if}
-				</div>
-				<div class="results-layout">
-					<section class="roster-pane min-w-0" aria-labelledby="student-list-title">
-						{#if filtered.length === 0}<Empty.Root
-								><Empty.Header
-									><Empty.Title>Aucun étudiant trouvé</Empty.Title><Empty.Description
-										>Modifiez la recherche ou le filtre pour retrouver un étudiant.</Empty.Description
-									></Empty.Header
-								><Empty.Content
-									><Button type="button" variant="outline" class="min-h-11" onclick={resetFilters}
-										>Réinitialiser les filtres</Button
-									></Empty.Content
-								></Empty.Root
-							>
-						{:else}
-							<div class="desktop-grid overflow-hidden">
-								<Table.Root
-									><Table.Caption class="sr-only"
-										>Résultats du module. Sélectionnez un étudiant pour afficher son bilan.</Table.Caption
-									><Table.Header
-										><Table.Row
-											><Table.Head>Étudiant</Table.Head>{#each rubric.results as result (result.id)}<Table.Head
-													>{result.title}</Table.Head
-												>{/each}<Table.Head>État</Table.Head></Table.Row
-										></Table.Header
-									><Table.Body
-										>{#each filtered as item (item.student.id)}<Table.Row
-												class="cursor-pointer focus-within:bg-muted"
-												data-selected={selected?.student.id === item.student.id}
-												onclick={(event) => selectStudentFromRow(event, item.student.id)}
-												><Table.Cell
-													><Button
-														type="button"
-														variant="ghost"
-														class="min-h-11 max-w-full justify-start text-left whitespace-normal"
-														aria-pressed={selected?.student.id === item.student.id}
-														aria-controls="selected-student-summary"
-														data-student-id={item.student.id}
-														onclick={() => selectStudent(item.student.id)}>{item.student.name}</Button
-													></Table.Cell
-												>{#each rubric.results as result (result.id)}<Table.Cell class="tabular-nums"
-														>{resultLabel(item.calculation.results[result.id])}</Table.Cell
-													>{/each}<Table.Cell
-													><Badge variant={item.calculation.complete ? 'outline' : 'secondary'}
-														>{item.calculation.complete ? 'Complet' : 'En attente'}</Badge
-													></Table.Cell
-												></Table.Row
-											>{/each}</Table.Body
-									></Table.Root
-								>
+				<nav aria-label="Modes de notation" class="grade-modes">
+					{#each [['etudiants', 'Par étudiant'], ['evaluations', 'Par évaluation'], ['blocages', 'Blocages d’export']] as mode (mode[0])}
+						<Button
+							href={viewHref(mode[0])}
+							variant={view === mode[0] ? 'secondary' : 'ghost'}
+							aria-current={view === mode[0] ? 'page' : undefined}>{mode[1]}</Button
+						>
+					{/each}
+				</nav>
+				{#if view === 'evaluations' || view === 'blocages'}
+					<CorrectionQueue
+						grid={data}
+						mode={view}
+						assessmentId={selectionUrl.searchParams.get('evaluation')}
+						onassessment={(id) => goto(viewHref('evaluations', id))}
+					/>
+				{:else}
+					<div class="class-tools flex min-w-0 flex-col gap-3">
+						<div class="flex flex-wrap items-center justify-between gap-3">
+							<div class="flex min-w-0 flex-col gap-1">
+								<h2 id="student-list-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h2>
+								<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
+									{filtered.length} / {data.students.length} étudiant{data.students.length > 1 ? 's' : ''} ·
+									{completeCount}&nbsp;résultat{completeCount > 1 ? 's complets' : ' complet'}
+								</p>
 							</div>
-							<div class="mobile-grid flex flex-col">
-								{#each filtered as item (item.student.id)}
-									<!-- The named button remains the keyboard control; the row adds a larger pointer target. -->
-									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-									<div
-										class="student-row flex min-w-0 cursor-pointer flex-col gap-1 border-b py-2 focus-within:bg-muted hover:bg-muted"
-										data-selected={selected?.student.id === item.student.id}
-										onclick={(event) => selectStudentFromRow(event, item.student.id)}
+							<Sheet.Root bind:open={filtersOpen}>
+								<Sheet.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											id="grading-filter-trigger"
+											variant="outline"
+											class="mobile-control min-h-11"
+											aria-label="Filtrer les étudiants"
+										>
+											<SlidersHorizontalIcon data-icon="inline-start" />Filtrer{activeFilterCount
+												? ` (${activeFilterCount})`
+												: ''}
+										</Button>
+									{/snippet}
+								</Sheet.Trigger>
+								<Sheet.Content
+									side="bottom"
+									class="grade-filter-sheet max-h-dvh min-h-0 motion-reduce:animate-none motion-reduce:transition-none"
+									onCloseAutoFocus={closeFiltersFocus}
+								>
+									<Sheet.Header class="shrink-0 pr-16">
+										<Sheet.Title>Filtrer les étudiants</Sheet.Title>
+										<Sheet.Description>Les résultats se mettent à jour pendant la saisie.</Sheet.Description>
+									</Sheet.Header>
+									<div class="min-h-0 overflow-y-auto overscroll-contain px-6 py-2">
+										{@render filterControls('mobile')}
+									</div>
+									<Sheet.Footer class="shrink-0">
+										<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
+											{filtered.length} / {data.students.length} étudiants
+										</p>
+										<Sheet.Close>
+											{#snippet child({ props })}
+												<Button {...props} class="min-h-11">Voir les résultats</Button>
+											{/snippet}
+										</Sheet.Close>
+									</Sheet.Footer>
+								</Sheet.Content>
+							</Sheet.Root>
+						</div>
+						<div class="desktop-filters">{@render filterControls('desktop')}</div>
+						{#if activeFilterCount}
+							<div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+								<p class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
+									{search ? `Recherche : « ${search} »` : ''}{search && filter !== 'all' ? ' · ' : ''}{filter !== 'all'
+										? filterLabels[filter]
+										: ''}
+								</p>
+								{#if filtered.length > 0}
+									<Button type="button" variant="ghost" class="min-h-11 whitespace-normal" onclick={resetFilters}
+										>Réinitialiser les filtres</Button
 									>
-										<div class="flex min-w-0 items-center gap-1 pr-2">
-											<Button
-												type="button"
-												variant="ghost"
-												class="h-auto min-h-11 min-w-0 flex-1 justify-start text-left whitespace-normal"
-												aria-pressed={selected?.student.id === item.student.id}
-												aria-controls="selected-student-summary"
-												data-student-id={item.student.id}
-												onclick={() => selectStudent(item.student.id)}
-												><span class="min-w-0 wrap-anywhere">{item.student.name}</span><ChevronRightIcon
-													data-icon="inline-end"
-												/></Button
-											>
-											<Badge variant={item.calculation.complete ? 'outline' : 'secondary'}>
-												{item.calculation.complete ? 'Complet' : 'En attente'}
-											</Badge>
-										</div>
-										<dl class="flex min-w-0 flex-wrap gap-x-4 gap-y-1 px-3 pb-1">
-											{#each rubric.results as result (result.id)}<div
-													class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
-												>
-													<dt class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
-														{result.title}
-													</dt>
-													<dd class="text-sm tabular-nums">
-														{resultLabel(item.calculation.results[result.id])}
-													</dd>
-												</div>{/each}
-										</dl>
-									</div>{/each}
+								{/if}
 							</div>
 						{/if}
-						{#if rubric.results.length === 0}<p class="mt-3 text-sm text-muted-foreground">
-								Aucun résultat de module défini. Consultez les évaluations dans le bilan de chaque étudiant.
-							</p>{/if}
-					</section>
-					{#if selected}<aside
-							id="selected-student-summary"
-							tabindex="-1"
-							class="student-summary flex min-w-0 flex-col gap-5"
-							aria-label={`Bilan de ${selected.student.name}`}
-						>
-							<Button type="button" variant="ghost" class="mobile-control min-h-11 self-start" onclick={returnToClass}>
-								<ArrowLeftIcon data-icon="inline-start" />Retour à la classe
-							</Button>
+					</div>
+					<div class="results-layout">
+						<section class="roster-pane min-w-0" aria-labelledby="student-list-title">
+							{#if filtered.length === 0}<Empty.Root
+									><Empty.Header
+										><Empty.Title>Aucun étudiant trouvé</Empty.Title><Empty.Description
+											>Modifiez la recherche ou le filtre pour retrouver un étudiant.</Empty.Description
+										></Empty.Header
+									><Empty.Content
+										><Button type="button" variant="outline" class="min-h-11" onclick={resetFilters}
+											>Réinitialiser les filtres</Button
+										></Empty.Content
+									></Empty.Root
+								>
+							{:else}
+								<div class="desktop-grid overflow-hidden">
+									<Table.Root
+										><Table.Caption class="sr-only"
+											>Résultats du module. Sélectionnez un étudiant pour afficher son bilan.</Table.Caption
+										><Table.Header
+											><Table.Row
+												><Table.Head>Étudiant</Table.Head>{#each rubric.results as result (result.id)}<Table.Head
+														>{result.title}</Table.Head
+													>{/each}<Table.Head>État</Table.Head></Table.Row
+											></Table.Header
+										><Table.Body
+											>{#each filtered as item (item.student.id)}<Table.Row
+													class="cursor-pointer focus-within:bg-muted"
+													data-selected={selected?.student.id === item.student.id}
+													onclick={(event) => selectStudentFromRow(event, item.student.id)}
+													><Table.Cell
+														><Button
+															type="button"
+															variant="ghost"
+															class="min-h-11 max-w-full justify-start text-left whitespace-normal"
+															aria-pressed={selected?.student.id === item.student.id}
+															aria-controls="selected-student-summary"
+															data-student-id={item.student.id}
+															onclick={() => selectStudent(item.student.id)}>{item.student.name}</Button
+														></Table.Cell
+													>{#each rubric.results as result (result.id)}<Table.Cell class="tabular-nums"
+															>{resultLabel(item.calculation.results[result.id])}</Table.Cell
+														>{/each}<Table.Cell
+														><Badge variant={item.calculation.complete ? 'outline' : 'secondary'}
+															>{item.calculation.complete ? 'Complet' : 'En attente'}</Badge
+														></Table.Cell
+													></Table.Row
+												>{/each}</Table.Body
+										></Table.Root
+									>
+								</div>
+								<div class="mobile-grid flex flex-col">
+									{#each filtered as item (item.student.id)}
+										<!-- The named button remains the keyboard control; the row adds a larger pointer target. -->
+										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+										<div
+											class="student-row flex min-w-0 cursor-pointer flex-col gap-1 border-b py-2 focus-within:bg-muted hover:bg-muted"
+											data-selected={selected?.student.id === item.student.id}
+											onclick={(event) => selectStudentFromRow(event, item.student.id)}
+										>
+											<div class="flex min-w-0 items-center gap-1 pr-2">
+												<Button
+													type="button"
+													variant="ghost"
+													class="h-auto min-h-11 min-w-0 flex-1 justify-start text-left whitespace-normal"
+													aria-pressed={selected?.student.id === item.student.id}
+													aria-controls="selected-student-summary"
+													data-student-id={item.student.id}
+													onclick={() => selectStudent(item.student.id)}
+													><span class="min-w-0 wrap-anywhere">{item.student.name}</span><ChevronRightIcon
+														data-icon="inline-end"
+													/></Button
+												>
+												<Badge variant={item.calculation.complete ? 'outline' : 'secondary'}>
+													{item.calculation.complete ? 'Complet' : 'En attente'}
+												</Badge>
+											</div>
+											<dl class="flex min-w-0 flex-wrap gap-x-4 gap-y-1 px-3 pb-1">
+												{#each rubric.results as result (result.id)}<div
+														class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
+													>
+														<dt class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
+															{result.title}
+														</dt>
+														<dd class="text-sm tabular-nums">
+															{resultLabel(item.calculation.results[result.id])}
+														</dd>
+													</div>{/each}
+											</dl>
+										</div>{/each}
+								</div>
+							{/if}
+							{#if rubric.results.length === 0}<p class="mt-3 text-sm text-muted-foreground">
+									Aucun résultat de module défini. Consultez les évaluations dans le bilan de chaque étudiant.
+								</p>{/if}
+						</section>
+						{#if selected}<aside
+								id="selected-student-summary"
+								tabindex="-1"
+								class="student-summary flex min-w-0 flex-col gap-5"
+								aria-label={`Bilan de ${selected.student.name}`}
+							>
+								<Button
+									type="button"
+									variant="ghost"
+									class="mobile-control min-h-11 self-start"
+									onclick={returnToClass}
+								>
+									<ArrowLeftIcon data-icon="inline-start" />Retour à la classe
+								</Button>
 
-							<StudentGradeSummary
-								{rubric}
-								student={selected.student}
-								calculation={selected.calculation}
-								contextId={data.contextId}
-								correctionHref={correctionLink(selected.student.id)}
-								{resultLabel}
-							/>
-						</aside>{/if}
-				</div>
+								<StudentGradeSummary
+									{rubric}
+									student={selected.student}
+									calculation={selected.calculation}
+									contextId={data.contextId}
+									correctionHref={correctionLink(selected.student.id)}
+									{resultLabel}
+								/>
+							</aside>{/if}
+					</div>
+				{/if}
 			{/if}
 		</div>
 	</div>
@@ -719,13 +767,17 @@
 	}
 	.grading-scope {
 		min-width: 0;
-		background: var(--muted);
-		border-radius: var(--radius);
+	}
+	.grading-decisions {
+		padding-inline: 1.25rem;
+	}
+	.grading-scope :global(#grading-orals-title + a) {
+		margin-inline: 1.25rem;
+		margin-bottom: 0.75rem;
 	}
 	.grading-register {
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
 		min-width: 0;
 	}
 	.grading-scope :global(.grade-export) {
@@ -744,14 +796,7 @@
 		padding-top: 0.75rem;
 	}
 	.roster-pane {
-		border-radius: var(--radius);
-		background: var(--card);
 		overflow: hidden;
-	}
-	.student-summary {
-		padding: 1.25rem;
-		border-radius: var(--radius);
-		background: var(--card);
 	}
 
 	.student-row {
@@ -825,8 +870,8 @@
 		font-size: 1rem;
 	}
 	@media (max-width: 63.99rem) {
-		.grade-grid[data-detail-open='true'] .grading-heading p,
 		.context-controls[data-expanded='false'],
+		.grading-decisions[data-expanded='false'],
 		.grade-grid[data-detail-open='true'] .class-tools,
 		.grade-grid[data-detail-open='true'] .roster-pane,
 		.grade-grid[data-detail-open='false'] .student-summary {
@@ -856,12 +901,9 @@
 			grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.5fr);
 		}
 		.results-layout {
-			grid-template-columns: minmax(0, 1fr) minmax(16rem, 0.75fr);
-			gap: 1.5rem;
 			align-items: start;
 		}
 		.student-summary {
-			padding: 1.25rem;
 			position: sticky;
 			top: 5rem;
 		}
@@ -892,6 +934,175 @@
 		.grade-grid :global([data-slot='native-select']),
 		.grade-grid :global([data-slot='input']) {
 			font-size: 1rem;
+		}
+	}
+
+	.grading-heading h1 {
+		font: 650 clamp(2rem, 3.5vw, 3.5rem)/1.08 var(--font-ui);
+		letter-spacing: -0.036em;
+	}
+	.grading-scope {
+		border-block: 1px solid var(--border);
+		padding-block: 0.75rem;
+	}
+	.grading-identity,
+	.roster-pane,
+	.student-summary {
+		background: transparent;
+		border-radius: 0;
+	}
+	.context-controls,
+	.grading-decisions,
+	.grading-scope :global(.grade-export) {
+		padding: 0.55rem 0;
+	}
+	.grading-scope :global(#grading-orals-title) {
+		padding-inline: 0;
+	}
+	.grading-scope :global(#grading-orals-title + a) {
+		margin: 0;
+	}
+	.grading-register {
+		gap: 1.15rem;
+	}
+	.grade-modes {
+		display: flex;
+		flex-wrap: wrap;
+		border-bottom: 1px solid var(--border);
+		gap: 0.15rem 0.4rem;
+	}
+	.grade-modes :global(a) {
+		border: 0;
+		border-bottom: 2px solid transparent;
+		border-radius: 0;
+		background: transparent;
+		box-shadow: none;
+		padding-inline: 0.65rem;
+	}
+	.grade-modes :global(a[aria-current='page']) {
+		border-bottom-color: var(--primary);
+		color: var(--foreground);
+		font-weight: 650;
+	}
+	.roster-pane,
+	.student-summary {
+		border-top: 1px solid var(--border);
+	}
+	.class-tools :global(#student-list-title) {
+		font: 620 clamp(1.3rem, 2vw, 1.8rem)/1.2 var(--font-ui);
+	}
+	@media (min-width: 64rem) {
+		.grading-scope {
+			display: grid;
+			grid-template-columns: minmax(0, 1.3fr) minmax(14rem, 0.7fr);
+			grid-template-areas: 'context decisions' 'export oral';
+			column-gap: clamp(2rem, 4vw, 5rem);
+			align-items: start;
+		}
+		.context-controls {
+			grid-area: context;
+		}
+		.grading-decisions {
+			grid-area: decisions;
+			display: grid;
+			gap: 0.12rem;
+		}
+		.oral-links {
+			grid-area: oral;
+			display: flex;
+			align-items: baseline;
+			flex-wrap: wrap;
+			gap: 0.5rem;
+		}
+		.grading-scope :global(.grade-export) {
+			grid-area: export;
+		}
+		.grade-grid :global(.grid-filters) {
+			grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
+		}
+		.class-tools {
+			display: grid;
+			grid-template-columns: minmax(12rem, 0.64fr) minmax(0, 1.36fr);
+			align-items: end;
+			gap: 1.25rem;
+		}
+		.class-tools > :nth-child(3) {
+			grid-column: 1/-1;
+		}
+		.results-layout {
+			grid-template-columns: minmax(0, 1.55fr) minmax(16rem, 0.7fr);
+			gap: clamp(2rem, 4vw, 5rem);
+		}
+		.student-summary {
+			padding: 1rem 0;
+		}
+	}
+	.grading-scope {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--card);
+		padding: 0.7rem 1rem;
+	}
+	.roster-pane {
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.student-summary {
+		padding: 1rem;
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+	}
+	.grade-modes {
+		padding: 0;
+	}
+	@media (max-width: 63.99rem) {
+		.grade-grid {
+			gap: 0.9rem;
+		}
+		.grading-heading {
+			align-items: center;
+			gap: 0.3rem 0.6rem;
+		}
+		.grading-heading h1 {
+			font-size: clamp(1.7rem, 5vw, 2.1rem);
+		}
+		.grading-identity {
+			padding: 0 0 0.4rem;
+			border-bottom: 1px solid var(--border);
+		}
+		.grading-workbench,
+		.grading-register {
+			gap: 0.85rem;
+		}
+		.grading-scope :global(.grade-export) {
+			padding: 0.35rem 0;
+		}
+		.oral-links {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: baseline;
+			gap: 0.25rem 0.55rem;
+		}
+		.grade-modes {
+			display: grid;
+			grid-auto-flow: column;
+			grid-auto-columns: minmax(0, auto);
+			gap: 0;
+		}
+		.grade-modes :global(a) {
+			padding-inline: 0.25rem;
+			line-height: 1.15;
+			overflow-wrap: anywhere;
+			text-align: center;
+		}
+		.class-tools {
+			padding-top: 0;
+		}
+		.class-tools > :first-child {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
 		}
 	}
 </style>

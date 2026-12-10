@@ -11,13 +11,15 @@ import {
 	type QuizQuestion
 } from './quiz-content.js';
 
+export const quizRosterLimit = 200;
+
 export const quizRoomOpenSchema = z
 	.strictObject({
 		id: idSchema,
 		quizId: idSchema,
 		expectedQuizRevision: z.int().positive(),
 		sourceRunId: idSchema.optional(),
-		participantIds: z.array(idSchema).min(1).max(200).optional()
+		participantIds: z.array(idSchema).min(1).max(quizRosterLimit).optional()
 	})
 	.superRefine((input, context) => {
 		if (
@@ -39,7 +41,7 @@ const rosterEntrySchema = z.strictObject({
 const rosterSchema = z
 	.array(rosterEntrySchema)
 	.min(1)
-	.max(200)
+	.max(quizRosterLimit)
 	.refine(
 		(roster) => new Set(roster.map((entry) => entry.id)).size === roster.length,
 		'La liste des étudiants contient un doublon.'
@@ -78,7 +80,7 @@ export const quizStartReviewSchema = z.strictObject({
 	revision: z.int().nonnegative(),
 	participantIds: z
 		.array(idSchema)
-		.max(200)
+		.max(quizRosterLimit)
 		.refine((ids) => new Set(ids).size === ids.length)
 });
 const startCommand = z.strictObject({
@@ -136,6 +138,7 @@ export const quizSessionCommandSchema = z.discriminatedUnion('type', [
 	z.strictObject({ ...commandFields, type: z.literal('disconnect') }),
 	startCommand,
 	removeLobbyCommand,
+	z.strictObject({ ...commandFields, type: z.literal('replace_device'), participantId: idSchema }),
 	z.strictObject({
 		...commandFields,
 		type: z.literal('set_roster'),
@@ -159,6 +162,7 @@ export const quizSessionCommandSchema = z.discriminatedUnion('type', [
 	addTimeCommand,
 	interruptCommand,
 	closeCommand,
+	z.strictObject({ ...commandFields, type: z.literal('abandon_lobby') }),
 	z.strictObject({
 		...commandFields,
 		type: z.literal('report_incident'),
@@ -298,12 +302,14 @@ const requireStatus = (state: QuizSessionState, status: QuizSessionStatus) => {
 const teacherCommands = new Set<QuizSessionCommand['type']>([
 	'start',
 	'remove_lobby',
+	'replace_device',
 	'set_roster',
 	'remove_expected',
 	'admit_late',
 	'add_time',
 	'interrupt',
-	'close'
+	'close',
+	'abandon_lobby'
 ]);
 const authorize = (state: QuizSessionState, actor: QuizSessionActor, command: QuizSessionCommand) => {
 	if ((actor.kind === 'teacher') !== teacherCommands.has(command.type))
@@ -401,10 +407,15 @@ const buildQuizSession = (input: QuizSessionCreate): QuizSessionState => ({
 
 export const createQuizSession = (value: QuizSessionCreate) => buildQuizSession(parse(quizSessionCreateSchema, value));
 
+export const createEmptyQuizLobby = (input: QuizLobbyRetirement): QuizSessionState => ({
+	...buildQuizSession({ ...input, roster: [] }),
+	sourceSessionId: input.sourceSessionId
+});
+
 const getRosterRevision = (state: QuizSessionState) => state.rosterRevision ?? state.revision;
 
 export const retireEmptyQuizLobby = (state: QuizSessionState | undefined, input: QuizLobbyRetirement, now: number) => {
-	const lobby = state ?? { ...buildQuizSession({ ...input, roster: [] }), sourceSessionId: input.sourceSessionId };
+	const lobby = state ?? createEmptyQuizLobby(input);
 	if (lobby.status !== 'lobby' || lobby.participants.length || lobby.excludedParticipants.length) return lobby;
 	const at = serverInstant(lobby, now);
 	return {
@@ -628,14 +639,16 @@ const joinParticipant = (state: QuizSessionState, actor: ParticipantActor, recon
 	const participant = requireParticipant(state, actor.participantId);
 	if (!reconnect) {
 		if (state.status === 'closed') fail('invalid_state', 'Cette session est clôturée.');
+		const resume = participant.status === 'active' && participant.credentialHash === null;
 		if (
+			!resume &&
 			participant.status !== 'not_joined' &&
 			participant.status !== 'lobby' &&
 			participant.status !== 'awaiting_admission'
 		)
 			fail('invalid_state', 'Cet accès doit reprendre la tentative existante.');
 		participant.credentialHash = actor.credentialHash;
-		participant.status = state.status === 'lobby' ? 'lobby' : 'awaiting_admission';
+		if (!resume) participant.status = state.status === 'lobby' ? 'lobby' : 'awaiting_admission';
 	}
 	if (state.participants.some((other) => other.id !== participant.id && other.connectionId === actor.connectionId))
 		fail('connection_conflict', 'Cette connexion est déjà liée à un autre étudiant.');
@@ -646,6 +659,15 @@ const joinParticipant = (state: QuizSessionState, actor: ParticipantActor, recon
 
 const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionCommand, now: number) => {
 	switch (command.type) {
+		case 'replace_device': {
+			const participant = requireParticipant(state, command.participantId);
+			if (state.status === 'closed' || !['active', 'not_joined'].includes(participant.status))
+				fail('invalid_state', 'Le code ne peut plus être remplacé pour cette tentative.');
+			revokeCredential(state, participant);
+			participant.credentialHash = null;
+			participant.connectionId = null;
+			return;
+		}
 		case 'remove_lobby': {
 			if (state.status === 'closed') fail('invalid_state', 'Cette session est clôturée.');
 			const participant = requireParticipant(state, command.participantId);
@@ -748,6 +770,14 @@ const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionComman
 				if (participant.startedAt !== null && participant.connected && participant.connectionId !== null)
 					participant.review = { connectionId: participant.connectionId, status: 'available' };
 			}
+			return;
+		case 'abandon_lobby':
+			if (state.status === 'closed' && state.startedAt === null) return;
+			requireStatus(state, 'lobby');
+			state.status = 'closed';
+			state.closedAt = now;
+			state.participants = [];
+			state.revokedCredentialHashes = [];
 			return;
 	}
 };

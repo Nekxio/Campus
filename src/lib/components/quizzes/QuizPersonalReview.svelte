@@ -62,7 +62,7 @@
 />
 
 <section aria-labelledby="quiz-review-title" class="quiz-review mx-auto flex max-w-3xl min-w-0 flex-col gap-8">
-	<header class="border-b pb-6">
+	<header class="review-heading">
 		<h2
 			id="quiz-review-title"
 			tabindex="-1"
@@ -70,16 +70,18 @@
 		>
 			Votre correction
 		</h2>
-		<p class="mt-3 text-xl font-semibold tabular-nums">{review.points} / {review.maxPoints}</p>
-		<p class="mt-3 text-sm font-medium">
-			Temps de consultation restant <span
-				class="ml-2 tabular-nums"
-				role="timer"
-				aria-label={`Temps de consultation restant : ${formatDurationSeconds(remainingSeconds)}`}
-				>{formatDurationSeconds(remainingSeconds)}</span
-			>
-		</p>
-		<p class="mt-1 text-sm text-muted-foreground">Retour automatique au module à la fin du temps.</p>
+		<p class="review-mark"><span>Votre résultat</span><strong>{review.points} / {review.maxPoints}</strong></p>
+		<div class="review-timing">
+			<p class="mt-3 text-sm font-medium">
+				Temps de consultation restant <span
+					class="ml-2 tabular-nums"
+					role="timer"
+					aria-label={`Temps de consultation restant : ${formatDurationSeconds(remainingSeconds)}`}
+					>{formatDurationSeconds(remainingSeconds)}</span
+				>
+			</p>
+			<p class="mt-1 text-sm text-muted-foreground">Retour automatique au module à la fin du temps.</p>
+		</div>
 		{#if review.status === 'interrupted'}<p class="mt-2 text-sm text-destructive">
 				L’enseignant a arrêté votre participation : la note de ce quiz est zéro.
 			</p>{/if}
@@ -147,6 +149,36 @@
 </section>
 
 <style>
+	.review-heading {
+		display: grid;
+		grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+		align-items: start;
+		gap: 0.85rem 1.4rem;
+		padding-bottom: 1.3rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.review-heading > h2,
+	.review-heading > p:not(.review-mark) {
+		grid-column: 1/-1;
+	}
+	.review-mark span {
+		display: block;
+		color: var(--muted-foreground);
+		font-size: 0.85rem;
+	}
+	.review-mark strong {
+		font-size: clamp(1.7rem, 3vw, 2.4rem);
+		font-variant-numeric: tabular-nums;
+	}
+	.review-timing p:first-child {
+		margin-top: 0;
+	}
+	@media (max-width: 32rem) {
+		.review-heading {
+			grid-template-columns: 1fr;
+		}
+	}
+
 	.review-option[data-correct='true'] {
 		color: var(--quiz-correct);
 		border-color: var(--quiz-correct);

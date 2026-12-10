@@ -57,6 +57,22 @@ export type QuizContent = z.infer<typeof quizContentSchema>;
 export type QuizQuestion = QuizContent['questions'][number];
 export type PublicQuizQuestion = Omit<QuizQuestion, 'correctOptionIds'>;
 
+export const copyQuizContent = (source: QuizContent, title = source.title): QuizContent => ({
+	...source,
+	title: title.slice(0, 200),
+	questions: source.questions.map((question) => {
+		const options = question.options.map((option) => ({ ...option, id: crypto.randomUUID() }));
+		return {
+			...question,
+			id: crypto.randomUUID(),
+			options,
+			correctOptionIds: options.flatMap((option, index) =>
+				question.correctOptionIds.includes(question.options[index].id) ? [option.id] : []
+			)
+		};
+	})
+});
+
 export const quizAnswersSchema = z
 	.array(
 		z.strictObject({
@@ -187,9 +203,9 @@ const quizReferences = {
 	id: idSchema,
 	moduleId: idSchema,
 	contextId: idSchema,
-	lessonId: idSchema,
-	assessmentId: idSchema,
-	lineId: idSchema
+	lessonId: idSchema.nullable().default(null),
+	assessmentId: idSchema.nullable().default(null),
+	lineId: idSchema.nullable().default(null)
 };
 export const quizDraftWriteSchema = z.strictObject({
 	...quizReferences,
@@ -222,6 +238,17 @@ export const quizDraftReceiptSchema = z.strictObject({
 	revision: z.int().positive()
 });
 export type QuizDraftReceipt = z.infer<typeof quizDraftReceiptSchema>;
+
+export const quizLineBindingSchema = z.strictObject({
+	quizId: idSchema,
+	moduleId: idSchema,
+	expectedRevision: z.int().positive(),
+	requestId: idSchema,
+	expectedRubricRevision: z.int().positive(),
+	assessmentId: idSchema.nullable(),
+	lineId: idSchema.nullable()
+});
+export type QuizLineBinding = z.infer<typeof quizLineBindingSchema>;
 
 export const quizArchiveSchema = z.strictObject({
 	id: idSchema,
