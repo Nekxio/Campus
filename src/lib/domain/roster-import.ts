@@ -29,7 +29,7 @@ export const studentRosterMarker = (id: string) => {
 	}
 	return `${marker.slice(0, 4)}-${marker.slice(4)}`;
 };
-const headerKey = (value: string) =>
+export const rosterHeaderKey = (value: string) =>
 	value
 		.trim()
 		.normalize('NFD')
@@ -38,7 +38,7 @@ const headerKey = (value: string) =>
 		.replace(/[ _-]/g, '');
 
 // Small RFC-style reader: quoted delimiters, doubled quotes, BOM and CRLF are supported.
-function readRows(source: string, delimiter: string) {
+export const readRosterRows = (source: string, delimiter: string) => {
 	const rows: { values: string[]; line: number }[] = [];
 	let values: string[] = [];
 	let cell = '';
@@ -83,7 +83,7 @@ function readRows(source: string, delimiter: string) {
 		else if (!afterQuote) cell += char;
 	}
 	return rows;
-}
+};
 type RosterLine = { line: number; name: string };
 const inspectRoster = (source: string, existingNames: string[]) => {
 	const result: RosterPreview & { rows: (RosterLine & { duplicate: boolean })[] } = {
@@ -96,9 +96,9 @@ const inspectRoster = (source: string, existingNames: string[]) => {
 	const clean = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 	const first = clean.split('\n').find((line) => line.trim()) ?? '';
 	const delimiter = [';', '\t', ','].find((d) => first.includes(d)) ?? '\u0000';
-	let rows: ReturnType<typeof readRows>;
+	let rows: ReturnType<typeof readRosterRows>;
 	try {
-		rows = readRows(clean, delimiter);
+		rows = readRosterRows(clean, delimiter);
 	} catch (cause) {
 		return {
 			...result,
@@ -106,7 +106,7 @@ const inspectRoster = (source: string, existingNames: string[]) => {
 		};
 	}
 	if (!rows.length) return { ...result, errors: [{ line: 1, message: 'Ajoutez au moins un nom.' }] };
-	const headers = rows[0].values.map(headerKey);
+	const headers = rows[0].values.map(rosterHeaderKey);
 	const full = headers.findIndex((h) => ['nomcomplet', 'fullname', 'name', 'etudiant'].includes(h));
 	const last = headers.findIndex((h) => ['nom', 'lastname'].includes(h));
 	const firstName = headers.findIndex((h) => ['prenom', 'firstname'].includes(h));

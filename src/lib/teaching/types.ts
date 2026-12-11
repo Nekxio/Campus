@@ -1,3 +1,4 @@
+import type { consentLabels } from '../domain/quiz-email.js';
 import type { CourseReaderReferences } from '../domain/course-reader-config.js';
 import type { Preparation, Resource } from '../domain/contracts.js';
 import type { StudentContent } from '../domain/pedagogy.js';
@@ -26,6 +27,8 @@ export type ClassDetail = ClassSummary & {
 	students: StudentRecord[];
 	modules: ModuleSummary[];
 	studentErasurePending: number;
+	quizEmailStatuses?: Record<string, { email: string; status: keyof typeof consentLabels; suppressed: boolean }>;
+	quizEmailRequests?: { id: string; email: string }[];
 };
 export type ClassesData = {
 	classes: ClassSummary[];

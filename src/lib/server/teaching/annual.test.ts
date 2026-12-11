@@ -165,6 +165,36 @@ async function completeClass() {
 		}
 }
 describe('Annual lifecycle', () => {
+	it('purges matched and unmatched quiz email requests only for the selected year', async () => {
+		const request = {
+			email: 'fictional@example.test',
+			version: 'quiz-email-v2',
+			disclosure: 'Fictional agreement',
+			requestedAt: Date.now()
+		};
+		await db
+			.insert(t.quizEmailRequests)
+			.values([ids.currentClass, ids.oldClass].map((classId) => ({ id: crypto.randomUUID(), classId, ...request })));
+		const studentId = ids.students[0];
+		const consentId = crypto.randomUUID();
+		await db.insert(t.quizEmailConsents).values({
+			id: consentId,
+			studentId,
+			...request,
+			expiresAt: Date.UTC(2027, 8, 1)
+		});
+		await db.insert(t.quizEmailContacts).values({
+			studentId,
+			classId: ids.currentClass,
+			email: request.email,
+			currentConsentId: consentId
+		});
+		await decideAnnualYear(db, ids.teacher, await action('purge'));
+		expect(await db.select().from(t.quizEmailRequests)).toMatchObject([{ classId: ids.oldClass }]);
+		expect(await db.select().from(t.quizEmailConsents)).toEqual([]);
+		expect(await db.select().from(t.quizEmailContacts)).toEqual([]);
+	});
+
 	it('reviews multiple finalized classes within a bounded SQL request budget', async () => {
 		await completeClass();
 		const grid = await getGradeGrid(db, ids.module, ids.currentContext);

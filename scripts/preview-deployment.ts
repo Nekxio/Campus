@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
+import { developmentDatabaseUrl } from '../src/lib/server/db/targets.js';
 import {
 	expectedProductionOrigin,
 	productionConfig,
@@ -13,7 +14,6 @@ import {
 
 export const previewWorkerName = 'campus-preview';
 export const expectedPreviewOrigin = `https://${previewWorkerName}.leohilaire-1f7.workers.dev`;
-export const previewDatabaseUrl = 'libsql://campus-dev-nekxio.aws-eu-west-1.turso.io';
 
 export const validatePreview = (settings: ProductionEnvironment, checkout: string) => {
 	if (
@@ -38,17 +38,29 @@ export const validatePreview = (settings: ProductionEnvironment, checkout: strin
 export const previewConfig = (source: unknown, settings: ProductionEnvironment, root: string) => {
 	if (settings.CAMPUS_PREVIEW_ORIGIN !== expectedPreviewOrigin)
 		throw new Error('CAMPUS_PREVIEW_ORIGIN must match the dedicated preview Worker.');
-	const config = productionConfig(source, { ...settings, COURSELY_PRODUCTION_ORIGIN: expectedProductionOrigin }, root);
-	return { ...config, name: previewWorkerName, vars: { ORIGIN: expectedPreviewOrigin } };
+	const config = productionConfig(
+		source,
+		{ ...settings, QUIZ_EMAIL_ENABLED: undefined, COURSELY_PRODUCTION_ORIGIN: expectedProductionOrigin },
+		root
+	);
+	return {
+		...config,
+		name: previewWorkerName,
+		vars: { ORIGIN: expectedPreviewOrigin, QUIZ_EMAIL_SIGNUP_ENABLED: 'true' }
+	};
 };
 
 export const previewSecrets = (settings: ProductionEnvironment) => {
-	if (settings.CAMPUS_PREVIEW_TURSO_URL !== previewDatabaseUrl)
+	if (settings.CAMPUS_PREVIEW_TURSO_URL !== developmentDatabaseUrl)
 		throw new Error('Preview requires its dedicated development database.');
+	const withdrawalSecret = settings.CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET;
+	if (withdrawalSecret && withdrawalSecret.length < 32)
+		throw new Error('CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET must be at least 32 characters.');
 	return productionSecrets({
 		BETTER_AUTH_SECRET: settings.CAMPUS_PREVIEW_AUTH_SECRET,
 		TURSO_DATABASE_URL: settings.CAMPUS_PREVIEW_TURSO_URL,
-		TURSO_AUTH_TOKEN: settings.CAMPUS_PREVIEW_TURSO_TOKEN
+		TURSO_AUTH_TOKEN: settings.CAMPUS_PREVIEW_TURSO_TOKEN,
+		QUIZ_EMAIL_UNSUBSCRIBE_SECRET: withdrawalSecret
 	});
 };
 

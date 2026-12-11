@@ -30,6 +30,7 @@ test(
 		await mkdir(join(directory, 'temp'));
 		await mkdir(join(directory, 'src/routes'), { recursive: true });
 		await mkdir(join(directory, 'src/lib/server/quizzes'), { recursive: true });
+		await mkdir(join(directory, 'src/lib/server/quiz-email'), { recursive: true });
 		await symlink(join(root, 'node_modules'), join(directory, 'node_modules'), 'dir');
 		await writeFile(join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
 		await writeFile(join(directory, 'wrangler.jsonc'), await readFile(join(root, 'wrangler.jsonc')));
@@ -46,6 +47,10 @@ export default { plugins: [sveltekit({ adapter: quizCloudflareAdapter() })] };`
 		await writeFile(
 			join(directory, 'src/lib/server/quizzes/authorization-worker.ts'),
 			`export { QuizAuthorization } from ${JSON.stringify(join(root, 'src/lib/server/quizzes/authorization-worker.ts'))};`
+		);
+		await writeFile(
+			join(directory, 'src/lib/server/quiz-email/delivery.ts'),
+			'export const processQuizEmailQueue = () => {};'
 		);
 		await writeFile(
 			join(directory, 'src/app.html'),
@@ -95,6 +100,7 @@ export const load = () => ({ initialization });`
 			options
 		);
 		const entry = await readFile(join(directory, '.svelte-kit/cloudflare/_worker.js'), 'utf8');
+		assert.match(entry, /queue: processQuizEmailQueue/);
 		assert.match(entry, /export\s*\{\s*QuizRoom\s*\}/);
 		assert.match(entry, /export\s*\{\s*QuizAuthorization\s*\}/);
 		await execute(

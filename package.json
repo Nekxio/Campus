@@ -5,6 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
+		"dev:quiz-email": "node --import=./scripts/prepare-tests.ts --import tsx scripts/browser-fixture.ts --quiz-email-demo",
 		"build": "pnpm gen && vite build",
 		"worker:dry-run": "tsx scripts/worker-dry-run.ts",
 		"production:prepare": "tsx scripts/production.ts prepare",

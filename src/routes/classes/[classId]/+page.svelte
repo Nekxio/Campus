@@ -8,10 +8,11 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import PublicHeader from '#lib/components/publication/PublicHeader.svelte';
 	import LegalFooter from '#lib/components/legal/LegalFooter.svelte';
+	import QuizEmailSignupDialog from '#lib/components/quizzes/QuizEmailSignupDialog.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
-	import type { PublicClassData } from '#lib/domain/publication.js';
-	let { data }: { data: PublicClassData } = $props();
+	import type { PageProps } from './$types';
+	let { data }: PageProps = $props();
 	let query = $state('');
 	let mounted = $state(false);
 	let searchInput = $state<HTMLInputElement | null>(null);
@@ -111,8 +112,14 @@
 			</div>
 		</section>
 	</main>
-	<LegalFooter />
+	<LegalFooter action={data.quizEmail ? quizEmailSignup : undefined} />
 </div>
+
+{#snippet quizEmailSignup()}
+	{#if data.quizEmail}
+		<QuizEmailSignupDialog {...data.quizEmail} />
+	{/if}
+{/snippet}
 
 <style>
 	.class-directory {

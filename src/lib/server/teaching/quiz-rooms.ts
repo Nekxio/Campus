@@ -119,15 +119,29 @@ const selectRetakeBaselines = async (
 	});
 };
 
-export const requireQuizRun = async (db: Pick<Database, 'select'>, runId: string, teacherId?: string) => {
+export const requireQuizRunWithContext = async (db: Pick<Database, 'select'>, runId: string, teacherId?: string) => {
 	if (!idSchema.safeParse(runId).success) error(404, 'Salle indisponible.');
-	const [run] = await db.select().from(quizRuns).where(eq(quizRuns.id, runId));
-	if (!run || (teacherId && run.teacherId !== teacherId)) error(404, 'Salle indisponible.');
-	const [context] = await db.select().from(teachingContexts).where(eq(teachingContexts.id, run.contextId));
+	const [record] = await db
+		.select({
+			run: quizRuns,
+			context: {
+				classId: teachingContexts.classId,
+				archivedAt: teachingContexts.archivedAt,
+				academicYear: teachingContexts.academicYear
+			}
+		})
+		.from(quizRuns)
+		.leftJoin(teachingContexts, eq(teachingContexts.id, quizRuns.contextId))
+		.where(eq(quizRuns.id, runId));
+	if (!record || (teacherId && record.run.teacherId !== teacherId)) error(404, 'Salle indisponible.');
+	const { run, context } = record;
 	if (!context || context.archivedAt || !context.classId) error(409, 'Cette classe est archivée.');
 	await requireActiveYear(db, context.academicYear);
-	return run;
+	return { run, classId: context.classId };
 };
+
+export const requireQuizRun = async (db: Pick<Database, 'select'>, runId: string, teacherId?: string) =>
+	(await requireQuizRunWithContext(db, runId, teacherId)).run;
 
 export const getQuizRoomCandidates = async (db: Database, runId: string, teacherId: string) => {
 	const source = await requireQuizRun(db, runId, teacherId);

@@ -10,7 +10,13 @@ const formTypes = new Set([
 ]);
 const nativeForms = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/revoke', '/api/auth/oauth2/introspect']);
 const browserHeaders = ['sec-fetch-site', 'sec-fetch-dest'];
-const nativeActionPages = new Set(['/enseignant/compte', '/autoriser', '/enseignant/applications']);
+const nativeActionPages = new Set([
+	'/enseignant/compte',
+	'/autoriser',
+	'/enseignant/applications',
+	'/notifications/subscribe',
+	'/notifications/unsubscribe'
+]);
 
 export const isSameOriginFormRequest = (request: Request, url: URL) => {
 	if (request.headers.get('origin') === url.origin) return true;

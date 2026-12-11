@@ -40,6 +40,90 @@ test.beforeEach(async ({ page }, info) => {
 	});
 });
 
+test('reviews attendance and the exact invitation recipients in the lobby dialog @mobile', async ({ app, page }) => {
+	await activate(page, app);
+	const quiz = await app.call<NativeQuizFixture>('native-quiz');
+	const [first, second] = app.ids.students;
+	const consentId = crypto.randomUUID();
+	const participants = [
+		{
+			id: first,
+			name: 'Aline Moreau',
+			homonym: false,
+			joined: false,
+			email: 'aline@example.test',
+			suppressed: false,
+			consentId
+		},
+		{
+			id: second,
+			name: 'Bastien Petit',
+			homonym: false,
+			joined: false,
+			email: 'bastien@example.test',
+			suppressed: false,
+			consentId: crypto.randomUUID()
+		}
+	];
+	let roomParticipants: typeof participants = [];
+	const submitted: unknown[] = [];
+	const refreshStarted = Promise.withResolvers<void>();
+	const releaseRefresh = Promise.withResolvers<void>();
+	let holdRefresh = false;
+	let refreshes = 0;
+	let deliveries: { studentId: string; state: string }[] = [];
+	await page.route('**/quiz-email', async (route) => {
+		if (route.request().method() === 'POST') {
+			submitted.push(route.request().postDataJSON());
+			deliveries = [{ studentId: first, state: 'pending' }];
+		} else if (holdRefresh) {
+			refreshes += 1;
+			refreshStarted.resolve();
+			await releaseRefresh.promise;
+		}
+		await route.fulfill({ json: { enabled: true, participants: roomParticipants, deliveries } });
+	});
+	await page.clock.install();
+	await page.goto(`${app.origin}/enseignant/modules/${quiz.moduleId}/quiz?contexte=${quiz.contextId}`);
+	await readyWorkspace(page);
+	await page.getByRole('button', { name: 'Ouvrir une salle', exact: true }).click();
+	const access = page.getByRole('group', { name: 'Accès étudiant' });
+	const trigger = access.getByRole('button', { name: 'Inviter par e-mail', exact: true });
+	await expect(access.getByRole('button', { name: 'Afficher les codes individuels' })).toBeVisible();
+	await expect(access.getByRole('button', { name: 'Copier le lien étudiant' })).toBeVisible();
+	await expect(access.getByRole('link', { name: 'Ouvrir le quiz étudiant · nouvel onglet' })).toBeVisible();
+	await expect(trigger).toHaveText('');
+	await trigger.click();
+	const dialog = page.getByRole('dialog', { name: 'Invitations au quiz' });
+	const send = dialog.getByRole('button', { name: 'Envoyer les invitations', exact: true });
+	await expect(dialog.getByText('Aucune adresse rattachée pour les invitations.', { exact: false })).toBeVisible();
+	await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+	await expect(send).toBeDisabled();
+	roomParticipants = participants;
+	await page.clock.runFor(5000);
+	await expect(dialog.getByRole('checkbox', { name: /^Aline Moreau/ })).toBeChecked();
+	await dialog.getByRole('button', { name: 'Annuler', exact: true }).click();
+	await expect(trigger).toBeFocused();
+	expect(submitted).toEqual([]);
+	await trigger.click();
+	await dialog.getByRole('checkbox', { name: /^Bastien Petit/ }).uncheck();
+	await expect(dialog.getByRole('checkbox')).toHaveCount(participants.length);
+	await expect(send).toBeEnabled();
+	await expect(dialog.getByText('1 invitation à envoyer.', { exact: false })).toBeVisible();
+	await send.click();
+	await expect(dialog.getByText('En file d’envoi', { exact: false })).toBeVisible();
+	expect(submitted).toEqual([{ students: [{ studentId: first, consentId }] }]);
+	holdRefresh = true;
+	try {
+		await page.clock.runFor(5000);
+		await refreshStarted.promise;
+		await page.clock.runFor(5000);
+		expect(refreshes).toBe(1);
+	} finally {
+		releaseRefresh.resolve();
+	}
+});
+
 test('abandons a waiting room only after confirmation', async ({ app, page }) => {
 	await activate(page, app);
 	const quiz = await app.call<NativeQuizFixture>('native-quiz');
@@ -550,7 +634,10 @@ test('reviews homonyms in person and requires a fresh review after an anonymous 
 	const peer = peers.find((student) => student.id !== original.id)!;
 	const markers = [original, peer].map(({ id }) => studentRosterMarker(id));
 	expect(markers[0]).not.toBe(markers[1]);
-	for (const marker of markers) await expect(page.getByText(`Repère ${marker}`, { exact: true })).toBeVisible();
+	for (const marker of markers) {
+		await expect(page.getByText(marker, { exact: true })).toBeVisible();
+		await expect(page.getByRole('button', { name: `Modifier ${original.name}, repère ${marker}` })).toBeVisible();
+	}
 
 	const teacherPath = `${app.origin}/api/teaching/quiz-rooms/${fixture.runId}`;
 	const write = (type: string, extra?: Record<string, unknown>) =>

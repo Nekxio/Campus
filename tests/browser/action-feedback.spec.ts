@@ -58,14 +58,14 @@ test('class, roster import, edit, deletion and attachment close only after decod
 	await roster.getByRole('button', { name: 'Ajouter 1 étudiant', exact: true }).click();
 	await expect(roster).not.toBeVisible();
 	await page.getByRole('button', { name: 'Modifier Étudiant feedback fictif', exact: true }).click();
-	const edit = page.getByRole('dialog', { name: 'Modifier le nom', exact: true });
+	const edit = page.getByRole('dialog', { name: 'Modifier l’étudiant', exact: true });
 	await edit.getByLabel('Nom complet', { exact: true }).fill('Étudiant renommé fictif');
 	const studentEndpoint = '**/enseignant/classes?/updateStudent';
 	await page.route(studentEndpoint, malformed);
-	await edit.getByRole('button', { name: 'Enregistrer le nom', exact: true }).click();
+	await edit.getByRole('button', { name: 'Enregistrer', exact: true }).click();
 	await expectFailureFeedback(page, edit.getByRole('alert'));
 	await page.unroute(studentEndpoint);
-	await edit.getByRole('button', { name: 'Enregistrer le nom', exact: true }).click();
+	await edit.getByRole('button', { name: 'Enregistrer', exact: true }).click();
 	await expect(edit).not.toBeVisible();
 	await page.getByRole('button', { name: 'Supprimer Étudiant renommé fictif' }).click();
 	const deletion = page.getByRole('alertdialog');

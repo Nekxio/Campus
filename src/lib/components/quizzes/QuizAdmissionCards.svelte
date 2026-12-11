@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { Dialog as DialogPrimitive } from 'bits-ui';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import { z } from 'zod';
+	import QuizRoomAccessAction from './QuizRoomAccessAction.svelte';
 	import { quizAccessCodeSchema, formatQuizAccessCode } from '#lib/domain/quiz-admission.js';
 	import { studentRosterMarker } from '#lib/domain/roster-import.js';
 	import type { QuizTeacherProjection } from '#lib/domain/quiz-session.js';
@@ -33,7 +36,6 @@
 		})
 	);
 	const load = async () => {
-		open = true;
 		loading = true;
 		codes = [];
 		copied = null;
@@ -60,16 +62,23 @@
 	};
 </script>
 
-<Button variant="outline" size="sm" disabled={!interactive || loading} onclick={load}>Distribuer les codes</Button>
 <Dialog.Root
 	bind:open
 	onOpenChange={(value) => {
-		if (!value) codes = [];
+		if (value) void load();
+		else codes = [];
 	}}
 >
+	<DialogPrimitive.Trigger>
+		{#snippet child({ props })}
+			<QuizRoomAccessAction {...props} label="Afficher les codes individuels" disabled={!interactive || loading}>
+				<KeyRoundIcon aria-hidden="true" />
+			</QuizRoomAccessAction>
+		{/snippet}
+	</DialogPrimitive.Trigger>
 	<Dialog.Content class="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-2xl">
 		<Dialog.Header
-			><Dialog.Title>Distribuer les codes individuels</Dialog.Title>
+			><Dialog.Title>Codes individuels</Dialog.Title>
 			<Dialog.Description
 				>Remettez à chaque étudiant son code ou son lien personnel. Les étudiants déjà admis disparaissent de la liste.</Dialog.Description
 			>
@@ -109,15 +118,13 @@
 		{#if copyFailed}<p role="alert" class="text-sm text-destructive">
 				La copie du lien est indisponible. Remettez le code affiché.
 			</p>{/if}
-		<Dialog.Footer
-			><Button
-				variant="outline"
-				onclick={() => {
-					codes = [];
-					open = false;
-				}}>Fermer</Button
-			></Dialog.Footer
-		>
+		<Dialog.Footer>
+			<DialogPrimitive.Close>
+				{#snippet child({ props })}
+					<Button {...props} variant="outline">Fermer</Button>
+				{/snippet}
+			</DialogPrimitive.Close>
+		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
 

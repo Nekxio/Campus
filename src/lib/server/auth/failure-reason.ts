@@ -75,6 +75,11 @@ const missingQuizSchema = (message: string) =>
 		message
 	);
 
+const missingQuizEmailSchema = (message: string) =>
+	/^SQLITE_(?:ERROR|UNKNOWN): (?:SQLite error: )?no such table: (?:main\.)?quiz_email_(?:contact|consent|request|suppression)$/.test(
+		message
+	) || /^SQLITE_(?:ERROR|UNKNOWN): (?:SQLite error: )?no such column: quiz_email_consent\.suppressed_at$/.test(message);
+
 const isWorkerSubrequestLimit = (cause: unknown) => {
 	let current = cause;
 	for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
@@ -102,6 +107,12 @@ export const privateFailureReason = (cause: unknown): string => {
 			return 'DATABASE_AUTH';
 		if (current.name === 'TypeError') typeError = true;
 		if (current.message === 'CAMPUS_RATE_LIMIT_FAILED') rateLimitFailure = true;
+		if (
+			'code' in current &&
+			(current.code === 'SQLITE_ERROR' || current.code === 'SQLITE_UNKNOWN') &&
+			missingQuizEmailSchema(current.message)
+		)
+			return 'QUIZ_EMAIL_SCHEMA_MISSING';
 		if ('code' in current && typeof current.code === 'string' && privateFailureCodes.has(current.code)) {
 			if (current.code === 'SQLITE_ERROR' && missingQuizSchema(current.message)) return 'QUIZ_SCHEMA_MISSING';
 			return current.code;

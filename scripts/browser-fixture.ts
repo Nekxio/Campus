@@ -60,6 +60,7 @@ const fixtureMessageSchema = z.strictObject({
 });
 export type FixtureOperation = z.infer<typeof fixtureMessageSchema>['operation'];
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
+const quizEmailDemo = process.argv.includes('--quiz-email-demo');
 let manifest: CopyManifest | undefined, client: Client | undefined, server: ChildProcess | undefined;
 let cleanupPromise: Promise<void> | undefined;
 function stop() {
@@ -79,9 +80,9 @@ function stop() {
 	return cleanupPromise;
 }
 async function main() {
-	if (!process.send) throw new Error('Private IPC is required.');
+	if (!process.send && !quizEmailDemo) throw new Error('Private IPC is required.');
 	let stage = performance.now();
-	manifest = await copyFixture(sourceRoot, (directory) => process.send!({ type: 'allocated', directory }));
+	manifest = await copyFixture(sourceRoot, (directory) => process.send?.({ type: 'allocated', directory }));
 	const copyMs = Math.round(performance.now() - stage);
 	if (process.argv.includes('--fail-after-copy')) throw new Error('Synthetic startup failure.');
 	const reservation = createServer();
@@ -119,6 +120,10 @@ async function main() {
 		BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
 		TURSO_DATABASE_URL: url,
 		TURSO_AUTH_TOKEN: randomBytes(32).toString('hex'),
+		QUIZ_EMAIL_SCHOOL_DOMAINS: 'school.example',
+		...(quizEmailDemo
+			? { QUIZ_EMAIL_LOCAL_PREVIEW: 'true', QUIZ_EMAIL_UNSUBSCRIBE_SECRET: randomBytes(32).toString('hex') }
+			: {}),
 		WRANGLER_SEND_METRICS: 'false',
 		WRANGLER_LOG_PATH: join(manifest.directory, 'wrangler.log')
 	});
@@ -156,7 +161,8 @@ async function main() {
 			startup = stripVTControlCharacters(startup + chunk.toString()).slice(-2048);
 			if (!startup.includes(`http://127.0.0.1:${port}`)) return;
 			stdout.off('data', read);
-			stdout.resume();
+			if (quizEmailDemo) stdout.pipe(process.stdout, { end: false });
+			else stdout.resume();
 			done();
 		}
 		stdout.on('data', read);
@@ -175,13 +181,18 @@ async function main() {
 		await delay(200);
 	}
 	if (!ready) throw new Error('Fixture server did not start.');
+	if (quizEmailDemo) {
+		console.info('Cours fictif · ' + origin + '/modules/' + ids.publicationContext);
+		console.info('Adresses de test · aline.moreau@school.example (rattachement automatique) ou personal@example.test');
+		return;
+	}
 	const timings = {
 		copyMs,
 		migrateMs,
 		seedMs,
 		serverReadyMs: Math.round(performance.now() - stage)
 	};
-	process.send({
+	process.send?.({
 		type: 'ready',
 		value: { origin, manifest, ids, invitation: invitation.token, timings } satisfies FixtureReady
 	});
@@ -331,13 +342,16 @@ async function main() {
 process.on('disconnect', () => {
 	void stop().then(() => process.exit(0));
 });
-process.on('SIGTERM', () => {
+const stopOnSignal = () => {
 	void stop().then(() => process.exit(0));
-});
+};
+process.on('SIGTERM', stopOnSignal);
+if (quizEmailDemo) process.on('SIGINT', stopOnSignal);
 main().catch(async () => {
 	const directory = manifest?.directory;
 	await stop();
 	process.send?.({ type: 'failed', directory, error: 'Fictional fixture startup failed.' });
+	if (quizEmailDemo) console.error('Impossible de démarrer la démonstration locale des e-mails de quiz.');
 	process.exitCode = 1;
 	process.disconnect?.();
 });

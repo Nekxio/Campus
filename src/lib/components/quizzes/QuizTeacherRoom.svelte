@@ -1,5 +1,7 @@
 <script lang="ts">
+	import QuizEmailRoom from './QuizEmailRoom.svelte';
 	import QuizAdmissionCards from './QuizAdmissionCards.svelte';
+	import QuizRoomAccessAction from './QuizRoomAccessAction.svelte';
 	import { isQuizSocketHeartbeat, startQuizSocketHeartbeat } from '#lib/quizzes/socket-heartbeat.js';
 	import { onMount, untrack } from 'svelte';
 	import { MediaQuery, SvelteURL } from 'svelte/reactivity';
@@ -547,26 +549,25 @@
 								: 'Résultats'}
 			</h2>
 			<div class="stage-progress">{@render roomProgress()}</div>
-			{#if !abandoned && !initializationPending}<div class="student-links">
-					<Button variant="outline" size="sm" onclick={copyLink}
-						><Copy data-icon="inline-start" />Copier le lien étudiant</Button
-					>
-					<Button
-						variant="ghost"
-						size="sm"
+			{#if !abandoned && !initializationPending}
+				<div class="student-links" role="group" aria-label="Accès étudiant">
+					{#if view.status === 'lobby'}
+						<QuizEmailRoom {endpoint} />
+						<QuizAdmissionCards {endpoint} participants={view.participants} copyLink={copyPersonalLink} />
+					{/if}
+					<QuizRoomAccessAction label="Copier le lien étudiant" onclick={copyLink}>
+						<Copy aria-hidden="true" />
+					</QuizRoomAccessAction>
+					<QuizRoomAccessAction
 						href={studentPath}
 						target="_blank"
 						rel="noopener noreferrer"
-						aria-label="Ouvrir le quiz étudiant · nouvel onglet"><ExternalLink data-icon="inline-start" />Ouvrir</Button
+						label="Ouvrir le quiz étudiant · nouvel onglet"
 					>
-				</div>{/if}
-
-			{#if view.status === 'lobby' && !initializationPending}<div class="room-distribution">
-					<p class="text-sm text-muted-foreground">
-						Distribuez les codes individuels en privé, puis vérifiez les présences avant le démarrage.
-					</p>
-					<QuizAdmissionCards {endpoint} participants={view.participants} copyLink={copyPersonalLink} />
-				</div>{/if}
+						<ExternalLink aria-hidden="true" />
+					</QuizRoomAccessAction>
+				</div>
+			{/if}
 			{#if view.status === 'closed'}
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<p class="text-sm text-muted-foreground">
@@ -594,12 +595,6 @@
 								.join(', ')}. Vérifiez la grille avant de corriger.</Alert.Description
 						></Alert.Root
 					>{/if}
-			{/if}
-			{#if view.status === 'lobby' && !initializationPending}
-				<p class="text-sm text-muted-foreground" id="quiz-review-help">
-					Vérifiez les présents et décochez ceux à admettre plus tard. En cas d’homonymie, comparez les repères avec la
-					liste de la classe.
-				</p>
 			{/if}
 			<div class="privacy-detail">
 				{#if hydrated}
@@ -671,7 +666,6 @@
 										<Field.Field orientation="horizontal" class="min-h-11 items-center gap-2">
 											<Checkbox
 												id={`review-${studentRosterMarker(participant.id)}`}
-												aria-describedby="quiz-review-help"
 												aria-label={`Inclure ${participant.name}, repère ${studentRosterMarker(participant.id)}`}
 												disabled={busy}
 												checked={!excludedIds.includes(participant.id)}
@@ -1159,6 +1153,9 @@
 	.room-live-actions {
 		justify-content: flex-end;
 	}
+	.student-links {
+		gap: 0.5rem;
+	}
 	.room-live-actions :global([aria-label='Temps restant maximal']) {
 		font-size: clamp(1.45rem, 2.4vw, 2.1rem);
 		font-variant-numeric: tabular-nums;
@@ -1188,15 +1185,9 @@
 		font-weight: 560;
 		font-variant-numeric: tabular-nums;
 	}
-	.room-distribution,
 	.privacy-detail {
 		padding-top: 0.9rem;
 		border-top: 1px solid var(--border);
-	}
-	.room-distribution {
-		display: grid;
-		justify-items: start;
-		gap: 0.65rem;
 	}
 	.privacy-detail summary {
 		font-size: 0.87rem;
@@ -1269,8 +1260,6 @@
 			grid-column: 2;
 			justify-content: flex-end;
 		}
-		.room-distribution,
-		.room-context > p,
 		.room-context > div:not(.stage-progress, .student-links) {
 			grid-column: 1/-1;
 		}

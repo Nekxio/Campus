@@ -846,6 +846,12 @@ const annualPurgeStatements = async (
 		tx.delete(t.correctionProposals).where(inArray(t.correctionProposals.contextId, contexts)),
 		tx.delete(t.semesterComments).where(inArray(t.semesterComments.contextId, contexts)),
 		tx.delete(t.corrections).where(inArray(t.corrections.contextId, contexts)),
+		tx
+			.delete(t.quizEmailSignupLinks)
+			.where(inArray(t.quizEmailSignupLinks.classId, jsonIdSet(source.classRows.map(({ id }) => id)))),
+		tx
+			.delete(t.quizEmailRequests)
+			.where(inArray(t.quizEmailRequests.classId, jsonIdSet(source.classRows.map(({ id }) => id)))),
 		tx.delete(t.students).where(inArray(t.students.classId, jsonIdSet(source.classRows.map(({ id }) => id)))),
 		tx
 			.update(t.classes)

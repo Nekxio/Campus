@@ -1,4 +1,6 @@
+import { readQuizEmailRequests, readQuizEmailStatuses } from '#lib/server/quiz-email/consent.js';
 import type { Actions, PageServerLoad } from './$types';
+import { privateFailureReason } from '#lib/server/auth/failure-reason.js';
 import { requireTeacherPage } from '#lib/server/auth/page-access.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
 import {
@@ -27,9 +29,21 @@ import {
 export const load: PageServerLoad = async ({ locals, url }) => {
 	requireTeacherPage(locals);
 	const selected = url.searchParams.get('classe');
-	return withTeacherDatabase(locals, (db) =>
-		getClassesData(db, selected ? teachingId(selected) : undefined, currentAcademicYear())
-	);
+	return withTeacherDatabase(locals, async (db) => {
+		const data = await getClassesData(db, selected ? teachingId(selected) : undefined, currentAcademicYear());
+		if (data.selected) {
+			try {
+				const statuses = await readQuizEmailStatuses(db, data.selected.id);
+				data.selected.quizEmailRequests = await readQuizEmailRequests(db, data.selected.id);
+				data.selected.quizEmailStatuses = Object.fromEntries(
+					Object.entries(statuses).map(([id, { email, status, suppressed }]) => [id, { email, status, suppressed }])
+				);
+			} catch (cause) {
+				if (privateFailureReason(cause) !== 'QUIZ_EMAIL_SCHEMA_MISSING') throw cause;
+			}
+		}
+		return data;
+	});
 };
 
 const studentIdentity = { classId: idSchema, studentId: idSchema };
@@ -50,7 +64,10 @@ export const actions = {
 		({ classId, ...input }, { locals }) => withTeacherDatabase(locals, (db) => addStudents(db, classId, input))
 	),
 	updateStudent: teacherFormAction(
-		studentUpdateSchema.extend(studentIdentity),
+		studentUpdateSchema.extend({
+			...studentIdentity,
+			emailRequestId: idSchema.optional()
+		}),
 		({ classId, studentId, ...input }, { locals }) =>
 			withTeacherDatabase(locals, (db) => changeStudent(db, classId, studentId, input))
 	),

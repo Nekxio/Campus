@@ -297,6 +297,12 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           COURSELY_PRODUCTION_ORIGIN: ${{ vars.COURSELY_PRODUCTION_ORIGIN }}
+          QUIZ_EMAIL_ENABLED: ${{ vars.QUIZ_EMAIL_ENABLED }}
+          QUIZ_EMAIL_QUEUE_NAME: ${{ vars.QUIZ_EMAIL_QUEUE_NAME }}
+          QUIZ_EMAIL_SCHOOL_DOMAINS: ${{ vars.QUIZ_EMAIL_SCHOOL_DOMAINS }}
+          QUIZ_EMAIL_FROM: ${{ vars.QUIZ_EMAIL_FROM || 'Campus <quiz@leohilaire.com>' }}
+          QUIZ_EMAIL_TEMPLATE_ID: ${{ vars.QUIZ_EMAIL_TEMPLATE_ID || '81a0384c-8c43-4d94-a13c-22eda2340dc9' }}
+          QUIZ_EMAIL_SENDER_ADDRESS: ${{ vars.QUIZ_EMAIL_SENDER_ADDRESS }}
           COURSELY_CHECKED_SHA: ${{ needs.quality.outputs.commit }}
 
       - name: Validate the production package without uploading
@@ -361,6 +367,10 @@ jobs:
         if: steps.ready.outputs.current == 'true'
         shell: bash
         env:
+          QUIZ_EMAIL_ENABLED: ${{ vars.QUIZ_EMAIL_ENABLED }}
+          QUIZ_EMAIL_UNSUBSCRIBE_SECRET: ${{ secrets.QUIZ_EMAIL_UNSUBSCRIBE_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -437,6 +447,7 @@ jobs:
           CAMPUS_PREVIEW_AUTH_SECRET: ${{ secrets.CAMPUS_PREVIEW_AUTH_SECRET }}
           CAMPUS_PREVIEW_TURSO_URL: ${{ secrets.CAMPUS_PREVIEW_TURSO_URL }}
           CAMPUS_PREVIEW_TURSO_TOKEN: ${{ secrets.CAMPUS_PREVIEW_TURSO_TOKEN }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: ${{ secrets.CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET }}
         run: |
           set -euo pipefail
           trap 'rm -f "$RUNNER_TEMP/campus-preview-secrets.json"' EXIT

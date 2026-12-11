@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { notify } from '#lib/client/notifications.js';
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { z } from 'zod';
@@ -7,6 +7,7 @@
 	import { zod4Client } from 'sveltekit-superforms/adapters';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import MailIcon from '@lucide/svelte/icons/mail';
 	import ClipboardIcon from '@lucide/svelte/icons/clipboard-paste';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import UsersIcon from '@lucide/svelte/icons/users';
@@ -37,6 +38,8 @@
 		studentErasureReceiptSchema
 	} from '#lib/teaching/action-responses.js';
 	import type { ClassDetail, StudentRecord } from '#lib/teaching/types.js';
+	import { consentLabels } from '#lib/domain/quiz-email.js';
+	import QuizEmailClass from './QuizEmailClass.svelte';
 	import ClassMutationFeedback from './ClassMutationFeedback.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
 
@@ -50,6 +53,10 @@
 		onReload: () => Promise<void>;
 	} = $props();
 	let search = $state({ classId: '', value: '' });
+	let ready = $state(false);
+	onMount(() => {
+		ready = true;
+	});
 	const searchQuery = $derived(search.classId === record.id ? search.value : '');
 	const visibleStudents = $derived(
 		record.students.filter((student) =>
@@ -58,6 +65,7 @@
 	);
 	type Editor = 'add' | 'edit' | 'import';
 	const homonymNames = $derived(rosterHomonymNames(record.students.map(({ name }) => name)));
+	const hasUnmatchedAddresses = $derived(Boolean(record.quizEmailRequests?.length));
 	const rosterName = (student: StudentRecord) =>
 		homonymNames.has(rosterNameKey(student.name))
 			? `${student.name}, repère ${studentRosterMarker(student.id)}`
@@ -67,6 +75,7 @@
 		class: ClassDetail;
 		student: StudentRecord | null;
 		name: string;
+		emailRequestId: string;
 		source: string;
 		approvedHomonymLines: number[];
 		importReview: ImportReview | null;
@@ -78,11 +87,12 @@
 	let editorCommitted = false;
 	function retainEditor(open: boolean) {
 		if (open || !editor || !openedClass || editorCommitted) return;
-		if ($studentData.name !== (openedStudent?.name ?? '') || $importData.source.trim() || saveUnconfirmed) {
+		if (studentDirty || $importData.source.trim() || saveUnconfirmed) {
 			retainedDrafts[editorKey] = {
 				class: openedClass,
 				student: openedStudent,
 				name: $studentData.name,
+				emailRequestId: $studentData.emailRequestId,
 				source: $importData.source,
 				approvedHomonymLines: [...approvedHomonymLines],
 				importReview,
@@ -97,12 +107,16 @@
 
 	let editor = $state<Editor | null>(null);
 	let editorOpen = $state(false);
+	let attachAddress = $state(false);
 	let editorOpener: HTMLElement | null = null;
 	let completeEditorClose: (() => void) | undefined;
 	let openedClass = $state.raw<ClassDetail | null>(null);
 	let openedStudent = $state.raw<StudentRecord | null>(null);
-	const studentSchema = z.strictObject({ name: studentNameSchema });
-	const studentForm = superForm(defaults({ name: '' }, zod4Client(studentSchema)), {
+	const studentSchema = z.strictObject({
+		name: studentNameSchema,
+		emailRequestId: z.union([z.literal(''), z.uuid()])
+	});
+	const studentForm = superForm(defaults({ name: '', emailRequestId: '' }, zod4Client(studentSchema)), {
 		id: 'class-student-name',
 		validators: zod4Client(studentSchema),
 		dataType: 'json',
@@ -112,6 +126,11 @@
 		taintedMessage: false
 	});
 	const { form: studentData, errors: studentErrors } = studentForm;
+	const attachedEmail = $derived(openedClass?.quizEmailStatuses?.[openedStudent?.id ?? '']?.email);
+	const studentDirty = $derived(
+		attachAddress ? Boolean($studentData.emailRequestId) : $studentData.name !== (openedStudent?.name ?? '')
+	);
+	const emailRequests = $derived(openedClass?.quizEmailRequests ?? []);
 	let approvedHomonymLines = $state<number[]>([]);
 	let importReview: ImportReview | null = null;
 	const resetImportReview = () => {
@@ -173,7 +192,7 @@
 	let pending = $state(false);
 	let validating = false;
 	let saveUnconfirmed = $state(false);
-	const canSaveName = $derived(editor !== 'edit' || $studentData.name !== openedStudent?.name || saveUnconfirmed);
+	const canSaveStudent = $derived(editor !== 'edit' || studentDirty || saveUnconfirmed);
 	let readingFile = $state(false);
 	let error = $state.raw<TeachingRequestError | null>(null);
 	let deleteOpen = $state(false);
@@ -201,9 +220,10 @@
 			.toLocaleUpperCase('fr');
 	};
 
-	function showEditor(mode: Editor, opener: HTMLElement, student: StudentRecord | null = null) {
+	function showEditor(mode: Editor, opener: HTMLElement, student: StudentRecord | null = null, attach = false) {
 		editorOpener = opener;
-		editorKey = `${record.id}:${mode}:${student?.id ?? ''}`;
+		attachAddress = attach;
+		editorKey = `${record.id}:${attach ? 'attach-address' : mode}:${student?.id ?? ''}`;
 		editorCommitted = false;
 		const retained = retainedDrafts[editorKey];
 		saveUnconfirmed = retained?.saveUnconfirmed ?? false;
@@ -213,7 +233,10 @@
 		openedStudent = retained?.student ?? student;
 		studentForm.reset({
 			id: student ? `class-student-${record.id}-${student.id}` : `class-student-${record.id}-new`,
-			data: { name: retained?.name ?? student?.name ?? '' }
+			data: {
+				name: retained?.name ?? student?.name ?? '',
+				emailRequestId: retained?.emailRequestId ?? ''
+			}
 		});
 		importForm.reset({
 			id: `class-roster-import-${record.id}`,
@@ -271,12 +294,13 @@
 	const save = async (event: SubmitEvent & { currentTarget: HTMLFormElement }) => {
 		event.preventDefault();
 		const formElement = event.currentTarget;
-		if (validating || pending || readingFile || !openedClass || !editor || !canSaveName) return;
+		if (validating || pending || readingFile || !openedClass || !editor || !canSaveStudent) return;
 		error = null;
 		validating = true;
 		try {
 			let validName = '';
 			let validSource = '';
+			let emailRequestId: string | undefined;
 			if (editor === 'import') {
 				const validated = await importForm.validateForm({ update: true });
 				if (!validated.valid) {
@@ -293,6 +317,7 @@
 					return;
 				}
 				validName = validated.data.name;
+				if (attachAddress) emailRequestId = validated.data.emailRequestId;
 			}
 			pending = true;
 			let message;
@@ -303,12 +328,13 @@
 						classId: openedClass.id,
 						studentId: openedStudent.id,
 						name: validName,
+						...(emailRequestId ? { emailRequestId } : {}),
 						expectedRevision: openedStudent.revision,
 						classRevision: openedClass.revision
 					},
 					identityResponse(openedStudent.id)
 				);
-				message = 'Le nom de l’étudiant a été enregistré.';
+				message = emailRequestId ? 'L’adresse a été rattachée.' : 'La fiche de l’étudiant a été enregistrée.';
 			} else if (editor === 'import') {
 				importReview ??= {
 					requestId: crypto.randomUUID(),
@@ -344,6 +370,7 @@
 			}
 			discardEditorDraft();
 			const opener = editorOpener;
+			const studentId = openedStudent?.id;
 			const closed = new Promise<void>((resolve) => {
 				completeEditorClose = resolve;
 			});
@@ -352,7 +379,10 @@
 			await closed;
 			const refreshed = await onSaved(message);
 			await tick();
-			if (refreshed && opener?.isConnected) opener.focus({ preventScroll: true });
+			if (refreshed) {
+				const target = opener?.isConnected ? opener : studentId && document.getElementById('student-' + studentId);
+				if (target) target.focus({ preventScroll: true });
+			}
 		} catch (cause) {
 			error =
 				cause instanceof TeachingRequestError
@@ -360,7 +390,10 @@
 					: new TeachingRequestError(0, 'Enregistrement indisponible. Réessayez.');
 			if (editor === 'edit' && !error.decodedServerError) saveUnconfirmed = true;
 			if (editor === 'import') $importErrors.source = error.fields.source ? [error.fields.source] : undefined;
-			else $studentErrors.name = error.fields.name ? [error.fields.name] : undefined;
+			else {
+				$studentErrors.name = error.fields.name ? [error.fields.name] : undefined;
+				$studentErrors.emailRequestId = error.fields.emailRequestId ? [error.fields.emailRequestId] : undefined;
+			}
 		} finally {
 			validating = false;
 			pending = false;
@@ -507,33 +540,63 @@
 				<Table.Header>
 					<Table.Row class="bg-muted/40">
 						<Table.Head class="w-14"><span class="sr-only">Initiales</span></Table.Head>
-						<Table.Head>Nom de l’étudiant</Table.Head>
-						<Table.Head class="w-28"><span class="sr-only">Actions</span></Table.Head>
+						<Table.Head class="px-2 sm:px-3">Nom de l’étudiant</Table.Head>
+						<Table.Head class={hasUnmatchedAddresses ? 'w-36 sm:w-40' : 'w-24 sm:w-28'}>
+							<span class="sr-only">Actions</span>
+						</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
 					{#each visibleStudents as student (student.id)}
+						{@const mail = record.quizEmailStatuses?.[student.id]}
+						{@const mailStatus = mail?.suppressed
+							? 'Envois suspendus'
+							: mail?.status === 'unsubscribed'
+								? consentLabels[mail.status]
+								: null}
 						<Table.Row id={'student-' + student.id} tabindex={-1}>
 							<Table.Cell class="py-1">
 								<Avatar.Root class="size-7" aria-hidden="true"
 									><Avatar.Fallback>{initials(student.name)}</Avatar.Fallback></Avatar.Root
 								>
 							</Table.Cell>
-							<Table.Cell class="py-2 break-words whitespace-normal">
-								<span>{student.name}</span>
-								<span class="block text-xs text-muted-foreground">Repère {studentRosterMarker(student.id)}</span>
+							<Table.Cell class="px-2 py-2 wrap-anywhere whitespace-normal sm:px-3">
+								<span class="font-medium">{student.name}</span>
+								{#if homonymNames.has(rosterNameKey(student.name))}
+									<span class="ml-1.5 inline-block text-xs text-muted-foreground tabular-nums"
+										>{studentRosterMarker(student.id)}</span
+									>
+								{/if}
+								{#if record.quizEmailStatuses}
+									<span class="block text-xs text-muted-foreground">{mail?.email ?? 'Adresse e-mail manquante'}</span>
+									{#if mail?.email && mailStatus}
+										<span class="block text-xs text-muted-foreground">{mailStatus}</span>
+									{/if}
+								{/if}
 							</Table.Cell>
-							<Table.Cell class="p-2">
-								<div class="flex items-center justify-end gap-1">
+							<Table.Cell class="p-1 sm:p-2">
+								<div class="flex items-center justify-end sm:gap-1">
 									<Button
 										variant="ghost"
 										size="icon"
-										class="size-11"
+										disabled={!ready}
 										aria-label={`Modifier ${rosterName(student)}`}
 										onclick={(event) => showEditor('edit', event.currentTarget, student)}
 									>
 										<PencilIcon aria-hidden="true" />
 									</Button>
+									{#if hasUnmatchedAddresses}
+										<Button
+											variant="ghost"
+											size="icon"
+											disabled={!ready}
+											title="Rattacher une adresse"
+											aria-label={`Rattacher une adresse à ${rosterName(student)}`}
+											onclick={(event) => showEditor('edit', event.currentTarget, student, true)}
+										>
+											<MailIcon aria-hidden="true" />
+										</Button>
+									{/if}
 									<Button
 										variant="destructive-ghost"
 										size="icon"
@@ -559,6 +622,9 @@
 		</Empty.Root>
 	{/if}
 	<p class="mt-3 text-xs text-muted-foreground">Import par copier-coller ou fichier CSV. Aucun compte étudiant.</p>
+	{#if record.quizEmailStatuses}
+		{#key record.id}<QuizEmailClass {record} />{/key}
+	{/if}
 </section>
 
 <Dialog.Root
@@ -576,6 +642,12 @@
 			showCloseButton={false}
 			class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
 			onCloseAutoFocus={restoreEditorFocus}
+			onOpenAutoFocus={async (event) => {
+				if (!attachAddress) return;
+				event.preventDefault();
+				await tick();
+				if (editorOpen) document.getElementById('student-email-request')?.focus({ preventScroll: true });
+			}}
 			onEscapeKeydown={(event) => {
 				if (pending || readingFile) event.preventDefault();
 			}}
@@ -588,13 +660,17 @@
 					>{editor === 'import'
 						? 'Importer les étudiants'
 						: editor === 'edit'
-							? 'Modifier le nom'
+							? attachAddress
+								? 'Rattacher une adresse'
+								: 'Modifier l’étudiant'
 							: 'Ajouter un étudiant'}</Dialog.Title
 				>
 				<Dialog.Description class="wrap-anywhere">
 					{editor === 'import'
 						? 'Vérifiez les noms avant de les ajouter à la liste commune de la classe.'
-						: `Liste de ${openedClass?.name} · ${openedClass?.academicYear}.`}
+						: attachAddress && openedStudent
+							? rosterName(openedStudent)
+							: `Liste de ${openedClass?.name} · ${openedClass?.academicYear}.`}
 				</Dialog.Description>
 			</Dialog.Header>
 			{#key editorKey}
@@ -672,7 +748,7 @@
 									<Form.FieldErrors aria-live="polite" />
 								</Form.Field>
 							</Field.Field>
-						{:else}
+						{:else if !attachAddress}
 							<Field.Field data-invalid={!!$studentErrors.name?.length} data-disabled={pending}>
 								<Form.Field form={studentForm} name="name">
 									<Form.Control id="student-name">
@@ -701,6 +777,31 @@
 										>Ce nom est partagé par les modules de la classe. Le repère affiché dans la classe permet de
 										distinguer les homonymes.</Form.Description
 									>
+									<Form.FieldErrors aria-live="polite" />
+								</Form.Field>
+							</Field.Field>
+						{:else}
+							<Field.Field data-invalid={!!$studentErrors.emailRequestId?.length}>
+								<Form.Field form={studentForm} name="emailRequestId">
+									<Form.Control id="student-email-request">
+										{#snippet children({ props })}
+											<Form.Label>Adresse à rattacher</Form.Label>
+											<select
+												{...props}
+												bind:value={$studentData.emailRequestId}
+												class="min-h-11 w-full rounded-md border bg-background px-2"
+												disabled={pending}
+											>
+												<option value="">Choisir parmi les demandes de la classe</option>
+												{#each emailRequests as request (request.id)}
+													<option value={request.id}>{request.email}</option>
+												{/each}
+											</select>
+										{/snippet}
+									</Form.Control>
+									{#if attachedEmail}
+										<Form.Description>La demande choisie remplacera l’adresse actuelle.</Form.Description>
+									{/if}
 									<Form.FieldErrors aria-live="polite" />
 								</Form.Field>
 							</Field.Field>
@@ -776,7 +877,7 @@
 						<Button variant="outline" class="min-h-11" disabled={pending || readingFile} onclick={closeEditor}
 							>Fermer</Button
 						>
-						<Button type="submit" class="min-h-11" disabled={pending || readingFile || !canSaveName}>
+						<Button type="submit" class="min-h-11" disabled={pending || readingFile || !canSaveStudent}>
 							{pending
 								? 'Enregistrement…'
 								: editor === 'import'
@@ -784,7 +885,9 @@
 										? `Ajouter ${preview.entries.length} étudiant${preview.entries.length > 1 ? 's' : ''}`
 										: 'Importer les étudiants'
 									: editor === 'edit'
-										? 'Enregistrer le nom'
+										? attachAddress
+											? 'Rattacher l’adresse'
+											: 'Enregistrer'
 										: 'Ajouter l’étudiant'}
 						</Button>
 					</Dialog.Footer>
