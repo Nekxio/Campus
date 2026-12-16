@@ -5,6 +5,7 @@
 	import { z } from 'zod';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
+	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
 	import CheckIcon from '@lucide/svelte/icons/circle-check';
 	import ClockIcon from '@lucide/svelte/icons/clock';
@@ -22,10 +23,14 @@
 
 	let {
 		data,
-		compact = false
+		compact = false,
+		blockersHref,
+		viewingBlockers = false
 	}: {
 		data: GradeGridData;
 		compact?: boolean;
+		blockersHref?: ResolvedPathname;
+		viewingBlockers?: boolean;
 	} = $props();
 	let expanded = $state(false);
 	const mobile = new IsMobile();
@@ -234,7 +239,23 @@
 					</Sheet.Content>
 				</Sheet.Root>
 			{/if}
-			{#if status.ready}{@render downloadButton()}{/if}
+			{#if status.ready}
+				{@render downloadButton()}
+			{:else if blockersHref && blockingCorrection}
+				<Button
+					variant="outline"
+					class="min-h-11"
+					href={blockersHref}
+					aria-current={viewingBlockers ? 'page' : undefined}>Voir les blocages</Button
+				>
+			{/if}
+			<Button
+				type="button"
+				class="min-h-11"
+				variant="ghost"
+				disabled={!hydrated || pending || refreshing}
+				onclick={refresh}>{refreshing ? 'Actualisation…' : 'Actualiser'}</Button
+			>
 			<p id="pdf-scope" class="sr-only">
 				Grille complète de la classe, sans détail des critères ni commentaires privés.
 			</p>

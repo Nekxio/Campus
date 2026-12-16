@@ -351,9 +351,6 @@
 							assessmentId: oral.id
 						})}>Soutenance · {oral.title}<ArrowUpRight aria-hidden="true" /></a
 					>{/each}
-				<a class="detail-action" href={resolve(`/enseignant/propositions?contexte=${activeContext.id}`)}
-					>Propositions des assistants<ArrowUpRight aria-hidden="true" /></a
-				>
 			{/if}
 		</section>
 		<section>

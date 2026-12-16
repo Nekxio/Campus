@@ -129,6 +129,8 @@ components or raw-point aggregation with independent /20 outputs and formative e
 15/25/60 fixture is not a global formula. Project delay uses Paris calendar days with explicit
 exemptions/refusals; refusal resolves the project to zero. Acknowledged saves, retained edits and revision checks protect each assessment and its separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
 
+For project grading, the teacher reviews one student's scoring lines and mark in the terminal before instructing the OAuth agent to record that assessment. The teacher can refresh the class or assessment view without losing the selection. Export blockers, including retakes, are accessible from the class PDF. Private proposals remain accessible by direct link only.
+
 ### Oral defenses
 
 From Notation, the teacher selects a class, module and oral assessment, then chooses any student

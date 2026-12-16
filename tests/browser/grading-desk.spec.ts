@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { readFormActionCommand, submitWithDelayedReceipt } from './support/form-actions.js';
 import { activate } from './support/auth.js';
-import { showGradingContext } from './support/grading.js';
+import { showGradingContext, setGradingFilters } from './support/grading.js';
 import type { BrowserFixture } from './support/process.js';
 
 const openDesk = async (page: Page, app: BrowserFixture, url: string) => {
@@ -23,7 +23,14 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 	const { currentContext, module: moduleId } = app.ids;
 	const grid = app.origin + `/enseignant/notation?module=${moduleId}&contexte=${currentContext}`;
 	await openDesk(page, app, grid);
-	await page.getByRole('link', { name: 'Blocages d’export', exact: true }).click();
+	await expect(page.getByRole('navigation', { name: 'Modes de notation' }).getByRole('link')).toHaveText([
+		'Par étudiant',
+		'Par évaluation'
+	]);
+	await page
+		.getByRole('region', { name: 'Export PDF du module' })
+		.getByRole('link', { name: 'Voir les blocages', exact: true })
+		.click();
 	const blockers = page.getByRole('region', { name: 'Blocages de l’export' });
 	await expect(blockers.getByRole('link').first()).toBeVisible();
 	await blockers.getByRole('link').first().click();
@@ -61,8 +68,19 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 			.toBe(true);
 		await page.screenshot({ path: testInfo.outputPath('correction-' + width + '.png') });
 	}
-	await app.call('complete-class');
 	await page.goto(grid);
+	await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toBeEnabled();
+	await setGradingFilters(page, { search: 'o' });
+	await page.getByRole('button', { name: 'Zoé Dupont', exact: true }).click();
+	await expect(page).toHaveURL(/etudiant=/);
+	const selection = page.url();
+	await app.call('complete-class');
+	await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+	await expect(page.getByRole('button', { name: /^PDF de la classe/ })).toContainText('12/12');
+	await expect(page).toHaveURL(selection);
+	await expect(page.locator('#selected-student-summary')).toHaveAccessibleName('Bilan de Zoé Dupont');
+	await expect(page.getByRole('searchbox', { name: 'Rechercher un étudiant' })).toHaveValue('o');
+	await expect(page.getByRole('link', { name: 'Voir les blocages' })).toHaveCount(0);
 	await showGradingContext(page);
 	await page.getByRole('button', { name: 'Finalisation des résultats', exact: true }).click();
 	await page.getByRole('button', { name: 'Finaliser la classe' }).click();

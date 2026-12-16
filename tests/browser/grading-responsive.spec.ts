@@ -60,10 +60,7 @@ test('student deep links use a main-content detail and restore the class focus, 
 		await expect(assessments.getByRole('heading', { name: title, exact: true })).toBeVisible();
 
 	await page.setViewportSize({ width: 390, height: 844 });
-	await expect(page.getByRole('link', { name: 'Propositions de ce module', exact: true })).toHaveAttribute(
-		'href',
-		'/enseignant/propositions?contexte=' + app.ids.currentContext
-	);
+	await expect(page.locator('a[href^="/enseignant/propositions"]')).toHaveCount(0);
 	const modulePages = page.getByRole('button', { name: 'Changer de page du module', exact: true });
 	await modulePages.focus();
 	await page.keyboard.press('Enter');

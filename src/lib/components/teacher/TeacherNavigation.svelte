@@ -6,8 +6,6 @@
 	import { notifyAfterNavigation } from '#lib/client/notifications.js';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import { tick } from 'svelte';
 	import HomeIcon from '@lucide/svelte/icons/house';
 	import BookIcon from '@lucide/svelte/icons/book-open';
@@ -35,7 +33,6 @@
 	const sidebar = Sidebar.useSidebar();
 	const railButtonLayout =
 		'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!';
-	const proposalsOpen = $derived(page.url.pathname === '/enseignant/propositions');
 	const destinationsList = [
 		{ key: 'home', label: 'Accueil', href: '/', icon: HomeIcon },
 		{ key: 'modules', label: 'Mes cours', href: '/enseignant/modules', icon: BookIcon },
@@ -131,7 +128,7 @@
 					><p class="sidebar-caption">{group.name}</p>
 					<Sidebar.Menu>
 						{#each group.items as item (item.href)}
-							{@const selected = active === item.key && !(item.key === 'grading' && proposalsOpen)}
+							{@const selected = active === item.key}
 							<Sidebar.MenuItem
 								><Sidebar.MenuButton isActive={selected} tooltipContent={item.label} class={railButtonLayout}>
 									{#snippet child({ props })}<a
@@ -146,20 +143,6 @@
 								</Sidebar.MenuButton></Sidebar.MenuItem
 							>
 						{/each}
-						{#if group.name === 'Évaluation' && active === 'grading'}
-							<Sidebar.MenuItem
-								><Sidebar.MenuButton isActive={proposalsOpen} tooltipContent="Propositions" class={railButtonLayout}>
-									{#snippet child({ props })}<a
-											{...props}
-											href={resolve('/enseignant/propositions')}
-											aria-label="Propositions"
-											aria-current={proposalsOpen ? 'page' : undefined}
-											onclick={closeNavigation}
-											><ListChecksIcon aria-hidden="true" /><span class="nav-label">Propositions</span></a
-										>{/snippet}
-								</Sidebar.MenuButton></Sidebar.MenuItem
-							>
-						{/if}
 					</Sidebar.Menu>
 				</Sidebar.Group>
 			{/each}

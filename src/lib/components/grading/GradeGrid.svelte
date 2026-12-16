@@ -326,15 +326,7 @@
 <div class="grade-grid page-sections" data-detail-open={mobileDetailOpen} {@attach trackResponsiveLayout}>
 	{#snippet gridHeading()}
 		<header class="grading-heading flex flex-wrap items-start justify-between gap-4">
-			<div class="flex min-w-0 flex-col gap-2">
-				<h1 class="page-title">Notation</h1>
-			</div>
-			<Button
-				variant="outline"
-				href={(resolve('/enseignant/propositions') +
-					(rubric && data.contextId ? `?contexte=${data.contextId}` : '')) as ResolvedPathname}
-				>{rubric && data.contextId ? 'Propositions de ce module' : 'Propositions de correction'}</Button
-			>
+			<h1 class="page-title">Notation</h1>
 		</header>
 	{/snippet}
 	{#if rubric}
@@ -440,7 +432,12 @@
 						>
 					</Field.FieldGroup>
 				</section>
-				{#if rubric && data.contextId}{#key data.contextId}<GradeExport {data} compact />{/key}{/if}
+				{#if rubric && data.contextId}{#key data.contextId}<GradeExport
+							{data}
+							compact
+							blockersHref={viewHref('blocages')}
+							viewingBlockers={view === 'blocages'}
+						/>{/key}{/if}
 				<div id="grading-decisions" class="grading-decisions" data-expanded={contextExpanded || !completeContext}>
 					{#if rubric && data.contextId}{#key data.contextId}<GradeDecision {data} />{/key}{/if}
 					{#if context && !data.finalization?.finalizedAt}{#key context.academicYear}<AnnualGradePolicy
@@ -551,7 +548,7 @@
 				>
 			{:else}
 				<nav aria-label="Modes de notation" class="grade-modes">
-					{#each [['etudiants', 'Par étudiant'], ['evaluations', 'Par évaluation'], ['blocages', 'Blocages d’export']] as mode (mode[0])}
+					{#each [['etudiants', 'Par étudiant'], ['evaluations', 'Par évaluation']] as mode (mode[0])}
 						<Button
 							href={viewHref(mode[0])}
 							variant={view === mode[0] ? 'secondary' : 'ghost'}

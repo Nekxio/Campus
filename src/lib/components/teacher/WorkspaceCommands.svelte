@@ -24,7 +24,6 @@
 		{ title: 'Mes classes', href: '/enseignant/classes', context: 'Étudiants et effectifs' },
 		{ title: 'Bibliothèque de quiz', href: '/enseignant/quiz', context: 'Préparer et lancer un quiz' },
 		{ title: 'Notation', href: '/enseignant/notation', context: 'Corrections et résultats' },
-		{ title: 'Propositions', href: '/enseignant/propositions', context: 'Travail des assistants' },
 		{ title: 'Liens étudiants', href: '/enseignant/vue-etudiante', context: 'Accès aux cours' },
 		{ title: 'Années scolaires', href: '/enseignant/classes/annees', context: 'Historique et clôture' },
 		{ title: 'Applications connectées', href: '/enseignant/applications', context: 'Calendrier et assistants' },

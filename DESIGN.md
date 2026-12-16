@@ -112,7 +112,7 @@ The following interaction contracts remain in force across the responsive compos
   cap only for long lists; no horizontal overflow or clipped focus. Calculation and deadline destinations share the rubric toolbar. Fieldset legends sit inside
   their surface; the outer surface owns background and padding. The expanded criterion editor
   provides a collapsible, live Markdown preview of the unsaved description.
-  Keep pdf-inline before filters, complete-class export and Enregistré / Proposé / Retenu review.
+  Keep pdf-inline before filters with manual refresh and a link to outstanding export blockers, including retakes. Export the whole class. Keep only student and assessment modes in the register. Proposal review remains available by direct link.
   On mobile, the grading modes share one row with wrapping labels. The filter trigger sits beside the student-list heading.
 - **Oral defenses.** The Notation workspace opens a passage
   from the class roster, with optional shortcuts from the indicative schedule. On a wide screen,
