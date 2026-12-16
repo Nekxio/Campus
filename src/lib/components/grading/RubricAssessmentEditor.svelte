@@ -50,6 +50,7 @@
 		onStatus: (message: string) => void;
 	} = $props();
 	const { form: formData } = untrack(() => form);
+	const multipleGroups = $derived(assessment.groups.length > 1);
 	const removalLabel = $derived(isSavedAssessment ? 'Retirer la section' : 'Annuler le brouillon');
 	const kindOptions = [
 		{ value: 'quiz', label: 'Quiz' },
@@ -205,9 +206,11 @@
 			>
 				<Table.Header
 					><Table.Row
-						><Table.Head class="w-[44%]">Libellé</Table.Head><Table.Head>Groupe</Table.Head><Table.Head class="w-24"
-							>Maximum</Table.Head
-						><Table.Head class="w-14"><span class="sr-only">Actions</span></Table.Head></Table.Row
+						><Table.Head class={multipleGroups ? 'w-[44%]' : ''}>Libellé</Table.Head>{#if multipleGroups}<Table.Head
+								>Groupe</Table.Head
+							>{/if}<Table.Head class="w-24">Maximum</Table.Head><Table.Head class="w-14"
+							><span class="sr-only">Actions</span></Table.Head
+						></Table.Row
 					></Table.Header
 				>
 				<Table.Body>
@@ -224,20 +227,20 @@
 									maxlength={200}
 								/></Table.Cell
 							>
-							<Table.Cell
-								><RubricField
-									{form}
-									name={`assessments[${assessmentIndex}].lines[${lineIndex}].groupId`}
-									id={`line-${line.id}-group`}
-									label={`${assessment.kind === 'quiz' ? 'Groupe du quiz' : 'Groupe du critère'} ${lineIndex + 1}`}
-									compact
-									options={assessment.groups.map((group) => ({
-										value: group.id,
-										label: group.title || 'Groupe sans nom'
-									}))}
-								/></Table.Cell
-							>
-							<Table.Cell
+							{#if multipleGroups}<Table.Cell class="criterion-group"
+									><RubricField
+										{form}
+										name={`assessments[${assessmentIndex}].lines[${lineIndex}].groupId`}
+										id={`line-${line.id}-group`}
+										label={`${assessment.kind === 'quiz' ? 'Groupe du quiz' : 'Groupe du critère'} ${lineIndex + 1}`}
+										compact
+										options={assessment.groups.map((group) => ({
+											value: group.id,
+											label: group.title || 'Groupe sans nom'
+										}))}
+									/></Table.Cell
+								>
+							{/if}<Table.Cell
 								><RubricField
 									{form}
 									name={`assessments[${assessmentIndex}].lines[${lineIndex}].maxPoints`}
@@ -267,7 +270,7 @@
 							>
 						</Table.Row>
 						{#if expandedDescriptions.includes(line.id)}<Table.Row class="description-row"
-								><Table.Cell colspan={4}
+								><Table.Cell colspan={multipleGroups ? 4 : 3}
 									><RubricField
 										{form}
 										name={`assessments[${assessmentIndex}].lines[${lineIndex}].description`}
@@ -447,7 +450,7 @@
 		}
 		.definition-wrap :global(.criterion-row) {
 			display: grid;
-			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px;
+			grid-template-columns: minmax(0, 1fr) 56px;
 			align-items: end;
 			gap: 0.75rem;
 			padding: 1.25rem 0;
@@ -455,7 +458,8 @@
 		.definition-wrap :global([data-slot='table-cell']) {
 			padding: 0;
 		}
-		.definition-wrap :global(.criterion-label) {
+		.definition-wrap :global(.criterion-label),
+		.definition-wrap :global(.criterion-group) {
 			grid-column: 1 / -1;
 		}
 		.definition-wrap :global(.criterion-actions) {

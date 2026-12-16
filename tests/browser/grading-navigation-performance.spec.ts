@@ -10,7 +10,7 @@ test('rubric links open grading with one data request and retain the module sect
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}`);
 	await readyModuleEditor(page);
 	await (await openModulePages(page)).getByRole('link', { name: 'Barème', exact: true }).click();
-	await expect(page.getByLabel('Nom de la section', { exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Modifier · Projet', exact: true })).toBeVisible();
 	const rubricUrl = page.url();
 	const target = `${app.origin}/enseignant/notation?${new URLSearchParams({
 		annee: '2026-2027',
@@ -36,7 +36,7 @@ test('rubric links open grading with one data request and retain the module sect
 		expect(documents).toEqual([]);
 		await page.goBack();
 		await expect(page).toHaveURL(rubricUrl);
-		await expect(page.getByLabel('Nom de la section', { exact: true }).first()).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Modifier · Projet', exact: true })).toBeVisible();
 		dataRequests.length = 0;
 	}
 	await page.goForward();

@@ -1,3 +1,4 @@
+import { rubricEditor } from './support/grading.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import { readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
@@ -19,28 +20,18 @@ const saveRubric = async (page: Page, moduleId: string) => {
 	const response = await submitRubric(page, moduleId);
 	expect(response.status()).toBe(200);
 	expect(await response.json()).toMatchObject({ type: 'success', status: 200 });
-	await expect(page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first()).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first()).toHaveCount(0);
 	return readFormActionReceipt<RubricData>(response);
 };
 
 async function readyRubric(page: Page) {
-	const tab = page.getByRole('tab').last();
-	const select = page.getByLabel('Section du barème', { exact: true });
+	const section = page.getByRole('button', { name: /^Modifier · / }).last();
 	await expect(async () => {
-		if (await select.isVisible()) {
-			const option = select.getByRole('option').last();
-			await select.selectOption((await option.getAttribute('value'))!);
-			await expect(page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true })).toHaveValue(
-				(await option.textContent())!.trim().split(' · ')[0],
-				{ timeout: 1000 }
-			);
-		} else {
-			await tab.click();
-			await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 1000 });
-		}
-	}).toPass({ timeout: 60000 });
+		if (!(await rubricEditor(page).isVisible())) await section.click();
+		await expect(rubricEditor(page)).toBeVisible({ timeout: 1000 });
+	}).toPass({ timeout: 30000 });
+	await page.locator('#rubric-calculation').click();
 }
-
 test('a single newly typed quiz exposes its section maximum before any structural edit', async ({
 	app,
 	page
@@ -48,8 +39,6 @@ test('a single newly typed quiz exposes its section maximum before any structura
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}/bareme`);
 	await readyRubric(page);
-	// A single initially selected tab cannot prove hydration. Only the preparation step retries;
-	// the section insertion and type change below each happen once.
 	await expect(async () => {
 		await page.getByRole('button', { name: 'Prévisualiser le calcul par sections', exact: true }).click();
 		await expect(page.getByRole('button', { name: 'Utiliser ce calcul dans le brouillon', exact: true })).toBeVisible({
@@ -58,7 +47,7 @@ test('a single newly typed quiz exposes its section maximum before any structura
 	}).toPass({ timeout: 60000 });
 	await page.getByRole('button', { name: 'Utiliser ce calcul dans le brouillon', exact: true }).click();
 	await page.getByRole('button', { name: 'Ajouter une section', exact: true }).click();
-	const activeSection = page.getByRole('tabpanel');
+	const activeSection = rubricEditor(page);
 	await activeSection.getByLabel('Nom de la section', { exact: true }).fill('Quiz libres fictifs');
 	await activeSection.getByLabel('Type de section', { exact: true }).selectOption('quiz');
 	await activeSection.getByLabel('Nom du quiz 1', { exact: true }).fill('Quiz court');
@@ -183,7 +172,8 @@ test('section maxima persist, quiz maximum stays separate, and a 409 action fail
 	expect(created.status()).toBe(200);
 	const module = (await created.json()) as { id: string };
 	await page.goto(`${app.origin}/enseignant/modules/${module.id}/bareme`);
-	const activeSection = page.getByRole('tabpanel');
+	const activeSection = rubricEditor(page);
+	await page.locator('#rubric-calculation').click();
 	await expect(page.getByRole('heading', { name: 'Total du barème', exact: true })).toBeVisible();
 	await expect(async () => {
 		await page.getByRole('button', { name: 'Ajouter une section', exact: true }).first().click();
@@ -296,6 +286,7 @@ test('legacy independent results remain unchanged when a section is renamed', as
 	const saved = await saveRubric(page, app.ids.secondModule);
 	expect(saved.results).toEqual(original.results);
 	await page.reload();
+	await page.locator('#rubric-calculation').click();
 	await expect(
 		page.getByText('Ces résultats restent indépendants. Leur configuration est conservée ci-dessous.', { exact: true })
 	).toBeVisible();

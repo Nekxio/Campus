@@ -1,128 +1,69 @@
 <script lang="ts">
-	import PlusIcon from '@lucide/svelte/icons/plus';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Field from '#lib/components/ui/field/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
+
 	let {
 		sections,
-		value = $bindable(''),
-		onAdd
+		onJump
 	}: {
-		sections: { id: string; title: string; maximum: string | number | null }[];
-		value?: string;
-		onAdd: () => void;
+		sections: { id: string; title: string; maximum: string }[];
+		onJump: (id: string) => void;
 	} = $props();
+
+	const destinations = $derived([
+		...sections,
+		{ id: 'rubric-calculation', title: 'Calcul des résultats', maximum: '' },
+		{ id: 'echeances', title: 'Dates de remise', maximum: '' }
+	]);
 </script>
 
-<div class="section-index">
-	<h2>Sections du module</h2>
-	<div class="mobile-sections">
-		<Field.FieldLabel for="rubric-section">Section du barème</Field.FieldLabel>
-		<NativeSelect.Root id="rubric-section" bind:value class="w-full" disabled={sections.length === 0}>
-			{#each sections as section (section.id)}
-				<NativeSelect.Option value={section.id}>
-					{section.title}{section.maximum === null ? '' : ` · ${section.maximum}`}
-				</NativeSelect.Option>
+<nav aria-label="Dans le barème" class={['min-w-0 border-b pb-3', { long: sections.length > 6 }]}>
+	<div class="links flex min-w-0 flex-wrap gap-x-6 gap-y-1">
+		{#each destinations as item (item.id)}
+			<a
+				href={'#' + item.id}
+				class="inline-flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 text-sm font-medium wrap-anywhere underline-offset-4 hover:underline"
+				onclick={(event) => {
+					if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+					event.preventDefault();
+					onJump(item.id);
+				}}
+			>
+				{item.title}
+				{#if item.maximum}<span class="text-muted-foreground tabular-nums">{item.maximum}</span>{/if}
+			</a>
+		{/each}
+	</div>
+	<div class="jump min-w-0">
+		<NativeSelect.Root
+			aria-label="Dans le barème"
+			class="w-full"
+			onchange={(event) => {
+				onJump(event.currentTarget.value);
+				event.currentTarget.value = '';
+			}}
+		>
+			<NativeSelect.Option value="">Aller à une section…</NativeSelect.Option>
+			{#each destinations as item (item.id)}
+				<NativeSelect.Option value={item.id}>{item.title}{item.maximum ? ' · ' + item.maximum : ''}</NativeSelect.Option
+				>
 			{/each}
 		</NativeSelect.Root>
 	</div>
-	<div class="desktop-sections">
-		<Tabs.List aria-label="Sections du module" class="section-list">
-			{#each sections as section (section.id)}
-				<Tabs.Trigger value={section.id} class="section-choice">
-					<span>{section.title}</span>
-					{#if section.maximum !== null}<span class="maximum">{section.maximum}</span>{/if}
-				</Tabs.Trigger>
-			{/each}
-		</Tabs.List>
-	</div>
-	<Button type="button" variant="outline" class="add-section" disabled={sections.length >= 100} onclick={onAdd}>
-		<PlusIcon data-icon="inline-start" />Ajouter une section
-	</Button>
-	<p>Brouillon conservé entre les sections.</p>
-</div>
+</nav>
 
 <style>
-	.section-index {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		gap: 0.75rem;
-		padding: 0.75rem;
-		background: var(--muted);
-		border-radius: var(--radius);
-	}
-	.mobile-sections {
-		display: grid;
-		min-width: 0;
-		gap: 0.5rem;
-	}
-	.desktop-sections {
+	.jump,
+	.long .links {
 		display: none;
-		min-width: 0;
 	}
-	h2 {
-		font-size: 0.875rem;
-		font-weight: 600;
+	.long .jump {
+		display: block;
 	}
-	p {
-		color: var(--muted-foreground);
-		font-size: 0.75rem;
-		line-height: 1.5;
-	}
-	.section-index :global(.section-list) {
-		display: flex;
-		height: auto;
-		width: 100%;
-		flex-direction: column;
-		align-items: stretch;
-		padding: 0.25rem;
-		background: transparent;
-		gap: 0.25rem;
-		max-height: 20rem;
-		overflow-y: auto;
-	}
-	.section-index :global(.section-choice) {
-		flex: none;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		row-gap: 0.25rem;
-		height: auto;
-		min-height: 2.75rem;
-		white-space: normal;
-		text-align: left;
-		padding: 0.75rem;
-		border-radius: var(--radius);
-		background: transparent;
-	}
-	.section-index :global(.section-choice:focus-visible) {
-		outline-offset: 2px;
-	}
-	.section-index :global(.section-choice[data-state='active']) {
-		background: var(--accent);
-		color: var(--accent-foreground);
-	}
-	.section-index :global(.add-section) {
-		background: var(--background);
-		height: auto;
-		min-height: 2.75rem;
-		white-space: normal;
-	}
-	span {
-		overflow-wrap: anywhere;
-		min-width: 0;
-	}
-	.maximum {
-		font-variant-numeric: tabular-nums;
-		flex-shrink: 0;
-		max-width: 100%;
-	}
-	@container rubric (min-width: 58rem) {
-		.mobile-sections {
+	@container rubric (max-width: 40rem) {
+		.links {
 			display: none;
 		}
-		.desktop-sections {
+		.jump {
 			display: block;
 		}
 	}

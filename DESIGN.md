@@ -108,10 +108,7 @@ The following interaction contracts remain in force across the responsive compos
   checkbox and keep all such lines unchecked by default.
 - **Grading:** preserve rubric-table, grid-split, correction-bottom-summary, visible desktop
   context/summary and internal history scrolling. Separate roster and student summary by 24px.
-  The rubric has a section index beside criterion entry from 58rem of container width. From 68rem, an adjacent calculation inspector shares the work area. Narrow screens use a labelled section selector. Index choices are 44px with a 20rem vertical scroll
-  cap only for long lists; no horizontal overflow or clipped focus. Calculation and deadline destinations share the rubric toolbar. Fieldset legends sit inside
-  their surface; the outer surface owns background and padding. The expanded criterion editor
-  provides a collapsible, live Markdown preview of the unsaved description.
+  Read the teacher's rubric as one continuous grid. Use a short anchor index, switching to a labelled jump selector at 40rem or below and for more than six sections. Keep descriptions visible, align tabular maxima at the trailing edge and show the contribution to each independent result. Show one editable section in place. Hide group selection for a single group. Keep Markdown preview in the editor, calculation and deadlines in disclosures, and one save and cancel bar for the entire draft.
   Keep pdf-inline before filters with manual refresh and a link to outstanding export blockers, including retakes. Export the whole class. Keep only student and assessment modes in the register. Proposal review remains available by direct link.
   On mobile, the grading modes share one row with wrapping labels. The filter trigger sits beside the student-list heading.
 - **Oral defenses.** The Notation workspace opens a passage

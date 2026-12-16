@@ -149,7 +149,8 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	}, assessmentHref(oral));
 	await expect(page.locator('#assessment-' + oral + '-title')).toBeFocused();
 	await page.goto(rubricPath + '?evaluation=' + crypto.randomUUID());
-	await expect(page.locator('#assessment-' + app.ids.quiz + '-title')).toBeVisible();
+	await expect(page.locator('#section-' + app.ids.quiz)).toBeVisible();
+	await page.locator('#rubric-calculation').click();
 	await page.getByRole('button', { name: 'Simuler un résultat', exact: true }).click();
 	const simulation = page.getByRole('dialog', { name: 'Simuler un résultat', exact: true });
 	await simulation.locator('summary').filter({ hasText: 'Projet' }).click();

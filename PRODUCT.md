@@ -26,7 +26,7 @@ Private module references contain the local source folder and links. Archived te
 
 Ordinary valid edits in an existing course are debounced and acknowledged by the server. An active continuous student link updates in the same transaction. Private references, scoring keys, rosters and grades stay outside that projection. Old public pages keep the approved version until the teacher enables continuous sharing. A three-way comparison retains simultaneous edits. Divergent fields present the teacher’s value and the current value for a decision.
 
-The grading grid groups students by assessment, opens the next blocking correction and presents the annual delay policy. The rubric simulator works with fictional points. Explicit finalization freezes the saved rubric, computed results and the eligible roster for that context. Reopening requires a separate teacher decision. Personal snapshots are erased through the existing individual and annual lifecycle.
+The grading grid groups students by assessment, opens the next blocking correction and presents the annual delay policy. The teacher reads all rubric sections, descriptions, maxima and result weights together. Editing one section leaves the others readable. Section changes, calculations and deadlines share one draft until explicit save or cancellation. The rubric simulator works with fictional points. Explicit finalization freezes the saved rubric, computed results and the eligible roster for that context. Reopening requires a separate teacher decision. Personal snapshots are erased through the existing individual and annual lifecycle.
 
 ## Operating Context
 
