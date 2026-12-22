@@ -99,7 +99,7 @@
 		"@better-auth/passkey": "1.7.14",
 		"@libsql/client": "0.18.0",
 		"@modelcontextprotocol/server": "2.3.1",
-		"better-auth": "1.7.14",
+		"better-auth": "1.7.16",
 		"drizzle-orm": "0.45.4",
 		"ical.js": "^2.2.1",
 		"mode-watcher": "^1.1.0",
