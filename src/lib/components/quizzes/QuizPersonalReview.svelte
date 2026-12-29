@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
+	import QuizCode from '#lib/components/quizzes/QuizCode.svelte';
 	import { formatDurationSeconds } from '#lib/teaching/duration.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -86,7 +86,7 @@
 				L’enseignant a arrêté votre participation : la note de ce quiz est zéro.
 			</p>{/if}
 		<p class="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
-			Ouvrez une correction à la fois. Le corrigé disparaît si vous quittez ou rechargez cette page.
+			Le corrigé disparaît si vous quittez ou rechargez cette page.
 		</p>
 	</header>
 	{#each review.questions as question, index (question.id)}
@@ -96,16 +96,16 @@
 				<p>Question {index + 1}</p>
 			</div>
 			<h3 id={`review-${question.id}`} class="text-lg font-medium wrap-anywhere whitespace-pre-wrap">
-				{question.prompt}
+				<QuizCode text={question.prompt} />
 			</h3>
 			{#if question.code}
 				<div class="my-4">
-					<CodeBlock label={`Code de la question ${index + 1}`}>{question.code}</CodeBlock>
+					<QuizCode label={`Code de la question ${index + 1}`} language={question.codeLanguage} text={question.code} />
 				</div>{/if}
 			<Button
 				type="button"
 				variant="outline"
-				class="mt-4 w-full justify-between gap-3 print:hidden"
+				class="mt-4 min-h-11 w-full justify-between gap-3 print:hidden"
 				aria-label={`${expanded ? 'Masquer' : 'Afficher'} la correction de la question ${index + 1}`}
 				aria-expanded={expanded}
 				aria-controls={`review-correction-${question.id}`}
@@ -130,7 +130,7 @@
 								{:else if selected}<CircleXIcon class="mt-1 size-4 shrink-0" aria-hidden="true" />
 								{:else}<span class="size-4 shrink-0" aria-hidden="true"></span>{/if}
 								<div class="min-w-0">
-									<p class="wrap-anywhere whitespace-pre-wrap">{option.text}</p>
+									<p class="wrap-anywhere whitespace-pre-wrap"><QuizCode text={option.text} /></p>
 									{#if correct || selected}<p class="mt-1 text-sm font-medium">
 											{#if correct}Bonne réponse{#if selected}
 													· Votre choix{/if}{:else}Votre choix · Réponse incorrecte{/if}
@@ -154,8 +154,6 @@
 		grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
 		align-items: start;
 		gap: 0.85rem 1.4rem;
-		padding-bottom: 1.3rem;
-		border-bottom: 1px solid var(--border);
 	}
 	.review-heading > h2,
 	.review-heading > p:not(.review-mark) {

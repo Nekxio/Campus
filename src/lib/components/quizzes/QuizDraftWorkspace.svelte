@@ -1,9 +1,8 @@
 <script lang="ts">
-	import { notify } from '#lib/client/notifications.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto, beforeNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -23,7 +22,6 @@
 	import ModulePageNavigation from '#lib/components/teaching/ModulePageNavigation.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -120,6 +118,8 @@
 	let opening = $state.raw<{ id: string; quizId: string; expectedQuizRevision: number } | null>(null);
 	let archiveCommand = $state.raw<QuizArchive | null>(null);
 	let archiveConflict = $state(false);
+	let archiveChanged = $state('');
+	let launchTrigger: HTMLElement | null = null;
 	let contextRevisions = $state<Record<string, number>>({});
 	const decisionPending = $derived(pending || !!opening || !!archiveCommand);
 	let errorMessage = $state('');
@@ -168,9 +168,10 @@
 			if (page.url.searchParams.get('quiz') !== draft.id) editorLocation(draft.id);
 		}
 	};
-	const changeArchive = async (quiz: QuizDraft) => {
+	const changeArchive = async (quiz: QuizDraft, trigger: HTMLElement) => {
 		if (pending || opening || !contextLabel || archiveConflict || (archiveCommand && archiveCommand.id !== quiz.id))
 			return;
+		const hadFocus = document.activeElement === trigger;
 		archiveCommand ??= {
 			id: quiz.id,
 			moduleId: quiz.moduleId,
@@ -202,9 +203,7 @@
 			saved({ ...quiz, archived: receipt.archived });
 			contextRevisions[quiz.contextId] = receipt.contextRevision;
 			archiveCommand = null;
-			notify(
-				`${receipt.archived ? 'Quiz archivé.' : 'Quiz restauré.'} Republiez le module pour actualiser le barème étudiant.`
-			);
+			archiveChanged = quiz.id;
 		} catch (cause) {
 			errorMessage = cause instanceof Error ? cause.message : 'Décision à confirmer. Réessayez depuis la liste.';
 			if (
@@ -216,9 +215,10 @@
 				archiveConflict = cause.status === 409;
 				archiveCommand = null;
 			}
-			notify(errorMessage, 'error');
 		} finally {
 			pending = false;
+			await tick();
+			if (hadFocus && document.activeElement === document.body && trigger.isConnected) trigger.focus();
 		}
 	};
 	const openRoom = async (quiz: QuizDraft) => {
@@ -239,13 +239,11 @@
 			);
 			opening = null;
 			allowNavigation = true;
-			notify('Salle de quiz ouverte.');
 			await goto(resolve('/enseignant/quiz/[runId]', { runId: view.id }));
 		} catch (cause) {
 			allowNavigation = false;
 			errorMessage =
 				cause instanceof Error ? cause.message : 'Ouverture non confirmée. Réessayez pour retrouver la même salle.';
-			notify(errorMessage, 'error');
 			if (
 				cause instanceof TeachingRequestError &&
 				cause.decodedServerError &&
@@ -337,11 +335,9 @@
 				>
 			</aside>
 			<div class="course-quiz-list">
-				{#if errorMessage}<Alert.Root variant="destructive" role="alert"
+				{#if errorMessage && !launch}<Alert.Root variant="destructive" role="alert"
 						><CircleAlert /><Alert.Title>Quiz à vérifier</Alert.Title><Alert.Description
-							>{errorMessage}{#if opening}<p class="mt-2">
-									La tentative de création est conservée. Réessayez son ouverture dans la liste ci-dessous.
-								</p>{/if}{#if archiveConflict}<Button
+							>{errorMessage}{#if archiveConflict}<Button
 									variant="outline"
 									size="sm"
 									onclick={() => window.location.reload()}>Actualiser la bibliothèque</Button
@@ -364,9 +360,7 @@
 						><Empty.Header
 							><Empty.Media variant="icon"><ListChecksIcon /></Empty.Media><Empty.Title
 								>Préparer le premier quiz</Empty.Title
-							><Empty.Description
-								>Enregistrez les questions maintenant. Vous pourrez choisir la notation et ouvrir la salle quand la
-								classe sera prête.</Empty.Description
+							><Empty.Description>La notation peut être choisie après la rédaction des questions.</Empty.Description
 							></Empty.Header
 						><Empty.Content
 							><Button disabled={!canCreate || decisionPending} onclick={() => edit(null)}
@@ -379,9 +373,10 @@
 						<Table.Root
 							><Table.Caption class="sr-only">Quiz de {contextLabel?.className}</Table.Caption><Table.Header
 								><Table.Row
-									><Table.Head>Quiz</Table.Head><Table.Head class="hidden md:table-cell">Questions</Table.Head
-									><Table.Head class="hidden md:table-cell">Durée</Table.Head><Table.Head class="hidden md:table-cell"
-										>État</Table.Head
+									><Table.Head>Quiz</Table.Head><Table.Head class="hidden text-right lg:table-cell"
+										>Questions</Table.Head
+									><Table.Head class="hidden text-right lg:table-cell">Durée</Table.Head><Table.Head
+										class="hidden lg:table-cell">État</Table.Head
 									><Table.Head>Actions</Table.Head></Table.Row
 								></Table.Header
 							><Table.Body
@@ -404,22 +399,26 @@
 														: quiz.lineId
 															? 'Prêt à lancer'
 															: 'En bibliothèque'}<Table.Row id={`quiz-${quiz.id}`} tabindex={-1}
-										><Table.Cell class="max-w-40 whitespace-normal md:max-w-80"
+										><Table.Cell class="max-w-40 wrap-anywhere whitespace-normal md:max-w-80"
 											><p class="font-medium break-words">{quiz.content.title}</p>
 											<p class="mt-1 text-xs text-muted-foreground">
 												{lesson?.title ?? (quiz.lineId ? 'Notation associée' : 'Notation à préparer')}
 											</p>
-											<div class="mt-3 flex flex-col items-start gap-2 md:hidden">
+											{#if archiveChanged === quiz.id}<p role="status" class="mt-2 text-sm">
+													Republiez le cours pour actualiser le barème étudiant.
+												</p>{/if}
+											<div class="mt-2 flex flex-wrap items-center gap-2 lg:hidden">
 												<p class="text-xs text-muted-foreground tabular-nums">
 													{quiz.content.questions.length} question{quiz.content.questions.length > 1 ? 's' : ''} · {durationLabel}
 												</p>
 												<Badge variant={quiz.needsReview ? 'outline' : 'secondary'}>{statusLabel}</Badge>
 											</div></Table.Cell
-										><Table.Cell class="hidden tabular-nums md:table-cell">{quiz.content.questions.length}</Table.Cell
-										><Table.Cell class="hidden tabular-nums md:table-cell">{durationLabel}</Table.Cell><Table.Cell
-											class="hidden md:table-cell"
+										><Table.Cell class="hidden text-right tabular-nums lg:table-cell"
+											>{quiz.content.questions.length}</Table.Cell
+										><Table.Cell class="hidden text-right tabular-nums lg:table-cell">{durationLabel}</Table.Cell
+										><Table.Cell class="hidden lg:table-cell"
 											><Badge variant={quiz.needsReview ? 'outline' : 'secondary'}>{statusLabel}</Badge></Table.Cell
-										><Table.Cell class="w-[55%] lg:w-px"
+										><Table.Cell class="w-[45%] lg:w-px"
 											><div class="quiz-actions grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
 												<Tooltip.Root>
 													<Tooltip.Trigger>
@@ -445,8 +444,8 @@
 												<Button
 													variant="ghost"
 													size="sm"
-													class="w-full px-2 wrap-anywhere"
-													onclick={() => changeArchive(quiz)}
+													class="w-full px-1 wrap-anywhere sm:px-2"
+													onclick={(event) => changeArchive(quiz, event.currentTarget)}
 													disabled={pending ||
 														!!opening ||
 														archiveConflict ||
@@ -508,12 +507,13 @@
 																	quiz.needsReview ||
 																	!quiz.lineId ||
 																	!!data.module.paused}
-																onclick={() => openRoom(quiz)}
+																onclick={(event) => {
+																	launchTrigger = event.currentTarget;
+																	launch = quiz;
+																	errorMessage = '';
+																}}
 															>
-																{#if pending && opening?.quizId === quiz.id}<Spinner
-																		data-icon="inline-start"
-																	/>{:else}<Play data-icon="inline-start" aria-hidden="true" />{/if}
-																{opening?.quizId === quiz.id ? 'Réessayer l’ouverture' : 'Ouvrir une salle'}
+																<Play data-icon="inline-start" aria-hidden="true" />Ouvrir une salle
 															</Button>{/if}
 													</div>
 												{/if}
@@ -523,10 +523,6 @@
 							></Table.Root
 						>
 					</div>
-					<p class="max-w-prose text-sm text-muted-foreground">
-						L’ouverture fige les questions et les bonnes réponses. Distribuez ensuite les codes individuels et démarrez
-						l’épreuve quand les étudiants sont prêts.
-					</p>
 				{/if}
 			</div>
 		</div>
@@ -540,19 +536,31 @@
 		onOpenChange={(value) => {
 			if (!value && !pending && !opening) {
 				launch = null;
-				editorLocation(null);
+				errorMessage = '';
+				if (!launchTrigger) editorLocation(null);
 			}
 		}}
 	>
-		<AlertDialog.Content>
+		<AlertDialog.Content
+			onEscapeKeydown={(event) => {
+				if (pending || opening) event.preventDefault();
+			}}
+			onCloseAutoFocus={(event) => {
+				event.preventDefault();
+				(launchTrigger ?? document.getElementById('quiz-' + data.openId))?.focus();
+			}}
+		>
 			<AlertDialog.Header>
 				<AlertDialog.Title>Ouvrir la salle de « {launch.content.title} » ?</AlertDialog.Title>
 				<AlertDialog.Description
-					>À l’ouverture, les questions sont figées pour {contextLabel?.className}. Les étudiants rejoindront la salle
-					avec leur code individuel. Vous démarrerez l’épreuve après l’appel.</AlertDialog.Description
+					>À l’ouverture, les questions sont figées pour {contextLabel?.className}. Distribuez les codes individuels,
+					puis démarrez après l’appel.</AlertDialog.Description
 				>
 			</AlertDialog.Header>
-			{#if errorMessage}<p role="alert" class="text-sm text-destructive">{errorMessage}</p>{/if}
+			{#if errorMessage}<p role="alert" class="text-sm text-destructive">
+					{errorMessage}{#if opening}
+						Réessayez pour retrouver la même salle.{/if}
+				</p>{/if}
 			<AlertDialog.Footer
 				><AlertDialog.Cancel disabled={pending || !!opening}>Annuler</AlertDialog.Cancel><Button
 					disabled={pending}
@@ -567,23 +575,24 @@
 <style>
 	.course-quiz-spread {
 		display: grid;
-		grid-template-columns: clamp(11rem, 15vw, 15.5rem) minmax(0, 1fr);
-		align-items: start;
-		gap: clamp(1.5rem, 3vw, 3rem);
-		border-top: 2px solid var(--workspace-divider);
-		padding-top: 1.35rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
 	}
 	.course-quiz-context {
-		display: grid;
-		gap: 1.1rem;
-		align-content: start;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
 		min-width: 0;
 	}
 	.course-quiz-context h2 {
 		font-weight: 655;
 	}
 	.course-quiz-context > a {
-		line-height: 2.5rem;
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
 	}
 	.course-quiz-list {
 		min-width: 0;
@@ -592,23 +601,11 @@
 	}
 	.quiz-library {
 		min-width: 0;
-		border-bottom: 1px solid var(--border);
 	}
 	.quiz-library :global(thead) {
 		background: var(--muted);
 	}
 	@media (max-width: 72rem) {
-		.course-quiz-spread {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 1rem;
-		}
-		.course-quiz-context {
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			flex-wrap: wrap;
-			gap: 0.7rem 1.3rem;
-		}
 		.course-quiz-context h2 {
 			display: none;
 		}
@@ -629,6 +626,50 @@
 		grid-column: 2;
 	}
 
+	@media (width < 40rem) {
+		.quiz-actions :global(button),
+		.quiz-actions :global(a) {
+			min-height: 2.75rem;
+		}
+		.quiz-library :global(thead) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.quiz-library :global(tbody tr) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+			padding-block: 0.75rem;
+			gap: 0.75rem;
+		}
+		.quiz-library :global(tbody td) {
+			width: 100%;
+			max-width: none;
+			padding: 0;
+		}
+		.quiz-actions {
+			grid-template-columns: 2.75rem minmax(0, 1fr) minmax(0, 1.7fr);
+		}
+		.quiz-actions:not(:has(.quiz-results-shortcut)) .quiz-room-action {
+			grid-column: 3;
+		}
+		.quiz-actions:has(.quiz-results-shortcut) .quiz-room-action {
+			grid-column: 1/-1;
+		}
+	}
+	@media (width < 23rem) {
+		.quiz-actions {
+			grid-template-columns: 2.75rem minmax(0, 1fr);
+		}
+		.quiz-actions:not(:has(.quiz-results-shortcut)) .quiz-room-action {
+			grid-column: 1/-1;
+		}
+		.quiz-actions:has(.quiz-results-shortcut) .quiz-room-action {
+			grid-column: 2;
+		}
+	}
 	@media (width >= 64rem) {
 		.quiz-actions {
 			grid-template-columns: 2.75rem 6rem minmax(10rem, 1fr);

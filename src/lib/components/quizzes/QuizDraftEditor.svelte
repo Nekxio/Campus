@@ -6,7 +6,7 @@
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import {
 		copyQuizContent,
 		quizDraftSchema,
@@ -30,13 +30,13 @@
 	import { formatDurationSeconds, formatDurationInput, parseDurationInput } from '#lib/teaching/duration.js';
 	import CorrectionField from '#lib/components/grading/CorrectionField.svelte';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import Minus from '@lucide/svelte/icons/minus';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import QuizCode from '#lib/components/quizzes/QuizCode.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
@@ -224,6 +224,12 @@
 		interactive = true;
 	});
 	let confirmOpen = $state(false);
+	let change = $state.raw<{
+		title: string;
+		description: string;
+		type?: QuizQuestion['type'];
+		apply: () => void;
+	} | null>(null);
 	let confirmKind = $state<'leave' | 'reload' | 'close'>('close');
 	let destination: ResolvedPathname = resolve('/');
 	let allowNavigation = false;
@@ -286,7 +292,6 @@
 			}
 			if (!checked.valid) {
 				errorMessage = 'Corrigez les champs signalés. Vos saisies sont conservées.';
-				notify(errorMessage, 'error');
 				pending = false;
 				await revealErrors();
 				return;
@@ -314,11 +319,9 @@
 			needsReview = false;
 			pendingCommand = null;
 			onSaved({ id: command.id, ...saved.baseline, revision: saved.revision, needsReview: false, archived: false });
-			if (!automatic) notice = 'Quiz enregistré.';
 		} catch (cause) {
 			failedSnapshot = JSON.stringify(quizEditorInput(command));
 			errorMessage = cause instanceof Error ? cause.message : 'Enregistrement non confirmé. Réessayez.';
-			notify(errorMessage, 'error');
 			if (
 				cause instanceof TeachingRequestError &&
 				cause.decodedServerError &&
@@ -372,7 +375,21 @@
 	};
 	const updateQuestionType = (question: QuizQuestion, value: string) => {
 		const type = quizQuestionSchema.shape.type.safeParse(value);
-		if (type.success) updateQuestion(changeQuizQuestionType(question, type.data));
+		if (!type.success) return;
+		const apply = () => updateQuestion(changeQuizQuestionType(question, type.data));
+		const replace =
+			type.data === 'true_false' &&
+			(question.correctOptionIds.length || question.options.some((option) => option.text.trim()));
+		if (replace || (type.data === 'single' && question.correctOptionIds.length > 1)) {
+			change = {
+				type: type.data,
+				title: `Modifier le type de la question ${questionIndex + 1} ?`,
+				description: replace
+					? 'Les choix seront remplacés par Vrai et Faux. Vous devrez indiquer la bonne réponse.'
+					: 'Seule la première bonne réponse restera sélectionnée.',
+				apply
+			};
+		} else apply();
 	};
 	const addQuestion = () => {
 		const next = createQuizQuestion();
@@ -380,6 +397,7 @@
 		editQuestion(next.id);
 	};
 	const moveQuestion = (index: number, delta: number) => {
+		selectedQuestionId = $formData.content.questions[index].id;
 		const next = [...$formData.content.questions];
 		[next[index], next[index + delta]] = [next[index + delta], next[index]];
 		$formData.content.questions = next;
@@ -477,7 +495,6 @@
 				onSaved(saved);
 			} catch {
 				errorMessage = 'Actualisation impossible. Vos saisies sont conservées ; réessayez.';
-				notify(errorMessage, 'error');
 			} finally {
 				pending = false;
 			}
@@ -504,6 +521,33 @@
 </script>
 
 <svelte:window bind:online />
+{#snippet saveStatus()}<span role="status" class="text-muted-foreground"
+		>{initial?.archived
+			? 'Archivé'
+			: frozen
+				? 'Version figée après ouverture d’une salle'
+				: !online && dirty
+					? 'Hors ligne · modifications en attente'
+					: pending
+						? 'Enregistrement…'
+						: pendingCommand
+							? 'Enregistrement à confirmer'
+							: dirty
+								? 'Modifications non enregistrées'
+								: revision > 0
+									? 'Enregistré'
+									: 'Nouveau brouillon'}</span
+	>{/snippet}
+{#snippet saveButton()}
+	<Button
+		type="submit"
+		form={formId}
+		disabled={!online || pending || conflict || (!dirty && !needsReview && !pendingCommand && revision > 0)}
+	>
+		{#if pending}<Spinner data-icon="inline-start" />{/if}
+		{pending ? 'Enregistrement…' : pendingCommand ? 'Réessayer l’enregistrement' : 'Enregistrer le quiz'}
+	</Button>
+{/snippet}
 <section class="quiz-composer">
 	<header class="composer-head">
 		<Button variant="ghost" class="-ml-3" onclick={closeEditor}
@@ -511,7 +555,7 @@
 		>
 		<div class="flex flex-wrap items-start justify-between gap-4">
 			<div class="min-w-0 space-y-2">
-				<h1 class="page-title break-words">{$formData.content.title || 'Créer un quiz'}</h1>
+				<h1 class="page-title">{$formData.content.title || 'Créer un quiz'}</h1>
 				<p class="text-sm text-muted-foreground">
 					{snapshot.data.module.title} · {classLabel}
 				</p>
@@ -522,14 +566,7 @@
 					onclick={() => {
 						settingsOpen = true;
 					}}><Settings data-icon="inline-start" />Paramètres</Button
-				>{#if !frozen}<Button
-						type="submit"
-						form={formId}
-						disabled={!online || pending || conflict || (!dirty && !needsReview && !pendingCommand && revision > 0)}
-						>{#if pending}<Spinner data-icon="inline-start" />{/if}{pendingCommand
-							? 'Réessayer l’enregistrement'
-							: 'Enregistrer le quiz'}</Button
-					>{/if}
+				>{#if !frozen}{@render saveButton()}{/if}
 			</div>
 		</div>
 	</header>
@@ -537,25 +574,9 @@
 		<p class="text-muted-foreground">
 			{$formData.content.questions.length} question{$formData.content.questions.length > 1 ? 's' : ''} · {formatDurationSeconds(
 				$formData.content.durationSeconds
-			)} · Un point par question
+			)}
 		</p>
-		<span role="status" class="text-muted-foreground"
-			>{initial?.archived
-				? 'Archivé'
-				: frozen
-					? 'Version figée après ouverture d’une salle'
-					: !online && dirty
-						? 'Hors ligne · modifications en attente'
-						: pending
-							? 'Enregistrement…'
-							: pendingCommand
-								? 'Enregistrement à confirmer'
-								: dirty
-									? 'Modifications non enregistrées'
-									: revision > 0
-										? 'Enregistré'
-										: 'Nouveau brouillon'}</span
-		>
+		{@render saveStatus()}
 	</div>
 	{#if needsReview && !initial?.archived}<Alert.Root
 			><CircleAlert /><Alert.Title>Quiz importé à vérifier</Alert.Title><Alert.Description
@@ -564,13 +585,11 @@
 		>{/if}
 	{#if initial?.archived}<Alert.Root>
 			<CircleAlert /><Alert.Title>Quiz archivé</Alert.Title><Alert.Description
-				>Vous pouvez consulter les questions et les paramètres. Pour réutiliser le quiz, restaurez-le dans la
-				bibliothèque.</Alert.Description
+				>Pour le réutiliser, restaurez-le dans les quiz du cours.</Alert.Description
 			>
 		</Alert.Root>{:else if frozen}<Alert.Root
 			><CircleAlert /><Alert.Title>Cette version est figée</Alert.Title><Alert.Description
-				>Une salle a déjà été ouverte. Les questions et paramètres restent consultables ; le rattrapage réutilise cette
-				même version.</Alert.Description
+				>Le rattrapage reprend les questions et les paramètres de la salle ouverte.</Alert.Description
 			></Alert.Root
 		>{/if}
 	{#if lineMismatch}<Alert.Root
@@ -629,12 +648,12 @@
 									type="button"
 									class="question-link"
 									disabled={!interactive}
-									aria-label={'Question ' + (index + 1) + ' · ' + (item.prompt || 'Question à rédiger')}
 									aria-pressed={item.id === previewQuestion?.id}
 									aria-controls={formId + '-question-preview'}
 									onclick={() => (selectedQuestionId = item.id)}
 								>
-									<span>{index + 1}</span><strong>{item.prompt || 'Question à rédiger'}</strong>
+									<span><span class="sr-only">Question </span>{index + 1}</span>
+									<strong><QuizCode text={item.prompt || 'Question à rédiger'} /></strong>
 								</button>
 							</li>
 						{/each}
@@ -669,19 +688,6 @@
 							>Question {previewIndex + 1} sur {$formData.content.questions.length}</span
 						><span>{typeLabels[previewQuestion.type]} · 1 point</span>
 					</div>
-					<h2>{previewQuestion.prompt || 'Question à rédiger'}</h2>
-					{#if previewQuestion.code}<CodeBlock
-							label={'Code de la question ' + (previewIndex + 1)}
-							language={previewQuestion.codeLanguage || undefined}>{previewQuestion.code}</CodeBlock
-						>{/if}
-					<ul aria-label="Réponses proposées">
-						{#each previewQuestion.options as option, index (option.id)}
-							<li>
-								<span>{option.text || 'Réponse ' + (index + 1) + ' à rédiger'}</span>
-								{#if previewQuestion.correctOptionIds.includes(option.id)}<strong>Bonne réponse</strong>{/if}
-							</li>
-						{/each}
-					</ul>
 					<div class="proof-tools">
 						<Button variant="outline" size="sm" type="button" onclick={() => editQuestion(previewQuestion.id)}>
 							{frozen ? 'Consulter' : 'Modifier'}<span class="sr-only"> la question {previewIndex + 1}</span>
@@ -705,6 +711,22 @@
 							>
 						{/if}
 					</div>
+					<h2><QuizCode text={previewQuestion.prompt || 'Question à rédiger'} /></h2>
+					{#if previewQuestion.code}<QuizCode
+							label={'Code de la question ' + (previewIndex + 1)}
+							language={previewQuestion.codeLanguage}
+							text={previewQuestion.code}
+						/>{/if}
+					<ul aria-label="Réponses proposées">
+						{#each previewQuestion.options as option, index (option.id)}
+							<li>
+								<span><QuizCode text={option.text || 'Réponse ' + (index + 1) + ' à rédiger'} /></span>
+								{#if previewQuestion.correctOptionIds.includes(option.id)}<strong
+										><CircleCheck class="size-4" aria-hidden="true" />Bonne réponse</strong
+									>{/if}
+							</li>
+						{/each}
+					</ul>
 				</section>
 			{/if}
 		</div>
@@ -712,10 +734,10 @@
 </section>
 
 <Sheet.Root bind:open={settingsOpen}
-	><Sheet.Content class="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+	><Sheet.Content class="quiz-edit-pane overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
 		><Sheet.Header
 			><Sheet.Title>Paramètres du quiz</Sheet.Title><Sheet.Description
-				>{classLabel}. Les questions et réponses sont toujours mélangées individuellement.</Sheet.Description
+				>{classLabel}. Les questions et les choix sont mélangés pour chaque étudiant.</Sheet.Description
 			></Sheet.Header
 		>
 		<div class="settings-fields">
@@ -735,13 +757,13 @@
 				<Form.Field {form} name="content.durationSeconds"
 					><Form.Control
 						>{#snippet children({ props })}<Form.Label>Durée du quiz</Form.Label>
-							<InputGroup.Root class="h-11">
+							<InputGroup.Root class="h-12">
 								<InputGroup.Input
 									{...props}
 									form={formId}
 									type="text"
 									inputmode="text"
-									class="text-center tabular-nums"
+									class="min-h-11 text-center tabular-nums"
 									value={durationInput}
 									disabled={frozen}
 									oninput={(event) => updateDuration(event.currentTarget.value)}
@@ -771,8 +793,7 @@
 								>
 							</InputGroup.Root>{/snippet}</Form.Control
 					><Form.Description
-						>Minutes:secondes, de 0:30 à 240:00, par pas de 30 secondes (ex. 1:30). L’échéance est commune à la classe ;
-						un supplément individuel peut être accordé.</Form.Description
+						>De 0:30 à 240:00, par pas de 30 secondes. Fin commune, sauf prolongation individuelle.</Form.Description
 					><Form.FieldErrors /></Form.Field
 				>
 			</section>
@@ -811,9 +832,10 @@
 									>{/each}</NativeSelect.Root
 							>{/snippet}</Form.Control
 					><Form.Description
-						>Pour lancer une salle notée, choisissez ou créez une ligne depuis la bibliothèque. Son maximum est de {$formData
-							.content.questions.length} point{$formData.content.questions.length > 1 ? 's' : ''}, soit un point par
-						question.</Form.Description
+						>Pour ouvrir la salle, associez une ligne sur {$formData.content.questions.length} point{$formData.content
+							.questions.length > 1
+							? 's'
+							: ''}.</Form.Description
 					><Form.FieldErrors /></Form.Field
 				>
 				<Button
@@ -823,20 +845,18 @@
 					})}>Gérer les lignes du barème</Button
 				>
 			</section>
-			{#if !frozen}<Button type="submit" form={formId} disabled={pending || conflict}
-					>{pendingCommand ? 'Réessayer l’enregistrement' : 'Enregistrer le quiz'}</Button
-				>{/if}
-		</div></Sheet.Content
+		</div>
+		{#if !frozen}<div class="pane-save">{@render saveButton()}</div>{/if}</Sheet.Content
 	></Sheet.Root
 >
 
 <Sheet.Root bind:open={questionOpen}
-	><Sheet.Content class="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+	><Sheet.Content class="quiz-edit-pane overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
 		><Sheet.Header
-			><Sheet.Title>Question {questionIndex + 1}</Sheet.Title><Sheet.Description
-				>Un point si toutes les bonnes réponses sont choisies, sans réponse supplémentaire.</Sheet.Description
+			><Sheet.Title>Question {questionIndex + 1}</Sheet.Title><Sheet.Description class="sr-only"
+				>{typeLabels[question?.type ?? 'single']}</Sheet.Description
 			></Sheet.Header
-		>{#if question}<div class="space-y-6 px-4 pb-6">
+		>{#if question}<div class="question-fields space-y-5 px-4 pb-4">
 				{@render sheetFeedback()}
 				<Form.Field {form} name={`content.questions[${questionIndex}].type`}
 					><Form.Control
@@ -844,15 +864,13 @@
 								{...props}
 								form={formId}
 								class="w-full"
-								value={question.type}
+								value={change?.type ?? question.type}
 								disabled={frozen}
 								onchange={(event) => updateQuestionType(question, event.currentTarget.value)}
 								>{#each Object.entries(typeLabels) as [value, label] (value)}<NativeSelect.Option {value}
 										>{label}</NativeSelect.Option
 									>{/each}</NativeSelect.Root
 							>{/snippet}</Form.Control
-					><Form.Description
-						>Passer à Vrai / Faux recrée les deux choix et efface la bonne réponse précédente.</Form.Description
 					><Form.FieldErrors /></Form.Field
 				>
 				<CorrectionField
@@ -889,7 +907,13 @@
 									size="icon"
 									disabled={question.options.length <= 2}
 									aria-label={`Retirer la réponse ${optionIndex + 1}`}
-									onclick={() => removeOption(option.id)}><Trash /></Button
+									onclick={() => {
+										change = {
+											title: `Retirer la réponse ${optionIndex + 1} ?`,
+											description: `Ce choix et sa correction seront retirés de la question ${questionIndex + 1}.`,
+											apply: () => removeOption(option.id)
+										};
+									}}><Trash /></Button
 								>{/if}
 						</div>{/each}<Form.FieldErrors />{#if !frozen && question.type !== 'true_false'}<Button
 							type="button"
@@ -902,37 +926,69 @@
 								})}><Plus data-icon="inline-start" />Ajouter un choix</Button
 						>{/if}</Form.Fieldset
 				>
-				<Form.Fieldset {form} name={`content.questions[${questionIndex}].correctOptionIds`} class="space-y-3"
+				<Form.Fieldset
+					{form}
+					name={`content.questions[${questionIndex}].correctOptionIds`}
+					tabindex={-1}
+					aria-invalid={$allErrors.some(
+						(entry) => entry.path === `content.questions[${questionIndex}].correctOptionIds`
+					) || undefined}
+					aria-describedby={`${question.id}-correct-errors`}
+					class="space-y-3"
 					><Form.Legend>{question.type === 'multiple' ? 'Bonnes réponses' : 'Bonne réponse'}</Form.Legend
-					><Form.Description
-						>{question.type === 'multiple'
-							? 'Cochez tous les choix attendus.'
-							: 'Choisissez une seule réponse. Une nouvelle sélection remplace la précédente.'}</Form.Description
-					>{#each question.options as option, index (option.id)}<Field.Field orientation="horizontal"
-							><Checkbox
-								id={`${option.id}-correct`}
-								aria-invalid={$allErrors.some(
-									(entry) => entry.path === `content.questions[${questionIndex}].correctOptionIds`
-								) || undefined}
-								aria-describedby={`${question.id}-correct-errors`}
-								form={formId}
-								disabled={frozen}
-								checked={question.correctOptionIds.includes(option.id)}
-								onCheckedChange={(checked) =>
-									updateQuestion(selectQuizCorrectOption(question, option.id, checked === true))}
-							/><Field.FieldLabel for={`${option.id}-correct`} class="min-w-0 break-words"
-								>{option.text || `Réponse ${index + 1}`}</Field.FieldLabel
+					>{#if question.type === 'multiple'}<Form.Description
+							>Un point si l’étudiant coche toutes les bonnes réponses et aucune autre.</Form.Description
+						>{/if}{#each question.options as option, index (option.id)}<Field.Field orientation="horizontal"
+							>{#if question.type === 'multiple'}<Checkbox
+									id={`${option.id}-correct`}
+									aria-invalid={$allErrors.some(
+										(entry) => entry.path === `content.questions[${questionIndex}].correctOptionIds`
+									) || undefined}
+									aria-describedby={`${question.id}-correct-errors`}
+									form={formId}
+									disabled={frozen}
+									checked={question.correctOptionIds.includes(option.id)}
+									onCheckedChange={(checked) =>
+										updateQuestion(selectQuizCorrectOption(question, option.id, checked === true))}
+								/>{:else}
+								<input
+									type="radio"
+									name={`correct-${question.id}`}
+									id={`${option.id}-correct`}
+									form={formId}
+									disabled={frozen}
+									aria-describedby={`${question.id}-correct-errors`}
+									checked={question.correctOptionIds.includes(option.id)}
+									class="size-4 shrink-0 accent-primary"
+									onchange={() => updateQuestion(selectQuizCorrectOption(question, option.id, true))}
+								/>
+							{/if}<Field.FieldLabel
+								for={`${option.id}-correct`}
+								class="min-h-11 min-w-0 items-center wrap-anywhere whitespace-pre-wrap"
+								><QuizCode text={option.text || `Réponse ${index + 1}`} /></Field.FieldLabel
 							></Field.Field
-						>{/each}<Form.FieldErrors id={`${question.id}-correct-errors`} /></Form.Fieldset
+						>{/each}
+					{#if !frozen && question.type !== 'multiple'}
+						<Button
+							type="button"
+							variant="ghost"
+							disabled={!question.correctOptionIds.length}
+							onclick={() => {
+								document.getElementById(question.correctOptionIds[0] + '-correct')?.focus();
+								updateQuestion({ ...question, correctOptionIds: [] });
+							}}>Effacer la sélection</Button
+						>
+					{/if}
+					<Form.FieldErrors id={`${question.id}-correct-errors`} /></Form.Fieldset
 				>
-				<div class="space-y-4 border-t pt-5">
+				<div class="source-fields space-y-4">
 					<CorrectionField
 						{form}
 						name={`content.questions[${questionIndex}].code`}
 						id={`${question.id}-code`}
 						label="Extrait de code"
 						required={false}
-						description="Affiché comme du texte. Le code n’est jamais exécuté."
+						description="Le code affiché ne s’exécute pas."
 						multiline
 						maxlength={20000}
 						disabled={frozen}
@@ -943,28 +999,65 @@
 						id={`${question.id}-language`}
 						label="Langage"
 						required={false}
-						description="Par exemple : JavaScript, SQL ou HTML."
+						description="Coloration disponible pour JavaScript, TypeScript, Svelte, HTML et Bash."
 						maxlength={50}
 						disabled={frozen}
 						{formId}
 					/>
 				</div>
-				{#if !frozen}<div class="flex flex-wrap justify-between gap-3 border-t pt-5">
+				{#if !frozen}<div class="flex flex-wrap gap-3">
 						<Button
 							type="button"
 							variant="outline"
 							disabled={$formData.content.questions.length <= 1}
 							onclick={() => {
-								$formData.content.questions = $formData.content.questions.filter((entry) => entry.id !== question.id);
-								questionOpen = false;
+								change = {
+									title: `Retirer la question ${questionIndex + 1} ?`,
+									description:
+										'La question, son code et ses réponses seront retirés du quiz. Le total diminuera d’un point.',
+									apply: () => {
+										const index = questionIndex;
+										$formData.content.questions = $formData.content.questions.filter(
+											(entry) => entry.id !== question.id
+										);
+										selectedQuestionId =
+											$formData.content.questions[Math.min(index, $formData.content.questions.length - 1)].id;
+										questionOpen = false;
+									}
+								};
 							}}><Trash data-icon="inline-start" />Retirer la question</Button
-						><Button type="submit" form={formId} disabled={pending || conflict}
-							>{pendingCommand ? 'Réessayer l’enregistrement' : 'Enregistrer le quiz'}</Button
 						>
 					</div>{/if}
-			</div>{/if}</Sheet.Content
+			</div>
+			{#if !frozen}<div class="pane-save">{@render saveButton()}</div>{/if}{/if}</Sheet.Content
 	></Sheet.Root
 >
+
+{#if change}
+	<AlertDialog.Root
+		open
+		onOpenChange={(open) => {
+			if (!open) change = null;
+		}}
+	>
+		<AlertDialog.Content>
+			<AlertDialog.Header>
+				<AlertDialog.Title>{change.title}</AlertDialog.Title>
+				<AlertDialog.Description>{change.description}</AlertDialog.Description>
+			</AlertDialog.Header>
+			<AlertDialog.Footer>
+				<AlertDialog.Cancel>Annuler</AlertDialog.Cancel>
+				<AlertDialog.Action
+					variant="destructive"
+					onclick={() => {
+						change?.apply();
+						change = null;
+					}}>Confirmer</AlertDialog.Action
+				>
+			</AlertDialog.Footer>
+		</AlertDialog.Content>
+	</AlertDialog.Root>
+{/if}
 
 <AlertDialog.Root bind:open={confirmOpen}
 	><AlertDialog.Content
@@ -991,6 +1084,7 @@
 >
 
 {#snippet sheetFeedback()}
+	<p class="text-sm">{@render saveStatus()}</p>
 	{#if errorMessage}<Alert.Root variant="destructive" role="alert"
 			><CircleAlert /><Alert.Title>Enregistrement à vérifier</Alert.Title><Alert.Description
 				>{errorMessage}{#if conflict && quizId}<Button
@@ -1028,7 +1122,7 @@
 				<fieldset class="min-w-0 space-y-2 border-b pb-3">
 					<legend class="font-medium wrap-anywhere">{fieldTitle(diff.path)}</legend>
 					<details>
-						<summary>Version de départ</summary>
+						<summary class="min-h-11 cursor-pointer content-center">Version de départ</summary>
 						<p class="wrap-anywhere whitespace-pre-wrap">{displayValue(diff.base, diff.path)}</p>
 					</details>
 					{#each ['local', 'saved'] as which (which)}<label class="flex min-h-11 items-start gap-2"
@@ -1058,16 +1152,42 @@
 </Dialog.Root>
 
 <style>
+	.source-fields :global(textarea) {
+		font-family: var(--font-mono);
+		line-height: 1.5;
+		tab-size: 4;
+	}
+	.question-proof li + li {
+		border-top: 1px solid var(--border);
+	}
+	.pane-save {
+		display: grid;
+		padding: 0.75rem 1rem max(1rem, env(safe-area-inset-bottom));
+		margin-top: auto;
+	}
+	.pane-save :global(button) {
+		min-height: 2.75rem;
+	}
+	@media (min-height: 40rem) {
+		:global(.quiz-edit-pane:has(.pane-save)) {
+			overflow-y: hidden;
+		}
+		:is(.settings-fields, .question-fields):has(+ .pane-save) {
+			min-height: 0;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			padding-block: 0.3rem;
+		}
+	}
+
 	.settings-fields {
 		display: grid;
-		gap: 1.55rem;
-		padding: 0 1.25rem 1.25rem;
+		gap: 1rem;
+		padding: 0 1.25rem;
 	}
 	.settings-group {
 		display: grid;
-		gap: 1.1rem;
-		border-top: 1px solid var(--border);
-		padding-top: 1.05rem;
+		gap: 0.9rem;
 	}
 	.settings-group h3 {
 		font-size: 0.92rem;
@@ -1076,12 +1196,14 @@
 
 	.quiz-composer {
 		display: grid;
-		gap: 1.15rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
 		max-width: 90rem;
 		margin: auto;
 	}
 	.composer-head {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.45rem;
 		justify-items: start;
 	}
@@ -1093,15 +1215,15 @@
 		flex-wrap: wrap;
 		justify-content: space-between;
 		gap: 0.55rem 0.9rem;
-		padding-block: 0.9rem;
-		border-block: 1px solid var(--border);
+		padding-bottom: 0.75rem;
+		border-bottom: 1px solid var(--border);
 		font-size: 0.875rem;
 	}
 	.questions-spread {
 		display: grid;
-		grid-template-columns: clamp(13rem, 25vw, 23rem) minmax(0, 1fr);
+		grid-template-columns: clamp(13rem, 23vw, 21rem) minmax(0, 1fr);
 		align-items: start;
-		gap: clamp(1.6rem, 6vw, 6.6rem);
+		gap: clamp(1.25rem, 2vw, 2.25rem);
 	}
 	.question-index,
 	.question-proof {
@@ -1121,9 +1243,10 @@
 		overflow: auto;
 	}
 	.question-list li {
-		border-bottom: 1px solid var(--border);
+		margin-block-end: 0.2rem;
 	}
 	.question-link {
+		border-radius: var(--radius);
 		display: grid;
 		grid-template-columns: 1.6rem minmax(0, 1fr);
 		align-items: baseline;
@@ -1165,10 +1288,10 @@
 	}
 	.question-proof {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		align-content: start;
-		gap: 1.15rem;
-		border-top: 2px solid var(--workspace-divider);
-		padding-top: 0.8rem;
+		gap: 1rem;
+		padding-top: 0.4rem;
 	}
 	.proof-meta,
 	.proof-tools,
@@ -1185,21 +1308,23 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.question-proof h2 {
-		font: 500 clamp(1.7rem, 2.7vw, 2.8rem)/1.15 var(--font-reading);
+		font: 600 1.8rem/1.2 var(--font-reading);
 		letter-spacing: -0.02em;
 		overflow-wrap: anywhere;
 		white-space: pre-wrap;
 	}
 	.question-proof li {
 		padding: 0.75rem 0;
-		border-bottom: 1px solid var(--border);
 		min-height: 44px;
 		overflow-wrap: anywhere;
 		white-space: pre-wrap;
 	}
 	.question-proof li strong {
 		font-size: 0.78rem;
-		color: var(--primary);
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		color: var(--quiz-correct);
 		font-weight: 650;
 	}
 	.proof-tools {
@@ -1207,10 +1332,18 @@
 		align-items: center;
 		gap: 0.4rem;
 	}
+	@media (min-width: 50.01rem) {
+		.question-index {
+			padding-right: 0.5rem;
+		}
+		.question-proof {
+			padding-top: 0;
+		}
+	}
 	@media (max-width: 50rem) {
 		.questions-spread {
-			grid-template-columns: 1fr;
-			gap: 1.45rem;
+			grid-template-columns: minmax(0, 1fr);
+			gap: 1rem;
 		}
 		.question-index {
 			grid-template-columns: minmax(0, 1fr) auto;
@@ -1219,6 +1352,7 @@
 		}
 		.question-picker {
 			display: grid;
+			grid-template-columns: minmax(0, 1fr);
 			gap: 0.35rem;
 			width: 100%;
 			min-width: 0;
@@ -1229,6 +1363,23 @@
 		}
 	}
 	@media (max-width: 34rem) {
+		.question-index :global(button),
+		.proof-tools :global(button:first-child) {
+			width: 100%;
+		}
+		.proof-tools {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto auto;
+		}
+		.question-proof h2 {
+			font-size: 1.45rem;
+		}
+		.question-proof {
+			gap: 0.65rem;
+		}
+		.quiz-composer {
+			gap: 0.85rem;
+		}
 		.question-index {
 			grid-template-columns: minmax(0, 1fr);
 		}

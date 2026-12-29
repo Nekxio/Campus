@@ -26,7 +26,10 @@ export const load: PageServerLoad = ({ locals, setHeaders }) => {
 					archived: quizDrafts.archived,
 					needsReview: quizDrafts.needsReview,
 					lineId: quizDrafts.lineId,
-					roomId: quizRuns.id,
+					// Archiving a year retains closed runs but their rooms cannot be opened until it is reopened.
+					roomId: sql<
+						string | null
+					>`case when ${teachingContexts.archivedAt} is null and ${teachingContexts.classId} is not null then ${quizRuns.id} end`,
 					roomStatus: quizRuns.status
 				})
 				.from(quizDrafts)
