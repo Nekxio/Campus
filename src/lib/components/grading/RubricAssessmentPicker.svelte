@@ -31,7 +31,12 @@
 	}
 </script>
 
-<Form.Fieldset {form} {name} aria-describedby={helpId} class="flex min-w-0 flex-col gap-2">
+<Form.Fieldset
+	{form}
+	{name}
+	aria-describedby={assessments.some((assessment) => assessment.purpose === 'formative') ? helpId : undefined}
+	class="flex min-w-0 flex-col gap-2"
+>
 	<Form.Legend class="text-sm">{label}</Form.Legend>
 	<Field.FieldGroup class="assessment-options gap-0">
 		{#each assessments as assessment (assessment.id)}
@@ -41,20 +46,21 @@
 					{#snippet children({ props })}
 						<Checkbox
 							{...props}
+							class="size-6"
 							{name}
 							value={assessment.id}
 							checked={selected}
 							disabled={assessment.purpose === 'formative' && !selected}
 							onCheckedChange={(checked) => toggle(assessment.id, checked)}
 						/>
-						<Form.Label class="min-w-0 flex-1 leading-relaxed break-words">
+						<Form.Label class="block min-h-11 min-w-0 flex-1 cursor-pointer content-center leading-snug wrap-anywhere">
 							{assessment.title || 'Section sans nom'}
-							<span class="text-muted-foreground"
+							<span class="mt-1 block font-normal text-muted-foreground"
 								>{assessment.purpose === 'formative'
-									? ' · formative'
+									? 'Section formative'
 									: assessment.kind === 'quiz'
-										? ' · quiz à poids égal'
-										: ` · maximum brut : ${assessment.lines.reduce((sum, line) => sum + (Number.isFinite(line.maxPoints) ? line.maxPoints : 0), 0)} pts`}</span
+										? 'Quiz à poids égal'
+										: `Maximum brut : ${assessment.lines.reduce((sum, line) => sum + (Number.isFinite(line.maxPoints) ? line.maxPoints : 0), 0)}\u00a0pts`}</span
 							>
 						</Form.Label>
 					{/snippet}
@@ -62,7 +68,9 @@
 			</Field.Field>
 		{:else}<p class="text-sm text-muted-foreground">Ajoutez d’abord une section.</p>{/each}
 	</Field.FieldGroup>
-	<Form.Description id={helpId}>Les sections formatives restent hors résultats.</Form.Description>
+	{#if assessments.some((assessment) => assessment.purpose === 'formative')}<Form.Description id={helpId}
+			>Les sections formatives restent hors résultats.</Form.Description
+		>{/if}
 	<Form.FieldErrors />
 </Form.Fieldset>
 

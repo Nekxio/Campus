@@ -62,9 +62,7 @@
 			{simple ? 'Total du barème' : 'Résultats calculés configurés'}
 		</h2>
 		{#if simple}
-			<p class="text-sm text-muted-foreground">
-				Ajoutez les sections utiles à ce module. Leurs maxima déterminent leur part dans la note sur 20.
-			</p>
+			<p class="text-sm text-muted-foreground">Le maximum de chaque section détermine son poids dans la note sur 20.</p>
 		{:else}
 			<p class="text-sm text-muted-foreground">
 				{$formData.results.length
@@ -72,9 +70,7 @@
 					: 'Aucun résultat final configuré.'}
 			</p>
 			{#if $formData.results.length > 1}
-				<p class="text-sm text-muted-foreground">
-					Ces résultats restent indépendants. Leur configuration est conservée ci-dessous.
-				</p>
+				<p class="text-sm text-muted-foreground">Ces résultats restent indépendants.</p>
 			{:else if !preview}
 				<Button
 					type="button"
@@ -112,7 +108,7 @@
 									max={1000000}
 									step={1}
 									onvaluechange={revalidate}
-									description="Chaque quiz est normalisé, puis leur moyenne à poids égal est convertie sur ce maximum."
+									description="Les quiz comptent à parts égales. Leur moyenne sur 20 est convertie sur ce maximum."
 								/>
 							</div>
 						{:else}<span class="font-medium tabular-nums"
@@ -123,9 +119,7 @@
 						>
 					</dd>
 				</div>
-			{:else}<p class="py-3 text-sm text-muted-foreground">
-					Aucune section notée. Un dossier seul suffit ; ajoutez les autres sections seulement si nécessaire.
-				</p>{/each}
+			{:else}<p class="py-3 text-sm text-muted-foreground">Aucune section notée.</p>{/each}
 			<div class="maxima-total flex flex-wrap items-center justify-between gap-3 py-4 font-semibold">
 				<dt>Total des maxima</dt>
 				<dd>
@@ -136,8 +130,9 @@
 			</div>
 		</dl>
 		{#if sections.length && canCalculate}<p class="text-sm text-muted-foreground">
-				Note du module = total obtenu ÷ {number(total!)} × 20. Le retard éventuel du projet est appliqué à sa note sur 20
-				avant sa contribution au total.
+				Note du module = total obtenu ÷ {number(total!)} × 20.
+				{#if sections.some((section) => section.kind === 'project')}La pénalité de retard s’applique au projet sur 20
+					avant pondération.{/if}
 			</p>{/if}
 		{#if preview}<div class="flex flex-wrap gap-3">
 				<Button type="button" variant="outline" class="min-h-11" onclick={() => (preview = false)}
@@ -156,8 +151,8 @@
 			<summary class="min-h-11 cursor-pointer py-3 font-medium">Résultats indépendants</summary>
 			<div class="flex flex-col items-start gap-3">
 				<p class="text-muted-foreground">
-					Pour un module qui exige plusieurs notes finales, conservez le calcul actuel et gérez ensuite chaque résultat
-					séparément. Les maxima ne mettront plus les poids à jour automatiquement.
+					Le calcul actuel est conservé. Pour gérer plusieurs notes finales, vous devrez ensuite ajuster les poids
+					manuellement.
 				</p>
 				<Button
 					type="button"

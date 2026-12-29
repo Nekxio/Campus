@@ -16,7 +16,7 @@
 	]);
 </script>
 
-<nav aria-label="Dans le barème" class={['min-w-0 border-b pb-3', { long: sections.length > 6 }]}>
+<nav aria-label="Dans le barème" class={['rubric-index min-w-0', { long: sections.length > 6 }]}>
 	<div class="links flex min-w-0 flex-wrap gap-x-6 gap-y-1">
 		{#each destinations as item (item.id)}
 			<a
@@ -36,7 +36,7 @@
 	<div class="jump min-w-0">
 		<NativeSelect.Root
 			aria-label="Dans le barème"
-			class="w-full"
+			class="min-h-11 w-full"
 			onchange={(event) => {
 				onJump(event.currentTarget.value);
 				event.currentTarget.value = '';
@@ -58,6 +58,19 @@
 	}
 	.long .jump {
 		display: block;
+	}
+	@media (min-width: 75rem) {
+		.links {
+			flex-direction: column;
+		}
+		.links a {
+			padding: 0.5rem 0.75rem;
+			justify-content: space-between;
+			border-bottom: 1px solid var(--border);
+		}
+		.links a:hover {
+			background: var(--card);
+		}
 	}
 	@container rubric (max-width: 40rem) {
 		.links {

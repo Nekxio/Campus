@@ -100,7 +100,7 @@ test('a single newly typed quiz exposes its section maximum before any structura
 	await expect(activeSection.getByLabel('Nombre de questions du quiz 1', { exact: true })).toHaveValue('5');
 	await expect(maximum).toHaveValue('12');
 	await expect(maximum).toHaveAccessibleDescription(
-		'Chaque quiz est normalisé, puis leur moyenne à poids égal est convertie sur ce maximum.'
+		'Les quiz comptent à parts égales. Leur moyenne sur 20 est convertie sur ce maximum.'
 	);
 	await expect(maximum).not.toHaveAttribute('aria-invalid', 'true');
 	await expect(maximumError).toHaveCount(0);
@@ -264,9 +264,7 @@ test('legacy independent results remain unchanged when a section is renamed', as
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.secondModule}/bareme`);
 	await readyRubric(page);
 	await expect(page.getByRole('heading', { name: 'Résultats calculés configurés', exact: true })).toBeVisible();
-	await expect(
-		page.getByText('Ces résultats restent indépendants. Leur configuration est conservée ci-dessous.', { exact: true })
-	).toBeVisible();
+	await expect(page.getByText('Ces résultats restent indépendants.', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Prévisualiser le calcul par sections', exact: true })).toHaveCount(0);
 	const disclosure = page.locator('summary').filter({ hasText: 'Configurer les résultats existants' });
 	await disclosure.focus();
@@ -287,9 +285,7 @@ test('legacy independent results remain unchanged when a section is renamed', as
 	expect(saved.results).toEqual(original.results);
 	await page.reload();
 	await page.locator('#rubric-calculation').click();
-	await expect(
-		page.getByText('Ces résultats restent indépendants. Leur configuration est conservée ci-dessous.', { exact: true })
-	).toBeVisible();
+	await expect(page.getByText('Ces résultats restent indépendants.', { exact: true })).toBeVisible();
 	const persisted = await app.call<RubricData>('read-independent-rubric');
 	expect(persisted.assessments.map(({ title }) => title)).toContain(renamedTitle);
 	expect(persisted.module.revision).toBe(original.module.revision + 1);

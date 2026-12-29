@@ -1,11 +1,11 @@
 <script lang="ts">
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
+	import { courseErrorMessage } from '#lib/client/form-feedback.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import ModulePageNavigation from '#lib/components/teaching/ModulePageNavigation.svelte';
 	import { tick, untrack } from 'svelte';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -82,6 +82,15 @@
 		target?.focus({ preventScroll: true });
 		target?.scrollIntoView({ block: 'start' });
 	}
+	function jumpToSave() {
+		const actions = document.getElementById('rubric-actions');
+		if (!actions) return;
+		actions.focus({ preventScroll: true });
+		// Blur validation can insert a summary above the form before the next paint.
+		requestAnimationFrame(() => {
+			if (document.activeElement === actions) actions.scrollIntoView({ block: 'end', behavior: 'instant' });
+		});
+	}
 	async function editSection(id: string) {
 		assessmentId = id;
 		await tick();
@@ -91,7 +100,12 @@
 		if (!to || to.url.pathname !== page.url.pathname) return;
 		const target = requestedSection(to.url.searchParams.get('evaluation'), $formData.assessments);
 		const anchor = to.url.hash.slice(1);
-		if (anchor.startsWith('echeances') || anchor === 'rubric-calculation' || anchor.startsWith('section-'))
+		if (
+			anchor.startsWith('echeances') ||
+			anchor.startsWith('deadline-') ||
+			anchor === 'rubric-calculation' ||
+			anchor.startsWith('section-')
+		)
 			void jump(anchor);
 		else if (target && anchor === 'assessment-' + target + '-title') void editSection(target);
 		else if (target) void jump('section-' + target);
@@ -102,6 +116,7 @@
 	let errorMessage = $state('');
 	let conflict = $state(false);
 	let status = $state('');
+	let reviewCount = $state(0);
 	let statusKind = $state<'success' | 'info'>('info');
 	let summary = $state<HTMLDivElement | null>(null);
 	let confirmOpen = $state(false);
@@ -245,6 +260,7 @@
 	}
 	function applySaved(value: RubricData) {
 		saved = value;
+		reviewCount = 0;
 		saveUnconfirmed = false;
 		dates = savedDeadlineDates(value);
 		const input = rubricToInput(value);
@@ -317,7 +333,6 @@
 	async function focusErrors() {
 		const path = errorEntries[0]?.[0];
 		if (path) await showError(path);
-		notify(errorMessage || 'Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
 		await tick();
 		summary?.focus();
 	}
@@ -358,11 +373,9 @@
 				...rubricSaveReviewSchema.parse(payload)
 			}));
 			applySaved(value);
+			reviewCount = value.reviewRequiredCorrections;
 			statusKind = 'success';
-			status =
-				value.reviewRequiredCorrections > 0
-					? 'Barème enregistré. Les points sont conservés ; les sections touchées par une modification numérique sont à revoir.'
-					: 'Barème enregistré.';
+			status = reviewCount ? '' : 'Barème enregistré.';
 		} catch (error) {
 			if (!(error instanceof TeachingRequestError) || !error.decodedServerError) saveUnconfirmed = true;
 			if (error instanceof TeachingRequestError) {
@@ -370,7 +383,7 @@
 				requestErrors(error.fields);
 				errorMessage = conflict
 					? 'Le barème ou le calendrier a changé depuis son ouverture. Votre brouillon est conservé. Comparez-le à la version actuelle avant de recharger.'
-					: error.message;
+					: courseErrorMessage('saveRubric', error);
 			} else errorMessage = 'Enregistrement impossible. Vos saisies sont conservées ; réessayez.';
 			await focusErrors();
 		} finally {
@@ -469,21 +482,18 @@
 		rubricReturn={returnToModule ? 'module' : 'notation'}
 		disabled={pending}
 	>
-		<div class="flex min-w-0 flex-col items-start gap-4">
+		<div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+			<div class="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
+				<h1 class="page-title">Barème</h1>
+				<p class="text-sm wrap-anywhere text-muted-foreground">{saved.module.title}</p>
+			</div>
 			{#if !returnToModule}
 				<Button type="button" variant="outline" class="min-h-11" disabled={pending} onclick={returnToGrid}
 					><ArrowLeftIcon data-icon="inline-start" />Retour à la grille</Button
 				>
 			{/if}
-			<div class="flex min-w-0 flex-col gap-2">
-				<h1 class="page-title">Barème</h1>
-				<p class="text-sm wrap-anywhere text-muted-foreground">{saved.module.title}</p>
-			</div>
 		</div>
 	</ModulePageNavigation>
-	{#if sections.length}
-		<RubricSectionIndex {sections} onJump={jump} />
-	{/if}
 	{#if errorMessage || errorEntries.length}
 		<Alert.Root
 			variant="destructive"
@@ -533,211 +543,228 @@
 			>
 		</Alert.Root>
 	{/if}
-	<form hidden id="rubric-simulation-inputs" onsubmit={(event) => event.preventDefault()}></form>
-	<form
-		method="POST"
-		id="rubric-form"
-		action={actionPath}
-		use:actionTransport.enhance
-		novalidate
-		onsubmit={actionTransport.handleSubmit(save)}
-		aria-busy={pending}
-	>
-		<fieldset disabled={pending} class="min-w-0">
-			<section id="rubric-definition" tabindex="-1" aria-label="Évaluations et critères" class="grid min-w-0 gap-8">
-				{#each assessments as assessment, assessmentIndex (assessment.id)}
-					{@const section = sections[assessmentIndex]}
-					{@const editing = assessmentId === assessment.id}
-					<section
-						id={section.id}
-						tabindex="-1"
-						aria-labelledby={section.id + '-heading'}
-						class="rubric-section grid min-w-0 gap-3"
-					>
-						<header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-							<div class="min-w-0 flex-1 basis-44">
-								<h2 class="panel-title wrap-anywhere" id={section.id + '-heading'}>{section.title}</h2>
-								<p class="text-sm wrap-anywhere text-muted-foreground tabular-nums">
-									{section.maximum}
-									{#if assessment.purpose === 'formative'}
-										· Formatif
-									{:else if !invalid}
-										· {sectionWeightLabel(assessment, draft.results, assessments)}{/if}
-								</p>
-							</div>
-							<Button
-								id={'edit-' + assessment.id}
-								type="button"
-								class="min-h-11"
-								variant="outline"
-								aria-label={(editing ? 'Terminer' : 'Modifier') + ' · ' + section.title}
-								aria-expanded={editing}
-								onclick={() => {
-									if (editing) assessmentId = '';
-									else void editSection(assessment.id);
-								}}>{editing ? 'Terminer' : 'Modifier'}</Button
-							>
-						</header>
-						{#if editing}
-							<div role="region" aria-label="Modification de la section" class="min-w-0">
-								<RubricAssessmentEditor
-									{form}
-									{assessment}
-									{assessmentIndex}
-									assessmentCount={assessments.length}
-									isSavedAssessment={saved.assessments.some((item) => item.id === assessment.id)}
-									{pending}
-									bind:expandedDescriptions
-									onRemove={() => requestRemoveAssessment(assessment.id)}
-									onReorder={(direction) => reorderAssessment(assessmentIndex, direction)}
-									onRevalidate={revalidate}
-									onStatus={(message) => {
-										status = message;
-										statusKind = 'info';
-									}}
-								/>
-							</div>
-						{:else}
-							<div class="min-w-0 rounded-lg border bg-card">
-								<RubricCriteria {assessment} />
-							</div>
-						{/if}
-					</section>
-				{:else}<Empty.Root
-						><Empty.Header
-							><Empty.Title>Définissez votre première section</Empty.Title><Empty.Description
-								>Reprenez les critères et les points de votre grille&nbsp;: dossier, soutenance ou tout autre livrable.</Empty.Description
-							></Empty.Header
-						><Empty.Content
-							><Button type="button" class="min-h-11" onclick={addAssessment}
-								><PlusIcon data-icon="inline-start" />Ajouter une section</Button
-							></Empty.Content
-						></Empty.Root
-					>{/each}
-				{#if assessments.length}
-					<Button
-						type="button"
-						variant="outline"
-						class="min-h-11 justify-self-start"
-						disabled={assessments.length >= 100}
-						onclick={addAssessment}
-					>
-						<PlusIcon data-icon="inline-start" />Ajouter une section</Button
-					>
-				{/if}
-			</section>
-			<details class="mt-8 border-y">
-				<summary id="rubric-calculation" class="cursor-pointer py-4 font-semibold">Calcul des résultats</summary>
-				<div class="grid min-w-0 gap-4 pb-5">
-					<RubricSummary {form} />
-					<RubricSimulation rubric={draft} valid={!invalid} {scoreRanges} />
-					{#if $formData.calculationMode === 'custom'}
-						<details class="mt-6 min-w-0 border-t pt-3">
-							<summary class="min-h-11 cursor-pointer py-3 font-medium">Configurer les résultats existants</summary
-							><RubricResults {form} />
-						</details>
-					{/if}
-				</div>
-			</details>
-			<details class="border-b">
-				<summary id="echeances" class="cursor-pointer py-4 font-semibold">Dates et consignes de remise</summary>
-				<div class="pb-5">
-					<Form.Fieldset {form} name="contexts" tabindex={-1} class="deadline-section flex min-w-0 flex-col gap-5">
-						<Form.Legend class="sr-only">Dates et consignes de remise</Form.Legend><Form.Description
-							>Le calendrier appartient à la classe associée.</Form.Description
+	{#if reviewCount && !dirty && !pending}
+		<Alert.Root role="status">
+			<Alert.Title>Barème enregistré. Les points sont conservés.</Alert.Title>
+			<Alert.Description
+				>{reviewCount} correction{reviewCount > 1 ? 's' : ''} à revoir dans la grille après la modification des points.</Alert.Description
+			>
+		</Alert.Root>
+	{/if}
+	<div class="rubric-layout">
+		{#if sections.length}
+			<RubricSectionIndex {sections} onJump={jump} />
+		{/if}
+		<form hidden id="rubric-simulation-inputs" onsubmit={(event) => event.preventDefault()}></form>
+		<form
+			method="POST"
+			id="rubric-form"
+			action={actionPath}
+			use:actionTransport.enhance
+			novalidate
+			onsubmit={actionTransport.handleSubmit(save)}
+			aria-busy={pending}
+		>
+			<fieldset disabled={pending} class="min-w-0">
+				<section id="rubric-definition" tabindex="-1" aria-label="Évaluations et critères" class="grid min-w-0 gap-8">
+					{#each assessments as assessment, assessmentIndex (assessment.id)}
+						{@const section = sections[assessmentIndex]}
+						{@const editing = assessmentId === assessment.id}
+						<section
+							id={section.id}
+							tabindex="-1"
+							aria-labelledby={section.id + '-heading'}
+							class="rubric-section grid min-w-0 gap-2"
 						>
-						{#each $formData.contexts as context, contextIndex (context.id)}
-							{@const savedContext = saved.contexts.find((value) => value.id === context.id)}
-							<Form.Fieldset
-								{form}
-								name={`contexts[${contextIndex}].deadlines`}
-								id={`echeances-${context.id}`}
-								tabindex={-1}
-								class="flex min-w-0 flex-col gap-4"
-							>
-								<Form.Legend class="mb-2 text-muted-foreground">Classe associée</Form.Legend>
-								<p class="text-base font-medium wrap-anywhere">
-									{savedContext?.className || 'Classe'}
-									{#if savedContext && savedContext.academicYear !== currentAcademicYear()}
-										· {savedContext.academicYear}{/if}
-								</p>
-								{#each context.deadlines as deadline, deadlineIndex (deadline.assessmentId)}
-									<div class="deadline-editor min-w-0">
-										<h3 class="mb-3 font-medium wrap-break-word">
-											{assessments.find((assessment) => assessment.id === deadline.assessmentId)?.title || 'Section'}
-										</h3>
-										<Field.FieldGroup class="deadline-fields grid min-w-0 gap-4"
-											><RubricField
-												{form}
-												name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].dueAt`}
-												id={`deadline-${context.id}-${deadline.assessmentId}-due`}
-												label="Date et heure de remise"
-												type="datetime-local"
-											/><RubricField
-												{form}
-												name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].submissionInstructions`}
-												required={false}
-												id={`deadline-${context.id}-${deadline.assessmentId}-instructions`}
-												label="Consignes de remise"
-												multiline
-												maxlength={10000}
-											/></Field.FieldGroup
-										>
-										<div class="mt-2 flex justify-end">
-											<Button
-												type="button"
-												variant="destructive-ghost"
-												class="min-h-11"
-												onclick={() => removeDeadline(context.id, deadline.assessmentId)}
-												><TrashIcon data-icon="inline-start" />Retirer la date de remise</Button
-											>
-										</div>
-									</div>
-								{:else}
-									{#if assessments.length === 0}
-										<Empty.Root>
-											<Empty.Header>
-												<Empty.Title>Créez d’abord une évaluation</Empty.Title>
-												<Empty.Description>
-													Une échéance est liée à une évaluation. Ajoutez une section au barème, puis définissez sa date
-													et ses consignes de remise pour cette classe.
-												</Empty.Description>
-											</Empty.Header>
-											<Empty.Content>
-												<Button
-													type="button"
-													class="h-auto min-h-11 max-w-full whitespace-normal"
-													onclick={addAssessment}
-												>
-													<PlusIcon data-icon="inline-start" />Créer une évaluation pour fixer une échéance
-												</Button>
-											</Empty.Content>
-										</Empty.Root>
-									{:else}
-										<p class="text-sm text-muted-foreground">Aucune date de remise définie pour cette classe.</p>
-									{/if}
-								{/each}
-								<div class="flex flex-wrap gap-2">
-									{#each assessments.filter((assessment) => !context.deadlines.some((deadline) => deadline.assessmentId === assessment.id)) as assessment (assessment.id)}<Button
+							<header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+								<div class="flex min-w-0 flex-1 basis-44 flex-wrap items-baseline gap-x-3 gap-y-1">
+									<h2 class="panel-title wrap-anywhere" id={section.id + '-heading'}>{section.title}</h2>
+									<p class="text-sm wrap-anywhere text-muted-foreground tabular-nums">
+										{section.maximum}
+										{#if assessment.purpose === 'formative'}
+											· Formatif
+										{:else if !invalid}
+											· {sectionWeightLabel(assessment, draft.results, assessments)}{/if}
+									</p>
+								</div>
+								<Button
+									id={'edit-' + assessment.id}
+									type="button"
+									class="min-h-11"
+									variant="outline"
+									aria-label={(editing ? 'Terminer' : 'Modifier') + ' · ' + section.title}
+									aria-expanded={editing}
+									onclick={() => {
+										if (editing) assessmentId = '';
+										else void editSection(assessment.id);
+									}}>{editing ? 'Terminer' : 'Modifier'}</Button
+								>
+							</header>
+							{#if editing}
+								<div role="region" aria-label="Modification de la section" class="min-w-0">
+									<RubricAssessmentEditor
+										{form}
+										{assessment}
+										{assessmentIndex}
+										assessmentCount={assessments.length}
+										isSavedAssessment={saved.assessments.some((item) => item.id === assessment.id)}
+										{pending}
+										bind:expandedDescriptions
+										onRemove={() => requestRemoveAssessment(assessment.id)}
+										onReorder={(direction) => reorderAssessment(assessmentIndex, direction)}
+										onRevalidate={revalidate}
+										onStatus={(message) => {
+											status = message;
+											statusKind = 'info';
+										}}
+									/>
+									{#if canSave}
+										<Button
+											class="save-jump mt-4 min-h-11 w-full"
 											type="button"
 											variant="outline"
-											class="h-auto min-h-11 max-w-full wrap-anywhere whitespace-normal"
-											onclick={() => addDeadline(context.id, assessment.id)}
-											><PlusIcon data-icon="inline-start" />Date · {assessment.title || 'Section sans nom'}</Button
-										>{/each}
+											aria-controls="rubric-actions"
+											onmousedown={(event) => {
+												// Keep blur validation from moving the target between pointer down and click.
+												if (event.button === 0) event.preventDefault();
+											}}
+											onclick={jumpToSave}>Aller à l’enregistrement du barème</Button
+										>
+									{/if}
 								</div>
-								<Form.FieldErrors />
-							</Form.Fieldset>
-						{:else}<p class="text-sm text-muted-foreground">
-								Rattachez le module à une classe pour définir ses dates de remise.
-							</p>{/each}<Form.FieldErrors />
-					</Form.Fieldset>
-				</div>
-			</details>
-		</fieldset>
-	</form>
+							{:else}
+								<div class="min-w-0 border-y bg-card">
+									<RubricCriteria {assessment} />
+								</div>
+							{/if}
+						</section>
+					{:else}<Empty.Root
+							><Empty.Header><Empty.Title>Définissez votre première section</Empty.Title></Empty.Header><Empty.Content
+								><Button type="button" class="min-h-11" onclick={addAssessment}
+									><PlusIcon data-icon="inline-start" />Ajouter une section</Button
+								></Empty.Content
+							></Empty.Root
+						>{/each}
+					{#if assessments.length}
+						<Button
+							type="button"
+							variant="outline"
+							class="min-h-11 justify-self-start"
+							disabled={assessments.length >= 100}
+							onclick={addAssessment}
+						>
+							<PlusIcon data-icon="inline-start" />Ajouter une section</Button
+						>
+					{/if}
+				</section>
+				<details class="mt-8 border-y">
+					<summary id="rubric-calculation" class="cursor-pointer py-4 font-semibold">Calcul des résultats</summary>
+					<div class="grid min-w-0 gap-4 pb-5">
+						<RubricSummary {form} />
+						<RubricSimulation rubric={draft} valid={!invalid} {scoreRanges} />
+						{#if $formData.calculationMode === 'custom'}
+							<details class="mt-6 min-w-0 border-t pt-3">
+								<summary class="min-h-11 cursor-pointer py-3 font-medium">Configurer les résultats existants</summary
+								><RubricResults {form} />
+							</details>
+						{/if}
+					</div>
+				</details>
+				<details>
+					<summary id="echeances" class="cursor-pointer py-4 font-semibold">Dates et consignes de remise</summary>
+					<div class="pb-5">
+						<Form.Fieldset {form} name="contexts" tabindex={-1} class="deadline-section flex min-w-0 flex-col gap-5">
+							<Form.Legend class="sr-only">Dates et consignes de remise</Form.Legend>
+							{#each $formData.contexts as context, contextIndex (context.id)}
+								{@const savedContext = saved.contexts.find((value) => value.id === context.id)}
+								<Form.Fieldset
+									{form}
+									name={`contexts[${contextIndex}].deadlines`}
+									id={`echeances-${context.id}`}
+									tabindex={-1}
+									class="flex min-w-0 flex-col gap-4"
+								>
+									<Form.Legend class="mb-2 text-muted-foreground">Classe associée</Form.Legend>
+									<p class="text-base font-medium wrap-anywhere">
+										{savedContext?.className || 'Classe'}
+										{#if savedContext && savedContext.academicYear !== currentAcademicYear()}
+											· {savedContext.academicYear}{/if}
+									</p>
+									{#each context.deadlines as deadline, deadlineIndex (deadline.assessmentId)}
+										<div class="deadline-editor min-w-0">
+											<h3 class="mb-3 font-medium wrap-break-word">
+												{assessments.find((assessment) => assessment.id === deadline.assessmentId)?.title || 'Section'}
+											</h3>
+											<Field.FieldGroup class="deadline-fields grid min-w-0 gap-4"
+												><RubricField
+													{form}
+													name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].dueAt`}
+													id={`deadline-${context.id}-${deadline.assessmentId}-due`}
+													label="Date et heure de remise"
+													type="datetime-local"
+												/><RubricField
+													{form}
+													name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].submissionInstructions`}
+													required={false}
+													id={`deadline-${context.id}-${deadline.assessmentId}-instructions`}
+													label="Consignes de remise"
+													multiline
+													maxlength={10000}
+												/></Field.FieldGroup
+											>
+											<div class="mt-2 flex justify-end">
+												<Button
+													type="button"
+													variant="destructive-ghost"
+													class="min-h-11"
+													onclick={() => removeDeadline(context.id, deadline.assessmentId)}
+													><TrashIcon data-icon="inline-start" />Retirer la date de remise</Button
+												>
+											</div>
+										</div>
+									{:else}
+										{#if assessments.length === 0}
+											<Empty.Root>
+												<Empty.Header>
+													<Empty.Title>Créez d’abord une évaluation</Empty.Title>
+													<Empty.Description>Une échéance est liée à une évaluation.</Empty.Description>
+												</Empty.Header>
+												<Empty.Content>
+													<Button
+														type="button"
+														class="h-auto min-h-11 max-w-full whitespace-normal"
+														onclick={addAssessment}
+													>
+														<PlusIcon data-icon="inline-start" />Créer une évaluation pour fixer une échéance
+													</Button>
+												</Empty.Content>
+											</Empty.Root>
+										{:else}
+											<p class="text-sm text-muted-foreground">Aucune date de remise définie pour cette classe.</p>
+										{/if}
+									{/each}
+									<div class="flex flex-wrap gap-2">
+										{#each assessments.filter((assessment) => !context.deadlines.some((deadline) => deadline.assessmentId === assessment.id)) as assessment (assessment.id)}<Button
+												type="button"
+												variant="outline"
+												class="h-auto min-h-11 max-w-full wrap-anywhere whitespace-normal"
+												onclick={() => addDeadline(context.id, assessment.id)}
+												><PlusIcon data-icon="inline-start" />Date · {assessment.title || 'Section sans nom'}</Button
+											>{/each}
+									</div>
+									<Form.FieldErrors />
+								</Form.Fieldset>
+							{:else}<p class="text-sm text-muted-foreground">
+									Rattachez le module à une classe pour définir ses dates de remise.
+								</p>{/each}<Form.FieldErrors />
+						</Form.Fieldset>
+					</div>
+				</details>
+			</fieldset>
+		</form>
+	</div>
 	{#if canSave || pending}
-		<div class="editor-save-bar">
+		<div id="rubric-actions" tabindex="-1" class="editor-save-bar">
 			<div role="status" class="min-h-5 text-sm text-muted-foreground">
 				{pending
 					? 'Enregistrement et recalcul en cours…'
@@ -747,7 +774,7 @@
 							? 'Enregistrement non confirmé. Réessayez.'
 							: 'Modifications non enregistrées.'}
 			</div>
-			<div class="flex flex-wrap gap-2">
+			<div class="rubric-actions flex flex-wrap gap-2">
 				<Button
 					type="button"
 					variant="ghost"
@@ -820,6 +847,44 @@
 >
 
 <style>
+	@media (min-width: 64rem) and (height > 36rem) and (not (any-pointer: coarse)) {
+		.rubric-editor :global(.save-jump) {
+			display: none;
+		}
+	}
+	@container rubric (max-width: 34rem) {
+		.rubric-actions {
+			width: 100%;
+		}
+		.rubric-actions :global(button) {
+			flex: 1 1 11rem;
+			min-height: 2.75rem;
+			white-space: normal;
+		}
+	}
+
+	@media (min-width: 75rem) {
+		.rubric-layout:has(:global(.rubric-index)) {
+			display: grid;
+			grid-template-columns: minmax(12rem, 20%) minmax(0, 1fr);
+			gap: var(--space-sections);
+			align-items: start;
+		}
+		.rubric-layout :global(.rubric-index) {
+			position: sticky;
+			top: 5rem;
+			max-height: calc(100dvh - 6rem);
+			overflow-y: auto;
+		}
+	}
+	#rubric-form {
+		min-width: 0;
+	}
+	@media (width < 75rem) {
+		.rubric-layout :global(.rubric-index) {
+			margin-bottom: 1.5rem;
+		}
+	}
 	.rubric-section,
 	summary,
 	#rubric-definition {

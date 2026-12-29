@@ -53,6 +53,19 @@ test('the continuous rubric preserves edits across sections and cancels the draf
 			.toBeLessThanOrEqual(1);
 		await page.screenshot({ path: info.outputPath('rubric-read-' + width + '.png'), fullPage: true });
 	}
+	if (mobile) {
+		const calculation = page.locator('#rubric-calculation');
+		await calculation.click();
+		await page.getByText('Configurer les résultats existants', { exact: true }).click();
+		const component = page.getByRole('group', { name: 'Composante 3', exact: true });
+		await component.locator('summary').click();
+		const label = component.locator('label').filter({ hasText: 'Soutenance' });
+		await expect(label).toBeVisible();
+		await expect(label).toContainText('120 pts');
+		expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+		await expect(component.getByRole('spinbutton')).toHaveValue('60');
+		await calculation.click();
+	}
 	await editRubricSection(page, 'Projet');
 	const panel = rubricEditor(page);
 	const label = panel.getByLabel('Libellé du critère 1', { exact: true });

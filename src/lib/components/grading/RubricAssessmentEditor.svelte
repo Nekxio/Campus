@@ -345,8 +345,8 @@
 					)}
 				</div>{/each}
 			<Form.Description id={`assessment-${assessment.id}-groups-help`}
-				>Les groupes organisent les lignes du barème. Leurs maxima sont calculés à partir des lignes. En retirant un
-				groupe, ses critères rejoignent le premier groupe.</Form.Description
+				>Le maximum d’un groupe est la somme de ses lignes. Si vous retirez un groupe, ses critères rejoignent le
+				premier groupe.</Form.Description
 			>
 			<Button
 				type="button"

@@ -110,10 +110,7 @@
 </script>
 
 <aside class="calculation-panel flex min-w-0 flex-col gap-4" aria-labelledby="results-heading">
-	<div class="flex flex-col gap-2">
-		<h2 id="results-heading" class="panel-title">Résultats indépendants</h2>
-		<p class="text-sm leading-relaxed text-muted-foreground">Résultats indépendants, ramenés sur 20.</p>
-	</div>
+	<h2 id="results-heading" class="panel-title">Résultats indépendants sur 20</h2>
 	<Form.Fieldset {form} name="results" class="results-fieldset flex min-w-0 flex-col gap-4">
 		<Form.Legend class="sr-only">Résultats calculés</Form.Legend>
 		{#each results as result, resultIndex (result.id)}
@@ -166,6 +163,7 @@
 						class="components-fieldset flex min-w-0 flex-col gap-2"
 					>
 						<Form.Legend class="text-sm">Composantes et poids (%)</Form.Legend>
+						<Form.Description>Répartissez 100&nbsp;% entre les composantes.</Form.Description>
 						{#each result.components as component, componentIndex (component.id)}
 							<Form.Fieldset
 								{form}
@@ -173,9 +171,12 @@
 								class="component-editor min-w-0"
 							>
 								<Form.Legend class="sr-only">Composante {componentIndex + 1}</Form.Legend>
-								<div class="flex min-w-0 items-start gap-2">
-									<details class="min-w-0 flex-1" open={component.assessmentIds.length === 0}>
-										<summary class="min-h-11 cursor-pointer py-3 text-sm leading-relaxed wrap-break-word"
+								<div class="flex min-w-0 flex-wrap items-start gap-2">
+									<details
+										class="peer min-w-0 flex-1 max-sm:open:basis-full"
+										open={component.assessmentIds.length === 0}
+									>
+										<summary class="min-h-11 cursor-pointer py-3 text-sm leading-relaxed wrap-anywhere"
 											>{selectedNames(component.assessmentIds)}</summary
 										>
 										<RubricAssessmentPicker
@@ -185,6 +186,9 @@
 											label={`Sections de la composante ${componentIndex + 1}`}
 										/>
 									</details>
+									<span aria-hidden="true" class="hidden flex-1 py-3 text-sm font-medium max-sm:peer-open:block"
+										>Poids (%)</span
+									>
 									<div class="w-20 shrink-0">
 										<RubricField
 											{form}
@@ -227,10 +231,9 @@
 							onclick={() => addComponent(result.id)}
 							><PlusIcon data-icon="inline-start" />Ajouter une composante</Button
 						>
-						<Form.Description
-							>Chaque composante regroupe des sections, pas des groupes de critères. Elle moyenne ses notes sur 20 à
-							poids égal. Les poids des composantes doivent totaliser 100 %.</Form.Description
-						>
+						<p class="text-sm leading-relaxed text-muted-foreground">
+							Dans chaque composante, les sections sont ramenées sur 20 et comptent à parts égales.
+						</p>
 						<Form.FieldErrors />
 					</Form.Fieldset>
 				{/if}
@@ -258,8 +261,7 @@
 	<details class="text-sm leading-relaxed text-muted-foreground">
 		<summary class="min-h-11 cursor-pointer py-3 font-medium">Modifier un barème déjà utilisé</summary>
 		<p>
-			Les points bruts sont conservés. Une modification numérique marque les sections concernées à revoir ; les
-			nouvelles lignes restent à noter et les dépassements sont signalés.
+			Les nouvelles lignes restent à noter. Les points existants sont conservés, même en cas de dépassement signalé.
 		</p>
 	</details>
 </aside>

@@ -94,6 +94,12 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 		for (const index of [1, 2, 3]) {
 			await page.getByLabel(`Maximum du critère ${index} (pts)`, { exact: true }).fill('0');
 		}
+		if (info.project.use.hasTouch) {
+			// A validation message on blur must not move the jump button out from under the finger.
+			await page.getByRole('button', { name: 'Aller à l’enregistrement du barème', exact: true }).tap();
+			await expect(page.locator('#rubric-actions')).toBeFocused();
+			await expect(save).toBeInViewport({ ratio: 1 });
+		}
 		const firstMaximum = page.getByLabel('Maximum du critère 1 (pts)', { exact: true });
 		const total = page.getByRole('status', {
 			name: 'Total des maxima des lignes de Dossier',
