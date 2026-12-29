@@ -29,6 +29,17 @@ test('confirming a browser return preserves the account history order', async ({
 	await expect(name).toHaveValue('Teacher Browser Demo');
 	await page.goBack();
 	await expect(page).toHaveURL(app.origin + '/enseignant/applications');
+	for (const [query, heading] of [
+		['calendrier école', 'Calendrier de l’école'],
+		['activité récente', 'Activité récente']
+	]) {
+		await page.keyboard.press('Control+k');
+		const search = page.getByRole('dialog').getByRole('searchbox');
+		await search.fill(query);
+		await search.press('Enter');
+		await expect(page.getByRole('dialog')).toBeHidden();
+		await expect(page.getByRole('heading', { name: heading, exact: true })).toBeFocused();
+	}
 });
 
 test('calendar URL and mapping drafts are protected when changing account views', async ({ page, app }) => {
@@ -42,15 +53,15 @@ test('calendar URL and mapping drafts are protected when changing account views'
 			lastSuccess: null,
 			lastAttempt: null,
 			error: '',
-			previewAt: '2026-10-31T08:00:00.000Z',
+			previewAt: '2026-11-12T11:59:00.000Z',
 			mappings: [],
 			events: [
 				{
 					key: 'event-1',
 					course: 'Cours de démonstration',
 					title: 'Séance de démonstration',
-					startsAt: '2026-11-04T08:00:00.000Z',
-					endsAt: '2026-11-04T10:00:00.000Z',
+					startsAt: '2026-11-18T08:00:00.000Z',
+					endsAt: '2026-11-18T10:00:00.000Z',
 					cancelled: false
 				}
 			]

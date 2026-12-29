@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { tick } from 'svelte';
+	import { page } from '$app/state';
 
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import TeacherNavigation from '#lib/components/teacher/TeacherNavigation.svelte';
@@ -25,7 +26,21 @@
 		children: Snippet;
 	} = $props();
 	const navigation = useWorkspaceNavigation();
+	const gradingGrid = $derived(page.route.id === '/enseignant/notation');
+	const responsive = $derived(active === 'home' || gradingGrid);
+	let widthInRem = $state(Infinity);
+	// Only manual toggles update the shared preference and the provider's cookie.
+	let sidebarOpen = $derived(widthInRem < 42 ? false : navigation.sidebarOpen);
+	function trackSpace(node: HTMLElement) {
+		const observer = new ResizeObserver(() => {
+			const root = document.documentElement;
+			widthInRem = root.clientWidth / parseFloat(getComputedStyle(root).fontSize);
+		});
+		observer.observe(node);
+		return () => observer.disconnect();
+	}
 	const restoreSidebarFocus = async (open: boolean) => {
+		navigation.sidebarOpen = open;
 		if (open) return;
 		const current = document.activeElement;
 		if (
@@ -42,7 +57,7 @@
 
 <a href="#workspace-content" class="skip-link">Aller au contenu principal</a>
 <Sidebar.Provider
-	bind:open={navigation.sidebarOpen}
+	bind:open={sidebarOpen}
 	class="min-h-dvh"
 	style="--sidebar-width: 14.5rem; --sidebar-width-icon: 3.5rem"
 	onOpenChange={restoreSidebarFocus}
@@ -50,13 +65,14 @@
 	<TeacherNavigation {userName} {active} />
 	<WorkspaceCommands />
 	<Sidebar.Inset element="div" class="min-w-0">
-		<TeacherHeader {title} {parentLink} />
+		<TeacherHeader {title} {parentLink} class={gradingGrid ? 'grading-header' : undefined} />
 		<main
 			id="workspace-content"
 			data-bounded-correction={boundedCorrection}
 			data-quiz-room={quizRoom}
 			tabindex="-1"
-			class="workspace-body"
+			class={['workspace-body', { responsive }]}
+			{@attach trackSpace}
 		>
 			{@render children()}
 		</main>
@@ -69,13 +85,16 @@
 		min-width: 0;
 		max-width: 95rem;
 		margin-inline: auto;
-		padding: clamp(1.5rem, 3.8vw, 3.75rem) clamp(1.25rem, 3.9vw, 4.7rem) 3rem;
+		padding: clamp(1.5rem, 2.25vw, 2.5rem) clamp(1.25rem, 3.4vw, 4.25rem) 3rem;
+	}
+	.workspace-body.responsive {
+		container: workspace / inline-size;
 	}
 	.workspace-body[data-bounded-correction='true'] {
 		padding: 1rem clamp(0.75rem, 1.8vw, 2rem) 0;
 	}
 	.workspace-body[data-quiz-room='true'] {
-		padding: 0;
+		padding-block: 0;
 	}
 	:global(html:has(.teacher-header)) {
 		scroll-padding-block-start: calc(var(--workspace-band-height) + 0.75rem);

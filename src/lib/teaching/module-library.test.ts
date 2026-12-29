@@ -26,6 +26,8 @@ describe('module library work filters', () => {
 	it('finds a module by title, class or academic year without changing the source', () => {
 		expect(filterModules(modules, ' ACCESSIBILITÉ ', 'all')).toEqual([modules[0]]);
 		expect(filterModules(modules, 'design b3', 'all')).toEqual([modules[0]]);
+		expect(filterModules(modules, ' B3  accessibilite ', 'review')).toEqual([modules[0]]);
+		expect(filterModules(modules, 'B3 archives', 'all')).toEqual([]);
 		expect(filterModules(modules, '2026', 'all')).toEqual([modules[0]]);
 		expect(modules).toHaveLength(2);
 	});

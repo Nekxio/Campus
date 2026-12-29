@@ -43,7 +43,6 @@
 
 <header class={cn('teacher-header', className)}>
 	{@render navigationToggle()}
-	<span class="toolbar-separator" aria-hidden="true"></span>
 	<div class="header-location">
 		{#if parentLink}<Button
 				href={parentLink.href}
@@ -86,7 +85,7 @@
 		align-items: center;
 		gap: 0.45rem;
 		min-height: var(--workspace-band-height);
-		padding-inline: clamp(0.65rem, 2.4vw, 2.25rem);
+		padding-inline: max(0.5rem, env(safe-area-inset-left)) max(0.75rem, env(safe-area-inset-right));
 		background: var(--card);
 		border-bottom: 1px solid var(--border);
 		container: toolbar / inline-size;
@@ -105,19 +104,13 @@
 		padding-inline: 0.4rem;
 		color: var(--muted-foreground);
 	}
-	.toolbar-separator {
-		width: 1px;
-		height: 1.15rem;
-		background: var(--border);
-		margin-right: 0.25rem;
-	}
 	.crumb-divider {
 		color: var(--muted-foreground);
 	}
 	.header-title {
-		font-size: 0.875rem;
+		font-size: 0.925rem;
 		line-height: 1.25rem;
-		font-weight: 550;
+		font-weight: 600;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -135,15 +128,23 @@
 		.header-location :global(.header-parent) {
 			padding: 0;
 		}
-		.toolbar-separator {
-			margin: 0;
+	}
+	@container toolbar (width < 12rem) {
+		.grading-header :global(.nav-toggle) {
+			width: max(44px, 1.5rem);
+			padding-inline: 0;
+		}
+	}
+	@media (max-height: 32rem) {
+		.teacher-header {
+			position: static;
 		}
 	}
 	@media (max-width: 47.99rem) {
 		.teacher-header {
 			padding: env(safe-area-inset-top, 0px) max(0.6rem, env(safe-area-inset-right, 0px)) 0
 				max(0.6rem, env(safe-area-inset-left, 0px));
-			gap: 0.15rem;
+			gap: 0.25rem;
 		}
 	}
 </style>

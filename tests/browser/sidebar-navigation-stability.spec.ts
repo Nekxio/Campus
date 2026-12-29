@@ -2,6 +2,51 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
+test('mobile navigation closes only the top visible layer on Escape @mobile', async ({ page, app }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await activate(page, app);
+	const toggle = page.getByRole('button', { name: 'Ouvrir la navigation', exact: true });
+	const drawer = page.getByRole('dialog', { name: 'Navigation principale', exact: true });
+	const account = drawer.getByRole('button', { name: /^Menu utilisateur de / });
+	await page.getByRole('button', { name: 'Rechercher dans Campus' }).click();
+	const search = page.getByRole('dialog').getByRole('searchbox');
+	await expect(search).toBeFocused();
+	await page.keyboard.press('Control+b');
+	await expect(drawer).toBeHidden();
+	await expect(search).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(search).toBeHidden();
+	const controls = [
+		...['Campus', 'Accueil', 'Mes cours', 'Classes', 'Quiz', 'Notation', 'Liens étudiants'].map((name) =>
+			drawer.getByRole('link', { name, exact: true })
+		),
+		account,
+		drawer.getByRole('button', { name: 'Fermer le panneau', exact: true })
+	];
+
+	for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+		await page.emulateMedia({ reducedMotion });
+		for (const [index, control] of controls.entries()) {
+			await toggle.press('Enter');
+			await expect(controls[0]).toBeFocused();
+			for (let i = 0; i < index; i++) await page.keyboard.press('Tab');
+			await expect(control).toBeFocused();
+			if (control === account) {
+				await page.keyboard.press('Enter');
+				const menu = page.getByRole('menu');
+				await expect(menu).toBeVisible();
+				await page.keyboard.press('Escape');
+				await expect(menu).toBeHidden();
+				await expect(drawer).toBeVisible();
+				await expect(account).toBeFocused();
+			}
+			await page.keyboard.press('Escape');
+			await expect(drawer).toBeHidden();
+			await expect(toggle).toBeFocused();
+		}
+	}
+});
+
 const measureWorkspace = async (page: Page) =>
 	page.locator('[data-slot="sidebar-inset"]').evaluate((element) => {
 		const bounds = element.getBoundingClientRect();
@@ -33,6 +78,29 @@ const measureSidebar = async (page: Page) =>
 			})
 		};
 	});
+
+test('a viewport change closes the drawer without losing the saved rail', async ({ page, app }) => {
+	await activate(page, app);
+	const toggle = page.locator('#sidebar-toggle');
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await page.reload();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(toggle).toHaveAccessibleName('Ouvrir la navigation');
+	await toggle.press('Enter');
+	const drawer = page.getByRole('dialog', { name: 'Navigation principale' });
+	await expect(drawer).toBeVisible();
+	await page.setViewportSize({ width: 1024, height: 768 });
+	await expect(drawer).toHaveCount(0);
+	await expect(toggle).toBeFocused();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(toggle).toHaveAccessibleName('Ouvrir la navigation');
+	await toggle.click();
+	await expect(drawer).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(toggle).toBeFocused();
+});
 
 test('collapsed desktop navigation keeps the same workspace width across home and modules', async ({
 	page,
@@ -98,5 +166,5 @@ test('collapsed desktop navigation keeps the same workspace width across home an
 		expect.soft(geometry.width, `${destination}: workspace width`).toBe(initial.width);
 	}
 	await page.reload();
-	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
