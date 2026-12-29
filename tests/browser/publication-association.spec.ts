@@ -42,16 +42,18 @@ test('publication without a class opens association directly and offers a return
 	}
 	await schoolClass.selectOption(app.ids.currentClass);
 	await (await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true }).click();
-	await expect(page.getByRole('alertdialog', { name: 'Quitter le module ?', exact: true })).toBeVisible();
+	await expect(page.getByRole('alertdialog', { name: 'Quitter le cours ?', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
 	await expect(schoolClass).toHaveValue(app.ids.currentClass);
 	const saved = page.waitForResponse(
 		(result) =>
 			result.url().endsWith(`/enseignant/modules/${module.id}?/saveModule`) && result.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 	expect((await saved).status()).toBe(200);
-	await expect(page.getByText('Module enregistré.', { exact: true })).toBeVisible();
+	await expect(page.locator('.editor-save-bar [role="status"]')).toHaveText(
+		'Toutes les modifications sont enregistrées.'
+	);
 	await (await openModulePages(page)).getByRole('link', { name: 'Partage', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Première publication', exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Associer une classe', exact: true })).toHaveCount(0);

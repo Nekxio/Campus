@@ -5,6 +5,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import PublicationPanel from './PublicationPanel.svelte';
 	import { complementaryResources, type PublicationSelection } from '#lib/domain/publication.js';
 
 	let {
@@ -70,8 +71,9 @@
 	const present = $derived(preparation.filter((item) => item.present));
 	const missing = $derived(preparation.filter((item) => !item.present));
 	const summary = $derived(`${present.length} / ${preparation.length} contenus présents`);
-	const description =
-		'Contenus visibles par les étudiants dans cet aperçu. Les éléments absents n’empêchent pas la publication.';
+	const description = $derived(
+		missing.length ? 'Les éléments absents n’empêchent pas la publication.' : 'Contenus de l’aperçu étudiant.'
+	);
 	const preparationQuery = (section: 'resources' | 'rubric' | 'deadlines') => {
 		const rubric = section === 'rubric' || section === 'deadlines';
 		const query = new URLSearchParams({
@@ -91,9 +93,11 @@
 			{@const missingResources = !item.present && item.id === 'ressources'}
 			{@const action = item.present ? 'Modifier' : missingResources ? 'Ajouter' : 'Compléter'}
 			{@const subject = missingResources ? 'des ressources complémentaires' : item.subject}
-			<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2">
-				<span class="min-w-0 text-sm font-medium">{item.label}</span>
-				{#if !item.present}<Badge variant="secondary">{missingResources ? 'Aucune' : 'Absent'}</Badge>{/if}
+			<li class="min-w-0">
+				{#snippet itemLabel()}
+					<span class="min-w-0 text-sm font-medium">{item.label}</span>
+					{#if !item.present}<Badge variant="secondary">{missingResources ? 'Aucune' : 'Absent'}</Badge>{/if}
+				{/snippet}
 				{#if !selected.context.archived}
 					<a
 						href={busy
@@ -105,9 +109,12 @@
 						aria-disabled={busy || undefined}
 						role={busy ? 'link' : undefined}
 						tabindex={busy ? -1 : undefined}
-						class="ml-auto inline-flex min-h-11 items-center rounded-control text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
-						aria-label={`${action} ${subject}`}>{action}</a
+						class="flex min-h-12 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control px-2 py-2 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:pointer-events-none aria-disabled:opacity-50"
+						aria-label={`${action} ${subject}`}
+						>{@render itemLabel()}<span class="ml-auto underline underline-offset-4">{action}</span></a
 					>
+				{:else}
+					<div class="flex flex-wrap items-center gap-2 py-2">{@render itemLabel()}</div>
 				{/if}
 			</li>
 		{/each}
@@ -137,7 +144,7 @@
 {/snippet}
 
 {#if preview}
-	<div class="min-w-0 border-t pt-2">
+	<div class="min-w-0">
 		{#if hydrated}
 			<Sheet.Root>
 				<Sheet.Trigger>
@@ -148,12 +155,10 @@
 						</Button>
 					{/snippet}
 				</Sheet.Trigger>
-				<Sheet.Content
-					class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
-				>
+				<PublicationPanel>
 					<Sheet.Header class="shrink-0 border-b pr-16">
 						<Sheet.Title>Vérifier la préparation</Sheet.Title>
-						<Sheet.Description>{description}</Sheet.Description>
+						<Sheet.Description class={missing.length ? undefined : 'sr-only'}>{description}</Sheet.Description>
 					</Sheet.Header>
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex (Archived checklists need keyboard scrolling without links.) -->
 					<div
@@ -164,7 +169,7 @@
 					>
 						{@render checklist()}
 					</div>
-				</Sheet.Content>
+				</PublicationPanel>
 			</Sheet.Root>
 		{:else}
 			<details class="group">

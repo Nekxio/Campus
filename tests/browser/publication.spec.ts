@@ -83,9 +83,9 @@ async function decide(page: Page, app: BrowserFixture, action: PublicationDecisi
 	if (action === 'publish') await publishButton(page).click();
 	else {
 		await page.getByRole('button', { name: 'Dépublier', exact: true }).click();
-		const dialog = page.getByRole('alertdialog', { name: 'Dépublier ce module ?', exact: true });
+		const dialog = page.getByRole('alertdialog', { name: 'Dépublier ce cours ?', exact: true });
 		await expect(dialog).toBeVisible();
-		await dialog.getByRole('button', { name: 'Dépublier ce module', exact: true }).click();
+		await dialog.getByRole('button', { name: 'Dépublier ce cours', exact: true }).click();
 	}
 	const saved = await response;
 	expect(saved.status()).toBe(200);
@@ -104,12 +104,22 @@ test('mobile review reads the student preview before approving a private change 
 	await activate(page, app);
 	await page.goto(reviewUrl(app));
 	const jump = page.getByRole('link', { name: 'Consulter l’aperçu étudiant' });
+	const approve = publishButton(page);
+	await expect(approve).toHaveCount(1);
+	await expect(approve).toBeInViewport();
 	await jump.click();
 	const preview = page.getByRole('region', { name: 'Aperçu privé du contenu étudiant' });
 	await expect(preview).toBeFocused();
-	const approve = publishButton(page);
+	await page.locator('#publication-sections-trigger').click();
+	await page.getByRole('link', { name: 'Dossiers et remises', exact: true }).click();
+	const section = `#review-${app.ids.publicationContext}-dossiers`;
+	await expect(page.locator(section)).toBeFocused();
+	await page.getByRole('link', { name: 'Revenir aux actions de publication' }).click();
+	await expect(page.getByRole('group', { name: 'Actions de publication' })).toBeFocused();
+	expect(new URL(page.url()).hash).toBe(section);
+	await expect(page.getByText(/La section demandée n’est pas disponible/)).toHaveCount(0);
+	await expect(approve).toBeInViewport();
 	await expect(approve).toBeEnabled();
-	expect((await approve.boundingBox())!.y).toBeGreaterThan((await preview.boundingBox())!.y);
 	await approve.click();
 	await expect(page.getByRole('heading', { name: 'Diffusion automatique' })).toBeVisible();
 	await expect(approve).toHaveCount(0);
@@ -135,6 +145,10 @@ test('preparation checklist keeps preview and publication controls in place', as
 		checklist.getByRole('region', { name: 'Contenus présents (5)', exact: true }).getByRole('listitem')
 	).toHaveCount(5);
 	const rubric = checklist.getByRole('link', { name: 'Modifier le barème', exact: true });
+	const row = rubric.locator('..');
+	await expect(rubric).toContainText('Barème');
+	expect((await rubric.boundingBox())!.width).toBeGreaterThanOrEqual((await row.boundingBox())!.width - 1);
+	expect((await rubric.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 	await expect(rubric).toHaveAttribute('href', new RegExp(`/bareme\\?contexte=${app.ids.publicationContext}&`));
 	expect(Math.abs((await reviewTop()) - beforeOpening)).toBeLessThanOrEqual(1);
 	expect(await checklist.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
@@ -185,13 +199,13 @@ test('a course awaiting approval keeps its public snapshot until the teacher ena
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/' + app.ids.publicationModule);
 	await readyModuleEditor(page);
-	await page.getByLabel('Nom du module', { exact: true }).fill('PRIVATE_UNPUBLISHED_TITLE_MARKER');
+	await page.getByLabel('Nom du cours', { exact: true }).fill('PRIVATE_UNPUBLISHED_TITLE_MARKER');
 	const saved = page.waitForResponse(
 		(response) =>
 			response.url().endsWith('/enseignant/modules/' + app.ids.publicationModule + '?/saveModule') &&
 			response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 	expect((await saved).status()).toBe(200);
 	const after = await request.get(path + '/__data.json');
 	expect(await after.text()).toBe(snapshot);
@@ -222,9 +236,7 @@ test('publish, unpublish and republish retain the exact module and class URLs', 
 	});
 	await expect(publicLink).toHaveAttribute('href', modulePath);
 	const published = await decide(page, app, 'publish');
-	await expect(page.locator('.publication-state')).toContainText(
-		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
-	);
+	await expect(page.locator('.publication-state')).toContainText('Chaque enregistrement actualise la page étudiante.');
 	await expect(publicLink).toHaveAttribute('href', modulePath);
 	const first = await request.get(app.origin + modulePath + '/__data.json');
 	expect(first.status()).toBe(200);
@@ -241,7 +253,7 @@ test('publish, unpublish and republish retain the exact module and class URLs', 
 	expect(unpublished.receipt.revision).toBe(published.receipt.revision + 1);
 	expect(unpublished.receipt.unpublishedAt).not.toBeNull();
 	await expect(publicLink).toHaveCount(0);
-	await expect(page.locator('.publication-state')).toContainText('La page du module n’est plus consultable.');
+	await expect(page.locator('.publication-state')).toContainText('La page du cours n’est plus consultable.');
 	const unavailable = await request.get(app.origin + modulePath);
 	expect(unavailable.status()).toBe(404);
 	expect(unavailable.headers()['cache-control']).toBe('no-store');
@@ -293,19 +305,19 @@ test('a real second window causes 409 without replacing the reviewed preview bef
 	try {
 		await other.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}`);
 		await readyModuleEditor(other);
-		await other.getByLabel('Nom du module', { exact: true }).fill('Version enregistrée dans la deuxième fenêtre');
+		await other.getByLabel('Nom du cours', { exact: true }).fill('Version enregistrée dans la deuxième fenêtre');
 		const saved = other.waitForResponse(
 			(response) =>
 				response.url().endsWith('/enseignant/modules/' + app.ids.publicationModule + '?/saveModule') &&
 				response.request().method() === 'POST'
 		);
-		await other.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+		await other.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 		expect((await saved).status()).toBe(200);
 		await other.goto(reviewUrl(app));
 		await expect(other.locator('.preview-content')).toContainText('Version enregistrée dans la deuxième fenêtre');
 		await decide(other, app, 'publish');
 		await expect(other.locator('.publication-state')).toContainText(
-			'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
+			'Chaque enregistrement actualise la page étudiante.'
 		);
 		const changedPublic = await request.get(`${app.origin}/modules/${app.ids.publicationContext}/__data.json`);
 		expect(changedPublic.status()).toBe(200);
@@ -332,7 +344,7 @@ test('a real second window causes 409 without replacing the reviewed preview bef
 		await expect(preview).toContainText('Version enregistrée dans la deuxième fenêtre');
 		await expect(feedback).toHaveCount(0);
 		await expect(page.locator('.publication-state')).toContainText(
-			'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
+			'Chaque enregistrement actualise la page étudiante.'
 		);
 		await expect(publishButton(page)).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toBeEnabled();
@@ -366,8 +378,24 @@ test('a committed publication with a lost response retries the identical command
 		else await route.fulfill({ response: saved });
 	});
 	await publishButton(page).click();
-	await expect(page.getByRole('alert').filter({ hasText: 'Publication interrompue' })).toBeVisible();
-	await expect(page.getByText('La page du module est publiée.', { exact: true })).toHaveCount(0);
+	const interrupted = page.getByRole('alert').filter({ hasText: 'Publication interrompue' });
+	await expect(interrupted).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Diffusion automatique' })).toHaveCount(0);
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: async () => {
+					throw new DOMException('Denied', 'NotAllowedError');
+				}
+			}
+		});
+	});
+	await page.getByRole('button', { name: 'Copier le lien du cours', exact: true }).click();
+	const manualLink = page.getByRole('textbox', { name: 'Lien à copier', exact: true });
+	await expect(manualLink).toHaveValue(`${app.origin}/modules/${app.ids.publicationContext}`);
+	await expect(manualLink).toBeFocused();
+	await expect(interrupted).toBeVisible();
 	expect(await page.locator('.preview-content').textContent()).toBe(reviewed);
 	expect(commands).toHaveLength(1);
 	expect(receipts).toHaveLength(1);
@@ -382,15 +410,13 @@ test('a committed publication with a lost response retries the identical command
 	expect(commands[0].key).toBe(retried.command.requestId);
 	expect(receipts[1]).toEqual(receipts[0]);
 	expect(retried.receipt).toEqual(receipts[0]);
-	await expect(page.locator('.publication-state')).toContainText(
-		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
-	);
+	await expect(page.locator('.publication-state')).toContainText('Chaque enregistrement actualise la page étudiante.');
 	const afterRetry = await request.get(`${app.origin}/modules/${app.ids.publicationContext}/__data.json`);
 	expect(afterRetry.status()).toBe(200);
 	expect(await afterRetry.text()).toBe(snapshot);
 	await page.unroute(app.origin + endpoint);
 	await decide(page, app, 'unpublish');
-	await expect(page.locator('.publication-state')).toContainText('La page du module n’est plus consultable.');
+	await expect(page.locator('.publication-state')).toContainText('La page du cours n’est plus consultable.');
 	// The old successful publish receipt is still exact after the opposite decision.
 	const replay = await page.request.post(
 		`${app.origin}/api/teaching/modules/${app.ids.publicationModule}/publication`,
@@ -452,7 +478,5 @@ test('a failed manual refresh or mismatched read preserves the review and blocks
 	expect(await preview.textContent()).toBe(reviewed);
 	await expect(publishButton(page)).toBeEnabled();
 	await decide(page, app, 'publish');
-	await expect(page.locator('.publication-state')).toContainText(
-		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
-	);
+	await expect(page.locator('.publication-state')).toContainText('Chaque enregistrement actualise la page étudiante.');
 });

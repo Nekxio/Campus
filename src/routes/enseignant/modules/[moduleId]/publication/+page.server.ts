@@ -1,4 +1,4 @@
-import { publicationDecisionSchema } from '#lib/domain/publication.js';
+import { editorPublicationDecisionSchema } from '#lib/domain/publication.js';
 import { requireTeacher } from '#lib/server/auth/access.js';
 import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -18,7 +18,7 @@ export const load: PageServerLoad = ({ locals, params, url }) => {
 };
 
 export const actions = {
-	decidePublication: teacherFormAction(publicationDecisionSchema, (input, event) =>
+	decidePublication: teacherFormAction(editorPublicationDecisionSchema, (input, event) =>
 		withTeacherDatabase(event.locals, (db) =>
 			decidePublication(db, requireTeacher(event.locals).id, teachingId(event.params.moduleId), input)
 		)

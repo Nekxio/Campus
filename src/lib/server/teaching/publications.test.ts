@@ -83,6 +83,19 @@ describe('Public snapshots and teacher decisions', () => {
 		const draft = editableModule(module);
 		draft.description = 'Updated for the students';
 		draft.preparation.sourceLinks = [{ label: 'Teacher-only material', url: 'https://example.test/teacher' }];
+		draft.preparation.progression = [
+			{ id: crypto.randomUUID(), title: 'Teacher-only material', exerciseIds: [], resourceIds: [], quizLineIds: [] }
+		];
+		draft.preparation.workDrafts = [
+			{
+				id: crypto.randomUUID(),
+				title: 'Teacher-only material',
+				instructions: 'Teacher-only material',
+				criteria: '',
+				deliverables: '',
+				url: ''
+			}
+		];
 		await updateModule(db, module.id, { ...draft, expectedRevision: module.revision });
 		const visible = await getPublicModule(db, ids.currentContext);
 		expect(visible.snapshot.description).toBe(draft.description);
@@ -91,6 +104,31 @@ describe('Public snapshots and teacher decisions', () => {
 			updateModule(db, module.id, { ...draft, description: 'Concurrent overwrite', expectedRevision: module.revision })
 		).rejects.toMatchObject({ status: 409 });
 		expect((await getPublicModule(db, ids.currentContext)).snapshot.description).toBe(draft.description);
+	});
+	it('pauses continuous delivery once without unpublishing, then resumes only after review', async () => {
+		await publish();
+		const previous = await getPublicModule(db, ids.currentContext);
+		const pause = { ...(await command()), action: 'pause' as const };
+		expect(publicationDecisionSchema.safeParse(pause).success).toBe(false);
+		const result = await decidePublication(db, ids.teacher, ids.module, pause);
+		expect(await decidePublication(db, ids.teacher, ids.module, pause)).toEqual(result);
+		await expect(
+			decidePublication(db, ids.teacher, ids.module, { ...pause, requestId: crypto.randomUUID() })
+		).rejects.toMatchObject({ status: 409 });
+		const module = await getModule(db, ids.module);
+		await updateModule(db, module.id, {
+			...editableModule(module),
+			description: 'Draft until reviewed',
+			expectedRevision: module.revision
+		});
+		expect(await getPublicModule(db, ids.currentContext)).toEqual(previous);
+		expect((await getPublicationReview(db, module.id, ids.currentContext)).selected).toMatchObject({
+			continuous: false,
+			changed: true,
+			status: 'published'
+		});
+		await publish();
+		expect((await getPublicModule(db, ids.currentContext)).snapshot.description).toBe('Draft until reviewed');
 	});
 	it('keeps an existing private divergence off the public page until the teacher enables delivery', async () => {
 		await publish();
@@ -203,6 +241,18 @@ describe('Public snapshots and teacher decisions', () => {
 		await updateModule(db, ids.module, {
 			...editableModule(module),
 			expectedRevision: module.revision,
+			preparation: {
+				...module.preparation,
+				progression: [
+					{
+						id: crypto.randomUUID(),
+						title: 'Workshop',
+						exerciseIds: [exerciseId],
+						resourceIds: [resourceId],
+						quizLineIds: []
+					}
+				]
+			},
 			resources: [...module.resources, resource],
 			studentContent: {
 				instructions: '',
@@ -252,6 +302,11 @@ describe('Public snapshots and teacher decisions', () => {
 		const copiedDossier = copy.studentContent!.dossiers![0].assessmentId;
 		const copiedResource = copy.resources.find(({ label }) => label === resource.label)!.id;
 		expect(context.lessons).toEqual([]);
+		expect(copy.preparation.progression?.[0]).toMatchObject({
+			title: 'Workshop',
+			resourceIds: [copiedResource],
+			exerciseIds: [copiedExercise]
+		});
 		expect(copy.reader?.hiddenResourceIds).toEqual([copiedResource]);
 		expect(copy.reader?.lessonLinks).toBeUndefined();
 		expect(JSON.stringify(copy.reader)).not.toMatch(

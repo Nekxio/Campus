@@ -2,7 +2,8 @@
 	import { comparePublicCourses } from '#lib/domain/publication-differences.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
+	import CopyLink from '#lib/components/shared/CopyLink.svelte';
+	import { courseErrorMessage } from '#lib/client/form-feedback.js';
 	import ModulePageNavigation from '#lib/components/teaching/ModulePageNavigation.svelte';
 	import { tick, untrack, onMount } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
@@ -12,11 +13,10 @@
 	import { page } from '$app/state';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
-	import CopyIcon from '@lucide/svelte/icons/copy';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import LockKeyholeIcon from '@lucide/svelte/icons/lock-keyhole';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -24,7 +24,6 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { cn } from '#lib/utils.js';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -33,12 +32,13 @@
 	import * as Form from '#lib/components/ui/form/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import PublicationPanel from './PublicationPanel.svelte';
 	import {
 		complementaryResources,
-		publicationDecisionSchema,
+		editorPublicationDecisionSchema,
 		publicationReceiptSchema,
 		publicationSections,
-		type PublicationDecision,
+		type EditorPublicationDecision,
 		type PublicationReceipt,
 		type PublicationReviewData,
 		type PublicationSelection,
@@ -88,7 +88,7 @@
 	const idPrefix = $derived(`review-${selected?.context.id ?? review.module.id}`);
 	const sections = $derived(
 		preview?.objectives.length
-			? [{ id: 'objectives', label: 'Objectifs du module' } as const, ...publicationSections]
+			? [{ id: 'objectives', label: 'Objectifs du cours' } as const, ...publicationSections]
 			: publicationSections
 	);
 	const returnSection = $derived(
@@ -107,17 +107,20 @@
 				JSON.stringify([comparisonBase.title, comparisonBase.description, comparisonBase.objectives])
 	);
 	const initialCommand = untrack(() => commandFor(data.selected, 'publish', '00000000-0000-4000-8000-000000000000'));
-	const decisionForm = superForm<PublicationDecision>(defaults(initialCommand, zod4Client(publicationDecisionSchema)), {
-		id: 'publication-decision',
-		dataType: 'json',
-		invalidateAll: false,
-		validators: zod4Client(publicationDecisionSchema),
-		applyAction: 'never',
-		resetForm: false,
-		// Section navigation and decision feedback manage focus explicitly.
-		scrollToError: 'off',
-		taintedMessage: false
-	});
+	const decisionForm = superForm<EditorPublicationDecision>(
+		defaults(initialCommand, zod4Client(editorPublicationDecisionSchema)),
+		{
+			id: 'publication-decision',
+			dataType: 'json',
+			invalidateAll: false,
+			validators: zod4Client(editorPublicationDecisionSchema),
+			applyAction: 'never',
+			resetForm: false,
+			// Section navigation and decision feedback manage focus explicitly.
+			scrollToError: 'off',
+			taintedMessage: false
+		}
+	);
 	const transport = createFormActionTransport(decisionForm);
 	const { form: commandData, errors: commandErrors, allErrors } = decisionForm;
 	const sectionUrl = $derived(page.shallow?.url ?? page.url);
@@ -128,6 +131,14 @@
 	const activeSectionLabel = $derived(
 		sections.find((section) => section.id === activeSection)?.label ?? sections[0].label
 	);
+	function jumpWithinReview(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		const target = document.getElementById(event.currentTarget.hash.slice(1));
+		if (!target) return;
+		event.preventDefault();
+		target.focus({ preventScroll: true });
+		target.scrollIntoView({ block: 'start', behavior: 'instant' });
+	}
 	const focusSection = async (id: string) => {
 		await tick();
 		const target = document.getElementById(`${idPrefix}-${id}`);
@@ -222,13 +233,14 @@
 	});
 	const busy = $derived(pending || refreshing || changingContext);
 	let confirmOpen = $state(false);
+	let publicationState = $state<HTMLDivElement | null>(null);
 	let errorMessage = $state('');
 	let status = $state('');
 	let conflict = $state(false);
 	let needsRefresh = $state(false);
 	let receipt = $state.raw<PublicationReceipt | null>(null);
 	let feedback = $state<HTMLDivElement | null>(null);
-	let retry: { signature: string; command: PublicationDecision } | null = null;
+	let retry: { signature: string; command: EditorPublicationDecision } | null = null;
 	const canPublish = $derived(
 		hydrated && !!selected?.draft && !selected.context.archived && !busy && !conflict && !needsRefresh
 	);
@@ -236,9 +248,9 @@
 
 	function commandFor(
 		selection: PublicationSelection | null,
-		action: PublicationDecision['action'],
+		action: EditorPublicationDecision['action'],
 		requestId: string
-	): PublicationDecision {
+	): EditorPublicationDecision {
 		return {
 			requestId,
 			contextId: selection?.context.id ?? '00000000-0000-4000-8000-000000000000',
@@ -297,16 +309,17 @@
 		);
 	}
 	function applyRequestErrors(fields: Record<string, string>) {
-		const snapshot = defaults($commandData, zod4Client(publicationDecisionSchema));
+		const snapshot = defaults($commandData, zod4Client(editorPublicationDecisionSchema));
 		for (const [path, message] of Object.entries(fields)) {
 			const field =
-				path in publicationDecisionSchema.shape ? (path as FormPathLeavesWithErrors<PublicationDecision>) : '';
+				path in editorPublicationDecisionSchema.shape
+					? (path as FormPathLeavesWithErrors<EditorPublicationDecision>)
+					: '';
 			setError(snapshot, field, message, { overwrite: true });
 		}
 		$commandErrors = snapshot.errors;
 	}
 	async function focusFeedback() {
-		if (errorMessage) notify(errorMessage, 'error');
 		await tick();
 		feedback?.focus();
 	}
@@ -359,8 +372,9 @@
 			refreshing = false;
 		}
 	}
-	async function decide(action: PublicationDecision['action']) {
+	async function decide(action: EditorPublicationDecision['action']) {
 		if (!selected || (action === 'publish' ? !canPublish : !canUnpublish)) return;
+		if (action === 'pause' && (!selected.continuous || selected.context.archived)) return;
 		confirmOpen = false;
 		pending = true;
 		errorMessage = '';
@@ -376,18 +390,21 @@
 				await focusFeedback();
 				return;
 			}
-			const command = publicationDecisionSchema.parse(validated.data);
+			const command = editorPublicationDecisionSchema.parse(validated.data);
 			const result = await transport.submit(
 				resolve('/enseignant/modules/[moduleId]/publication', { moduleId: review.module.id }) + '?/decidePublication',
 				command,
 				publicationReceiptSchema.parse
 			);
 			receipt = result;
-			status = action === 'publish' ? 'La page du module est publiée.' : 'La page du module est dépubliée.';
 			needsRefresh = true;
 			try {
 				const next = await readPublicationReview(review.module.id, selected.context.id);
 				applyReview(next);
+				if (action === 'pause')
+					status = 'Les prochaines modifications resteront privées. La page étudiante reste en ligne.';
+				await tick();
+				publicationState?.focus();
 			} catch {
 				errorMessage =
 					'La décision est enregistrée, mais l’actualisation a échoué. Actualisez les références avant une nouvelle décision.';
@@ -398,10 +415,12 @@
 				conflict = error.status === 409;
 				applyRequestErrors(error.fields);
 				errorMessage = conflict
-					? 'Le module, cette classe ou sa publication a changé. Votre aperçu est conservé. Actualisez les références, puis vérifiez la nouvelle version avant de décider.'
-					: error.message;
+					? 'Le cours, cette classe ou sa publication a changé. Votre aperçu est conservé. Actualisez les références, puis vérifiez la nouvelle version avant de décider.'
+					: action === 'pause'
+						? error.message
+						: courseErrorMessage(action, error);
 			} else
-				errorMessage = 'La réponse n’a pas pu être confirmée. Votre aperçu est conservé ; réessayez la même décision.';
+				errorMessage = 'La réponse n’a pas pu être confirmée. Votre aperçu est conservé. Réessayez la même décision.';
 			await focusFeedback();
 		} finally {
 			pending = false;
@@ -411,24 +430,13 @@
 		event.preventDefault();
 		await decide('publish');
 	}
-	async function copyLink(path: string) {
-		status = '';
-		errorMessage = '';
-		try {
-			await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
-			status = 'Lien copié.';
-		} catch {
-			errorMessage = 'Le lien n’a pas pu être copié. Ouvrez la page et copiez son adresse.';
-			await focusFeedback();
-		}
-	}
 </script>
 
 <svelte:window onresize={closeDesktopSections} onhashchange={restoreHashSection} />
 
 {#snippet publishButton()}
 	{#if selected && !selected.continuous && !selected.context.archived}
-		<Button type="submit" class="min-h-11" disabled={!canPublish}>
+		<Button type="submit" class="h-auto min-h-11 max-w-full whitespace-normal max-lg:w-full" disabled={!canPublish}>
 			{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
 				? 'Enregistrement…'
 				: selected.status === 'published'
@@ -449,7 +457,11 @@
 		aria-label="Actualiser les références"
 		title="Actualiser les références"
 	>
-		<RefreshCwIcon aria-hidden="true" />
+		{#if refreshing}
+			<Spinner aria-hidden="true" />
+		{:else}
+			<RefreshCwIcon aria-hidden="true" />
+		{/if}
 	</Button>
 {/snippet}
 
@@ -538,7 +550,7 @@
 			<Empty.Header>
 				<Empty.Media variant="icon"><UsersIcon aria-hidden="true" /></Empty.Media>
 				<Empty.Title>Aucune classe pour cette publication</Empty.Title>
-				<Empty.Description>Associez une classe au module, puis revenez vérifier son contenu public.</Empty.Description>
+				<Empty.Description>Associez une classe au cours, puis revenez vérifier son contenu public.</Empty.Description>
 			</Empty.Header>
 			<Empty.Content
 				><Button
@@ -567,7 +579,7 @@
 				</Form.Control>
 				<Form.FieldErrors aria-live="polite" />
 			</Form.Field>
-			<Field.FieldGroup class="publication-scope">
+			<Field.FieldGroup class="publication-scope border-b pb-5">
 				<Field.Field data-invalid={!!$commandErrors.contextId?.length} data-disabled={!hydrated || busy}>
 					<Form.Field form={decisionForm} name="contextId" class="context-field">
 						<Form.Control id="publication-context">
@@ -588,8 +600,7 @@
 									<input {...props} type="hidden" bind:value={$commandData.contextId} />
 									<output
 										aria-label="Classe sélectionnée"
-										class="flex min-h-11 items-center font-medium wrap-anywhere whitespace-normal text-foreground"
-										>{contextLabel}</output
+										class="font-medium wrap-anywhere whitespace-normal text-foreground">{contextLabel}</output
 									>
 								{/if}
 							{/snippet}
@@ -608,114 +619,86 @@
 						<Form.FieldErrors aria-live="polite" />
 					</Form.Field>
 				</Field.Field>
-				<div class="scope-actions" role="group" aria-label="Actions de publication">
+				<div
+					class="publication-state"
+					tabindex="-1"
+					bind:this={publicationState}
+					role="group"
+					aria-labelledby="publication-mode"
+					aria-describedby="publication-state-description"
+				>
+					<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+						<h2 id="publication-mode" class="section-title">{publicationMode}</h2>
+						<p class="text-sm text-muted-foreground">
+							<span>{stateLabel(selected)}</span>
+							{#if decisionDate}
+								<span>&nbsp;le <time datetime={decisionDate}>{formatTeachingDate(decisionDate)}</time></span>
+							{/if}
+						</p>
+					</div>
+					<div id="publication-state-description">
+						{#if selected.status === 'published' && !selected.context.archived}
+							<p class="state-copy text-muted-foreground">
+								{selected.continuous
+									? 'Chaque enregistrement actualise la page étudiante. En mode brouillon, elle reste en ligne sans vos prochaines modifications.'
+									: selected.changed
+										? 'Vérifiez les changements privés avant de les partager. Ensuite, chaque enregistrement actualisera la page étudiante.'
+										: 'Seuls les contenus approuvés sont en ligne. Activez la diffusion pour les actualiser à chaque enregistrement.'}
+							</p>
+						{:else if selected.status === 'unpublished'}
+							<p class="state-copy text-muted-foreground">
+								La page du cours n’est plus consultable.
+								{#if !selected.context.archived}La remise en ligne réactivera les mises à jour automatiques.{/if}
+							</p>
+						{:else if selected.status === 'draft'}
+							<p class="state-copy text-muted-foreground">
+								Le cours est privé. Après le partage, chaque enregistrement actualisera la page étudiante.
+							</p>
+						{/if}
+					</div>
+				</div>
+				<div
+					id="publication-actions"
+					class="scope-actions scroll-mt-20"
+					tabindex="-1"
+					role="group"
+					aria-label="Actions de publication"
+				>
 					{#if preview}<a
 							href="#course-preview"
-							class="inline-flex min-h-11 items-center text-sm underline lg:hidden"
-							onclick={(event) => {
-								event.preventDefault();
-								const frame = document.getElementById('course-preview');
-								frame?.focus();
-								frame?.scrollIntoView({ block: 'start' });
-							}}>Consulter l’aperçu étudiant</a
+							class="inline-flex min-h-11 flex-1 items-center text-sm underline lg:hidden"
+							onclick={jumpWithinReview}>Consulter l’aperçu étudiant</a
 						>{/if}
 					{@render refreshButton()}
-					<div class="hidden lg:block">{@render publishButton()}</div>
+					{#if selected.continuous && selected.status === 'published' && !selected.context.archived}
+						<Button
+							variant="outline"
+							type="button"
+							class="h-auto min-h-11 whitespace-normal max-lg:w-full"
+							disabled={!canUnpublish}
+							onclick={() => decide('pause')}>Passer en brouillon</Button
+						>
+					{/if}
+					{@render publishButton()}
 				</div>
 			</Field.FieldGroup>
 
 			{#if selected.context.archived}
 				<Alert.Root
 					><Alert.Title>Classe archivée</Alert.Title><Alert.Description
-						>Sa publication peut rester consultable ou être dépubliée. Ce contexte ne peut plus recevoir de nouvelle
-						publication.</Alert.Description
+						>Vous pouvez garder la page en ligne ou la dépublier. Vous ne pourrez plus la republier pour cette classe.</Alert.Description
 					></Alert.Root
 				>
 			{:else if selected.status === 'legacy'}
 				<Alert.Root
 					><Alert.Title>Une nouvelle vérification est nécessaire</Alert.Title><Alert.Description
-						>L’ancienne publication n’est pas consultable. Vérifiez cet aperçu puis republiez le module pour cette
+						>L’ancienne publication n’est pas consultable. Vérifiez cet aperçu puis republiez le cours pour cette
 						classe.</Alert.Description
 					></Alert.Root
 				>
 			{/if}
 			<div class="review-layout grid min-w-0 gap-groups">
 				<aside class="review-rail flex min-w-0 flex-col gap-4" aria-label="Vérification de la publication">
-					<div class="publication-state flex flex-col items-start gap-2">
-						<h2 class="text-lg font-semibold tracking-tight">{publicationMode}</h2>
-						<Badge variant={selected.status === 'published' ? 'outline' : 'secondary'}>
-							<span>{stateLabel(selected)}</span>
-							{#if decisionDate}
-								<span>le <time datetime={decisionDate}>{formatTeachingDate(decisionDate)}</time></span>
-							{/if}
-						</Badge>
-						{#if selected.status === 'published'}
-							<p class="state-copy text-muted-foreground">
-								{selected.continuous
-									? 'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
-									: selected.changed
-										? 'Des modifications privées sont en attente. Comparez les versions avant d’activer leur diffusion.'
-										: 'Le lien présente les contenus approuvés. Vous pouvez activer leur actualisation automatique.'}
-							</p>
-						{:else if selected.status === 'unpublished'}
-							<p class="state-copy text-muted-foreground">La page du module n’est plus consultable.</p>
-						{:else if selected.status === 'draft'}
-							<p class="state-copy text-muted-foreground">
-								Ce module n’a pas encore de page publique pour cette classe.
-							</p>
-						{/if}
-						<div class="flex max-w-full flex-wrap items-center gap-2">
-							{#if selected.status === 'published'}
-								<Button class="min-h-11" variant="outline" href={selected.publicPath} target="_blank" rel="noreferrer"
-									><ExternalLinkIcon data-icon="inline-start" aria-hidden="true" />Voir la page publiée<span
-										class="sr-only"
-									>
-										· nouvel onglet</span
-									></Button
-								>
-							{/if}
-							{#if selected.status === 'published' || selected.classPath}
-								<DropdownMenu.Root>
-									<DropdownMenu.Trigger disabled={busy}>
-										{#snippet child({ props })}
-											<Button
-												{...props}
-												variant="ghost"
-												size={selected.status === 'published' ? 'icon' : 'default'}
-												class={cn('min-h-11', selected.status === 'published' && 'size-11')}
-												aria-label="Copier un lien"
-												title="Copier un lien"
-											>
-												<CopyIcon
-													data-icon="inline-start"
-													aria-hidden="true"
-												/>{#if selected.status !== 'published'}Copier un lien<ChevronDownIcon
-														data-icon="inline-end"
-														aria-hidden="true"
-													/>{/if}
-											</Button>
-										{/snippet}
-									</DropdownMenu.Trigger>
-									<DropdownMenu.Content align="start">
-										<DropdownMenu.Group>
-											{#if selected.status === 'published'}<DropdownMenu.Item
-													class="min-h-11"
-													disabled={busy}
-													onSelect={() => copyLink(selected.publicPath)}
-													><CopyIcon aria-hidden="true" />Copier le lien du module</DropdownMenu.Item
-												>{/if}
-											{#if selected.classPath}<DropdownMenu.Item
-													class="min-h-11"
-													disabled={busy}
-													onSelect={() => copyLink(selected.classPath!)}
-													><CopyIcon aria-hidden="true" />Copier le lien de la classe</DropdownMenu.Item
-												>{/if}
-										</DropdownMenu.Group>
-									</DropdownMenu.Content>
-								</DropdownMenu.Root>
-							{/if}
-						</div>
-					</div>
 					{#if preview}
 						<PublicationPreparationReview
 							moduleId={review.module.id}
@@ -744,9 +727,7 @@
 										>
 									{/snippet}
 								</Sheet.Trigger>
-								<Sheet.Content
-									class="min-h-0 gap-0 overflow-hidden data-[side=right]:h-dvh data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
-								>
+								<PublicationPanel wide>
 									<Sheet.Header class="shrink-0 pr-16">
 										<Sheet.Title>{comparisonTitle}</Sheet.Title>
 										<Sheet.Description>{contextLabel}</Sheet.Description>
@@ -783,7 +764,7 @@
 											>
 										{/if}
 									</div>
-								</Sheet.Content>
+								</PublicationPanel>
 							</Sheet.Root>
 						{/if}
 
@@ -828,9 +809,7 @@
 										>
 											<Sheet.Header class="pr-16">
 												<Sheet.Title>Choisir une section</Sheet.Title>
-												<Sheet.Description
-													>{contextLabel}. Ces liens changent l’aperçu, pas la publication.</Sheet.Description
-												>
+												<Sheet.Description>{contextLabel} · Aperçu privé</Sheet.Description>
 											</Sheet.Header>
 											<nav aria-label="Sections de l’aperçu" class="flex flex-col gap-1 px-4 pb-6">
 												{@render sectionLinks(true)}
@@ -841,12 +820,32 @@
 							</div>
 						{/if}
 					</div>
+					{#if selected.status === 'published' || selected.classPath}
+						<section class="border-t pt-4" aria-labelledby="public-links">
+							<h2 id="public-links" class="mb-3 text-lg font-semibold tracking-tight">Liens étudiants</h2>
+							<div class="publication-links grid min-w-0 gap-1">
+								{#if selected.status === 'published'}
+									<Button class="min-h-11" variant="outline" href={selected.publicPath} target="_blank" rel="noreferrer"
+										><ExternalLinkIcon data-icon="inline-start" aria-hidden="true" />Voir la page publiée<span
+											class="sr-only"
+										>
+											· nouvel onglet</span
+										></Button
+									>
+									<CopyLink href={selected.publicPath} label="Copier le lien du cours" disabled={busy} />
+								{/if}
+								{#if selected.classPath}
+									<CopyLink href={selected.classPath} label="Copier le lien de la classe" disabled={busy} />
+								{/if}
+							</div>
+						</section>
+					{/if}
 					<p class="text-xs leading-relaxed text-muted-foreground">
-						Aucun nom d’étudiant, note individuelle ou commentaire privé ne figure dans cet aperçu.
+						L’aperçu exclut les noms des étudiants, les notes individuelles et les commentaires privés.
 					</p>
 					<p class="text-xs leading-relaxed text-muted-foreground">
-						Les droits Drive restent indépendants. Remplacer un fichier partagé change immédiatement son contenu depuis
-						son lien.
+						Les droits Drive restent indépendants. Remplacer un fichier partagé modifie aussitôt ce que son lien
+						affiche.
 					</p>
 					{#if selected.status === 'published'}
 						<div class="publication-removal" role="group" aria-label="Retirer la publication">
@@ -902,10 +901,18 @@
 					</div>
 				</section>
 			</div>
-			<div class="flex justify-end lg:hidden">{@render publishButton()}</div>
+			{#if preview && !selected.continuous && !selected.context.archived}
+				<a
+					href="#publication-actions"
+					onclick={jumpWithinReview}
+					class="inline-flex min-h-11 items-center justify-center rounded-control border border-input px-3 text-center text-sm font-medium lg:hidden"
+				>
+					Revenir aux actions de publication
+				</a>
+			{/if}
 		</form>
 	{/if}
-	<p role="status" aria-live="polite" class={cn('text-sm text-muted-foreground', !busy && !status && 'sr-only')}>
+	<p role="status" class="sr-only">
 		{pending
 			? 'Décision de publication en cours…'
 			: refreshing
@@ -919,7 +926,7 @@
 <AlertDialog.Root bind:open={confirmOpen}>
 	<AlertDialog.Content class="max-h-[calc(100svh-2rem)] overflow-y-auto">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Dépublier ce module ?</AlertDialog.Title>
+			<AlertDialog.Title>Dépublier ce cours ?</AlertDialog.Title>
 			<AlertDialog.Description
 				>La page de {contextLabel} ne sera plus consultable depuis son lien ni depuis la classe. Les fichiers partagés conservent
 				leurs droits actuels.</AlertDialog.Description
@@ -929,17 +936,27 @@
 			><AlertDialog.Cancel disabled={busy}>Garder la page publiée</AlertDialog.Cancel><AlertDialog.Action
 				variant="destructive"
 				disabled={!canUnpublish}
-				onclick={() => decide('unpublish')}>Dépublier ce module</AlertDialog.Action
+				onclick={() => decide('unpublish')}>Dépublier ce cours</AlertDialog.Action
 			></AlertDialog.Footer
 		>
 	</AlertDialog.Content>
 </AlertDialog.Root>
 
 <style>
+	.publication-links :global([data-slot='button']) {
+		justify-content: flex-start;
+		text-align: start;
+		width: 100%;
+	}
+	@media (min-width: 40rem) and (max-width: 63.99rem) {
+		.publication-links {
+			grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+			align-items: start;
+		}
+	}
 	.publication-removal {
 		display: flex;
-		justify-content: flex-end;
-		padding-top: 0.5rem;
+		padding-top: 1rem;
 	}
 	@media (min-width: 64rem) {
 		.review-rail {
@@ -952,31 +969,29 @@
 
 	.publication-review :global(.publication-scope) {
 		display: grid;
-		gap: 1.5rem;
-		align-items: start;
+		gap: 0.75rem;
+		align-items: center;
 	}
 	.scope-actions {
 		display: flex;
-		justify-content: flex-end;
-		align-items: start;
+		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 	}
 	.review-rail {
 		padding: 0.25rem 0 1rem;
 		background: transparent;
 	}
-	.review-sections {
-		padding-top: 0.5rem;
-	}
 	.preview-frame {
-		border-top: 1px solid var(--border);
+		border-radius: var(--radius-panel);
+		border: 1px solid var(--border);
 		background: var(--card);
 		overflow: clip;
 	}
 	.preview-label {
 		padding: 0.75rem var(--surface-padding);
-		background: var(--muted);
-		color: var(--foreground);
+		background: var(--practice);
+		color: var(--practice-foreground);
 	}
 	.preview-content {
 		padding: var(--surface-padding);
@@ -999,6 +1014,13 @@
 		min-width: 0;
 		flex-direction: column;
 		gap: 0.5rem;
+	}
+	@media (width < 64rem) {
+		.publication-review :global(.context-field:has(output)) {
+			flex-direction: row;
+			align-items: baseline;
+			flex-wrap: wrap;
+		}
 	}
 	.publication-review :global(.context-select) {
 		width: 100%;
@@ -1068,13 +1090,20 @@
 			align-items: start;
 		}
 		.publication-review :global(.publication-scope) {
-			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-columns: minmax(9rem, 0.45fr) minmax(0, 2fr);
+			gap: 1rem 2rem;
 		}
 		.scope-actions {
-			padding-top: 1.75rem;
+			grid-column: 2;
 		}
 	}
 	@media (min-width: 80rem) {
+		.publication-review :global(.publication-scope) {
+			grid-template-columns: minmax(8rem, 0.4fr) minmax(0, 1.5fr) auto;
+		}
+		.scope-actions {
+			grid-column: auto;
+		}
 		.review-layout {
 			grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 2fr);
 			gap: 2rem;
@@ -1098,8 +1127,13 @@
 		}
 	}
 
+	.publication-state {
+		display: grid;
+		gap: 0.4rem;
+		scroll-margin-block-start: 5rem;
+	}
 	.publication-state h2 {
-		font: 500 clamp(1.5rem, 2.4vw, 2rem)/1.16 var(--font-display, var(--font-ui));
+		font-size: 1.25rem;
 	}
 	.review-sections {
 		border-top: 1px solid var(--border);
@@ -1107,10 +1141,6 @@
 	}
 	.state-copy {
 		max-width: 65ch;
-	}
-	.scope-actions {
-		align-items: center;
-		flex-wrap: wrap;
 	}
 	.publication-removal {
 		border-top: 1px solid var(--border);
