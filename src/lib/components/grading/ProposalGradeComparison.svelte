@@ -60,7 +60,9 @@
 		{#each [{ id: assessment.id, title: assessment.title, withPoints: true }, ...rubric.results.map( (result) => ({ id: result.id, title: result.title, withPoints: false }) )] as item (item.id)}<div
 				class="flex flex-col gap-1"
 			>
-				<h3 class="text-sm font-medium wrap-anywhere">{item.title}</h3>
+				<h3 class="text-sm font-medium wrap-anywhere">
+					{item.title}{item.withPoints ? ' · ' + assessmentWeights(assessment, rubric) : ''}
+				</h3>
 				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm tabular-nums">
 					<dt class="text-muted-foreground">Enregistré</dt>
 					<dd>
@@ -100,6 +102,7 @@
 
 <style>
 	.result-summary {
+		container: comparison-summary / inline-size;
 		padding-bottom: 1rem;
 		border-bottom: 1px solid var(--border);
 	}
@@ -109,7 +112,16 @@
 	.mobile-results {
 		display: flex;
 	}
-	@media (min-width: 64rem) {
+	.mobile-results dd,
+	.desktop-results :global(:is(td, th):not(:first-child)) {
+		text-align: end;
+		font-variant-numeric: tabular-nums;
+		overflow-wrap: anywhere;
+	}
+	.mobile-results dd:last-child {
+		font-weight: 650;
+	}
+	@container comparison-summary (min-width: 30rem) {
 		.desktop-results {
 			display: block;
 		}

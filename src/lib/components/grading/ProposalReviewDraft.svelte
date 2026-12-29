@@ -1,13 +1,11 @@
 <script lang="ts">
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, superForm, setError, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -243,7 +241,6 @@
 		return projectDelayLabel(assessment, record, deadline, context?.latenessPolicy);
 	}
 	async function focusError() {
-		notify(errorMessage, 'error');
 		await tick();
 		errorSummary?.focus();
 	}
@@ -284,17 +281,14 @@
 			if (input.action === 'accept_points') {
 				localStudent = proposalPreview(review, current);
 				pointsBaseline = JSON.stringify(current);
-				message = 'Points retenus enregistrés. Le commentaire conserve sa décision indépendante.';
 			} else if (input.action === 'accept_comment') {
 				localStudent = {
 					...review.student,
 					comment: { revision: review.student.comment.revision + 1, content: input.content }
 				};
 				commentBaseline = input.content;
-				message = 'Commentaire retenu enregistré. Les points conservent leur décision indépendante.';
 			} else if (input.action === 'keep_comment') {
 				commentBaseline = $commentDraft.content;
-				message = 'Votre commentaire enregistré est conservé.';
 			} else {
 				pointsBaseline = JSON.stringify(current);
 				commentBaseline = $commentDraft.content;
@@ -409,24 +403,14 @@
 			allowNavigation = false;
 		}
 	}
-	function reserveViewport(node: HTMLDivElement) {
-		function measure() {
-			node.style.setProperty(
-				'--proposal-height',
-				`${Math.max(0, window.innerHeight - node.getBoundingClientRect().top - window.scrollY - 8)}px`
-			);
-		}
-		measure();
-		window.addEventListener('resize', measure);
-		return () => window.removeEventListener('resize', measure);
-	}
 </script>
 
-<ActionNotice {message} />
-
 <div class="grading-frame">
-	<div class="proposal-review flex min-w-0 flex-col gap-3" {@attach reserveViewport}>
-		<nav aria-label="Navigation de la proposition" class="proposal-links grid grid-cols-2 gap-1 sm:flex sm:flex-wrap">
+	<div class="proposal-review flex min-w-0 flex-col gap-3">
+		<nav
+			aria-label="Navigation de la proposition"
+			class="proposal-links grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-1 sm:flex sm:flex-wrap"
+		>
 			<Button
 				href={resolve('/enseignant/propositions')}
 				onclick={onresetfilters}
@@ -465,7 +449,7 @@
 		<section class="context-strip" aria-label="Contexte de la proposition">
 			<div class="context-identity">
 				<div class="flex min-w-0 flex-col gap-1">
-					<h1 class="correction-title">
+					<h1 class="correction-title wrap-anywhere">
 						{selection.student.name}
 					</h1>
 					<p class="text-sm wrap-anywhere text-muted-foreground">
@@ -526,18 +510,9 @@
 					{#if deadline}<span>Échéance : {formatLessonDate(deadline.dueAt)}</span>{/if}
 				</div>{/if}
 		</section>
-		<div
-			class="proposal-body flex min-w-0 flex-col gap-3"
-			data-auxiliary={commentOpen ||
-				errorMessage !== '' ||
-				selection.pointsIssues.length > 0 ||
-				selection.commentIssues.length > 0 ||
-				shapeChanged ||
-				proposal.legacy}
-		>
+		<div class="proposal-body flex min-w-0 flex-col gap-3">
 			<PrivacyNotice>
-				Les propositions de points et de commentaires sont privées et soumises à votre examen. Seuls les éléments que
-				vous validez sont enregistrés dans la correction.
+				Les propositions sont privées. Seuls les points et commentaires validés sont enregistrés.
 			</PrivacyNotice>
 			{#if errorMessage}<Alert.Root
 					variant="destructive"
@@ -604,23 +579,18 @@
 						</div></Alert.Description
 					></Alert.Root
 				>{/if}
-			{#if proposal.state !== 'pending'}<p class="text-sm wrap-anywhere" role="status">
+			{#if message}<p class="text-sm wrap-anywhere" role="status">{message}</p>{:else if proposal.state !== 'pending'}<p
+					class="text-sm wrap-anywhere"
+					role="status"
+				>
 					{proposal.state === 'accepted'
 						? externallyDecided
 							? 'Points déjà validés dans une autre session. Vos valeurs retenues conservées peuvent différer de la correction enregistrée.'
 							: 'Points validés et appliqués à la correction.'
 						: 'Proposition refusée : les points enregistrés ont été conservés.'}
-					{proposal.commentState === 'pending'
-						? 'Le commentaire attend votre décision séparée.'
-						: proposal.commentState === 'accepted'
-							? 'Le commentaire retenu a été enregistré.'
-							: proposal.commentState === 'kept'
-								? 'Votre commentaire enregistré est conservé.'
-								: ''}
 				</p>{/if}
 			{#if absent && proposal.state === 'pending'}<p class="text-sm text-muted-foreground">
-					Les champs de points sont désactivés pendant l’absence. Choisissez un statut sans absence pour examiner et
-					valider les points retenus.
+					Pour modifier les points, choisissez un statut sans absence.
 				</p>{/if}
 			<div class="proposal-work">
 				<form
@@ -635,10 +605,6 @@
 					<div class="flex flex-col gap-1 pb-2">
 						<p class="text-sm font-medium wrap-anywhere">
 							{proposedDifferentCount} lignes proposées différentes sur {assessment.lines.length}
-						</p>
-						<p class="text-xs wrap-anywhere text-muted-foreground">
-							Le repère compare le proposé à l’enregistré actuel. Ajusté indique une modification de votre valeur
-							retenue.
 						</p>
 					</div>
 					<Tabs.Root value={activeGroup} onValueChange={(value) => (selectedGroup = value)} class="min-w-0 gap-2">
@@ -714,7 +680,7 @@
 				<aside class="proposal-context" aria-label="Impact et commentaire privé">
 					<ProposalGradeComparison {rubric} {assessment} {recorded} {proposed} {retained} />
 					{#if proposal.commentState !== 'none'}<section
-							class="comment-strip flex flex-wrap items-center justify-between gap-3 border-y py-2"
+							class="comment-strip flex flex-wrap items-center justify-between gap-3 py-2"
 							aria-label="Proposition de commentaire de semestre"
 						>
 							<div class="comment-copy flex min-w-0 flex-col gap-1">
@@ -724,7 +690,7 @@
 										{proposedCommentDifferent ? 'Commentaire proposé différent' : 'Commentaire proposé identique'}
 									</Badge>
 								{/if}
-								<p class="comment-excerpt text-xs wrap-anywhere text-muted-foreground">
+								<p role="status" class="comment-excerpt text-xs wrap-anywhere text-muted-foreground">
 									{proposal.commentState === 'accepted'
 										? 'Commentaire retenu enregistré.'
 										: proposal.commentState === 'kept'
@@ -781,7 +747,7 @@
 										multiline
 										maxlength={10000}
 										disabled={!!pending || validating || proposal.commentState !== 'pending' || proposal.legacy}
-										description="Ajustez le texte puis reprenez-le explicitement. La validation des points n’enregistre pas ce commentaire."
+										description="La validation des points n’enregistre pas ce commentaire."
 									/>
 									{#if proposal.commentState === 'pending'}<div class="flex flex-wrap items-center gap-2">
 											<Button
@@ -872,9 +838,7 @@
 							: 'Enregistrement de la décision…'
 						: pointsDirty || commentDirty
 							? 'Modifications retenues non enregistrées.'
-							: proposal.state === 'pending'
-								? 'Votre décision reste à enregistrer.'
-								: ''}
+							: ''}
 				</p>
 			</div>
 		</footer>
@@ -910,40 +874,6 @@
 		flex-direction: column;
 		gap: 1.25rem;
 	}
-	@media (min-width: 80rem) {
-		.proposal-work {
-			grid-template-columns: minmax(0, 1fr) minmax(17rem, 0.45fr);
-		}
-		.proposal-context {
-			background: var(--muted);
-			padding: 1.25rem;
-		}
-		.proposal-context .comment-reference {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-	@media (min-width: 80rem) and (min-height: 36rem) {
-		.proposal-work {
-			flex: 1;
-			min-height: 0;
-		}
-		.proposal-context {
-			overflow-y: auto;
-			overscroll-behavior-y: contain;
-			padding-block: 0.25rem;
-			padding-right: 0.25rem;
-		}
-	}
-
-	.proposal-review {
-		padding-bottom: env(safe-area-inset-bottom);
-	}
-	.context-strip {
-		border-radius: var(--radius);
-	}
-	.proposal-body {
-		border-radius: var(--radius);
-	}
 	.points-form {
 		container: comparison / inline-size;
 	}
@@ -965,10 +895,6 @@
 	}
 	.criteria-scroll {
 		padding: 0.25rem;
-		overflow-y: auto;
-		max-height: 36rem;
-		scrollbar-color: var(--border) transparent;
-		scrollbar-width: thin;
 		outline-offset: 0.25rem;
 	}
 	.criteria-scroll:focus-visible {
@@ -1015,7 +941,13 @@
 	}
 
 	.decision-actions :global(button) {
-		flex: 1;
+		flex: 1 1 6rem;
+	}
+	.decision-actions :global(button[type='submit']) {
+		flex: 2 1 10rem;
+	}
+	.decision p[role='status']:empty {
+		position: absolute;
 	}
 	@media (min-width: 48rem) {
 		.context-identity {
@@ -1028,13 +960,15 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
-	@container comparison (min-width: 41rem) {
+	@container comparison (min-width: 38rem) {
 		.criteria-scroll {
 			scroll-padding-top: 3rem;
 		}
 		.comparison-head {
-			position: sticky;
-			top: 0;
+			@media (min-height: 30rem) {
+				position: sticky;
+				top: var(--workspace-band-height);
+			}
 			z-index: 1;
 			background: var(--muted);
 			width: auto;
@@ -1049,26 +983,26 @@
 				minmax(7rem, 1.3fr) minmax(8rem, 2fr) repeat(2, minmax(4rem, 0.8fr))
 				minmax(6rem, 1fr);
 			gap: 0.75rem;
-			padding: 0.25rem 0.25rem;
+			padding: 0.25rem 0.5rem;
 			background: var(--muted);
 			color: var(--muted-foreground);
 			font-size: 0.75rem;
 		}
 		.comparison-header > :nth-child(n + 3) {
-			text-align: center;
+			text-align: end;
 		}
 		.comparison-total {
 			grid-template-columns:
 				minmax(7rem, 1.3fr) minmax(8rem, 2fr) repeat(2, minmax(4rem, 0.8fr))
 				minmax(6rem, 1fr);
 			gap: 0.75rem;
-			padding-block: 0.25rem;
+			padding: 0.25rem 0.5rem;
 		}
 		.total-label {
 			grid-column: span 2;
 		}
 		.comparison-total > :not(.total-label) {
-			text-align: center;
+			text-align: end;
 		}
 	}
 
@@ -1096,65 +1030,6 @@
 			justify-content: space-between;
 		}
 	}
-	@media (min-width: 80rem) and (min-height: 36rem) {
-		.proposal-review {
-			height: var(--proposal-height, calc(100dvh - 5rem));
-		}
-		.proposal-review > :not(.proposal-body) {
-			flex-shrink: 0;
-		}
-		.proposal-body {
-			flex: 1;
-			min-height: 0;
-			overflow-y: auto;
-			overscroll-behavior-y: contain;
-			scrollbar-color: var(--border) transparent;
-			scrollbar-width: thin;
-		}
-		.proposal-body > * {
-			flex-shrink: 0;
-		}
-		.points-form {
-			flex: 1;
-			min-height: 10rem;
-		}
-		.points-form :global([data-slot='tabs']) {
-			display: grid;
-			height: 100%;
-			grid-template-rows: auto minmax(0, 1fr);
-		}
-		.points-form :global([data-slot='tabs-content']) {
-			min-height: 0;
-		}
-		.criteria-scroll {
-			height: 100%;
-			max-height: none;
-			overscroll-behavior-y: contain;
-		}
-		.proposal-body[data-auxiliary='true'] .points-form {
-			flex: 0 0 auto;
-		}
-		.proposal-body[data-auxiliary='true'] .points-form :global([data-slot='tabs']) {
-			height: auto;
-			grid-template-rows: auto auto;
-		}
-		.proposal-body[data-auxiliary='true'] .criteria-scroll {
-			max-height: 24rem;
-			height: auto;
-		}
-		.bottom-summary {
-			max-height: 34dvh;
-			overflow-y: auto;
-			scrollbar-color: var(--border) transparent;
-			scrollbar-width: thin;
-		}
-	}
-	@media (max-width: 63.99rem) {
-		.criteria-scroll {
-			max-height: none;
-			overflow: visible;
-		}
-	}
 	@media (pointer: coarse) {
 		.proposal-review :global([data-slot='input']),
 		.proposal-review :global([data-slot='textarea']),
@@ -1166,11 +1041,6 @@
 	.proposal-review {
 		column-gap: clamp(1.25rem, 2.4vw, 3rem);
 	}
-	.context-strip,
-	.proposal-body,
-	.bottom-summary {
-		border-radius: 0;
-	}
 	.context-strip {
 		padding: 0 0 0.75rem;
 		background: transparent;
@@ -1180,18 +1050,19 @@
 		background: transparent;
 	}
 	.context-strip h1 {
-		font: 620 clamp(1.8rem, 3.2vw, 2.9rem)/1.08 var(--font-ui);
+		font: 650 clamp(1.7rem, 2.8vw, 2.5rem)/1.08 var(--font-display);
 		letter-spacing: -0.03em;
 	}
 	.bottom-summary {
 		border-top: 1px solid var(--border);
-		padding: 0.75rem 1rem;
+		padding-block: 0.75rem;
 	}
 	.proposal-work {
 		gap: clamp(1rem, 2vw, 2.5rem);
 	}
 	.proposal-context {
 		border-top: 1px solid var(--border);
+		padding-top: 0.75rem;
 	}
 	@container assessment-desk (min-width: 61rem) {
 		.proposal-review {
@@ -1205,6 +1076,10 @@
 		}
 		.proposal-index {
 			grid-area: index;
+			position: sticky;
+			top: calc(var(--workspace-band-height) + 1rem);
+			max-height: calc(100dvh - var(--workspace-band-height) - 2rem);
+			align-self: start;
 			overflow: auto;
 			scrollbar-width: thin;
 		}
@@ -1218,38 +1093,22 @@
 			grid-area: summary;
 		}
 	}
-	@media (min-width: 80rem) and (min-height: 36rem) {
-		.proposal-review {
-			grid-template-rows: auto auto minmax(10rem, 1fr) auto;
-		}
-	}
 	.grading-frame {
 		container: assessment-desk / inline-size;
 	}
-	.bottom-summary {
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-	}
-	.proposal-context {
-		background: var(--muted);
-		padding: 1rem;
-		border-radius: var(--radius-lg);
-		border: 0;
-	}
 	.proposal-body {
 		padding: 0.3rem 0;
-	}
-	.context-strip h1 {
-		font-weight: 650;
 	}
 	.proposal-context :global(.panel-title) {
 		font-size: 1.05rem;
 	}
 	@container assessment-desk (min-width:61rem) {
 		.proposal-work {
-			grid-template-columns: minmax(0, 1fr) clamp(11.25rem, 23%, 18rem);
+			grid-template-columns: minmax(0, 1fr) clamp(14rem, 28%, 19rem);
 			gap: clamp(1rem, 1.8vw, 1.8rem);
+		}
+		.proposal-context .comment-reference {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>
