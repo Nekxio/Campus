@@ -1,7 +1,7 @@
 import type { PublicationSnapshot } from '#lib/domain/publication.js';
 import type { Resource } from '#lib/domain/contracts.js';
 import { formatTeachingDate, formatTeachingTime } from '#lib/teaching/calendar.js';
-import { normalizeSearch } from '#lib/teaching/workspace-search.js';
+import { localSearch } from '#lib/teaching/workspace-search.js';
 
 type Deadline = PublicationSnapshot['deadlines'][number];
 type Exercise = PublicationSnapshot['studentContent']['exercises'][number];
@@ -18,6 +18,7 @@ type Workshop = {
 	semester?: Semester | null;
 	lesson?: Lesson;
 	lessonPosition: number;
+	hasPractice?: boolean;
 };
 type ExternalDocument = { kind: 'document'; id: string; title: string; url: string };
 type ReferenceDocument = Pick<CourseReferenceDocumentData, 'id' | 'title' | 'semester'> & { kind: 'reference' };
@@ -58,11 +59,12 @@ export const buildCourseSupports = (
 		.filter(({ status }) => status === 'published')
 		.map<ReferenceDocument>(({ id, title, semester }) => ({ kind: 'reference', id, title, semester }));
 	const workshops = exercises
-		.map<Workshop>(({ id, title, semester }) => {
+		.map<Workshop>(({ id, title, semester, practice }) => {
 			const assignment = assignments.get(id);
 			return {
 				kind: 'workshop',
 				id,
+				...(practice?.length && { hasPractice: true }),
 				title,
 				semester: semester ?? assignment?.lesson.semester,
 				lesson: assignment?.lesson,
@@ -99,22 +101,20 @@ const matchesScope = (support: CourseSupport, scope: CourseSupportScope) => {
 	return scope === 'workshops' || (support.lesson && scope === `lesson:${support.lesson.id}`);
 };
 
-const matchesSupport = (support: CourseSupport, scope: CourseSupportScope, search: string) =>
+const matchesSupport = (support: CourseSupport, scope: CourseSupportScope, matches: (text: string) => boolean) =>
 	matchesScope(support, scope) &&
-	(!search ||
-		normalizeSearch(support.title).includes(search) ||
-		(support.kind === 'workshop' && support.lesson && normalizeSearch(support.lesson.label).includes(search)));
+	matches(support.kind === 'workshop' && support.lesson ? support.title + ' ' + support.lesson.label : support.title);
 
 export const referenceInSupportSelection = (
 	reference: CourseReferenceDocumentData,
 	{ query, scope }: CourseSupportSelection
-) => matchesSupport({ ...reference, kind: 'reference' }, scope, normalizeSearch(query.trim()));
+) => matchesSupport({ ...reference, kind: 'reference' }, scope, localSearch(query));
 
 export const pageCourseSupports = (
 	supports: readonly CourseSupport[],
 	{ query, scope, page }: CourseSupportSelection
 ) => {
-	const search = normalizeSearch(query.trim());
+	const search = localSearch(query);
 	const matches = supports.filter((support) => matchesSupport(support, scope, search));
 	const workshops = matches.filter((support) => support.kind === 'workshop');
 	const total = workshops.length;

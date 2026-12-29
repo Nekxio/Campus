@@ -45,9 +45,9 @@
 	bind:open
 	bind:query
 	title="Rechercher dans ce cours"
-	description="Recherchez dans le contenu de ce module. Les flèches parcourent les résultats."
+	description="Les flèches parcourent les résultats."
 	inputLabel="Rechercher dans les contenus du cours"
-	placeholder="Exercice, consigne, ressource…"
+	placeholder="Exercice, lien…"
 	restoreFocus={!followingResult}
 	onClose={() => (followingResult = false)}
 >

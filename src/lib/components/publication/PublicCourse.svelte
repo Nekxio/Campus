@@ -58,7 +58,7 @@
 	const courseSections = $derived(
 		data.snapshot.objectives.length
 			? [
-					{ id: 'objectives', label: 'Objectifs du module' } as const,
+					{ id: 'objectives', label: 'Objectifs du cours' } as const,
 					...(preview ? publicationSections : publicSections)
 				]
 			: preview
@@ -311,7 +311,7 @@
 {#snippet sectionContent(sectionId: (typeof publicSections)[number]['id'] | 'objectives')}
 	{#if sectionId === 'objectives'}
 		<section class="objectives-view" id={`${idPrefix}-objectives`} tabindex="-1">
-			<h2 id={`${idPrefix}-objectives-title`} tabindex="-1"><TargetIcon aria-hidden="true" />Objectifs du module</h2>
+			<h2 id={`${idPrefix}-objectives-title`} tabindex="-1"><TargetIcon aria-hidden="true" />Objectifs du cours</h2>
 
 			<ul class="objective-rows">
 				{#each data.snapshot.objectives as objective, index (`${index}-${objective}`)}<li>
@@ -366,7 +366,10 @@
 
 {#snippet deadlineReminder()}
 	{#if railDeadline && !(location.dossier === railDossier?.id && location.section === 'remise')}
-		<section class="deadline-reminder" aria-label={upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'}>
+		<section
+			class={['deadline-reminder', { upcoming: upcomingDeadline }]}
+			aria-label={upcomingDeadline ? 'Prochaine échéance' : 'Dernière échéance'}
+		>
 			<div class="deadline-copy">
 				<p class="deadline-date">
 					<CalendarDaysIcon aria-hidden="true" />
@@ -405,14 +408,15 @@
 		class={['public-course mx-auto', { preview }]}
 	>
 		<header class="course-introduction">
-			{#if !preview && data.classPath}
-				<Button
-					href={data.classPath}
-					variant="ghost"
-					class="col-span-full -ml-2 min-h-11 justify-start justify-self-start px-2 text-left text-muted-foreground"
-				>
-					<ArrowLeftIcon aria-hidden="true" />Retour à la classe
-				</Button>
+			{#if !preview}
+				<div class="course-utilities">
+					{#if data.classPath}
+						<Button href={data.classPath} variant="ghost" class="-ml-2 min-h-11 px-2 text-muted-foreground">
+							<ArrowLeftIcon aria-hidden="true" />Retour à la classe
+						</Button>
+					{/if}
+					<CopyLink href={coursePath(currentUrl)} accessibleLabel="Copier le lien de cette page" />
+				</div>
 			{/if}
 			{#snippet dossierLinks()}
 				{#each course.dossiers as dossier (dossier.id)}
@@ -445,22 +449,19 @@
 					<div class="flex flex-wrap gap-x-5">{@render dossierLinks()}</div>
 				{/if}
 			</div>
-			{#if !preview}
-				<div class="course-utilities">
-					{@render dossierLinks()}
-					<CopyLink href={coursePath(currentUrl)} label="Copier le lien de cette page" />
-				</div>
+			{#if !preview && course.dossiers.length}
+				<div class="course-utilities course-dossiers">{@render dossierLinks()}</div>
 			{/if}
 		</header>
 
 		{#if invalidDestination}
 			<div class="mb-3 text-sm text-muted-foreground">
-				<p>Ce lien ne mène plus à une fiche du module.</p>
+				<p>Ce lien ne mène plus à une fiche du cours.</p>
 				<Button
 					href={href({ tab: courseSections[0].id })}
 					onclick={onCourseLink}
 					variant="link"
-					class="min-h-11 px-0 underline underline-offset-4">Retour à l’accueil du module</Button
+					class="min-h-11 px-0 underline underline-offset-4">Retour à l’accueil du cours</Button
 				>
 			</div>
 		{/if}
@@ -511,7 +512,7 @@
 						>
 							<Sheet.Header class="pr-16">
 								<Sheet.Title>Contenu du cours</Sheet.Title>
-								<Sheet.Description class="sr-only">Choisissez une rubrique à consulter.</Sheet.Description>
+								<Sheet.Description class="sr-only">Rubriques disponibles dans ce cours.</Sheet.Description>
 							</Sheet.Header>
 							<nav id={`${idPrefix}-sections`} aria-label="Rubriques du cours" class="flex flex-col gap-1 px-4 pb-6">
 								{#each courseSections as section (section.id)}
@@ -536,13 +537,14 @@
 				<div class="student-tabs min-w-0">{@render courseLayout()}</div>
 			{:else}
 				<Tabs.Root
+					activationMode="manual"
 					bind:value={() => selectedSection.id, changeSection}
 					orientation={wideReader.current && !preview ? 'vertical' : 'horizontal'}
 					class="student-tabs min-w-0 gap-0"
 				>
 					<div class="reader-index">
 						<p class="reader-index-title">Dans ce cours</p>
-						<Tabs.List class="course-tabs-list" aria-label="Contenu du module">
+						<Tabs.List class="course-tabs-list" aria-label="Contenu du cours">
 							{#each courseSections as section (section.id)}
 								{@const Icon = sectionIcons[section.id]}
 								<Tabs.Trigger value={section.id} class="min-h-11 whitespace-normal"
@@ -583,15 +585,15 @@
 	.public-course {
 		container: course / inline-size;
 		width: min(100%, 84rem);
-		padding: clamp(1.3rem, 3.8vw, 3.6rem) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left))
+		padding: clamp(0.75rem, 2.8vw, 2.5rem) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left))
 			max(4rem, env(safe-area-inset-bottom));
 		overflow-wrap: anywhere;
 	}
 	.course-introduction {
 		display: grid;
-		grid-template-columns: minmax(0, 1.9fr) minmax(15rem, 0.85fr);
+		grid-template-columns: minmax(0, 1fr);
 		align-items: start;
-		gap: 0.75rem clamp(1rem, 5vw, 5rem);
+		gap: 0.75rem 1rem;
 		padding-bottom: clamp(1.15rem, 2.4vw, 2rem);
 		margin-bottom: clamp(1.2rem, 2.5vw, 2.25rem);
 		border-bottom: 1px solid var(--border);
@@ -601,7 +603,7 @@
 		min-width: 0;
 	}
 	.course-title {
-		font: 565 clamp(2rem, 4vw, 3.8rem)/1.01 var(--font-display, var(--font-ui));
+		font: 500 clamp(2rem, 3.65vw, 3.65rem)/1.08 var(--font-editorial);
 		letter-spacing: -0.035em;
 		text-wrap: balance;
 	}
@@ -614,9 +616,14 @@
 		text-wrap: pretty;
 	}
 	.course-utilities {
-		display: grid;
-		justify-items: start;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: start;
 		gap: 0.25rem;
+	}
+	.course-dossiers {
+		justify-content: flex-start;
 	}
 	.course-utilities :global([data-slot='button']) {
 		justify-content: flex-start;
@@ -627,24 +634,40 @@
 		align-content: start;
 		grid-template-columns: minmax(0, 1fr);
 		justify-items: start;
-		gap: 0.4rem;
+		gap: 0.3rem;
 		border-top: 1px solid var(--border);
 		padding-top: 1rem;
-		margin-top: 1.55rem;
-		font-size: 0.85rem;
+		margin-top: 1rem;
+		font-size: 0.875rem;
+	}
+	.deadline-reminder.upcoming {
+		background: var(--deadline);
+		color: var(--deadline-foreground);
+		border: 0;
+		border-radius: var(--radius-container);
+		padding: 0.85rem 1rem;
 	}
 	.deadline-date {
-		font: 500 clamp(1.3rem, 2vw, 1.6rem)/1.18 var(--font-display, var(--font-ui));
+		font: 650 1rem/1.35 var(--font-ui, Inter, sans-serif);
 		font-variant-numeric: lining-nums tabular-nums;
 	}
 	.deadline-date :global(svg) {
-		display: none;
+		display: inline-block;
+		width: 1.125rem;
+		height: 1.125rem;
+		margin-inline-end: 0.4rem;
+		vertical-align: text-bottom;
 	}
 	.deadline-detail {
 		margin-top: 0.35rem;
 		color: var(--muted-foreground);
 	}
+	.upcoming .deadline-detail,
+	.upcoming :global(a[data-slot='button']) {
+		color: inherit;
+	}
 	.deadline-reminder :global(a) {
+		width: 100%;
 		padding-inline: 0;
 		color: var(--primary);
 		justify-content: flex-start;
@@ -709,8 +732,8 @@
 	}
 	.reader-index :global([data-slot='tabs-trigger'][data-state='active']),
 	.reader-index :global([data-slot='tabs-trigger'][data-active]) {
-		background: var(--muted);
-		color: var(--foreground);
+		background: var(--accent);
+		color: var(--accent-foreground);
 		font-weight: 650;
 	}
 	.reader-index :global([data-slot='tabs-trigger']:hover) {
@@ -722,13 +745,34 @@
 		height: 1rem;
 		color: var(--muted-foreground);
 	}
+	@media (max-width: 39.99rem) {
+		.course-utilities {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+		}
+		.course-utilities :global([data-slot='button']) {
+			width: 100%;
+			justify-content: center;
+			margin-inline-start: 0;
+			text-align: center;
+		}
+		.course-utilities:not(.course-dossiers) :global([data-slot='button']) {
+			border: 1px solid var(--border);
+		}
+	}
+	.course-utilities :global(svg) {
+		flex: none;
+	}
 	.public-course :global(.student-tabs[data-slot='tabs']) {
 		display: grid;
-		grid-template-columns: minmax(12rem, 0.85fr) minmax(0, 2.2fr);
-		gap: clamp(2rem, 6vw, 6.5rem);
+		grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+		gap: clamp(2rem, 5vw, 5rem);
 		align-items: start;
 	}
 	@media (min-width: 64rem) {
+		.public-course:not(.preview) {
+			padding-top: 1rem;
+		}
 		.compact-course-navigation {
 			display: none;
 		}
@@ -753,11 +797,16 @@
 	.preview .deadline-reminder {
 		margin: 0 0 1.3rem;
 	}
+	.preview .deadline-reminder:not(.upcoming) {
+		border: 0;
+		padding-top: 0;
+	}
 	:global(.course-sections-sheet) {
 		padding-bottom: env(safe-area-inset-bottom, 0px);
 	}
 	.section-label {
 		display: inline-flex;
+		overflow-wrap: anywhere;
 		align-items: center;
 		gap: 0.7rem;
 		min-width: 0;
@@ -812,16 +861,21 @@
 		}
 		.course-columns {
 			margin-top: 1rem;
-			margin-inline: auto;
 		}
 	}
 	@media (max-width: 46rem) {
 		.course-introduction {
-			grid-template-columns: 1fr;
-			row-gap: 1rem;
+			padding-bottom: 0;
+			margin-bottom: 1rem;
+			border: 0;
 		}
 		.course-description {
 			line-height: 1.4;
+		}
+	}
+	@container course (width < 12rem) {
+		.course-title.page-title {
+			margin-inline-end: min(0px, max(5vw, env(safe-area-inset-right, 0px)) - 1.15rem);
 		}
 	}
 	@media (max-width: 27rem) {
@@ -844,38 +898,7 @@
 		}
 	}
 
-	.reader-index-title {
-		padding-inline: 0.6rem;
-	}
 	.reader-index :global([data-slot='tabs-trigger'][data-active] svg) {
 		color: var(--primary);
-	}
-	.reader-index :global(.course-tabs-list) {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-container);
-		padding: 0.35rem;
-		background: var(--card);
-	}
-	.deadline-reminder {
-		background: var(--deadline);
-		color: var(--deadline-foreground);
-		border: 0;
-		border-radius: var(--radius-container);
-		padding: 0.85rem 1rem;
-	}
-	.deadline-detail {
-		color: inherit;
-	}
-	.deadline-reminder :global(a) {
-		color: inherit;
-		font-size: 0.81rem;
-	}
-	.deadline-date {
-		font: 650 1.02rem/1.35 var(--font-ui, Inter, sans-serif);
-	}
-	@media (max-width: 63.99rem) {
-		.deadline-reminder {
-			padding: 0.65rem 0.85rem;
-		}
 	}
 </style>

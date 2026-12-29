@@ -62,6 +62,10 @@ test('module task actions and proposal detail rows keep independent controls', a
 		] as const;
 		for (const [screen, path] of screens) {
 			await page.goto(app.origin + path);
+			if (screen === 'bareme') {
+				await expect(page.getByRole('button', { name: 'Rechercher dans Campus' })).toBeEnabled();
+				await page.getByRole('button', { name: 'Modifier · Quiz', exact: true }).click();
+			}
 			const headers = page.locator('thead tr');
 			await expect(headers.first()).toBeVisible();
 			for (const theme of ['light', 'dark'] as const) {

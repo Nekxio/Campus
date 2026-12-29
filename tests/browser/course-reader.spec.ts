@@ -481,7 +481,7 @@ test('dossier Markdown links focus rendered instruction and supplement headings 
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Dossier S1', exact: true })).toBeVisible();
 	await expect(supplementHeading).toBeFocused();
-	await expect(page.getByText('Ce lien ne mène plus à une fiche du module.')).toHaveCount(0);
+	await expect(page.getByText('Ce lien ne mène plus à une fiche du cours.')).toHaveCount(0);
 	await mainLink.press('Enter');
 	await expect(page.getByRole('heading', { name: 'Consigne principale', exact: true })).toBeFocused();
 	await page.getByRole('link', { name: 'Lire la note de notation', exact: true }).press('Enter');
@@ -515,7 +515,7 @@ test('dossier subjects link to explicit headings within and across dossiers', as
 	}));
 	const url = await publishFixture(app, snapshot);
 	await page.goto(`${url}?tab=dossiers&dossier=${s1}&section=consignes`);
-	const invalidDestination = page.getByText('Ce lien ne mène plus à une fiche du module.');
+	const invalidDestination = page.getByText('Ce lien ne mène plus à une fiche du cours.');
 	const subjectHeading = page.getByRole('heading', { name: 'Exigences du sujet', exact: true });
 	const localLink = page.getByRole('link', { name: 'Lire les exigences', exact: true });
 	await expect(localLink).toHaveAttribute('href', /#exigences-sujet$/);
@@ -577,7 +577,7 @@ test('legacy guidance headings remain reachable below a selected dossier', async
 	}
 	await page.reload();
 	await expect(page.locator('#limites-pdf')).toBeFocused();
-	await expect(page.getByText('Ce lien ne mène plus à une fiche du module.')).toHaveCount(0);
+	await expect(page.getByText('Ce lien ne mène plus à une fiche du cours.')).toHaveCount(0);
 });
 
 test('students can follow and reload exact course targets with the timetable and submission details', async ({
@@ -723,7 +723,7 @@ test('older text-only reading retains its rubric, lists, and honest missing dest
 	const url = await publishFixture(app, snapshot);
 	await page.goto(`${url}?tab=consignes&dossier=absent`);
 	await expect(page.getByText('Aucune consigne ni aucun barème n’est indiqué pour le moment.')).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Retour à l’accueil du module' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Retour à l’accueil du cours' })).toBeVisible();
 	await chooseTab(page, 'Ressources complémentaires');
 	await expect(page.getByText('Aucune ressource complémentaire n’est indiquée pour le moment.')).toBeVisible();
 	await publishFixture(app, {
