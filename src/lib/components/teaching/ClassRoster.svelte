@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { notify } from '#lib/client/notifications.js';
+	import { localSearch } from '#lib/teaching/workspace-search.js';
+
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import MailIcon from '@lucide/svelte/icons/mail';
@@ -41,6 +42,7 @@
 	import { consentLabels } from '#lib/domain/quiz-email.js';
 	import QuizEmailClass from './QuizEmailClass.svelte';
 	import ClassMutationFeedback from './ClassMutationFeedback.svelte';
+	import { nameLimit } from './EditorFields.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
 
 	let {
@@ -58,11 +60,6 @@
 		ready = true;
 	});
 	const searchQuery = $derived(search.classId === record.id ? search.value : '');
-	const visibleStudents = $derived(
-		record.students.filter((student) =>
-			student.name.toLocaleLowerCase('fr').includes(searchQuery.trim().toLocaleLowerCase('fr'))
-		)
-	);
 	type Editor = 'add' | 'edit' | 'import';
 	const homonymNames = $derived(rosterHomonymNames(record.students.map(({ name }) => name)));
 	const hasUnmatchedAddresses = $derived(Boolean(record.quizEmailRequests?.length));
@@ -70,6 +67,8 @@
 		homonymNames.has(rosterNameKey(student.name))
 			? `${student.name}, repère ${studentRosterMarker(student.id)}`
 			: student.name;
+	const matches = $derived(localSearch(searchQuery));
+	const visibleStudents = $derived(record.students.filter((student) => matches(rosterName(student))));
 	type ImportReview = z.infer<typeof rosterImportReviewSchema>;
 	type Draft = {
 		class: ClassDetail;
@@ -192,7 +191,10 @@
 	let pending = $state(false);
 	let validating = false;
 	let saveUnconfirmed = $state(false);
-	const canSaveStudent = $derived(editor !== 'edit' || studentDirty || saveUnconfirmed);
+	const limit = $derived(nameLimit($studentData.name));
+	const canSaveStudent = $derived(
+		(editor === 'import' || attachAddress || !limit.exceeded) && (editor !== 'edit' || studentDirty || saveUnconfirmed)
+	);
 	let readingFile = $state(false);
 	let error = $state.raw<TeachingRequestError | null>(null);
 	let deleteOpen = $state(false);
@@ -270,7 +272,7 @@
 		$importErrors.file = undefined;
 		if (file.size > 200000) {
 			await importForm.validate('file', { update: true });
-			notify('Choisissez un fichier de 200 Ko maximum. La liste déjà saisie est conservée.', 'error');
+
 			input.value = '';
 			return;
 		}
@@ -280,11 +282,9 @@
 			resetImportReview();
 			$importData.source = source;
 			error = null;
-			const validated = await importForm.validateForm({ update: true });
-			if (!validated.valid) notify('Vérifiez les erreurs de la liste importée.', 'error');
+			await importForm.validateForm({ update: true });
 		} catch {
 			$importErrors.file = ['Le fichier ne peut pas être lu. Réessayez ou collez la liste.'];
-			notify($importErrors.file[0], 'error');
 		} finally {
 			readingFile = false;
 			input.value = '';
@@ -304,7 +304,6 @@
 			if (editor === 'import') {
 				const validated = await importForm.validateForm({ update: true });
 				if (!validated.valid) {
-					notify('Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
 					await focusFirstInvalidField(formElement);
 					return;
 				}
@@ -312,7 +311,6 @@
 			} else {
 				const validated = await studentForm.validateForm({ update: true });
 				if (!validated.valid) {
-					notify('Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
 					await focusFirstInvalidField(formElement);
 					return;
 				}
@@ -485,13 +483,25 @@
 <form method="POST" use:deleteTransport.enhance class="hidden" aria-hidden="true"></form>
 
 <section aria-labelledby="roster-title" class="roster-content min-w-0">
-	<div class="mb-2 flex items-center gap-3">
-		<h3 id="roster-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h3>
-		<span class="text-sm text-muted-foreground tabular-nums">{record.students.length}</span>
+	<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+		<div class="flex items-center gap-2">
+			<h3 id="roster-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h3>
+			<span class="text-sm text-muted-foreground tabular-nums">{record.students.length}</span>
+		</div>
+		<div class="roster-actions flex flex-wrap gap-2">
+			<Button variant="outline" class="min-h-11" onclick={(event) => showEditor('import', event.currentTarget)}>
+				<ClipboardIcon data-icon="inline-start" aria-hidden="true" />Importer une liste
+			</Button>
+			<Button class="min-h-11" onclick={(event) => showEditor('add', event.currentTarget)}>
+				<PlusIcon data-icon="inline-start" aria-hidden="true" />Ajouter un étudiant
+			</Button>
+		</div>
 	</div>
-	<p class="text-sm text-muted-foreground">Une liste commune à tous les modules de l’année.</p>
+	<p class="mb-4 text-sm text-muted-foreground">
+		Tous les cours de cette classe partagent la liste. Aucun compte étudiant n’est créé.
+	</p>
 	{#if record.studentErasurePending}
-		<Alert.Root class="mt-4">
+		<Alert.Root class="mb-4">
 			<Alert.Title>Effacement de données en cours</Alert.Title>
 			<Alert.Description>
 				<p>{record.studentErasurePending} effacement(s) à terminer dans les salles de quiz.</p>
@@ -502,14 +512,6 @@
 			</Alert.Description>
 		</Alert.Root>
 	{/if}
-	<div class="roster-actions my-4 flex flex-wrap justify-end gap-2">
-		<Button variant="outline" class="min-h-11" onclick={(event) => showEditor('import', event.currentTarget)}>
-			<ClipboardIcon data-icon="inline-start" aria-hidden="true" />Importer une liste
-		</Button>
-		<Button class="min-h-11" onclick={(event) => showEditor('add', event.currentTarget)}>
-			<PlusIcon data-icon="inline-start" aria-hidden="true" />Ajouter un étudiant
-		</Button>
-	</div>
 	{#if record.students.length}
 		<Field.FieldGroup class="mb-4">
 			<Field.Field
@@ -527,8 +529,12 @@
 						>Essayez un autre nom dans cette classe.</Empty.Description
 					></Empty.Header
 				><Empty.Content
-					><Button variant="outline" onclick={() => (search = { classId: record.id, value: '' })}
-						>Effacer la recherche</Button
+					><Button
+						variant="outline"
+						onclick={() => {
+							search = { classId: record.id, value: '' };
+							document.getElementById('roster-search')?.focus();
+						}}>Effacer la recherche</Button
 					></Empty.Content
 				></Empty.Root
 			>{/if}
@@ -617,11 +623,9 @@
 			<Empty.Header>
 				<Empty.Media variant="icon"><UsersIcon aria-hidden="true" /></Empty.Media>
 				<Empty.Title>Aucun étudiant dans cette classe</Empty.Title>
-				<Empty.Description>Importez une liste ou ajoutez le premier étudiant de {record.name}.</Empty.Description>
 			</Empty.Header>
 		</Empty.Root>
 	{/if}
-	<p class="mt-3 text-xs text-muted-foreground">Import par copier-coller ou fichier CSV. Aucun compte étudiant.</p>
 	{#if record.quizEmailStatuses}
 		{#key record.id}<QuizEmailClass {record} />{/key}
 	{/if}
@@ -749,7 +753,7 @@
 								</Form.Field>
 							</Field.Field>
 						{:else if !attachAddress}
-							<Field.Field data-invalid={!!$studentErrors.name?.length} data-disabled={pending}>
+							<Field.Field data-invalid={limit.exceeded || !!$studentErrors.name?.length} data-disabled={pending}>
 								<Form.Field form={studentForm} name="name">
 									<Form.Control id="student-name">
 										{#snippet children({ props })}
@@ -759,7 +763,7 @@
 												bind:value={$studentData.name}
 												aria-required="true"
 												required
-												maxlength={200}
+												aria-invalid={limit.exceeded || props['aria-invalid']}
 												class="min-h-11"
 												disabled={pending}
 												oninput={(event) => {
@@ -773,10 +777,10 @@
 											/>
 										{/snippet}
 									</Form.Control>
-									<Form.Description
-										>Ce nom est partagé par les modules de la classe. Le repère affiché dans la classe permet de
-										distinguer les homonymes.</Form.Description
-									>
+									<Form.Description>
+										<span class={['block', limit.className]}>{limit.hint}</span>
+										Les homonymes ont chacun un repère distinct.
+									</Form.Description>
 									<Form.FieldErrors aria-live="polite" />
 								</Form.Field>
 							</Field.Field>
@@ -810,7 +814,9 @@
 					{#if editor === 'import' && $importData.source.trim()}
 						{#if preview.errors.length}
 							<Alert.Root variant="destructive" role="alert">
-								<Alert.Title>Corrigez la liste avant l’import</Alert.Title>
+								<Alert.Title>
+									{preview.errors.length} erreur{preview.errors.length > 1 ? 's' : ''} à corriger avant l’import
+								</Alert.Title>
 								<Alert.Description
 									><ul class="flex max-h-36 list-disc flex-col gap-1 overflow-y-auto pl-4">
 										{#each preview.errors as item (item.line)}<li>
@@ -872,7 +878,9 @@
 					<p role="status" class="sr-only">
 						{readingFile ? 'Lecture du fichier…' : pending ? 'Enregistrement en cours…' : ''}
 					</p>
-					<p class="text-xs text-muted-foreground">Fermer conserve votre saisie pendant cette visite de la page.</p>
+					{#if !error}
+						<p class="text-xs text-muted-foreground">Fermer conserve votre saisie pendant cette visite de la page.</p>
+					{/if}
 					<Dialog.Footer>
 						<Button variant="outline" class="min-h-11" disabled={pending || readingFile} onclick={closeEditor}
 							>Fermer</Button
@@ -940,7 +948,7 @@
 	}
 	@media (max-width: 39.99rem) {
 		.roster-actions :global([data-slot='button']) {
-			flex: 1;
+			flex: 1 1 auto;
 		}
 		.roster-content :global([data-slot='table-head']:first-child),
 		.roster-content :global([data-slot='table-cell']:first-child) {

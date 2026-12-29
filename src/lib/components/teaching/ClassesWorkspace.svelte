@@ -3,6 +3,7 @@
 	import { goto, refreshAll } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import BookIcon from '@lucide/svelte/icons/book-open';
@@ -23,14 +24,23 @@
 	let { data }: { data: ClassesData } = $props();
 	const selected = $derived(data.selected);
 	let selectedId = $derived(data.selected?.id ?? '');
-	let details = $state.raw<{ record: ClassSummary | null } | null>(null);
-	let attachOpen = $state(false);
+	let details = $state.raw<{ record: ClassSummary | null; opener: HTMLElement } | null>(null);
+	let attachOpener = $state.raw<HTMLElement | null>(null);
 	let switching = $state(false);
 	let refreshError = $state('');
 	let refreshing = $state(false);
 	let feedback = $state<HTMLDivElement | null>(null);
+
+	async function closeDialog() {
+		const opener = details?.opener ?? attachOpener;
+		details = null;
+		attachOpener = null;
+		await tick();
+		// Confirming a discard unmounts both dialogs in the same update.
+		if (document.activeElement === document.body && opener?.isConnected) opener.focus({ preventScroll: true });
+	}
+
 	async function focusFeedback() {
-		notify(refreshError, 'error');
 		await tick();
 		feedback?.focus();
 	}
@@ -91,13 +101,14 @@
 	<div class="classes-heading flex flex-wrap items-start justify-between gap-4">
 		<div>
 			<h1 class="page-title">Mes classes</h1>
-			<p class="mt-2 max-w-prose supporting-text text-muted-foreground">
-				Gérez vos étudiants et les modules associés à chaque classe.
-			</p>
 		</div>
 		<div class="flex flex-wrap gap-2">
 			{#if data.classes.length}
-				<Button class="min-h-11" disabled={switching || refreshing} onclick={() => (details = { record: null })}>
+				<Button
+					class="min-h-11"
+					disabled={switching || refreshing}
+					onclick={(event) => (details = { record: null, opener: event.currentTarget })}
+				>
 					<PlusIcon data-icon="inline-start" aria-hidden="true" />Nouvelle classe
 				</Button>
 			{/if}
@@ -105,7 +116,7 @@
 		</div>
 	</div>
 	<div class="class-directory-layout">
-		{#if data.classes.length}
+		{#if data.classes.length > 1 || (data.classes.length && !selected)}
 			<nav class="class-directory" aria-label="Classes" inert={switching || refreshing}>
 				<ul>
 					{#each data.classes as record (record.id)}
@@ -113,14 +124,24 @@
 							<a
 								href={resolve(`/enseignant/classes?classe=${encodeURIComponent(record.id)}`)}
 								aria-label={record.name}
+								aria-describedby={`class-meta-${record.id}`}
 								aria-current={selected?.id === record.id ? 'page' : undefined}
 								onclick={(event) => {
+									if (
+										event.defaultPrevented ||
+										event.button !== 0 ||
+										event.metaKey ||
+										event.ctrlKey ||
+										event.shiftKey ||
+										event.altKey
+									)
+										return;
 									event.preventDefault();
 									void chooseClass(record.id);
 								}}
 								><TeachingObject kind="class" size="small" />
 								<div>
-									<span>{record.name}</span><small
+									<span>{record.name}</span><small id={`class-meta-${record.id}`}
 										>{record.academicYear} · {record.studentCount} étudiant{record.studentCount > 1 ? 's' : ''}</small
 									>
 								</div></a
@@ -131,7 +152,7 @@
 			</nav>
 		{/if}
 		<div class="class-detail">
-			{#if data.classes.length}
+			{#if data.classes.length > 1 || (data.classes.length && !selected)}
 				<Field.FieldGroup class="class-scope">
 					<Field.Field data-disabled={switching || refreshing}>
 						<Field.FieldLabel for="selected-class">Classe</Field.FieldLabel>
@@ -176,7 +197,7 @@
 						variant="outline"
 						class="min-h-11"
 						disabled={switching || refreshing}
-						onclick={() => (details = { record: selected })}
+						onclick={(event) => (details = { record: selected, opener: event.currentTarget })}
 					>
 						<PencilIcon data-icon="inline-start" aria-hidden="true" />Modifier la classe
 					</Button>
@@ -184,7 +205,7 @@
 				<nav aria-label="Sections de la classe" class="class-sections">
 					<Button variant="outline" href="#class-roster">Étudiants</Button><Button
 						variant="outline"
-						href="#class-modules-title">Modules associés</Button
+						href="#class-modules-title">Cours associés</Button
 					>
 				</nav>
 				<div class="class-body" inert={switching || refreshing} aria-busy={refreshing}>
@@ -193,42 +214,54 @@
 					</WorkSurface>
 					<section aria-labelledby="class-modules-title" class="modules-panel min-w-0">
 						<div class="mb-2 flex items-center gap-3">
-							<h3 id="class-modules-title" tabindex="-1" class="panel-title">Modules associés</h3>
+							<h3 id="class-modules-title" tabindex="-1" class="panel-title">Cours associés</h3>
 							<span class="text-sm text-muted-foreground tabular-nums">{selected.modules.length}</span>
 						</div>
-						<p class="text-sm text-muted-foreground">Les modules suivis par cette classe.</p>
+
 						{#if selected.modules.length}
-							<ul class="mt-6 divide-y border-y">
+							<ul class="mt-3 divide-y">
 								{#each selected.modules as module (module.id)}
-									<li>
+									{@const grading = gradingSelectionQuery({
+										academicYear: selected.academicYear,
+										classId: selected.id,
+										moduleId: module.id
+									})}
+									<li class="flex flex-wrap items-center gap-x-2">
 										<a
 											href={resolve(`/enseignant/modules/[moduleId]?classe=${selected.id}&section=planning`, {
 												moduleId: module.id
 											})}
-											class="flex min-h-24 items-center gap-3 rounded-sm px-3 py-4 text-sm outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/30"
+											class="flex min-w-0 flex-1 basis-40 items-center gap-3 rounded-sm text-sm outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/30"
 										>
 											<BookIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 											<div class="min-w-0 flex-1">
-												<span class="block font-medium break-words">{module.title}</span><span
-													class="mt-1 block text-xs text-muted-foreground">Module réutilisable</span
-												>
+												<span class="block font-medium break-words">{module.title}</span>
 											</div>
 											<ChevronRightIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 										</a>
+										<Button
+											variant="link"
+											href={resolve(`/enseignant/notation?${grading}`)}
+											aria-label={`Notation · ${module.title}`}>Notation</Button
+										>
 									</li>
 								{/each}
 							</ul>
 						{:else}
 							<Empty.Root class="mt-6"
 								><Empty.Header
-									><Empty.Title>Aucun module associé</Empty.Title><Empty.Description
-										>Rattachez un module pour préparer les séances de cette classe.</Empty.Description
+									><Empty.Title>Aucun cours associé</Empty.Title><Empty.Description
+										>Rattachez un cours pour préparer les séances de cette classe.</Empty.Description
 									></Empty.Header
 								></Empty.Root
 							>
 						{/if}
-						<Button variant="outline" class="mt-(--space-content) min-h-11 w-full" onclick={() => (attachOpen = true)}>
-							<PlusIcon data-icon="inline-start" aria-hidden="true" />Rattacher un module
+						<Button
+							variant="outline"
+							class="mt-(--space-content) min-h-11 w-full"
+							onclick={(event) => (attachOpener = event.currentTarget)}
+						>
+							<PlusIcon data-icon="inline-start" aria-hidden="true" />Rattacher un cours
 						</Button>
 					</section>
 				</div>
@@ -242,12 +275,13 @@
 							>{data.classes.length ? 'Choisissez une classe' : 'Votre première classe'}</Empty.Title
 						><Empty.Description
 							>{data.classes.length
-								? 'Utilisez le sélecteur pour retrouver les étudiants et modules de l’année.'
-								: 'Créez une classe annuelle pour regrouper ses étudiants et ses modules.'}</Empty.Description
+								? 'Utilisez le sélecteur pour retrouver les étudiants et cours de l’année.'
+								: 'Créez une classe annuelle pour regrouper ses étudiants et ses cours.'}</Empty.Description
 						></Empty.Header
 					>
 					{#if !data.classes.length}<Empty.Content
-							><Button class="min-h-11" onclick={() => (details = { record: null })}>Créer une classe</Button
+							><Button class="min-h-11" onclick={(event) => (details = { record: null, opener: event.currentTarget })}
+								>Créer une classe</Button
 							></Empty.Content
 						>{/if}
 				</Empty.Root>
@@ -258,14 +292,14 @@
 
 {#if details}<ClassDetailsDialog
 		record={details.record}
-		onClose={() => (details = null)}
+		onClose={closeDialog}
 		onSaved={saved}
 		onReload={refreshAll}
 	/>{/if}
-{#if attachOpen && selected}<ClassModuleDialog
+{#if attachOpener && selected}<ClassModuleDialog
 		record={selected}
 		modules={data.modules}
-		onClose={() => (attachOpen = false)}
+		onClose={closeDialog}
 		onSaved={saved}
 		onReload={refreshAll}
 	/>{/if}
@@ -274,8 +308,8 @@
 	.class-directory-layout {
 		display: grid;
 		min-width: 0;
-		gap: 1.35rem;
-		margin-top: 1.65rem;
+		gap: 1.25rem;
+		margin-top: 1.25rem;
 	}
 	.class-directory {
 		display: none;
@@ -284,11 +318,10 @@
 		min-width: 0;
 	}
 	.class-context {
-		padding: 0.35rem 0 1.1rem;
-		border-bottom: 1px solid var(--border);
+		padding-top: 0.125rem;
 	}
 	.class-context h2 {
-		font: 600 clamp(1.45rem, 2.4vw, 2.2rem)/1.18 var(--font-display);
+		font: 620 1.6rem/1.18 var(--font-display);
 		letter-spacing: -0.032em;
 	}
 	.class-body {
@@ -297,8 +330,13 @@
 		margin-top: 1.15rem;
 		align-items: start;
 	}
+	.class-body :global(#class-roster),
 	.modules-panel {
-		padding: 0.35rem 0;
+		padding: 1.25rem 0 0;
+		border: 0;
+		border-top: 1px solid var(--workspace-divider);
+		border-radius: 0;
+		background: transparent;
 	}
 	.modules-panel :global(ul a) {
 		min-height: 3.5rem;
@@ -322,21 +360,24 @@
 			flex-wrap: wrap;
 			gap: 0.45rem;
 			align-items: center;
-			padding-bottom: 1rem;
-			border-bottom: 1px solid var(--border);
+			padding-bottom: 0;
 		}
 		.class-directory a {
 			display: flex;
 			align-items: center;
 			gap: 0.65rem;
 			min-height: 44px;
-			min-width: 8rem;
+			min-width: 0;
+			overflow-wrap: anywhere;
 			border: 1px solid var(--border);
 			border-radius: var(--radius-control);
 			padding: 0.4rem 0.8rem;
 			font-weight: 550;
 			font-size: 0.88rem;
 			background: var(--card);
+		}
+		.class-directory li {
+			min-width: 0;
 		}
 		.class-directory a div {
 			display: grid;
@@ -369,6 +410,20 @@
 		}
 		.class-sections {
 			display: none;
+		}
+	}
+	@media (min-width: 88rem) {
+		.class-directory-layout:has(.class-directory) {
+			grid-template-columns: clamp(13rem, 16vw, 18rem) minmax(0, 1fr);
+			gap: 1.75rem;
+		}
+		.class-directory ul {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.class-body {
+			grid-template-columns: minmax(0, 1.8fr) minmax(14rem, 1fr);
+			gap: 1.5rem;
 		}
 	}
 	@media (max-width: 39.99rem) {

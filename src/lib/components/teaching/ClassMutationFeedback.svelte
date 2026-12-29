@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
 	import { notify } from '#lib/client/notifications.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -9,10 +8,12 @@
 
 	let {
 		error,
+		message,
 		pending = false,
 		onReload
 	}: {
 		error: TeachingRequestError | null;
+		message?: string;
 		pending?: boolean;
 		onReload: () => Promise<void>;
 	} = $props();
@@ -44,15 +45,11 @@
 	}
 </script>
 
-<ActionNotice message={error?.message ?? ''} kind="error" />
-<ActionNotice message={reloadError} kind="error" />
-
 {#if error}
 	<Alert.Root variant="destructive" role="alert" bind:ref={summary} tabindex={-1}>
 		<Alert.Title>Enregistrement impossible</Alert.Title>
 		<Alert.Description>
-			<p>{error.message}</p>
-			<p>Vos saisies sont conservées.</p>
+			<p>{message ?? error.message}</p>
 			{#if error.status === 401}
 				<p>Reconnectez-vous dans un autre onglet, puis réessayez ici.</p>
 			{:else if error.status === 409}

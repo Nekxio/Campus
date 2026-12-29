@@ -10,7 +10,7 @@ test('saving the selected class persists its association without the intermediat
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/nouveau');
 	await readyModuleEditor(page);
-	await page.getByLabel('Nom du module', { exact: true }).fill('Association fictive');
+	await page.getByLabel('Nom du cours', { exact: true }).fill('Association fictive');
 	const createdResponse = page.waitForResponse(
 		(response) =>
 			response.url().endsWith('/enseignant/modules/nouveau?/createModule') && response.request().method() === 'POST'
@@ -19,7 +19,7 @@ test('saving the selected class persists its association without the intermediat
 	const created = await readFormActionReceipt<ModuleDetail>(await createdResponse);
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules/' + created.id);
 	await readyModuleEditor(page);
-	const section = page.getByLabel('Section du module', { exact: true });
+	const section = page.getByLabel('Section du cours', { exact: true });
 	if (await section.isVisible()) await section.selectOption('planning');
 	else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
 	await page.getByLabel(/^Classe à associer(?: \(optionnel\))?$/, { exact: true }).selectOption(app.ids.currentClass);
@@ -28,11 +28,13 @@ test('saving the selected class persists its association without the intermediat
 			response.url().endsWith('/enseignant/modules/' + created.id + '?/saveModule') &&
 			response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 	const response = await savedResponse;
 	expect(response.status()).toBe(200);
 	const saved = await readFormActionReceipt<ModuleDetail>(response);
-	await expect(page.getByText('Module enregistré.', { exact: true })).toBeVisible();
+	await expect(page.locator('.editor-save-bar [role="status"]')).toHaveText(
+		'Toutes les modifications sont enregistrées.'
+	);
 	await page.screenshot({
 		path: info.outputPath('class-association-after-save.png'),
 		fullPage: true
@@ -83,14 +85,16 @@ test('saving the selected class persists its association without the intermediat
 			response.url().endsWith('/enseignant/modules/' + created.id + '?/saveModule') &&
 			response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 	expect((await lessonResponse).status()).toBe(200);
 	await expect(page.getByRole('button', { name: 'Retirer Séance conservée', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Ajouter une séance', exact: true }).click();
+	await expect(page.getByLabel('Intitulé de la séance', { exact: true }).last()).toBeFocused();
 	await page.getByLabel('Intitulé de la séance', { exact: true }).last().fill('Brouillon à annuler');
 	const cancel = page.getByRole('button', { name: 'Annuler Brouillon à annuler', exact: true });
 	await cancel.focus();
 	await page.keyboard.press('Enter');
+	await expect(page.getByRole('button', { name: 'Ajouter une séance', exact: true })).toBeFocused();
 	await expect(page.getByLabel('Intitulé de la séance', { exact: true })).toHaveCount(1);
 	await expect(page.getByLabel('Intitulé de la séance', { exact: true })).toHaveValue('Séance conservée');
 	const retained = (await (
