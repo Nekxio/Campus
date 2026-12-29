@@ -118,6 +118,56 @@ const mockStudentParticipation = async (page: Page, fixture: NativeQuizFixture, 
 	};
 };
 
+test('quiz source and inline answers stay literal and keyboard accessible @mobile', async ({ app, page }) => {
+	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
+	const question = fixture.content.questions[0];
+	question.prompt = 'Que renvoie `render()` ?';
+	question.codeLanguage = 'JavaScript';
+	question.code = 'const tag = "<img src=x>";\n\treturn tag;';
+	question.options[0].text = 'Un `<script>` en texte brut';
+	await mockStudentParticipation(page, fixture);
+	await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
+	const source = page.getByRole('region', { name: 'Code de la question', exact: true });
+	await expect(source).toBeVisible();
+	expect(await source.locator('code').textContent()).toBe(question.code);
+	const keyword = source.getByText('const', { exact: true });
+	await expect(keyword).toBeVisible();
+	await expect(keyword).not.toHaveCSS('color', await source.evaluate((element) => getComputedStyle(element).color));
+	await expect(page.locator('#quiz-question-title code')).toHaveText('render()');
+	await expect(page.locator('.quiz-choice code')).toHaveText('<script>');
+	await expect(page.locator('.question-work img, .question-work script, .question-work [data-copy]')).toHaveCount(0);
+	const answer = page.getByRole('radio', { name: 'Un <script> en texte brut', exact: true });
+	await answer.press('Space');
+	await expect(answer).toBeChecked();
+});
+
+test('an unsent choice never overwrites a different saved answer from another tab', async ({ app, page }) => {
+	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
+	const participation = await mockStudentParticipation(page, fixture);
+	await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
+	const options = page.getByRole('radio');
+	await options.first().check();
+	const saves = () => participation.commands.filter((command) => command.type === 'save_answers');
+	await expect.poll(saves).toHaveLength(1);
+	const question = fixture.content.questions[0];
+	participation.publish({
+		answerVersion: 1,
+		answers: [{ questionId: question.id, optionIds: [question.options[1].id] }]
+	});
+	await expect(page.getByText('Choix à vérifier', { exact: true })).toBeVisible();
+	await expect(options.first()).toBeChecked();
+	await expect(options.first()).toBeDisabled();
+	await expect(page.locator('.quiz-choice').nth(1)).toContainText('Enregistrée');
+	await page.getByText('Reprendre les réponses enregistrées', { exact: true }).click();
+	await page.getByRole('button', { name: 'Remplacer mes choix locaux' }).click();
+	await expect(options.nth(1)).toBeChecked();
+	await expect(options.first()).toBeEnabled();
+	expect(saves()).toHaveLength(1);
+	await options.first().check();
+	await expect.poll(saves).toHaveLength(2);
+	expect(saves()[1]).toMatchObject({ version: 2 });
+});
+
 test('student heartbeat reconnects a silent transport and preserves unacknowledged answers', async ({ app, page }) => {
 	const fixture = await app.call<NativeQuizFixture>('native-quiz-ui');
 	const participation = await mockStudentParticipation(page, fixture);
@@ -636,9 +686,7 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 	await expect(participant).toHaveAttribute('aria-invalid', 'true');
 	await expect(participant).toHaveAccessibleDescription(/Saisissez les 12 caractères/);
 	await expect(participant).toBeFocused();
-	await expect(
-		page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Vérifiez votre code individuel.' })
-	).toBeVisible();
+	await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
 	expect(joined).toBe(false);
 	await participant.fill('ABCD-EFGH-JKMN');
 	await expect(participant).not.toHaveAttribute('aria-invalid', 'true');
@@ -731,6 +779,10 @@ test('student keeps newer choices through ACKs and receives one ephemeral review
 	broadcast();
 	await expect(page.getByRole('heading', { name: 'Votre correction', exact: true })).toBeVisible();
 	const review = page.getByRole('region', { name: 'Votre correction', exact: true });
+	await expect(review.getByRole('region', { name: 'Code de la question 1' }).locator('code')).toHaveText(
+		fixture.content.questions[0].code
+	);
+	await expect(review.locator('pre code span').filter({ hasText: /^const$/ })).toBeVisible();
 	const showFirst = review.getByRole('button', { name: 'Afficher la correction de la question 1', exact: true });
 	const showSecond = review.getByRole('button', { name: 'Afficher la correction de la question 2', exact: true });
 	const firstQuestion = review.getByRole('region', { name: fixture.content.questions[0].prompt, exact: true });
@@ -1101,6 +1153,11 @@ test('answer summary retains choices and gates final submission on saved connect
 	}
 	await summary.getByRole('button', { name: 'Question 2 Sans réponse', exact: true }).focus();
 	await page.keyboard.press('Enter');
+	await expect(page.getByRole('heading', { name: fixture.content.questions[1].prompt, exact: true })).toBeFocused();
+	await page.getByRole('button', { name: 'Vérifier mes réponses', exact: true }).press('Enter');
+	await expect(summary.getByRole('heading', { name: 'Vérifiez vos réponses' })).toBeFocused();
+	expect(submissions()).toHaveLength(0);
+	await summary.getByRole('button', { name: 'Revenir aux questions', exact: true }).click();
 	await expect(page.getByRole('heading', { name: fixture.content.questions[1].prompt, exact: true })).toBeFocused();
 	await page.getByRole('button', { name: 'Précédente', exact: true }).click();
 	await expect(

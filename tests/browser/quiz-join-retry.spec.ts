@@ -5,8 +5,8 @@ import { activate } from './support/auth.js';
 
 for (const failure of ['prepared reload', 'corrected name', 'lost claim response', 'two tabs'] as const) {
 	test(`first quiz admission recovers from ${failure}`, async ({ app, page, context }) => {
-		await activate(page, app);
 		const fixture = await app.call<NativeQuizFixture>('native-quiz');
+		await activate(page, app);
 		const path = `/api/quizzes/${fixture.contextId}/rooms/${fixture.runId}`;
 		const teacherPath = `/api/teaching/quiz-rooms/${fixture.runId}`;
 		const url = `${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`;
@@ -48,8 +48,37 @@ for (const failure of ['prepared reload', 'corrected name', 'lost claim response
 			const cookie = (await context.cookies(app.origin + path)).find((entry) => entry.name === 'coursely_quiz');
 			expect(cookie?.httpOnly).toBe(true);
 			await Promise.all([page.reload(), second.reload()]);
-			await expect(page.getByRole('heading', { name: 'Vous êtes dans la salle' })).toBeVisible();
-			await expect(second.getByRole('heading', { name: 'Vous êtes dans la salle' })).toBeVisible();
+			const ready = (tab: typeof page) => tab.getByRole('heading', { name: 'Vous êtes dans la salle' });
+			const resume = (tab: typeof page) => tab.getByRole('button', { name: 'Reprendre ici' });
+			await expect.poll(async () => (await ready(page).count()) + (await ready(second).count())).toBe(1);
+			const [first, other] = (await ready(page).isVisible()) ? [page, second] : [second, page];
+			await resume(other).click();
+			await expect(ready(other)).toBeVisible();
+			await expect(resume(first)).toBeVisible();
+			await first.evaluate(() => window.dispatchEvent(new Event('online')));
+			const latest = (await (await context.request.get(app.origin + teacherPath)).json()).view;
+			const participantId = latest.participants.find((p: { status: string }) => p.status === 'lobby').id;
+			const started = await context.request.post(app.origin + teacherPath, {
+				headers: { Origin: app.origin },
+				data: {
+					type: 'start',
+					requestId: crypto.randomUUID(),
+					review: { revision: latest.rosterRevision, participantIds: [participantId] }
+				}
+			});
+			expect(started.status()).toBe(200);
+			await expect(other.getByRole('timer')).toBeVisible();
+			await expect(first.getByRole('timer')).toHaveCount(0);
+			const choices = (tab: typeof page) => tab.getByRole('radio').or(tab.getByRole('checkbox'));
+			const choice = choices(other).first();
+			await choice.check();
+			const savedId = await choice.inputValue();
+			await expect(other.getByText('Réponses enregistrées', { exact: true })).toBeVisible();
+			await resume(first).click();
+			await expect(choices(first).first()).toBeChecked();
+			await expect(choices(first).first()).toHaveValue(savedId);
+			await expect(resume(other)).toBeVisible();
+			await expect(choices(other)).toHaveCount(0);
 			return;
 		}
 		let failed = false;

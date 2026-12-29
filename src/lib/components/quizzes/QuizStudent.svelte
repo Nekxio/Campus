@@ -1,16 +1,15 @@
 <script lang="ts">
+	import TeachingObject from '#lib/components/shared/TeachingObject.svelte';
 	import { isQuizSocketHeartbeat, startQuizSocketHeartbeat } from '#lib/quizzes/socket-heartbeat.js';
-	import CodeBlock from '#lib/components/shared/CodeBlock.svelte';
+	import QuizCode from '#lib/components/quizzes/QuizCode.svelte';
 	import { flushSync, onMount, tick } from 'svelte';
 	import { SvelteSet, SvelteURL } from 'svelte/reactivity';
 	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { studentRosterMarker } from '#lib/domain/roster-import.js';
 	import { formatDurationSeconds } from '#lib/teaching/duration.js';
@@ -76,12 +75,18 @@
 	let protocolProblem = $state('');
 	const displayedProblem = $derived(problem || protocolProblem);
 	let connected = $state(false);
+	let elsewhere = $state(false);
+	let releaseTab: (() => void) | null = null;
+	let requestingTab = false;
+	let locksUnavailable = false;
+	let participantId: string | null = null;
 	let connecting = $state(false);
 	let fullscreen = $state(false);
 	let fullscreenSupported = $state(false);
 	let questionIndex = $state(0);
 	let overviewOpen = $state(false);
 	let summaryOpen = $state(false);
+	let summaryVisited = $state(false);
 	let confirmSubmit = $state(false);
 	let submitDialog = $state<HTMLDivElement | null>(null);
 	let submitting = $state(false);
@@ -101,10 +106,13 @@
 	const remaining = $derived(
 		view ? remainingQuizSeconds(view.participant.deadlineAt, view.serverNow, receivedAt, now) : null
 	);
-	const active = $derived(view?.status === 'running' && view.participant.status === 'active');
+	const active = $derived(!elsewhere && view?.status === 'running' && view.participant.status === 'active');
 	const monitored = $derived(view !== null && canReportQuizIncident(view.status, view.participant.status));
 	const canAnswer = $derived(active && remaining !== 0 && !submitting && !draft?.conflict);
 	const saved = $derived(!protocolProblem && draft !== null && quizAnswersAreSaved(draft));
+	const hasSelection = $derived(
+		draft?.answers.some((answer) => answer.questionId === question?.id && answer.optionIds.length)
+	);
 	const answeredCount = $derived(draft?.answers.filter((answer) => answer.optionIds.length).length ?? 0);
 	const unansweredQuestions = $derived(
 		view?.questions.flatMap((item, index) =>
@@ -198,10 +206,10 @@
 			if (message.requestId && incidentRequests.delete(message.requestId)) return;
 			if (message.code === 'review_unavailable') {
 				problem = 'La correction personnelle n’est plus disponible sur cette connexion.';
-			} else if (['credentials_conflict', 'connection_conflict', 'forbidden'].includes(message.code)) {
-				disposed = true;
-				socket?.close();
-				problem = 'Cet accès a été retiré ou ouvert ailleurs. Prévenez l’enseignant.';
+			} else if (message.code === 'connection_conflict') {
+				yieldTab();
+			} else if (['credentials_conflict', 'forbidden'].includes(message.code)) {
+				revokeAccess();
 			} else {
 				submitting = false;
 				pendingSubmit = null;
@@ -210,6 +218,8 @@
 			return;
 		}
 		if (view && message.view.revision < view.revision) return;
+		if (participantId && participantId !== message.view.participant.id) return revokeAccess();
+		participantId = message.view.participant.id;
 		const previousLifecycle = lifecycle;
 		const focusedElement = document.activeElement;
 		protocolProblem = '';
@@ -231,9 +241,10 @@
 				view.participant.answerVersion,
 				view.participant.answers
 			);
-			if (draft.conflict)
-				problem =
-					'Les réponses enregistrées ont changé sur une autre connexion. Vos choix sont conservés ; prévenez l’enseignant.';
+			if (draft.conflict) {
+				submitting = confirmSubmit = false;
+				pendingSubmit = null;
+			}
 		}
 		if (message.type === 'ack') {
 			incidentRequests.delete(message.receipt.requestId);
@@ -242,7 +253,6 @@
 				void focusReview();
 			}
 			if (message.receipt.type === 'submit') {
-				if (message.receipt.requestId === pendingSubmit?.requestId) notify('Vos réponses sont remises.');
 				submitting = false;
 				pendingSubmit = null;
 			}
@@ -266,15 +276,70 @@
 		document.getElementById('quiz-review-title')?.focus({ preventScroll: true });
 	};
 	let stopHeartbeat: (() => void) | undefined;
+	const yieldTab = () => {
+		if (disposed || view?.status === 'closed') return;
+		releaseParticipationTab();
+		elsewhere = true;
+		view = null;
+		protocolProblem = '';
+		connected = connecting = false;
+		submitting = confirmSubmit = summaryOpen = overviewOpen = false;
+		pendingSubmit = null;
+		clearTimeout(retry);
+		stopHeartbeat?.();
+		socket?.close();
+		socket = null;
+		problem = '';
+	};
+	const releaseParticipationTab = () => {
+		releaseTab?.();
+		releaseTab = null;
+	};
+	const revokeAccess = () => {
+		clearSession();
+		room = null;
+		participationErased = true;
+		problem = 'Cet accès a été retiré. Demandez un nouvel accès à l’enseignant.';
+	};
+	const acquireTab = (takeOver: boolean) => {
+		if (requestingTab || disposed) return;
+		requestingTab = true;
+		let acquired = false;
+		const options = takeOver ? { steal: true } : { ifAvailable: true };
+		// Hold across network retries. Only an explicit takeover may displace a live tab.
+		void navigator.locks
+			.request('campus-quiz-participation:' + runId, options, (lock) => {
+				requestingTab = false;
+				if (disposed) return;
+				if (!lock) return yieldTab();
+				acquired = true;
+				return new Promise<void>((release) => {
+					releaseTab = release;
+					elsewhere = false;
+					problem = '';
+					connect();
+				});
+			})
+			.catch(() => {
+				requestingTab = false;
+				if (acquired) return yieldTab();
+				// Some browsers expose Web Locks but block their use in private contexts.
+				locksUnavailable = true;
+				elsewhere = false;
+				connect();
+			});
+	};
 	const connect = () => {
 		if (
 			disposed ||
+			elsewhere ||
 			!room?.joined ||
 			view?.status === 'closed' ||
 			socket?.readyState === WebSocket.OPEN ||
 			socket?.readyState === WebSocket.CONNECTING
 		)
 			return;
+		if (!releaseTab && !locksUnavailable && navigator.locks) return acquireTab(false);
 		clearTimeout(retry);
 		lastAnswerSent = null;
 		connecting = true;
@@ -301,11 +366,10 @@
 				return;
 			}
 			if (disposed || view?.status === 'closed') return;
+			if (code === 1008 && reason === 'Connection replaced') return yieldTab();
+			if (code === 1008 && reason === 'Access revoked') return revokeAccess();
 			if (code === 1008 || reconnectAttempt >= 5) {
-				problem =
-					code === 1008 && reason === 'Connection replaced'
-						? 'Ce quiz a été ouvert dans un autre onglet. Continuez dans cet autre onglet ou réessayez ici pour reprendre.'
-						: 'La connexion à la salle est interrompue. Réessayez ou prévenez l’enseignant.';
+				problem = 'La connexion à la salle est interrompue. Réessayez ou prévenez l’enseignant.';
 				return;
 			}
 			retry = setTimeout(connect, Math.min(1000 * 2 ** reconnectAttempt++, 5000));
@@ -342,7 +406,6 @@
 		const element = event.currentTarget;
 		const validated = await joinForm.validateForm({ update: true, focusOnError: false });
 		if (!validated.valid) {
-			notify('Vérifiez votre code individuel.', 'error');
 			await focusFirstInvalidField(element);
 			return;
 		}
@@ -353,7 +416,6 @@
 			await joinQuizRoom(endpoint, validated.data.code, fullscreen);
 			if (!disposed) {
 				$joinData.code = '';
-				notify('Vous avez rejoint la salle.');
 				room = room ? { ...room, joined: true } : null;
 				connect();
 			}
@@ -393,6 +455,7 @@
 		heading?.scrollIntoView({ block: 'start' });
 	};
 	const showSummary = async () => {
+		summaryVisited = true;
 		summaryOpen = true;
 		overviewOpen = false;
 		await focusLifecycle();
@@ -432,6 +495,7 @@
 		else reportFullscreenExit();
 	};
 	const clearSession = () => {
+		releaseParticipationTab();
 		stopHeartbeat?.();
 		disposed = true;
 		clearTimeout(retry);
@@ -505,6 +569,7 @@
 		{#if !active}<Button href={resolve('/modules/[contextId]', { contextId })} variant="link" class="mb-3 min-h-11 px-0"
 				><ArrowLeftIcon data-icon="inline-start" />Retour au cours</Button
 			>{/if}
+		{#if !view}<TeachingObject kind="quiz" size="large" />{/if}
 		<h1>
 			{view?.title ?? room?.title ?? 'Rejoindre le quiz'}
 		</h1>
@@ -527,9 +592,11 @@
 						? 'Connexion interrompue · Vos derniers choix restent sur cet écran'
 						: protocolProblem
 							? 'Sauvegarde non confirmée · Vos derniers choix restent sur cet écran'
-							: saved
-								? 'Réponses enregistrées'
-								: 'Enregistrement des réponses…'}
+							: draft?.conflict
+								? 'Choix à vérifier'
+								: saved
+									? 'Réponses enregistrées'
+									: 'Enregistrement des réponses…'}
 				</p>
 			</div>
 			<Button
@@ -541,7 +608,6 @@
 			>
 		</div>{/if}
 	<div class="exam-content">
-		<ActionNotice message={displayedProblem} kind="error" dismissOnClear />
 		{#if displayedProblem}<Alert.Root variant="destructive" appearance="inline" class="mb-5"
 				><CircleAlertIcon aria-hidden="true" /><Alert.Title
 					>{problem ? 'Vérifiez votre accès' : 'Sauvegarde à vérifier'}</Alert.Title
@@ -551,16 +617,36 @@
 		{:else if !room}
 			{#if !participationErased}<Button variant="outline" onclick={loadRoom}>Réessayer</Button>{/if}
 		{:else if review}<QuizPersonalReview {review} onexpire={expireReview} />
+		{:else if elsewhere}
+			<section class="space-y-4" aria-labelledby="quiz-elsewhere">
+				<h2 id="quiz-elsewhere" class="text-lg font-semibold" aria-live="polite">Quiz ouvert dans un autre onglet</h2>
+				<p class="text-muted-foreground">
+					Continuez là-bas ou reprenez ici avec les dernières réponses enregistrées. Le temps continue.
+				</p>
+				{#if draft && !saved}<p>
+						Des choix de cet onglet n’ont pas été confirmés. Ils restent ici tant que cette page est ouverte.
+					</p>{/if}
+				<Button
+					class="min-h-11"
+					onclick={() => {
+						if (!locksUnavailable && navigator.locks) acquireTab(true);
+						else {
+							elsewhere = false;
+							connect();
+						}
+					}}>Reprendre ici</Button
+				>
+			</section>
 		{:else if !view && !room.joined && room.status !== 'closed'}
 			<section class="quiz-admission" aria-labelledby="quiz-join-title">
 				<h2 id="quiz-join-title" class="text-lg font-semibold">Rejoindre la salle</h2>
 				<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-					Saisissez le code que l’enseignant vous a remis pour ce quiz. Il vérifiera votre présence avant le démarrage.
+					L’enseignant vérifiera votre présence avant le démarrage.
 				</p>
 				{#if !fullscreenSupported}<p class="mt-4 text-sm text-muted-foreground">
 						Vous pouvez rejoindre le quiz sans plein écran sur ce navigateur. Gardez cette page ouverte pendant le quiz.
 					</p>{/if}
-				<form method="POST" class="mt-6 flex flex-col gap-5" onsubmit={join} novalidate aria-busy={joining}>
+				<form method="POST" class="mt-5 flex flex-col gap-4" onsubmit={join} novalidate aria-busy={joining}>
 					<Form.Field form={joinForm} name="code">
 						<Form.Control id="quiz-access-code">
 							{#snippet children({ props })}
@@ -583,18 +669,16 @@
 								/>
 							{/snippet}
 						</Form.Control>
-						<Form.Description
-							>12 caractères. Si vous avez perdu votre code, demandez-le à l’enseignant.</Form.Description
-						>
+						<Form.Description>12 caractères. Code perdu ? Demandez-le à l’enseignant.</Form.Description>
 						<Form.FieldErrors />
 					</Form.Field>
 					<PrivacyNotice>
-						Votre nom, vos réponses et les horaires de participation sont enregistrés pour ce quiz. Les changements de
-						fenêtre, d’onglet ou d’application sont signalés à l’enseignant.
-						{#if fullscreenSupported}Les sorties du plein écran sont également signalées.{/if}
-						Aucun enregistrement audio, vidéo ou de votre écran n’est effectué.
+						Campus enregistre votre nom, vos réponses et vos horaires de participation. L’enseignant est informé des
+						changements de fenêtre, d’onglet ou d’application{fullscreenSupported
+							? ' et des sorties du plein écran'
+							: ''}. Aucun enregistrement audio, vidéo ou d’écran.
 					</PrivacyNotice>
-					<Button type="submit" disabled={joining} class="min-h-11 w-fit">
+					<Button type="submit" disabled={joining} class="min-h-12 w-full">
 						{#if fullscreenSupported}<ExpandIcon data-icon="inline-start" />{/if}{joining
 							? 'Connexion…'
 							: fullscreenSupported
@@ -614,9 +698,11 @@
 		{:else if view.status === 'closed'}
 			<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">{lifecycleTitle}</h2>
 			<p role="status" class="mt-2 text-muted-foreground">
-				{view.reviewAvailable && reviewRequested
-					? 'Ouverture de votre correction…'
-					: 'La consultation personnelle n’est plus disponible sur cet accès.'}
+				{participantStatus === 'deferred'
+					? 'Votre passage est reporté. Contactez l’enseignant pour la nouvelle date.'
+					: view.reviewAvailable && reviewRequested
+						? 'Ouverture de votre correction…'
+						: 'La consultation personnelle n’est plus disponible sur cet accès.'}
 			</p>
 		{:else if participantStatus === 'lobby' || participantStatus === 'awaiting_admission'}
 			<h2 class="text-lg font-semibold">
@@ -635,6 +721,31 @@
 						>{connecting ? 'Reconnexion…' : 'Reprendre la connexion'}</Button
 					>
 				</div>{/if}
+			{#if draft?.conflict && remaining !== 0}
+				<Alert.Root class="mb-5">
+					<CircleAlertIcon aria-hidden="true" />
+					<Alert.Title>Des réponses ont changé dans un autre onglet</Alert.Title>
+					<Alert.Description>
+						<p>
+							Les cases cochées montrent vos choix locaux. La mention « Enregistrée » indique les réponses conservées.
+						</p>
+						<details>
+							<summary class="min-h-11 cursor-pointer py-3 font-medium">Reprendre les réponses enregistrées</summary>
+							<p>Les choix non enregistrés de cet onglet seront perdus. Vous pourrez ensuite modifier vos réponses.</p>
+							<Button
+								class="mt-2"
+								disabled={!connected || !!protocolProblem}
+								onclick={() => {
+									if (!view || !active || !connected) return;
+									draft = createQuizAnswerDraft(view.participant.answers, view.participant.answerVersion);
+									problem = '';
+									void focusLifecycle();
+								}}>Remplacer mes choix locaux</Button
+							>
+						</details>
+					</Alert.Description>
+				</Alert.Root>
+			{/if}
 			{@render fullscreenWarning()}
 			{#if remaining === 0}<h2 id="quiz-lifecycle-title" tabindex="-1" class="lifecycle-title text-lg font-semibold">
 					{lifecycleTitle}
@@ -653,9 +764,7 @@
 							.questions.length}.
 					</p>
 					{#if unansweredQuestions.length}
-						<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-							Les questions sans réponse valent zéro. Vous pouvez encore y répondre avant de remettre le quiz.
-						</p>
+						<p class="mt-2 text-sm leading-relaxed text-muted-foreground">Chaque question sans réponse vaut zéro.</p>
 						<nav class="mt-6" aria-label="Questions sans réponse">
 							<h3 class="mb-3 font-medium">Questions sans réponse</h3>
 							<ol class="flex flex-col gap-2">
@@ -674,10 +783,8 @@
 								{/each}
 							</ol>
 						</nav>
-					{:else}
-						<p class="mt-2 text-sm text-muted-foreground">Vous avez répondu à toutes les questions.</p>
 					{/if}
-					<div class="mt-8 flex flex-wrap justify-between gap-3 border-t pt-5">
+					<div class="answer-actions mt-4 flex flex-wrap justify-between gap-3">
 						<Button
 							variant="outline"
 							class="min-h-11"
@@ -697,28 +804,28 @@
 			{:else if question}
 				<section class="question-work" aria-labelledby="quiz-question-title">
 					<p class="mb-3 text-sm text-muted-foreground">
-						Question {questionIndex + 1} sur {view.questions.length} · 1 point
+						Question {questionIndex + 1} sur {view.questions.length} · 1 point · {question.type === 'multiple'
+							? 'Plusieurs réponses'
+							: 'Une réponse'}
 					</p>
 					<h2
 						id="quiz-question-title"
 						tabindex="-1"
 						class="question-title text-xl leading-snug font-medium wrap-anywhere whitespace-pre-wrap"
 					>
-						{question.prompt}
+						<QuizCode text={question.prompt} />
 					</h2>
 					{#if question.code}
-						<div class="my-5">
-							<CodeBlock label="Code de la question">{question.code}</CodeBlock>
+						<div class="mt-3">
+							<QuizCode label="Code de la question" language={question.codeLanguage} text={question.code} />
 						</div>{/if}
-					<Field.Set class="mt-6 gap-3"
+					<Field.Set class="mt-4 gap-2"
 						><Field.Legend class="sr-only"
 							>Choisissez {question.type === 'multiple' ? 'les réponses' : 'une réponse'}</Field.Legend
 						>
-						<Field.Description
-							>{question.type === 'multiple'
-								? 'Plusieurs réponses possibles. Sélectionnez toutes les bonnes réponses pour obtenir le point.'
-								: 'Une seule réponse possible.'}</Field.Description
-						>
+						{#if question.type === 'multiple'}<Field.Description
+								>Pour obtenir le point, cochez toutes les bonnes réponses et aucune autre.</Field.Description
+							>{/if}
 						{#each question.options as option (option.id)}
 							{@const selected =
 								draft?.answers.find((answer) => answer.questionId === question.id)?.optionIds.includes(option.id) ??
@@ -726,7 +833,7 @@
 							<label
 								class={[
 									'quiz-choice has-focus-visible:ring-2 has-focus-visible:ring-ring',
-									{ 'cursor-pointer': canAnswer, 'cursor-not-allowed opacity-60': !canAnswer }
+									{ 'cursor-pointer': canAnswer, 'cursor-not-allowed opacity-60': !canAnswer && !draft?.conflict }
 								]}
 							>
 								<input
@@ -738,23 +845,29 @@
 									onchange={(event) => choose(option.id, event.currentTarget.checked)}
 									class="mt-1 size-4 shrink-0 accent-primary"
 								/>
-								<span class="min-w-0 wrap-anywhere whitespace-pre-wrap">{option.text}</span>
+								<span class="min-w-0 wrap-anywhere whitespace-pre-wrap"
+									><QuizCode text={option.text} />
+									{#if draft?.conflict && view.participant.answers.some((answer) => answer.questionId === question.id && answer.optionIds.includes(option.id))}
+										<span class="mt-1 block text-sm font-medium text-primary">Enregistrée</span>
+									{/if}
+								</span>
 							</label>
 						{/each}
 					</Field.Set>
-					{#if draft?.answers.some((answer) => answer.questionId === question.id)}<Button
-							variant="ghost"
-							class="mt-2 min-h-11"
-							disabled={!canAnswer}
-							onclick={() => {
-								if (draft && question) {
-									draft = setQuizAnswer(draft, question.id, []);
-									flushAnswers();
-								}
-							}}>Effacer ma réponse</Button
-						>{/if}
+					<Button
+						variant="ghost"
+						class="mt-1 min-h-11"
+						disabled={!canAnswer || !hasSelection}
+						onclick={() => {
+							if (draft && question) {
+								document.querySelector<HTMLInputElement>('.quiz-choice input:checked')?.focus();
+								draft = setQuizAnswer(draft, question.id, []);
+								flushAnswers();
+							}
+						}}>Effacer ma réponse</Button
+					>
 					<nav
-						class="mt-8 flex flex-wrap justify-between gap-3 border-t pt-5"
+						class="answer-actions mt-4 flex flex-wrap justify-between gap-3"
 						aria-label="Navigation entre les questions"
 					>
 						<Button
@@ -768,7 +881,13 @@
 								class="min-h-11"
 								onclick={() => navigateQuestion(questionIndex + 1)}
 								>Suivante<ArrowRightIcon data-icon="inline-end" /></Button
-							>{:else}<Button class="min-h-11" disabled={submitting} onclick={showSummary}
+							>
+							{#if summaryVisited}
+								<Button variant="outline" class="min-h-11 w-full" disabled={submitting} onclick={showSummary}>
+									Vérifier mes réponses
+								</Button>
+							{/if}
+						{:else}<Button class="min-h-11" disabled={submitting} onclick={showSummary}
 								>Vérifier mes réponses<ArrowRightIcon data-icon="inline-end" /></Button
 							>{/if}
 					</nav>
@@ -787,10 +906,10 @@
 </div>
 
 {#snippet fullscreenWarning()}
-	{#if fullscreenSupported && !fullscreen}<Alert.Root class="my-5"
+	{#if fullscreenSupported && !fullscreen}<Alert.Root appearance="inline" class="mb-4"
 			><Alert.Title>Le plein écran est désactivé</Alert.Title><Alert.Description
 				><p>Cette sortie est signalée à l’enseignant.</p>
-				<Button variant="outline" class="mt-3 min-h-11" onclick={restoreFullscreen}
+				<Button variant="outline" class="mt-1 min-h-11" onclick={restoreFullscreen}
 					><ExpandIcon data-icon="inline-start" />Revenir en plein écran</Button
 				></Alert.Description
 			></Alert.Root
@@ -863,26 +982,36 @@
 <style>
 	.quiz-student {
 		display: grid;
-		grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr);
+		grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
 		grid-template-areas: 'mast work' 'status work';
 		grid-template-rows: auto 1fr;
-		gap: 1.55rem clamp(2.5rem, 7vw, 7.5rem);
-		max-width: 76rem;
+		gap: 1.5rem clamp(2rem, 4vw, 4rem);
+		max-width: 72rem;
 		margin-inline: auto;
 		align-items: start;
-		padding-block: clamp(1.4rem, 4.5vw, 4rem) max(2rem, env(safe-area-inset-bottom, 0px));
+		padding-block: clamp(1rem, 3vw, 3rem) max(2rem, env(safe-area-inset-bottom, 0px));
+	}
+	.quiz-student:has(.quiz-admission) {
+		grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+		max-width: 63rem;
+	}
+	.quiz-student:has(.quiz-admission) .exam-content {
+		background: var(--card);
+		padding: clamp(1rem, 3.2vw, 2.5rem);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-panel);
 	}
 	.student-mast {
 		grid-area: mast;
 		min-width: 0;
 	}
 	.student-mast h1 {
-		font: 500 clamp(2.2rem, 4.5vw, 4.6rem)/1.07 var(--font-reading);
+		font: 600 2.25rem/1.12 var(--font-reading);
 		letter-spacing: -0.034em;
 		overflow-wrap: anywhere;
 	}
 	.answering .student-mast h1 {
-		font-size: clamp(1.5rem, 2.4vw, 2.5rem);
+		font-size: 1.55rem;
 	}
 	.exam-content {
 		grid-area: work;
@@ -899,13 +1028,12 @@
 	.quiz-admission h2,
 	.question-title,
 	.lifecycle-title {
-		font: 500 clamp(1.65rem, 2.55vw, 2.75rem)/1.17 var(--font-reading);
+		font: 600 1.8rem/1.2 var(--font-reading);
 		letter-spacing: -0.019em;
 	}
 	.quiz-admission :global(.quiz-code) {
 		min-height: 3.1rem;
-		width: min(100%, 24rem);
-		font-size: 1.05rem;
+		font-size: clamp(1rem, 4vw, 1.35rem);
 	}
 	.quiz-status {
 		grid-area: status;
@@ -919,7 +1047,7 @@
 	}
 	.quiz-status :global([role='timer']) {
 		display: block;
-		font: 550 clamp(1.7rem, 3.8vw, 3rem)/1.15 var(--font-ui, inherit);
+		font: 600 2.25rem/1.15 var(--font-ui);
 		margin: 0.25rem 0;
 		font-variant-numeric: tabular-nums;
 	}
@@ -934,13 +1062,15 @@
 		gap: 0.85rem;
 		min-height: 3rem;
 		padding: 0.7rem 0.55rem;
-		border-bottom: 1px solid var(--border);
+		border-radius: var(--radius-control);
 		touch-action: manipulation;
+	}
+	.quiz-choice:not(:has(:checked)) {
+		box-shadow: inset 0 0 0 1px var(--border);
 	}
 	.quiz-choice:has(:checked) {
 		background: var(--accent);
 		color: var(--accent-foreground);
-		font-weight: 550;
 	}
 	@media (min-width: 55rem) and (min-height: 38rem) {
 		.quiz-status {
@@ -949,48 +1079,91 @@
 		}
 	}
 	@media (max-width: 54.99rem) {
-		.quiz-student {
+		.student-mast :global(.teaching-object) {
+			display: none;
+		}
+		.quiz-student,
+		.quiz-student:has(.quiz-admission) {
 			display: block;
 			max-width: 45rem;
 		}
 		.student-mast {
-			padding-bottom: 1.3rem;
+			padding-bottom: 0.85rem;
 		}
 		.student-mast h1 {
-			max-width: 22ch;
+			font-size: 1.75rem;
 		}
 		.quiz-status {
 			position: sticky;
 			top: 0;
 			z-index: 5;
-			display: flex;
-			flex-wrap: wrap;
-			justify-content: space-between;
+			grid-template-columns: minmax(0, 1fr) auto;
 			align-items: center;
-			gap: 0.45rem;
+			gap: 0.35rem 0.5rem;
 			background: var(--background);
 			padding: 0.6rem 0;
 			border-top: 1px solid var(--workspace-divider);
 			margin-bottom: 1rem;
 		}
-		.quiz-status :global([role='timer']) {
-			display: inline;
-			margin-left: 0.4rem;
-			font-size: 1.2rem;
+		.quiz-status > div {
+			display: contents;
 		}
-		.question-title {
+		.quiz-status :global([role='timer']) {
+			margin: 0;
+			font-size: 1.125rem;
+		}
+		.quiz-status [role='status'] {
+			grid-row: 2;
+			grid-column: 1 / -1;
+			margin: 0;
+		}
+		.answering .exam-content {
+			border-top: 0;
+			padding-top: 0;
+		}
+		.quiz-student:has(.quiz-admission) .exam-content {
+			background: transparent;
+			padding: 1rem 0 0;
+			border: 0;
+			border-top: 1px solid var(--workspace-divider);
+			border-radius: 0;
+		}
+		.quiz-admission h2,
+		.question-title,
+		.lifecycle-title {
+			font-size: 1.45rem;
+		}
+		.answering .student-mast h1 {
+			font-size: 1.25rem;
+		}
+		.exam-content :global(:focus) {
 			scroll-margin-block-start: 9rem;
 		}
 	}
-	@media (max-width: 26rem) {
+	@media (max-width: 34rem) {
+		.answer-actions {
+			gap: 0.6rem;
+			padding-bottom: env(safe-area-inset-bottom);
+		}
+		.answer-actions :global(button) {
+			flex: 1 1 7.5rem;
+		}
+		.answer-actions :global(button:last-child:not(:nth-child(2))) {
+			flex-basis: 100%;
+		}
+		.answer-summary .answer-actions :global(button) {
+			flex-basis: 100%;
+		}
+		.question-work > :global(button) {
+			width: 100%;
+		}
+	}
+	@media (max-height: 34rem), (max-width: 22rem) {
 		.quiz-status {
 			position: static;
 		}
-		.student-mast h1 {
-			font-size: 2.1rem;
-		}
-		.answering .student-mast h1 {
-			font-size: 1.45rem;
+		.exam-content :global(:focus) {
+			scroll-margin-block-start: 1rem;
 		}
 	}
 	@media (hover: hover) and (pointer: fine) {
