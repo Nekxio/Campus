@@ -31,8 +31,8 @@ The grading grid groups students by assessment, opens the next blocking correcti
 ## Operating Context
 
 - Start with a new hub; historical Notion data is outside the current migration scope.
-- The home opens the teacher’s course workspace, classes and next lesson. A dated calendar entry opens the associated course and session. The private command menu searches the teacher’s available material. Link to existing sources instead of duplicating them.
-- A student class page lists modules. Each module has course materials, instructions and rubrics,
+- Home puts the current or next class first, with direct links to the module and its teaching materials. It groups unfinished corrections, proposals, follow-up sittings and overdue assessments with missing marks. Missing marks tell the teacher to check the external service and give no evidence of a submission. Upcoming deadlines, the calendar and a short list of relevant courses complete the view. A dated calendar entry opens the associated course and session. The private command menu searches the teacher’s available material. Link to existing sources instead of duplicating them.
+- A student class link opens the currently available quizzes, upcoming deadlines and published modules. Students can open an activity directly before identifying themselves, and refresh the list on demand. Each module has course materials, instructions and rubrics,
   deadlines and submission details, and useful resources. The teacher plans sessions by title and time.
 - Grade grids contain students and calculated assessment/module results, including independent
   results when required by the module. The school receives the complete final PDF once all
@@ -47,7 +47,7 @@ One teaching organization and one teacher account per deployment; Léo is the so
 
 Quiz sections normalize each native or external Wayground quiz score and average quizzes equally. Sections and independent results are configurable. Numerical rubric changes retain raw points and mark affected corrections for review. Each academic year can set the deduction per Paris calendar day, its duration and whether a late project beyond that duration receives zero or the capped deduction. The default is one point per day through day five, then zero. Explicit exemptions and refusals take precedence.
 
-The reusable quiz library accepts content before a lesson or grading line is chosen. A scored sitting requires a reviewed quiz and a valid scoring line in its own teaching context. Native quizzes are supervised classroom examinations, with manual room opening/start/closure, a global timer, exact-set scoring, saved answers, reconnect and teacher-approved absence retakes. The teacher can open and start a reviewed quiz on any day, before or after its associated lesson date, provided its course is published and the other room eligibility checks pass; the planned lesson date is unchanged. A closed room also offers a separate first sitting for selected newcomers who have neither a mark nor a previous cohort for that quiz. Eligibility is checked per quiz scoring line at opening and first start; prior marks, including earned or manual zeroes, remain protected. Students join with an individual invitation or code provided by their teacher. The admission page reveals no roster. Fullscreen and focus incidents inform the teacher; browsers cannot lock operating-system navigation or prevent screenshots. The final correction is available only in the live final screen after closure, for a single 15-minute consultation. At expiry, the browser clears the private quiz data and replaces the quiz page with the module URL without requiring a network response; loading the module itself still requires connectivity. Sleep and background time count toward the limit. No practice mode, in-app AI authoring feature or permanent student correction history is included. The approved interface uses a wide workspace with contextual detail drawers.
+The reusable quiz library accepts content before a lesson or grading line is chosen. A scored sitting requires a reviewed quiz and a valid scoring line in its own teaching context. Native quizzes are supervised classroom examinations, with manual room opening/start/closure, a global timer, exact-set scoring, saved answers, reconnect and teacher-approved absence retakes. The teacher can open and start a reviewed quiz on any day, before or after its associated lesson date, provided its course is published and the other room eligibility checks pass; the planned lesson date is unchanged. A closed room also offers a separate first sitting for selected newcomers who have neither a mark nor a previous cohort for that quiz. Eligibility is checked per quiz scoring line at opening and first start; prior marks, including earned or manual zeroes, remain protected. Students join with an individual invitation or code provided by their teacher. The admission page reveals no roster. Fullscreen and focus incidents inform the teacher; browsers cannot lock operating-system navigation or prevent screenshots. The final correction is available only in the live final screen after closure, for a single 15-minute consultation. At expiry, the browser clears the private quiz data and replaces the quiz page with the module URL without requiring a network response; loading the module itself still requires connectivity. Sleep and background time count toward the limit. There is no in-app AI authoring or permanent student correction history. The approved interface uses a wide workspace with contextual detail drawers.
 
 Class PDFs cover every student in the selected class regardless of search/filters, with section marks/weights and all defined final results. Individual PDFs contain one student's complete rubric, section subtotals and contributions, without the module description. Neither includes comments. Missing, incomplete or invalid required results block a final export; there is no provisional final PDF or invented annual average.
 
@@ -85,6 +85,10 @@ individual grades or private comments. Sources stay local and selected student e
 the existing professional Drive; Campus stores links only. Replacing an already shared Drive
 file is immediately visible independently of Campus page publication.
 
+A private module progression holds reusable session titles, exercises and shortcuts to materials and quizzes. It can start from an existing schedule without importing times or private notes. The teacher previews the distribution over available future slots in the current year, then applies it. Calendar dates, prior deliveries, deadlines and quiz bindings stay in place. A new annual context starts with no assigned slots.
+
+A work draft belongs to private preparation until the teacher attaches it to an assessment. A teacher can also pause automatic publication to keep the current student page available while revising the next edition. Approval resumes updates. External services handle all actual submissions.
+
 Teachers can attach instructions and selected resource links to a dossier through its assessment
 identity. A public dossier brings together its subject, the blank rubric, and its annual deadline
 and submission instructions. Dossiers can link to published case documents and share grading
@@ -97,12 +101,15 @@ Workshops can belong to a semester, link to public resources or case sections, a
 lesson order in the current teaching context. Cases use the same search and semester filter as
 workshops. Workshop pagination counts workshops. Only a workshop with a written correction
 or correction code offers the correction view. Existing publications remain readable without
-these associations.
+these associations. Workshops may include separately authored public practice questions with immediate explanations and unlimited retries in the browser. Practice needs no identity and sends no attempt or result to Campus. Graded questions and keys remain private.
+
+The teacher can review, copy or download plain-text feedback for a saved, complete assessment. It uses existing marks and criteria, omits private comments and links to student work, and creates no permanent feedback record.
+
 In a supervised room, the teacher checks the selected claimed identities, can deselect exceptions,
 and confirms the displayed group with one start action. The teacher’s private roster and admission controls distinguish homonyms, with a different invitation for each eligible participant. A change to the roster or a claim after
 confirmation requires a fresh review. A disconnect, reconnect with the same credential, or
 focus incident preserves the review. Deselected and late arrivals require individual admission.
-The full eligible cohort still drives absences and follow-up eligibility.
+Before closure the teacher reviews every student who never started, including connected students awaiting admission, and every unanswered attempt that expired or is still open. Only an explicit decision can record an absence zero or count such a paper as blank. A deferral writes no mark, keeps any prior result and allows a later sitting when eligible. A student who submits a blank paper has explicitly ended the attempt. The room links to the grade grid once the transfer is confirmed. If it stops halfway, reopening the room lets the teacher finish the same transfer without reviewing absences again. Only the active tab can submit answers. Another tab offers an explicit takeover with recovery of saved answers.
 See the [quiz invitation email pilot](#quiz-invitation-email-pilot) for the signup and sending
 workflow. The `pnpm dev:quiz-email` demo opens a published course on a loopback server backed
 by a fresh fictional SQLite fixture. It accepts both school and personal addresses and displays
