@@ -2,6 +2,7 @@ import { createClient, type TransactionMode } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { spawnSync } from 'node:child_process';
 import { createCipheriv, createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,6 +17,7 @@ import {
 	applyPreparedMigrations
 } from '../../../../scripts/production-migrations.js';
 import { decryptBackupToFile, hashBackup } from '../../../../scripts/production-backup.js';
+import { developmentDatabaseUrl } from '../db/targets.js';
 
 const settings = {
 	TURSO_DATABASE_URL: 'libsql://production-fixture.turso.io',
@@ -69,6 +71,12 @@ describe('production migration safety', () => {
 			productionMigrationSettings({ ...settings, TURSO_DATABASE_URL: alias, CAMPUS_PRODUCTION_BACKUP_KEY: undefined })
 				.url
 		).toBe(alias);
+	});
+	it('rejects the development host even if both production settings select it', () => {
+		for (const url of [developmentDatabaseUrl, developmentDatabaseUrl.replace('libsql:', 'https:')])
+			expect(() =>
+				productionMigrationSettings({ ...settings, TURSO_DATABASE_URL: url, CAMPUS_PRODUCTION_DATABASE_URL: url })
+			).toThrow('development');
 	});
 	it('rejects credentials or independently configured targets outside the selected Turso host', () => {
 		for (const override of [
@@ -404,11 +412,39 @@ describe('production migration safety', () => {
 			await rm(folder, { recursive: true, force: true });
 		}
 	});
+	it('validates deployment credentials without a secrets file or logging their values', () => {
+		const validate = (overrides: Record<string, string | undefined>) =>
+			spawnSync(process.execPath, ['--import=tsx', 'scripts/production.ts', 'validate-secrets'], {
+				env: {
+					TURSO_DATABASE_URL: settings.TURSO_DATABASE_URL,
+					TURSO_AUTH_TOKEN: settings.TURSO_AUTH_TOKEN,
+					CLOUDFLARE_API_TOKEN: 'fictional-cloudflare-token',
+					BETTER_AUTH_SECRET: 'fictional-auth-secret-'.repeat(2),
+					...overrides
+				},
+				encoding: 'utf8'
+			});
+		const valid = validate({});
+		expect(valid.status).toBe(0);
+		expect(valid.stdout + valid.stderr).not.toContain('fictional');
+		for (const overrides of [
+			{ CLOUDFLARE_API_TOKEN: '' },
+			{ BETTER_AUTH_SECRET: 'fictional' },
+			{ QUIZ_EMAIL_ENABLED: 'true' }
+		]) {
+			const invalid = validate(overrides);
+			expect(invalid.status).toBe(1);
+			expect(invalid.stdout + invalid.stderr).not.toContain('fictional');
+		}
+	});
 	it('places backup persistence and migration before deployment, only for the current production commit', async () => {
 		const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
 		const job = workflow.split('\n  deploy:\n')[1].split('\n  deploy-preview:\n')[0];
 		expect(job.indexOf('production-migrations.ts prepare')).toBeGreaterThan(job.indexOf('check-current-main'));
-		expect(job.indexOf('production-migrations.ts apply')).toBeGreaterThan(job.indexOf('actions/upload-artifact@'));
+		const validation = job.indexOf('production.ts validate-secrets');
+		expect(validation).toBeGreaterThan(job.indexOf('actions/upload-artifact@'));
+		expect(job.indexOf('production-migrations.ts apply')).toBeGreaterThan(validation);
+		expect(job.indexOf('production.ts secrets')).toBeGreaterThan(job.indexOf('production-migrations.ts apply'));
 		expect(job.indexOf('wrangler deploy')).toBeGreaterThan(job.indexOf('production-migrations.ts apply'));
 		expect(job).toContain('if-no-files-found: error');
 		expect(job).toContain("if: steps.current.outputs.current == 'true'");

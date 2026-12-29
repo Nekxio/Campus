@@ -8,7 +8,7 @@ const settings = {
 	COURSELY_CHECKED_SHA: sha,
 	GITHUB_SHA: sha
 };
-const asset = () => new Response(null, { headers: { 'Content-Type': 'image/png' } });
+const asset = () => new Response(null, { headers: { 'Content-Type': 'image/png', 'X-Robots-Tag': 'noindex' } });
 const ready = (revision = sha) =>
 	new Response(null, {
 		status: 204,
@@ -16,11 +16,31 @@ const ready = (revision = sha) =>
 	});
 
 const setup = () => ({ request: vi.fn<typeof fetch>(), pause: vi.fn(async () => {}), report: vi.fn() });
+const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' };
+const signIn = (policy = "default-src 'self'; script-src 'self' 'nonce-fictional', frame-ancestors 'self'") =>
+	new Response(null, {
+		headers: {
+			...privateHeaders,
+			'Content-Type': 'text/html; charset=utf-8',
+			'Content-Security-Policy': policy
+		}
+	});
+const home = (location = '/connexion') =>
+	new Response(null, {
+		status: 303,
+		headers: { ...privateHeaders, Location: location }
+	});
+const session = () => new Response(null, { status: 401, headers: privateHeaders });
 
 describe('Production post-deployment checks', () => {
-	it('checks the static PNG and the dynamic release without forwarding credentials', async () => {
+	it('checks the static PNG, release and anonymous access without forwarding credentials', async () => {
 		const transport = setup();
-		transport.request.mockResolvedValueOnce(asset()).mockResolvedValueOnce(ready());
+		transport.request
+			.mockResolvedValueOnce(asset())
+			.mockResolvedValueOnce(ready())
+			.mockResolvedValueOnce(signIn())
+			.mockResolvedValueOnce(home())
+			.mockResolvedValueOnce(session());
 		await verifyProductionDeployment(settings, transport);
 		expect(transport.request.mock.calls).toEqual([
 			[
@@ -36,7 +56,11 @@ describe('Production post-deployment checks', () => {
 					signal: expect.any(AbortSignal),
 					headers: { 'X-Campus-Release-SHA': sha }
 				}
-			]
+			],
+			...['/connexion', '/', '/api/session'].map((path) => [
+				expectedProductionOrigin + path,
+				{ method: 'GET', credentials: 'omit', redirect: 'manual', signal: expect.any(AbortSignal) }
+			])
 		]);
 		expect(transport.pause).not.toHaveBeenCalled();
 		expect(transport.report).toHaveBeenLastCalledWith('Production HTTPS readiness checks passed.');
@@ -62,9 +86,12 @@ describe('Production post-deployment checks', () => {
 			.mockResolvedValueOnce(asset())
 			.mockResolvedValueOnce(new Response(null, { status: 404 }))
 			.mockRejectedValueOnce(new DOMException('Fictional timeout', 'TimeoutError'))
-			.mockResolvedValueOnce(ready());
+			.mockResolvedValueOnce(ready())
+			.mockResolvedValueOnce(signIn())
+			.mockResolvedValueOnce(home())
+			.mockResolvedValueOnce(session());
 		await verifyProductionDeployment(settings, transport);
-		expect(transport.request).toHaveBeenCalledTimes(4);
+		expect(transport.request).toHaveBeenCalledTimes(7);
 		expect(transport.pause.mock.calls).toEqual([[1000], [2000]]);
 	});
 
@@ -82,11 +109,20 @@ describe('Production post-deployment checks', () => {
 	it.each([
 		['static asset', () => new Response(null, { status: 302, headers: { Location: 'https://other.example' } }), 1],
 		['static asset', () => new Response(null, { headers: { 'Content-Type': 'text/html' } }), 1],
+		['static asset', () => new Response(null, { headers: { 'Content-Type': 'image/png' } }), 1],
 		['database readiness', () => ready('b'.repeat(40)), 2],
-		['database readiness', () => new Response(null, { status: 204, headers: { 'X-Campus-Release-SHA': sha } }), 2]
+		['database readiness', () => new Response(null, { status: 204, headers: { 'X-Campus-Release-SHA': sha } }), 2],
+		['sign-in page', () => new Response(null, { headers: { ...privateHeaders, 'Content-Type': 'text/html' } }), 3],
+		['sign-in page', () => signIn("frame-ancestors 'self'"), 3],
+		['sign-in page', () => signIn("default-src 'self'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'"), 3],
+		['anonymous home', () => home('https://other.example/connexion'), 4],
+		['anonymous session', () => new Response(null, { status: 200, headers: privateHeaders }), 5],
+		['anonymous session', () => new Response(null, { status: 401, headers: { 'Cache-Control': 'no-store' } }), 5],
+		['anonymous session', () => new Response(null, { status: 401, headers: { 'X-Robots-Tag': 'noindex' } }), 5]
 	] as const)('rejects an unexpected %s response immediately', async (stage, response, check) => {
 		const transport = setup();
-		if (check === 2) transport.request.mockResolvedValueOnce(asset());
+		for (const fixture of [asset, ready, signIn, home].slice(0, check - 1))
+			transport.request.mockResolvedValueOnce(fixture());
 		transport.request.mockResolvedValueOnce(response());
 		await expect(verifyProductionDeployment(settings, transport)).rejects.toThrow(stage);
 		expect(transport.request).toHaveBeenCalledTimes(check);

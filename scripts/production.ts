@@ -255,17 +255,21 @@ async function main() {
 		await mkdir(dirname(path), { recursive: true });
 		await writeFile(path, JSON.stringify(config, null, '\t') + '\n');
 		console.log('Configuration locale prête : .wrangler/production/wrangler.json');
-	} else if (command === 'secrets') {
+	} else if (command === 'validate-secrets' || command === 'secrets') {
 		// Used only by the production job, after the secret-free build, dry run and current-main check.
-		if (!process.env.RUNNER_TEMP) throw new Error('RUNNER_TEMP est requis pour le fichier éphémère.');
+		if (!process.env.CLOUDFLARE_API_TOKEN?.trim()) throw new Error('CLOUDFLARE_API_TOKEN is required.');
 		const secrets = productionSecrets(process.env);
+		if (command === 'validate-secrets') return;
+		if (!process.env.RUNNER_TEMP) throw new Error('RUNNER_TEMP est requis pour le fichier éphémère.');
 		await writeFile(resolve(process.env.RUNNER_TEMP, 'campus-production-secrets.json'), JSON.stringify(secrets), {
 			mode: 0o600,
 			flag: 'wx'
 		});
 		console.log('Fichier de secrets éphémère prêt ; valeurs non affichées.');
 	} else {
-		throw new Error('Usage : tsx scripts/production.ts <validate-release|check-current-main|prepare|secrets>');
+		throw new Error(
+			'Usage : tsx scripts/production.ts <validate-release|check-current-main|prepare|validate-secrets|secrets>'
+		);
 	}
 }
 
