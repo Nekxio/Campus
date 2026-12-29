@@ -77,6 +77,8 @@ export const finalGradeExportSchema = z
 				});
 		}
 	});
+export const finalGradeExportResponse = z.strictObject({ document: finalGradeExportSchema });
+export const gradeExportError = z.object({ message: z.string() });
 export type FinalGradeExport = z.infer<typeof finalGradeExportSchema>;
 
 type GradeExportSource = Pick<GradeGridData, 'contextId' | 'rubric' | 'students' | 'finalization'>;

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import {
 		assessmentStatusLabels,
 		type CorrectionRecord,
@@ -11,6 +10,7 @@
 	} from '#lib/domain/grading.js';
 	import { formatMark, type CalculatedGrade, type calculateStudent } from '#lib/domain/grade-calculation.js';
 	import type { ResolvedPathname } from '$app/types';
+	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 	import StudentGradeExport from './StudentGradeExport.svelte';
 	let {
 		rubric,
@@ -18,6 +18,7 @@
 		calculation,
 		contextId,
 		correctionHref,
+		finalized,
 		resultLabel
 	}: {
 		rubric: RubricData;
@@ -25,6 +26,7 @@
 		calculation: ReturnType<typeof calculateStudent>;
 		contextId: string;
 		correctionHref: ResolvedPathname;
+		finalized: boolean;
 		resultLabel: (grade: CalculatedGrade) => string;
 	} = $props();
 
@@ -38,13 +40,11 @@
 	};
 </script>
 
-<div class="summary-identity flex flex-col gap-2">
+<div class="summary-identity flex flex-col gap-1">
 	<h2 class="panel-title">
 		{student.name}
 	</h2>
-	<Badge variant={calculation.complete ? 'outline' : 'secondary'} class="self-start"
-		>{calculation.complete ? 'Résultats complets' : 'Résultats en attente'}</Badge
-	>
+	<p class="text-sm text-muted-foreground">{calculation.complete ? 'Résultats complets' : 'Résultats en attente'}</p>
 </div>
 <Button href={correctionHref} class="h-auto min-h-11 w-full whitespace-normal">
 	Ouvrir la correction détaillée<ChevronRightIcon data-icon="inline-end" />
@@ -70,9 +70,20 @@
 			(item) => item.assessmentId === assessment.id
 		)}{@const grade = calculation.assessments[assessment.id]}{@const quizScores = savedQuizScores(assessment, record)}
 		<div class="flex flex-col gap-1 border-b pb-3 last:border-b-0 last:pb-0">
-			<div class="flex flex-wrap items-baseline justify-between gap-2">
-				<h3 class="text-sm font-medium wrap-anywhere">{assessment.title}</h3>
-				<p class="text-sm tabular-nums">{resultLabel(grade)}</p>
+			<div class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+				<h3 class="min-w-0 grow basis-24 text-sm font-medium wrap-anywhere" aria-label={assessment.title}>
+					{#if finalized}{assessment.title}{:else}
+						<Button
+							variant="link"
+							href={correctionHref + '?' + gradingSelectionQuery({ assessmentId: assessment.id })}
+							aria-label={`Ouvrir ${assessment.title} pour ${student.name}`}
+							class="h-auto min-h-11 w-full justify-start gap-1 px-0 text-start wrap-anywhere whitespace-normal"
+						>
+							{assessment.title}<ChevronRightIcon aria-hidden="true" class="size-4 shrink-0" />
+						</Button>
+					{/if}
+				</h3>
+				<p class="min-w-0 text-sm wrap-anywhere tabular-nums">{resultLabel(grade)}</p>
 			</div>
 			<p class="text-xs text-muted-foreground">
 				{assessmentStatusLabels[record?.status ?? 'to_evaluate']}{assessment.purpose === 'formative'
@@ -122,21 +133,12 @@
 </section>
 
 <style>
-	.module-results {
-		padding: 1rem;
-		border-radius: var(--radius);
-	}
-
 	.summary-identity h2 {
-		font: 620 clamp(1.5rem, 2.4vw, 2.3rem)/1.09 var(--font-ui);
-		letter-spacing: -0.03em;
+		font: 650 1.5rem/1.15 var(--font-ui);
+		letter-spacing: -0.025em;
+		overflow-wrap: anywhere;
 	}
 	.module-results {
-		border-block: 1px solid var(--border);
-		padding-block: 0.8rem;
-	}
-	.module-results {
-		background: var(--muted);
-		border: 0;
+		padding-block: 0.25rem;
 	}
 </style>

@@ -22,6 +22,7 @@
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import CopyButton from '#lib/components/shared/CopyButton.svelte';
 	import CorrectionIndex from './CorrectionIndex.svelte';
 	import DetailedCorrectionDraft from './DetailedCorrectionDraft.svelte';
 	let { data }: { data: DetailedCorrectionData } = $props();
@@ -31,15 +32,6 @@
 		student.finalCalculation ? projectStudentGradeExport({ ...data, students: [student] }, student.id) : null
 	);
 	let reloadVersion = $state(0);
-	let copyMessage = $state('');
-	const copyFrozenComment = async () => {
-		try {
-			await navigator.clipboard.writeText(student.comment.content);
-			copyMessage = 'Commentaire copié.';
-		} catch {
-			copyMessage = 'Sélectionnez le commentaire pour le copier.';
-		}
-	};
 	async function reload() {
 		await refreshAll();
 		reloadVersion += 1;
@@ -56,7 +48,7 @@
 					href={resolve('/enseignant/notation') + `?module=${data.rubric.module.id}&contexte=${data.contextId}`}
 					>Retour à la notation</Button
 				>
-				<h1 class="page-title">{student.name}</h1>
+				<h1 class="page-title wrap-anywhere">{student.name}</h1>
 				<p class="text-sm text-muted-foreground">
 					{data.rubric.module.title} · {context?.className} · {context?.academicYear}
 				</p>
@@ -85,9 +77,9 @@
 						})} · Barème révision {data.rubric.module.revision}.
 					</p>
 					<dl>
-						{#each data.rubric.results as result (result.id)}<div class="flex flex-wrap gap-3">
+						{#each data.rubric.results as result (result.id)}<div class="flex flex-wrap gap-3 wrap-anywhere">
 								<dt>{result.title}</dt>
-								<dd class="font-semibold">{formatMark(student.finalCalculation.results[result.id].mark)} /20</dd>
+								<dd class="numeric-result">{formatMark(student.finalCalculation.results[result.id].mark)} /20</dd>
 							</div>{/each}
 					</dl>
 					<details>
@@ -95,7 +87,7 @@
 						<p class="mb-2 text-sm">{gradePolicyLabel(context?.latenessPolicy)}</p>
 						{#each frozenDocument?.sections ?? [] as section, sectionIndex (data.rubric.assessments[sectionIndex].id)}
 							<details class="border-t py-1">
-								<summary class="cursor-pointer py-2 text-sm font-medium"
+								<summary class="min-h-11 cursor-pointer py-3 text-sm font-medium"
 									>{section.title} · {section.mark === null ? 'En attente' : formatMark(section.mark) + ' /20'} · {section.weight}</summary
 								>
 								{#if section.kind === 'project'}<p class="mb-2 text-sm">
@@ -124,8 +116,12 @@
 					{#if student.comment.content}<details>
 							<summary class="cursor-pointer py-3">Commentaire semestriel privé</summary>
 							<p class="mb-2 wrap-anywhere whitespace-pre-wrap">{student.comment.content}</p>
-							<Button type="button" variant="outline" onclick={copyFrozenComment}>Copier le commentaire</Button
-							>{#if copyMessage}<p role="status">{copyMessage}</p>{/if}
+							<CopyButton
+								value={student.comment.content}
+								label="Copier le commentaire"
+								failure="Copie indisponible. Sélectionnez le commentaire pour le copier."
+								variant="outline"
+							/>
 						</details>{/if}
 				{:else}<p>Cet étudiant a rejoint la classe après sa finalisation. Rouvrez la notation pour l’évaluer.</p>{/if}
 			</div>
@@ -178,9 +174,7 @@
 		padding: clamp(1rem, 2vw, 2rem);
 	}
 	.frozen-result > dl {
-		padding: 0.75rem 1rem;
-		background: var(--muted);
-		border-radius: var(--radius-md);
+		padding-block: 0.25rem;
 	}
 	.frozen-result > dl > div {
 		justify-content: space-between;

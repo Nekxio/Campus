@@ -47,6 +47,8 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	const exportPanel = page.getByRole('region', { name: 'Export PDF du module', exact: true });
 	const details = classPdfPanel(page);
 	const trigger = classPdfTrigger(page);
+	const blockers = exportPanel.getByRole('link', { name: '8 corrections pour 4 étudiants', exact: true });
+	await expect(blockers).toBeVisible();
 	await trigger.click();
 	const button = exportPanel.getByRole('button', { name: 'Télécharger le PDF', exact: true });
 	await expect(details.getByRole('button', { name: 'Télécharger le PDF', exact: true })).toBeDisabled();
@@ -59,6 +61,7 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 	await showGradingContext(page);
 	await setGradingFilters(page, { search: 'zzzzzzz', filter: 'complete' });
 	await expect(page.getByRole('status').filter({ hasText: /0 \/ 12 étudiants/ })).toBeVisible();
+	await expect(blockers).toBeVisible();
 	await trigger.click();
 	expect(new URL((await correction.getAttribute('href'))!, page.url()).href).toBe(target);
 	await closeClassPdf(page);
@@ -111,7 +114,10 @@ test('full-class PDF includes all twelve names and results despite filtering, an
 		})
 		.boundingBox();
 	const filteredExportBounds = await exportPanel.boundingBox();
-	expect(filteredExportBounds!.y + filteredExportBounds!.height).toBeLessThanOrEqual(filterBounds!.y);
+	// The module controls move to the left of the roster on wide screens.
+	const above = filteredExportBounds!.y + filteredExportBounds!.height <= filterBounds!.y;
+	const left = filteredExportBounds!.x + filteredExportBounds!.width <= filterBounds!.x;
+	expect(above || left).toBe(true);
 	await expect(exportPanel).toContainText('12/12 étudiants');
 	await trigger.click();
 	await expect(details).toContainText('Toute la classe, même avec une recherche ou un filtre.');

@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { readFormActionCommand, submitWithDelayedReceipt } from './support/form-actions.js';
 import { activate } from './support/auth.js';
-import { showGradingContext, setGradingFilters } from './support/grading.js';
+import { gradingRows, showGradingContext, setGradingFilters } from './support/grading.js';
 import type { BrowserFixture } from './support/process.js';
 
 const openDesk = async (page: Page, app: BrowserFixture, url: string) => {
@@ -27,11 +27,31 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 		'Par étudiant',
 		'Par évaluation'
 	]);
-	await page
-		.getByRole('region', { name: 'Export PDF du module' })
-		.getByRole('link', { name: 'Voir les blocages', exact: true })
-		.click();
+	await expect(page.getByRole('link', { name: 'Ouvrir la soutenance', exact: true })).toHaveAttribute(
+		'href',
+		`/enseignant/notation/${currentContext}/soutenance/${app.ids.oral}`
+	);
+	const pending = gradingRows(page).filter({ hasText: 'Noé Petit' });
+	await expect(pending.getByText('—', { exact: true })).toBeVisible();
+	await expect(pending.getByText('Note absente', { exact: true })).toBeAttached();
+	await expect(pending.getByText('En attente', { exact: true })).toBeVisible();
+	const exportLinks = page.getByRole('region', { name: 'Export PDF du module' }).getByRole('link');
+	await expect(exportLinks).toHaveAccessibleName('7 corrections pour 3 étudiants');
+	const queueHref = (await exportLinks.getAttribute('href'))!;
+	await showGradingContext(page);
+	await page.getByRole('button', { name: 'Finalisation des résultats' }).click();
+	const incompleteDecision = page.getByRole('dialog', { name: 'Finalisation des résultats' });
+	await expect(incompleteDecision.getByRole('button', { name: 'Finaliser la classe' })).toBeDisabled();
+	const resume = incompleteDecision.getByRole('link', { name: 'Voir les corrections en attente' });
+	await expect(resume).toHaveAttribute('href', queueHref);
+	await resume.click();
+	await expect(incompleteDecision).toBeHidden();
+	await expect(page.getByRole('region', { name: 'Blocages de l’export' }).getByRole('link')).toHaveCount(7);
+	await page.goto(grid);
+	await exportLinks.click();
 	const blockers = page.getByRole('region', { name: 'Blocages de l’export' });
+	await expect(exportLinks).toHaveAttribute('aria-current', 'page');
+	await expect(blockers.getByRole('link')).toHaveCount(7);
 	await expect(blockers.getByRole('link').first()).toBeVisible();
 	await blockers.getByRole('link').first().click();
 	await expect(page.getByRole('link', { name: 'Blocage suivant' })).toBeVisible();
@@ -80,7 +100,7 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 	await expect(page).toHaveURL(selection);
 	await expect(page.locator('#selected-student-summary')).toHaveAccessibleName('Bilan de Zoé Dupont');
 	await expect(page.getByRole('searchbox', { name: 'Rechercher un étudiant' })).toHaveValue('o');
-	await expect(page.getByRole('link', { name: 'Voir les blocages' })).toHaveCount(0);
+	await expect(exportLinks).toHaveCount(0);
 	await showGradingContext(page);
 	await page.getByRole('button', { name: 'Finalisation des résultats', exact: true }).click();
 	await page.getByRole('button', { name: 'Finaliser la classe' }).click();

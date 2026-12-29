@@ -1,17 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { refreshAll } from '$app/navigation';
+	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4 } from 'sveltekit-superforms/adapters';
+	import { zod as zod4 } from 'sveltekit-superforms/adapters/zod4';
 	import { gradeDecisionSchema, gradeDecisionReceiptSchema } from '#lib/domain/grade-policy.js';
-	import { gradeExportStatus } from '#lib/domain/grade-export.js';
+	import { blockingCorrectionQueue, gradeExportStatus } from '#lib/domain/grade-export.js';
 	import type { GradeGridData } from '#lib/domain/grading.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
-	let { data }: { data: GradeGridData } = $props();
+	let { data, blockersHref }: { data: GradeGridData; blockersHref: ResolvedPathname } = $props();
+	let open = $state(false);
 	const form = superForm(defaults(zod4(gradeDecisionSchema)), {
 		id: 'grade-decision',
 		dataType: 'json',
@@ -30,6 +32,7 @@
 	let pending = $state(false);
 	let errorMessage = $state('');
 	let message = $state('');
+	const context = $derived(data.rubric?.contexts.find((item) => item.id === data.contextId));
 	const frozen = $derived(data.finalization?.finalizedAt);
 	const title = $derived(frozen ? 'Résultats finalisés' : 'Finalisation des résultats');
 	const status = $derived(gradeExportStatus(data));
@@ -69,7 +72,7 @@
 	};
 </script>
 
-<Sheet.Root>
+<Sheet.Root bind:open>
 	<Sheet.Trigger>
 		{#snippet child({ props })}
 			<Button
@@ -91,12 +94,15 @@
 		<Sheet.Header class="shrink-0 pr-16">
 			<Sheet.Title>{title}</Sheet.Title>
 			<Sheet.Description>
+				<span class="mb-2 block font-medium wrap-anywhere text-foreground"
+					>{data.rubric?.module.title} · {context?.className} · {context?.academicYear}</span
+				>
 				{#if frozen}
 					Arrêtés le {new Date(frozen).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })} avec le barème révision
 					{data.rubric?.module.revision}. Les PDF reprennent ces résultats.
 				{:else}
-					{status.complete} / {status.total} étudiants complets. La finalisation conserve les notes, le barème et la politique
-					de retard de cette classe.
+					Résultats complets pour {status.complete} / {status.total} étudiant{status.total > 1 ? 's' : ''}. La
+					finalisation fige les notes, le barème et la politique de retard de cette classe.
 				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
@@ -112,7 +118,7 @@
 				<p>
 					{command.action === 'reopen'
 						? 'Rouvrir rend la notation modifiable. Les prochains exports utiliseront les corrections et les règles courantes.'
-						: 'Confirmez les résultats de tous les étudiants de cette classe, y compris ceux masqués par le filtre.'}
+						: 'Confirmez les résultats de toute la classe, y compris ceux des étudiants masqués par un filtre.'}
 				</p>
 				<div class="flex flex-wrap gap-2">
 					<Button type="submit" class="min-h-11" disabled={pending}>{pending ? 'Enregistrement…' : 'Confirmer'}</Button
@@ -124,7 +130,16 @@
 						onclick={() => (command = undefined)}>Annuler</Button
 					>
 				</div>
-			{:else}<Button
+			{:else}
+				{#if !frozen && !status.ready}
+					{#if blockingCorrectionQueue(data, status).length}
+						<p>Complétez les évaluations en attente avant de finaliser les résultats de la classe.</p>
+						<Button href={blockersHref} onclick={() => (open = false)}>Voir les corrections en attente</Button>
+					{:else}
+						<p>{status.reason}</p>
+					{/if}
+				{/if}
+				<Button
 					type="button"
 					variant="outline"
 					class="min-h-11 justify-self-start whitespace-normal"

@@ -1,12 +1,10 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
-	import { z } from 'zod';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
+	import RefreshIcon from '@lucide/svelte/icons/refresh-cw';
 	import CheckIcon from '@lucide/svelte/icons/circle-check';
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -18,7 +16,12 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { IsMobile } from '#lib/hooks/is-mobile.svelte.js';
 	import type { GradeGridData } from '#lib/domain/grading.js';
-	import { blockingCorrectionQueue, gradeExportStatus, finalGradeExportSchema } from '#lib/domain/grade-export.js';
+	import {
+		blockingCorrectionQueue,
+		gradeExportStatus,
+		finalGradeExportResponse,
+		gradeExportError
+	} from '#lib/domain/grade-export.js';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
 
 	let {
@@ -49,7 +52,6 @@
 	let failed = $state(false);
 	let errorSummary = $state<HTMLDivElement | null>(null);
 	const focusError = async () => {
-		notify(feedback, 'error');
 		expanded = true;
 		await tick();
 		errorSummary?.focus({ preventScroll: true });
@@ -63,11 +65,9 @@
 	let staleContext = $state<string | null>(null);
 	const needsRefresh = $derived(data.contextId !== null && staleContext === data.contextId);
 	const ready = $derived(status.ready && !needsRefresh);
-	const blockingCorrection = $derived.by(() => {
-		if (needsRefresh) return null;
-		const blockers = blockingCorrectionQueue(data, status);
-		return blockers.find((item) => !item.retake) ?? blockers[0] ?? null;
-	});
+	const blockers = $derived(needsRefresh ? [] : blockingCorrectionQueue(data, status));
+	const blockingCorrection = $derived(blockers.find((item) => !item.retake) ?? blockers[0]);
+	const affectedStudents = $derived(new Set(blockers.map((item) => item.studentId)).size);
 	const currentFeedback = $derived(feedbackContext === data.contextId ? feedback : '');
 	const download = async () => {
 		if (!browser) return;
@@ -86,16 +86,19 @@
 			if (disposed || data.contextId !== contextId) return;
 			if (!response.ok) {
 				if (response.status === 409 || response.status === 404) staleContext = contextId;
-				const parsed = z.object({ message: z.string() }).safeParse(payload);
+				const parsed = gradeExportError.safeParse(payload);
 				problem = parsed.success ? parsed.data.message : 'Export indisponible. Réessayez.';
 				throw new Error(problem);
 			}
-			const { document } = z.strictObject({ document: finalGradeExportSchema }).parse(payload);
+			const { document } = finalGradeExportResponse.parse(payload);
 			if (disposed || data.contextId !== contextId) return;
 			const { downloadGradePdf } = await import('#lib/client/grade-pdf.js');
 			if (disposed || data.contextId !== contextId) return;
 			await downloadGradePdf(document);
-			feedback = `PDF préparé pour les ${document.students.length} étudiants de ${document.className}.`;
+			feedback =
+				document.students.length === 1
+					? `PDF préparé pour l’étudiant de ${document.className}.`
+					: `PDF préparé pour les ${document.students.length} étudiants de ${document.className}.`;
 		} catch {
 			if (disposed || data.contextId !== contextId) return;
 			failed = true;
@@ -110,12 +113,13 @@
 		refreshing = true;
 		const contextId = data.contextId;
 		feedbackContext = contextId;
+		if (!failed) feedback = '';
 		try {
 			await invalidateAll();
 			if (disposed || data.contextId !== contextId) return;
 			staleContext = null;
-			feedback = '';
-			notify('Résultats actualisés.', 'info');
+			failed = false;
+			feedback = 'Résultats actualisés.';
 		} catch {
 			if (disposed || data.contextId !== contextId) return;
 			failed = true;
@@ -127,7 +131,9 @@
 	};
 </script>
 
-<ActionNotice message={failed ? '' : currentFeedback} />
+{#snippet exportFeedback()}
+	<p role="status" class="text-sm wrap-anywhere text-muted-foreground empty:hidden">{!failed ? currentFeedback : ''}</p>
+{/snippet}
 
 {#snippet downloadButton()}
 	<Button
@@ -182,7 +188,9 @@
 
 {#snippet exportStatus()}
 	<DownloadIcon data-icon="inline-start" aria-hidden="true" />
-	<span class="min-w-0 flex-1 wrap-anywhere">PDF de la classe · {status.complete}/{status.total} étudiants</span>
+	<span class="min-w-0 flex-1 wrap-anywhere"
+		>PDF de la classe · {status.complete}/{status.total} étudiant{status.total > 1 ? 's' : ''}</span
+	>
 	<span class="text-xs text-muted-foreground"
 		>{needsRefresh ? 'À actualiser' : ready ? 'Disponible' : 'Indisponible'}</span
 	>
@@ -225,7 +233,7 @@
 						<Sheet.Header class="shrink-0 pr-16">
 							<Sheet.Title>PDF de la classe</Sheet.Title>
 							<Sheet.Description
-								>{status.complete}/{status.total} étudiants avec des résultats complets</Sheet.Description
+								>{status.complete}/{status.total} étudiant{status.total > 1 ? 's' : ''} avec des résultats complets</Sheet.Description
 							>
 						</Sheet.Header>
 						<div class="flex min-h-0 min-w-0 flex-col items-start gap-4 overflow-y-auto overscroll-contain px-6 pb-6">
@@ -235,6 +243,7 @@
 							{@render correctionLink()}
 							{@render exportFailure()}
 							{@render downloadButton()}
+							{@render exportFeedback()}
 						</div>
 					</Sheet.Content>
 				</Sheet.Root>
@@ -244,17 +253,25 @@
 			{:else if blockersHref && blockingCorrection}
 				<Button
 					variant="outline"
-					class="min-h-11"
+					class="min-h-11 wrap-anywhere"
 					href={blockersHref}
-					aria-current={viewingBlockers ? 'page' : undefined}>Voir les blocages</Button
+					aria-current={viewingBlockers ? 'page' : undefined}
 				>
+					{blockers.length} correction{blockers.length > 1 ? 's' : ''} pour
+					{affectedStudents} étudiant{affectedStudents > 1 ? 's' : ''}
+				</Button>
 			{/if}
 			<Button
 				type="button"
-				class="min-h-11"
+				class="min-w-11"
 				variant="ghost"
 				disabled={!hydrated || pending || refreshing}
-				onclick={refresh}>{refreshing ? 'Actualisation…' : 'Actualiser'}</Button
+				aria-label={refreshing ? 'Actualisation…' : 'Actualiser'}
+				title="Actualiser les résultats"
+				onclick={refresh}
+				>{#if refreshing}<Spinner aria-hidden="true" />{:else}<RefreshIcon aria-hidden="true" />{/if}<span
+					class="refresh-label">{refreshing ? 'Actualisation…' : 'Actualiser'}</span
+				></Button
 			>
 			<p id="pdf-scope" class="sr-only">
 				Grille complète de la classe, sans détail des critères ni commentaires privés.
@@ -281,9 +298,15 @@
 		</Alert.Root>
 		{@render exportFailure()}
 	{/if}
+	{#if !expanded}{@render exportFeedback()}{/if}
 </div>
 
 <style>
+	@container workspace (width < 44rem) {
+		.refresh-label {
+			display: none;
+		}
+	}
 	@media (max-width: 39.99rem) {
 		.grade-export:not([data-compact='true']) :global(.export-download) {
 			width: 100%;
