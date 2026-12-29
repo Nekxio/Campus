@@ -17,10 +17,7 @@ const resolveMinimatch = (require: NodeJS.Require) => {
 	return { version: minimatch.version, entries };
 };
 
-describe.each([
-	{ parent: 'eslint', rejectsOverflow: true },
-	{ parent: '@stryker-mutator/core', rejectsOverflow: false }
-])('$parent minimatch distribution', ({ parent, rejectsOverflow }) => {
+describe.each(['eslint', '@stryker-mutator/core'])('%s minimatch distribution', (parent) => {
 	const { entries, version } = resolveMinimatch(createRequire(projectRequire.resolve(parent)));
 	for (const [format, entry] of entries) {
 		const diagnostic = `${parent} resolved minimatch ${version} at ${entry.pathname}. Check with a clean pnpm install --frozen-lockfile.`;
@@ -28,8 +25,7 @@ describe.each([
 			const { Minimatch } = await import(entry.href);
 			const pattern = '**/../a/b/**/../c/d';
 			const expand = () => new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 2 }).set;
-			if (rejectsOverflow) expect(expand, diagnostic).toThrow(RangeError);
-			else expect(expand(), diagnostic).toHaveLength(2);
+			expect(expand, diagnostic).toThrow(RangeError);
 		});
 
 		it(`preserves ordinary matching (${format})`, async () => {

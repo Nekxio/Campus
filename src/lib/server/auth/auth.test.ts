@@ -339,7 +339,9 @@ describe('Passkeys sur invitation', () => {
 					createSession: true
 				})
 			).status
-		).toBe(403);
+		).toBe(400);
+		expect((await client.execute('SELECT count(*) AS count FROM passkey')).rows[0].count).toBe(0);
+		expect((await client.execute('SELECT count(*) AS count FROM session')).rows[0].count).toBe(0);
 		const account = await register();
 		const authOptions = await request('/passkey/generate-authenticate-options');
 		expect(
@@ -348,7 +350,8 @@ describe('Passkeys sur invitation', () => {
 					response: account.authenticator.authenticate(await authOptions.json(), 1, false)
 				})
 			).status
-		).toBe(403);
+		).toBe(400);
+		expect((await client.execute('SELECT count(*) AS count FROM session')).rows[0].count).toBe(1);
 	});
 	it('une même invitation n’active pas deux clés avec deux challenges valides', async () => {
 		const invitation = await invite();
