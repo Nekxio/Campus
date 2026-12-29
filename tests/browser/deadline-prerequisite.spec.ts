@@ -28,7 +28,7 @@ test('deadlines explain their assessment prerequisite and reuse section creation
 		`${app.origin}/enseignant/modules/${moduleId}?classe=${app.ids.currentClass}&contexte=${contextId}&annee=2026-2027`
 	);
 	await readyModuleEditor(page);
-	const selector = page.getByLabel('Section du module', { exact: true });
+	const selector = page.getByLabel('Section du cours', { exact: true });
 	if (await selector.isVisible()) await selector.selectOption('planning');
 	else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
 	const deadlines = page.getByRole('link', {

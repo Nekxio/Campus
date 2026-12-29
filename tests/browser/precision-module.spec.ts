@@ -3,7 +3,7 @@ import { test, expect, readyModuleEditor } from './fixtures.js';
 import { activate } from './support/auth.js';
 
 const openSection = async (page: Page, value: string, label: string) => {
-	const select = page.getByLabel('Section du module', { exact: true });
+	const select = page.getByLabel('Section du cours', { exact: true });
 	if (await select.isVisible()) await select.selectOption(value);
 	else await page.getByRole('tab', { name: label, exact: false }).click();
 };
@@ -32,7 +32,7 @@ test('student content keeps supports and exercises separate and saves the exerci
 	await page.getByLabel('Titre de l’exercice', { exact: true }).last().fill('Exercice fictif conservé');
 	const correction = page.getByRole('textbox', { name: /^Corrigé librement accessible/ }).last();
 	await correction.fill('Correction publique fictive');
-	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 	await expect(page.getByText('Toutes les modifications sont enregistrées.', { exact: true })).toBeVisible();
 	await page.reload();
 	await expect(correction).toHaveValue('Correction publique fictive');

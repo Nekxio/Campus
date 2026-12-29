@@ -10,12 +10,12 @@ export async function readyModuleEditor(page: Page) {
 	if (await full.isVisible()) {
 		await expect(async () => {
 			if (await full.isVisible()) await full.click();
-			await expect(page.getByLabel('Nom du module', { exact: true })).toBeFocused({
+			await expect(page.getByLabel('Nom du cours', { exact: true })).toBeFocused({
 				timeout: 1000
 			});
 		}).toPass({ timeout: 60000 });
 	}
-	const section = page.getByLabel('Section du module', { exact: true });
+	const section = page.getByLabel('Section du cours', { exact: true });
 	if (await section.isVisible()) {
 		await expect(async () => {
 			await section.selectOption('preparation');
@@ -25,7 +25,7 @@ export async function readyModuleEditor(page: Page) {
 		}).toPass({ timeout: 60000 });
 		await expect(async () => {
 			await section.selectOption('information');
-			await expect(page.getByLabel('Nom du module', { exact: true })).toBeVisible({
+			await expect(page.getByLabel('Nom du cours', { exact: true })).toBeVisible({
 				timeout: 1000
 			});
 		}).toPass({ timeout: 60000 });
@@ -38,7 +38,7 @@ export async function readyModuleEditor(page: Page) {
 	}).toPass({ timeout: 60000 });
 	await expect(async () => {
 		await page.getByRole('tab', { name: 'Informations', exact: false }).click();
-		await expect(page.getByLabel('Nom du module', { exact: true })).toBeVisible({
+		await expect(page.getByLabel('Nom du cours', { exact: true })).toBeVisible({
 			timeout: 1000
 		});
 	}).toPass({ timeout: 60000 });

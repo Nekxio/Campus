@@ -72,9 +72,10 @@ function clientDiagnostics(page: Page, app: BrowserFixture, testInfo: TestInfo) 
 }
 
 async function moduleSection(page: Page, value: string, label: string) {
-	const select = page.getByLabel('Section du module', { exact: true });
+	const select = page.getByLabel('Section du cours', { exact: true });
 	if (await select.isVisible()) await select.selectOption(value);
 	else await page.getByRole('tab', { name: label, exact: false }).click();
+	await expect(page).toHaveURL((url) => url.searchParams.get('section') === value);
 }
 
 const listedModuleIds = async (context: BrowserContext, app: BrowserFixture) => {
@@ -90,7 +91,7 @@ const listedModuleIds = async (context: BrowserContext, app: BrowserFixture) => 
 async function lostCreation(page: Page, app: BrowserFixture, name: string) {
 	await page.goto(app.origin + '/enseignant/modules/nouveau');
 	await readyModuleEditor(page);
-	const title = page.getByLabel('Nom du module', { exact: true });
+	const title = page.getByLabel('Nom du cours', { exact: true });
 	await title.fill(name);
 	const commands: { id: string; payload: ModuleDraft }[] = [];
 	const committed = Promise.withResolvers<ModuleDetail>();
@@ -212,7 +213,7 @@ test('module creation recovers a committed lost response before saving later edi
 		const before = new Set(await moduleIds());
 		await page.goto(app.origin + '/enseignant/modules/nouveau');
 		await readyModuleEditor(page);
-		const title = page.getByLabel('Nom du module', { exact: true });
+		const title = page.getByLabel('Nom du cours', { exact: true });
 		const sourceFolder = page.getByLabel('Dossier source local (optionnel)', { exact: true });
 		const references = page.locator('summary').filter({ hasText: 'Dossier et références privées' });
 		await title.fill('Création fictive originale');
@@ -316,14 +317,14 @@ test('module creation recovers a committed lost response before saving later edi
 		await supportUrl.fill('');
 		await moduleSection(page, 'information', 'Informations');
 		diagnostic.phase('explicit invalid save without PATCH');
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+		await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 		await expect(
 			page
 				.locator('[aria-labelledby="module-feedback-title"]')
-				.getByText('Vérifiez les champs indiqués. Vos saisies sont conservées.', { exact: true })
+				.getByText('Vos saisies sont conservées.', { exact: true })
 		).toBeVisible();
 		await expect(page.locator('#module-form')).toHaveAttribute('aria-busy', 'false');
-		await expect(page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first()).toBeEnabled();
+		await expect(page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first()).toBeEnabled();
 		expect(patches).toHaveLength(0);
 		await expect(supportUrl).toHaveValue('');
 		await supportUrl.fill('https://example.test/support');
@@ -334,7 +335,7 @@ test('module creation recovers a committed lost response before saving later edi
 				response.url() === app.origin + '/enseignant/modules/' + saved.id + '?/saveModule' &&
 				response.request().method() === 'POST'
 		);
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+		await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 		expect((await update).status()).toBe(200);
 		expect(patches).toHaveLength(1);
 		expect(patches[0].contexts[0].id).toBe(commands[0].payload.contexts[0].id);
@@ -364,7 +365,7 @@ test('module creation recovers a committed lost response before saving later edi
 				response.url() === app.origin + '/enseignant/modules/' + saved.id + '?/saveModule' &&
 				response.request().method() === 'POST'
 		);
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+		await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 		expect((await conflict).status()).toBe(409);
 		await expect(title).toHaveValue('Texte local après récupération et PATCH');
 		let readFails = true;
@@ -401,14 +402,14 @@ test('draft dirty navigation can be cancelled then confirmed with keyboard acces
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/' + app.ids.module);
 	await readyModuleEditor(page);
-	await page.getByLabel('Nom du module', { exact: true }).fill('Modification fictive non enregistrée');
+	await page.getByLabel('Nom du cours', { exact: true }).fill('Modification fictive non enregistrée');
 	await page.getByRole('button', { name: 'Annuler', exact: true }).click();
 	const dialog = page.getByRole('alertdialog');
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole('button', { name: 'Continuer à modifier', exact: true }).focus();
 	await page.keyboard.press('Enter');
 	await expect(dialog).not.toBeVisible();
-	await expect(page.getByLabel('Nom du module', { exact: true })).toHaveValue('Modification fictive non enregistrée');
+	await expect(page.getByLabel('Nom du cours', { exact: true })).toHaveValue('Modification fictive non enregistrée');
 	await page.getByRole('button', { name: 'Annuler', exact: true }).click();
 	await dialog.getByRole('button', { name: 'Quitter sans enregistrer', exact: true }).click();
 	await expect(page).toHaveURL(app.origin + '/enseignant/modules');

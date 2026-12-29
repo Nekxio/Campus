@@ -3,23 +3,36 @@ import type { Database } from '../db/index.js';
 import { emptyModule } from '../../teaching/types.js';
 
 vi.mock('./database.js', () => ({ withTeacherDatabase: vi.fn() }));
-vi.mock('./service.js', () => ({ listClasses: vi.fn(), getModule: vi.fn(), listDossierAssessments: vi.fn() }));
+vi.mock('./service.js', () => ({ listClasses: vi.fn(), getModule: vi.fn(), getEditorAssociations: vi.fn() }));
 vi.mock('../calendar/lesson-ownership.js', () => ({ getManagedLessons: vi.fn() }));
-vi.mock('./student-views.js', () => ({ getPublishedModulePath: vi.fn() }));
+vi.mock('./publications.js', () => ({ getEditorPublication: vi.fn() }));
 
 import { withTeacherDatabase } from './database.js';
-import { listClasses, getModule, listDossierAssessments } from './service.js';
+import { listClasses, getModule, getEditorAssociations } from './service.js';
 import { getManagedLessons } from '../calendar/lesson-ownership.js';
-import { getPublishedModulePath } from './student-views.js';
+import { getEditorPublication } from './publications.js';
 import { load } from '../../../routes/enseignant/modules/[moduleId]/+page.server.js';
 
 const moduleId = '01000000-0000-4000-8000-000000000001';
+const context = {
+	id: crypto.randomUUID(),
+	classId: crypto.randomUUID(),
+	className: 'B2',
+	academicYear: '2026-2027',
+	archived: false
+};
 const teacher = {
 	user: { id: 'teacher', role: 'teacher' },
 	session: { userId: 'teacher', expiresAt: new Date('2099-01-01') }
 };
+const depends: Parameters<typeof load>[0]['depends'] = vi.fn();
 const event = (locals: unknown = teacher, id = moduleId) =>
-	({ locals, params: { moduleId: id } }) as Parameters<typeof load>[0];
+	({
+		locals,
+		params: { moduleId: id },
+		depends,
+		url: new URL(`https://example.test/?classe=${context.classId}&contexte=${context.id}&annee=${context.academicYear}`)
+	}) as Parameters<typeof load>[0];
 const database = {} as Database;
 
 beforeEach(() => {
@@ -46,11 +59,12 @@ describe('Module page data loading', () => {
 			return value;
 		};
 		vi.mocked(listClasses).mockImplementation(() => delayed([]));
-		const dossierAssessments = [{ id: crypto.randomUUID(), title: 'Dossier S1' }];
-		vi.mocked(listDossierAssessments).mockImplementation(() => delayed(dossierAssessments));
+		const dossierAssessments = [{ id: crypto.randomUUID(), title: 'Dossier S1', contextId: context.id, dueAt: null }];
+		vi.mocked(getEditorAssociations).mockImplementation(() => delayed({ dossierAssessments, planQuizzes: [] }));
 		vi.mocked(getModule).mockImplementation(() => delayed(module));
 		vi.mocked(getManagedLessons).mockImplementation(() => delayed([]));
-		vi.mocked(getPublishedModulePath).mockImplementation(() => delayed('/modules/published'));
+		const publication = { context, publicPath: '/modules/published', continuous: false, changes: 2 };
+		vi.mocked(getEditorPublication).mockImplementation(() => delayed(publication));
 		let completed = false;
 		const loading = Promise.resolve(load(event())).then((data) => {
 			completed = true;
@@ -64,8 +78,15 @@ describe('Module page data loading', () => {
 			module,
 			managedLessons: [],
 			dossierAssessments,
-			publishedPath: '/modules/published'
+			planQuizzes: [],
+			publication
 		});
+		expect(getEditorPublication).toHaveBeenCalledWith(database, moduleId, {
+			classId: context.classId,
+			contextId: context.id,
+			academicYear: context.academicYear
+		});
+		expect(depends).toHaveBeenCalledWith('campus:editor-publication');
 	});
 
 	it.each([

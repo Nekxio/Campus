@@ -36,3 +36,16 @@ it('shifts only requested course material, skipping unavailable dates and keepin
 	expect(previewProgression(steps, lessons, slots, { c: 'cancelled' }).error).toMatch(/indisponible/);
 	expect(previewProgression(steps, lessons, slots, { b: 'one' }).changes).toEqual([]);
 });
+
+it.each(['one', 'three'])('detaches the last deselected exercise when the step is assigned to %s', (target) => {
+	const edited = steps.map((step) => (step.id === 'b' ? { ...step, exerciseIds: [] } : step));
+	const preview = previewProgression(edited, lessons, slots, { b: target }, steps);
+	expect(preview.changes?.map(({ lesson, step, exercises }) => [lesson.id, step?.id, exercises])).toEqual(
+		target === 'one'
+			? [['one', 'b', ['extra']]]
+			: [
+					['one', undefined, ['extra']],
+					['three', 'b', []]
+				]
+	);
+});

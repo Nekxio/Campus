@@ -17,7 +17,7 @@
 	title="Informations"
 	description={moduleId
 		? 'Le titre et la description figurent sur la page étudiante lorsque son partage est actif.'
-		: 'Seul le nom est nécessaire pour créer le cours.'}
+		: undefined}
 />
 <div class="mt-6 min-w-0">
 	<Field.FieldGroup class="min-w-0 gap-6">

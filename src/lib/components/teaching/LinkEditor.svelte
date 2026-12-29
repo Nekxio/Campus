@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
-	import { Separator } from '#lib/components/ui/separator/index.js';
 	import type { ModuleEditorInput } from './module-editor-input.js';
+	import { getCourseRemoval } from './course-removal.js';
 	import EditorFields from './EditorFields.svelte';
 
+	const requestRemoval = getCourseRemoval();
 	let { form, student = false }: { form: SuperForm<ModuleEditorInput, string>; student?: boolean } = $props();
 	// The keyed editor owns one stable Superform instance for its lifetime.
 	const { form: formData } = untrack(() => form);
@@ -28,7 +28,7 @@
 		{ value: 'rubric', label: 'Grille d’évaluation' },
 		{ value: 'resource', label: 'Ressource complémentaire' }
 	];
-	function addLink() {
+	async function addLink() {
 		if (rows.length >= limit) return;
 		const row = { id: crypto.randomUUID(), label: '', url: '' };
 		formData.update((data) =>
@@ -42,6 +42,8 @@
 						}
 					}
 		);
+		await tick();
+		document.getElementById(`${row.id}-label`)?.focus();
 	}
 	function removeLink(id: string) {
 		formData.update((data) =>
@@ -49,6 +51,13 @@
 				? {
 						...data,
 						resources: data.resources.filter((row) => row.id !== id),
+						preparation: {
+							...data.preparation,
+							progression: data.preparation.progression.map((step) => ({
+								...step,
+								resourceIds: step.resourceIds.filter((key) => key !== id)
+							}))
+						},
 						studentContent: {
 							...data.studentContent,
 							exercises: data.studentContent.exercises.map((item) =>
@@ -83,26 +92,10 @@
 	}
 </script>
 
-<Form.Fieldset {form} name={prefix} class={['flex min-w-0 flex-col', rows.length ? 'gap-groups' : 'gap-content']}>
-	<Form.Legend class={student ? 'mb-2 text-lg' : 'mb-2'}
-		>{student ? 'Supports et liens' : 'Références privées'}</Form.Legend
-	>
-	<Form.Description>
-		{student
-			? 'Ajoutez les liens HTTPS des supports choisis. Pour remplacer un document, modifiez son lien puis enregistrez.'
-			: 'Des liens HTTPS vers vos documents de préparation.'}
-	</Form.Description>
-	{#if rows.length === 0}
-		<Empty.Root>
-			<Empty.Header>
-				<Empty.Title>{student ? 'Aucun support lié' : 'Aucune référence privée'}</Empty.Title>
-				<Empty.Description
-					>{student
-						? 'Ajoutez les supports choisis pour ce module.'
-						: 'Ajoutez un lien vers vos documents de préparation si nécessaire.'}</Empty.Description
-				>
-			</Empty.Header>
-		</Empty.Root>
+<Form.Fieldset {form} name={prefix} class="flex min-w-0 flex-col gap-4">
+	<Form.Legend class={student ? 'mb-2 text-lg' : 'mb-2'}>{student ? 'Supports et liens' : 'Liens privés'}</Form.Legend>
+	{#if student && rows.length}
+		<Form.Description>Pour remplacer un support, modifiez son lien.</Form.Description>
 	{/if}
 	{#each rows as row, index (row.id)}
 		<section class="reference-row flex min-w-0 flex-col gap-4" aria-labelledby={`${row.id}-heading`}>
@@ -116,10 +109,21 @@
 					variant="destructive-outline"
 					class="size-11 shrink-0"
 					aria-label={`Retirer ${row.label || 'ce lien'}`}
-					onclick={() => removeLink(row.id)}><TrashIcon aria-hidden="true" /></Button
+					aria-haspopup="dialog"
+					onclick={(event) =>
+						requestRemoval({
+							trigger: event.currentTarget,
+							title: row.label ? `Retirer « ${row.label} » ?` : 'Retirer ce lien ?',
+							description: student
+								? 'Le lien sera aussi retiré des exercices, des dossiers et des groupes de ressources qui l’utilisent.'
+								: 'Ce lien sera retiré de vos références privées. Le document d’origine sera conservé.',
+							privateOnly: !student,
+							returnId: student ? 'add-resource' : 'add-private-reference',
+							remove: () => removeLink(row.id)
+						})}><TrashIcon aria-hidden="true" /></Button
 				>
 			</div>
-			<div class="reference-fields">
+			<div class={['reference-fields', { 'student-fields': student }]}>
 				<EditorFields
 					{form}
 					name={`${prefix}[${index}].label`}
@@ -136,7 +140,6 @@
 					label="Lien HTTPS"
 					type="url"
 					required
-					description="Collez le lien de partage du document choisi."
 					element
 				/>
 				{#if student}<EditorFields
@@ -150,11 +153,16 @@
 					/>{/if}
 			</div>
 		</section>
-		<Separator />
 	{/each}
 	<Form.FieldErrors class="empty:hidden" />
 	<div class="flex flex-wrap items-center gap-3">
-		<Button type="button" variant="outline" class="min-h-11" disabled={rows.length >= limit} onclick={addLink}
+		<Button
+			type="button"
+			variant="outline"
+			class="min-h-11 w-full sm:w-fit"
+			id={student ? 'add-resource' : 'add-private-reference'}
+			disabled={rows.length >= limit}
+			onclick={addLink}
 			><PlusIcon data-icon="inline-start" aria-hidden="true" />{student
 				? 'Ajouter un support'
 				: 'Ajouter une référence'}</Button
@@ -172,15 +180,28 @@
 		gap: 1rem;
 	}
 	.reference-row {
-		padding-block: 0.25rem;
+		container: link-row / inline-size;
 	}
-	@media (min-width: 64rem) {
+	.reference-row + .reference-row {
+		border-top: 1px solid var(--border);
+		padding-top: 1rem;
+	}
+	@container link-row (min-width: 32rem) {
 		.reference-fields {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
 		}
 		.reference-fields :global(> :last-child:nth-child(3)) {
 			grid-column: 1 / -1;
 			max-width: 22rem;
+		}
+	}
+	@container link-row (min-width: 50rem) {
+		.reference-fields.student-fields {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) max-content;
+		}
+		.reference-fields :global(> :last-child:nth-child(3)) {
+			grid-column: auto;
+			max-width: none;
 		}
 	}
 </style>

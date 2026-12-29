@@ -256,6 +256,30 @@ describe('Annual lifecycle', () => {
 			className: 'Fictional second class',
 			academicYear: '2026-2027'
 		});
+		const step = {
+			id: crypto.randomUUID(),
+			title: 'Future workshop',
+			exerciseIds: [],
+			resourceIds: [],
+			quizLineIds: []
+		};
+		const lessonId = crypto.randomUUID();
+		const preparation = { framing: '', nextSteps: '', sourceLinks: [] };
+		await db
+			.update(t.modules)
+			.set({ preparation: { ...preparation, progression: [step] } })
+			.where(eq(t.modules.id, ids.module));
+		await db.insert(t.lessons).values({
+			id: lessonId,
+			contextId: ids.currentContext,
+			title: 'Original workshop',
+			startsAt: new Date('2026-11-01T10:00:00Z'),
+			endsAt: new Date('2026-11-01T11:00:00Z')
+		});
+		await db
+			.update(t.teachingContexts)
+			.set({ preparation: { ...preparation, lessonSteps: { [lessonId]: step.id } } })
+			.where(eq(t.teachingContexts.id, ids.currentContext));
 		const command = await action('purge');
 		command.nextAcademicYear = '2027-2028';
 		command.moduleChoices!.find(({ moduleId }) => moduleId === ids.module)!.decision = 'continue';
@@ -264,7 +288,17 @@ describe('Annual lifecycle', () => {
 		const receipt = await decideAnnualYear(measured, ids.teacher, command);
 		expect(Number(/desc="(\d+) calls"/.exec(timing.header())?.[1])).toBeLessThanOrEqual(34);
 		expect(await decideAnnualYear(measured, ids.teacher, command)).toEqual(receipt);
-		expect((await getModule(db, ids.module)).contexts[0]).toMatchObject({ lessons: [] });
+		const next = await getModule(db, ids.module);
+		expect(next.contexts[0]).toMatchObject({ lessons: [] });
+		expect(next.preparation.progression).toEqual([step]);
+		expect(
+			(await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.id, next.contexts[0].id)))[0].preparation
+				.lessonSteps
+		).toBeUndefined();
+		expect(
+			(await db.select().from(t.teachingContexts).where(eq(t.teachingContexts.id, ids.currentContext)))[0].preparation
+				.lessonSteps
+		).toEqual({ [lessonId]: step.id });
 		expect((await getModule(db, ids.secondModule)).paused).toBe(true);
 	});
 

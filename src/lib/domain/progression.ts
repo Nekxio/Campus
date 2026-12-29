@@ -6,13 +6,15 @@ export function previewProgression(
 	steps: PlanStep[],
 	lessons: LessonDraft[],
 	available: string[],
-	choices: Record<string, string>
+	choices: Record<string, string>,
+	previousSteps = steps
 ) {
 	const slots = new Set(available);
 	const current = new Map(lessons.map((l) => [l.stepId, l.id]));
 	const targets = new Map<string, PlanStep>();
 	const moved = new Set<string>();
 	const removedExercises = new Set<string>();
+	const previousExercisesByStep = new Map(previousSteps.map((step) => [step.id, new Set(step.exerciseIds)]));
 	for (const step of steps) {
 		const before = current.get(step.id) ?? '';
 		const after = choices[step.id] ?? before;
@@ -30,7 +32,9 @@ export function previewProgression(
 	for (const lesson of lessons) {
 		const step = targets.get(lesson.id);
 		const ids = lesson.exerciseIds ?? [];
-		const exercises = ids.filter((id) => !removedExercises.has(id));
+		const previousStep =
+			lesson.stepId && moved.has(lesson.stepId) ? previousExercisesByStep.get(lesson.stepId) : undefined;
+		const exercises = ids.filter((id) => !removedExercises.has(id) && !previousStep?.has(id));
 		if (step && moved.has(step.id)) exercises.push(...step.exerciseIds);
 		if (
 			step?.id === (lesson.stepId ?? undefined) &&

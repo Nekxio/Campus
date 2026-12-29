@@ -134,6 +134,11 @@ export const publicationDecisionSchema = z.strictObject({
 	confirm: z.literal(true)
 });
 export type PublicationDecision = z.infer<typeof publicationDecisionSchema>;
+// Pausing updates is an editor choice. Existing remote grants still cover only publish and unpublish.
+export const editorPublicationDecisionSchema = publicationDecisionSchema.extend({
+	action: z.enum(['publish', 'unpublish', 'pause'])
+});
+export type EditorPublicationDecision = z.infer<typeof editorPublicationDecisionSchema>;
 export const publicationReceiptSchema = z.strictObject({
 	requestId: idSchema,
 	contextId: idSchema,
