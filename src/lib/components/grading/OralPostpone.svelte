@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4 } from 'sveltekit-superforms/adapters';
+	import { zod as zod4 } from 'sveltekit-superforms/adapters/zod4';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';

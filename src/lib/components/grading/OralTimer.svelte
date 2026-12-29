@@ -54,7 +54,13 @@
 				>{/if}
 		</div>
 	</div>
-	<Button type="button" variant="outline" class="min-h-11" disabled={!ready} onclick={toggle}>
+	<Button
+		type="button"
+		variant="outline"
+		class="h-auto min-h-11 max-w-full grow basis-36 whitespace-normal"
+		disabled={!ready}
+		onclick={toggle}
+	>
 		{runningSince !== null ? 'Mettre en pause' : started ? 'Reprendre' : 'Démarrer'}
 	</Button>
 	<details class="min-w-0 text-sm">

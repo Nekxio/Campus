@@ -1,9 +1,10 @@
 <script lang="ts">
+	import CalendarIcon from '@lucide/svelte/icons/calendar-days';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import type { ResolvedPathname } from '$app/types';
 	import { onMount, tick, untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { z } from 'zod';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -337,8 +338,9 @@
 				type="button"
 				variant="outline"
 				disabled={!hydrated}
-				class="h-auto min-h-11 w-full justify-start text-start whitespace-normal"
-				>Planning indicatif{#if dirty}<span class="text-sm font-normal text-muted-foreground">Brouillon modifié</span
+				class="h-auto min-h-11 max-w-full justify-start text-start whitespace-normal"
+				><CalendarIcon data-icon="inline-start" aria-hidden="true" />Planning indicatif{#if dirty}<span
+						class="text-sm font-normal text-muted-foreground">Brouillon modifié</span
 					>{/if}</Button
 			>
 		{/snippet}
@@ -351,9 +353,7 @@
 	>
 		<Sheet.Header class="shrink-0 pr-16">
 			<Sheet.Title>Planning indicatif</Sheet.Title>
-			<Sheet.Description>
-				Planning privé à l’heure de Paris. Évaluez les étudiants dans l’ordre de votre choix.
-			</Sheet.Description>
+			<Sheet.Description>Horaires privés, à l’heure de Paris. L’ordre de passage reste libre.</Sheet.Description>
 		</Sheet.Header>
 		<div class="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain border-t px-4 py-4 sm:px-6">
 			{#if status}<p role="status" class="text-sm">{status}</p>{/if}
@@ -422,7 +422,7 @@
 						<Button
 							type="submit"
 							disabled={pending || conflict || (!dirty && !retry)}
-							class="h-auto min-h-11 whitespace-normal"
+							class="h-auto min-h-11 grow whitespace-normal"
 							>{pending && !conflict
 								? 'Enregistrement…'
 								: retry

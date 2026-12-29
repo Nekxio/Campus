@@ -136,6 +136,17 @@ test('grades a freely chosen pair, preserves an invalid draft and zero, then res
 				f.academicYear
 		);
 		await page.getByRole('link', { name: 'Oral de projet', exact: true }).click();
+		const search = page.locator('#oral-search');
+		const alix = page.getByRole('checkbox', { name: 'Alix', exact: true });
+		await expect(alix).toBeEnabled();
+		await alix.check();
+		await search.fill('Noé');
+		await expect(page.getByText('1 hors recherche', { exact: false })).toContainText('Alix');
+		await page.getByRole('button', { name: 'Effacer la sélection' }).click();
+		await expect(search).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Ouvrir le passage' })).toBeDisabled();
+		await search.fill('');
+		await expect(alix).not.toBeChecked();
 		const choose = async (names: string[]) => {
 			for (const name of names) {
 				const member = page.getByRole('checkbox', { name, exact: true });

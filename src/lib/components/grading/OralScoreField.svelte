@@ -65,7 +65,7 @@
 							disabled={disabled || absent}
 							aria-required={(required && !absent) || undefined}
 							aria-invalid={(!absent && errors.length > 0) || undefined}
-							class="h-11 w-16 px-1 text-center text-base tabular-nums"
+							class="h-11 w-16 px-2 text-end text-base tabular-nums"
 							oninput={(event) => update(event.currentTarget.value)}
 							onblur={() => form.validate(path, { update: 'errors' })}
 						/>

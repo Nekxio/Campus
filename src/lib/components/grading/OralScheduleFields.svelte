@@ -98,7 +98,7 @@
 						/>
 					{/snippet}
 				</Form.Control>
-				<Form.Description>Heure de Paris.</Form.Description>
+
 				<Form.FieldErrors />
 			</Form.Field>
 			<Button
@@ -143,7 +143,9 @@
 																checked ? [...ids, student.id] : ids.filter((id) => id !== student.id)
 															)}
 													/>
-													<Form.Label class="cursor-pointer py-2 wrap-anywhere">{student.name}</Form.Label>
+													<Form.Label class="min-h-11 min-w-0 grow cursor-pointer py-2 wrap-anywhere"
+														>{student.name}</Form.Label
+													>
 												</div>
 											{/snippet}
 										</Form.Control>

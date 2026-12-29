@@ -5,7 +5,7 @@
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -396,7 +396,7 @@
 		<OralScoring data={source} {form} disabled={locked} />
 	</form>
 	<section class="summary min-w-0" aria-labelledby="oral-summary-heading">
-		<div class="min-w-0">
+		<div class={['min-w-0', { 'sr-only': !pending && !acknowledged && !changed.length }]}>
 			<h3 id="oral-summary-heading" class="text-base font-semibold">Bilan du passage</h3>
 			<div class="text-sm wrap-anywhere text-muted-foreground" role="status">
 				{#if pending}<p>Opération en cours…</p>
@@ -406,7 +406,7 @@
 					{#if outcomes.drafts.length}<p>À reprendre · {outcomes.drafts.join(', ')}</p>{/if}
 					{#if outcomes.absent.length}<p>Absence à enregistrer · {outcomes.absent.join(', ')}</p>{/if}
 					{#if outcomes.updated.length}<p>Fiche mise à jour, statut conservé · {outcomes.updated.join(', ')}</p>{/if}
-				{:else}<p>Aucune modification en attente.</p>{/if}
+				{/if}
 			</div>
 		</div>
 		{#if order.slot && !order.slot.postponed}
@@ -470,7 +470,7 @@
 		align-items: center;
 	}
 	.passage-heading h2 {
-		font: 650 clamp(1.8rem, 3.2vw, 3rem)/1.07 var(--font-ui);
+		font: 650 clamp(1.8rem, 3.2vw, 3rem)/1.07 var(--font-display);
 		letter-spacing: -0.034em;
 		margin: 0.2rem 0 0.4rem;
 	}
@@ -491,7 +491,7 @@
 	}
 	.summary {
 		grid-area: summary;
-		padding: 1rem;
+		padding-block: 0.85rem;
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
@@ -520,13 +520,15 @@
 	}
 	@container assessment-live (min-width: 53rem) {
 		.passage {
-			grid-template-columns: minmax(0, 2.4fr) minmax(15rem, 0.8fr);
+			grid-template-columns: minmax(0, 1fr) minmax(16rem, 32%);
 			grid-template-areas: 'heading heading' 'scoring summary';
-			gap: 1.2rem clamp(1.5rem, 4vw, 4rem);
+			gap: 1.25rem;
 		}
 		.summary {
-			position: sticky;
-			top: 5rem;
+			@media (min-height: 36rem) {
+				position: sticky;
+				top: calc(var(--workspace-band-height) + 1rem);
+			}
 		}
 	}
 	@media (min-width: 80rem) and (min-height: 40rem) and (pointer: fine) {
@@ -543,28 +545,18 @@
 			overscroll-behavior: contain;
 			scrollbar-width: thin;
 		}
-		.scoring-panel {
-			align-self: stretch;
-		}
 		.summary {
 			position: static;
 		}
 	}
 	.passage-heading {
-		padding: 1rem clamp(1rem, 2vw, 1.9rem);
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
+		padding-block-start: 0.75rem;
+		border-block-start: 1px solid var(--border);
 	}
 	.scoring-panel {
 		padding: 0.85rem clamp(0.8rem, 2vw, 1.5rem);
 		border: 1px solid var(--border);
 		background: var(--card);
 		border-radius: var(--radius-lg);
-	}
-	.summary {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		background: var(--muted);
 	}
 </style>
