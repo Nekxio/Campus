@@ -43,6 +43,7 @@ export type LessonDraft = {
 	recap: string;
 	toDo: string;
 	exerciseIds?: string[];
+	stepId?: string | null;
 };
 export type ContextDraft = {
 	id: string;

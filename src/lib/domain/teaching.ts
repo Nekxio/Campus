@@ -66,6 +66,7 @@ const lessonSchema = z
 		endsAt: z.iso.datetime({ offset: true }),
 		recap: z.string().max(10000).default(''),
 		toDo: z.string().max(10000).default(''),
+		stepId: idSchema.nullish(),
 		exerciseIds: exerciseIdsSchema.optional()
 	})
 	.refine((lesson) => Date.parse(lesson.endsAt) > Date.parse(lesson.startsAt), {
@@ -106,6 +107,17 @@ const checkModuleIdentities = (
 export const moduleFieldsSchema = moduleFields.superRefine(checkModuleIdentities);
 export const moduleDraftSchema = moduleFieldsSchema.superRefine((value, ctx) => {
 	checkResourceReferences(value.studentContent, value.resources, ctx);
+	const steps = value.preparation.progression ?? [];
+	checkLessonExercises(value.studentContent, steps, ['preparation', 'progression'], ctx);
+	const resources = new Set(value.resources.map((r) => r.id));
+	for (const [index, entry] of steps.entries()) {
+		if (entry.resourceIds.some((id) => !resources.has(id)))
+			ctx.addIssue({
+				code: 'custom',
+				path: ['preparation', 'progression', index, 'resourceIds'],
+				message: 'Retirez de la progression les liens supprimés du cours.'
+			});
+	}
 	checkCourseReferences(value.studentContent, ctx);
 	checkLessonSemesters(
 		value.studentContent,
@@ -114,6 +126,13 @@ export const moduleDraftSchema = moduleFieldsSchema.superRefine((value, ctx) => 
 	);
 	for (const [index, context] of value.contexts.entries()) {
 		checkLessonExercises(value.studentContent, context.lessons, ['contexts', index, 'lessons'], ctx);
+		const assigned = context.lessons.flatMap((l) => (l.stepId ? [l.stepId] : []));
+		if (new Set(assigned).size !== assigned.length || assigned.some((id) => !steps.some((s) => s.id === id)))
+			ctx.addIssue({
+				code: 'custom',
+				path: ['contexts', index, 'lessons'],
+				message: 'Associez chaque séance de la progression à un seul créneau de cette classe.'
+			});
 	}
 });
 // Older full-form clients can omit associations; their merged references are validated in the write transaction.
