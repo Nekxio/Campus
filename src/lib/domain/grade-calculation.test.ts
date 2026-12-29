@@ -1,3 +1,4 @@
+import { assessmentFeedback } from '../grading/assessment-feedback.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	calendarLateness,
@@ -37,6 +38,28 @@ describe('Rubrics and precise grade calculations', () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
 		vi.resetModules();
+	});
+	it('exports only saved, complete assessment criteria, keeps earned zeroes and applies the same late policy', () => {
+		const item = assessment('Projet', 10, 'project');
+		item.lines[0].description = 'Tester le parcours au clavier.';
+		const record = {
+			...correction(item, 0),
+			submissionUrl: 'https://example.test/PRIVATE',
+			submittedAt: '2026-10-12T10:00:00Z'
+		};
+		const output = assessmentFeedback(item, record);
+		expect(output).toContain('Projet · 0/10');
+		expect(output).toContain('Tester le parcours au clavier.');
+		expect(output).not.toContain('PRIVATE');
+		expect(assessmentFeedback(item, correction(item, null))).toBeNull();
+		expect(assessmentFeedback(item, { ...record, status: 'absent_unjustified' })).toBeNull();
+		expect(assessmentFeedback(item, { ...record, latenessDecision: 'refused' })).toBeNull();
+		expect(assessmentFeedback(item, { ...record, needsReview: true })).toBeNull();
+		expect(assessmentFeedback(item, { ...record, assessmentId: crypto.randomUUID() })).toBeNull();
+		const full = assessmentFeedback(item, { ...record, scores: correction(item, 10).scores }, '2026-10-11T09:00:00Z');
+		expect(full).toContain('Projet · 19,0/20');
+		expect(full).toContain('Critères entièrement validés');
+		expect(full).toContain('Avant pénalité de retard · 20,0/20');
 	});
 	it('applies the selected annual regime on Paris calendar days while preserving decisions and blank scores', () => {
 		const project = assessment('Project', 20, 'project');
