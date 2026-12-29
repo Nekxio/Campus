@@ -15,11 +15,15 @@
 		aspect-ratio: 1;
 		background: url('../../assets/teaching-objects.webp') no-repeat 0 0 / 200% 200%;
 	}
+	.teaching-object[data-kind='course'] {
+		filter: hue-rotate(235deg) saturate(1.5);
+	}
 	.teaching-object[data-kind='reference'] {
 		background-position: 100% 0;
 	}
 	.teaching-object[data-kind='class'] {
 		background-position: 0 100%;
+		filter: hue-rotate(46deg) saturate(1.35);
 	}
 	.teaching-object[data-kind='quiz'] {
 		background-position: 100% 100%;

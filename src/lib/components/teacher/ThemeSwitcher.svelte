@@ -14,9 +14,9 @@
 		{ value: 'system', label: 'Système', accessibleLabel: 'Thème système', icon: MonitorIcon }
 	] as const;
 	const accents = [
-		{ value: 'coral', label: 'Corail' },
-		{ value: 'blue', label: 'Bleu' },
-		{ value: 'sage', label: 'Vert' },
+		{ value: 'coral', label: 'Indigo' },
+		{ value: 'blue', label: 'Azur' },
+		{ value: 'sage', label: 'Fuchsia' },
 		{ value: 'violet', label: 'Violet' }
 	] as const;
 	const selectedAccent = $derived(accents.find((accent) => accent.value === theme.current) ?? accents[0]);
@@ -49,20 +49,25 @@
 		>
 			{#if mode.current === 'dark'}<MoonIcon aria-hidden="true" />{:else}<SunIcon aria-hidden="true" />{/if}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content side="bottom" align="end" class="min-w-52">
+		<DropdownMenu.Content side="bottom" align="end" class="w-52">
 			<DropdownMenu.RadioGroup
 				aria-label="Thème de l’interface"
 				bind:value={() => userPrefersMode.current, changeTheme}
 			>
 				{#each themes as theme (theme.value)}
-					<DropdownMenu.RadioItem value={theme.value} aria-label={theme.accessibleLabel} class="min-h-11" closeOnSelect>
+					<DropdownMenu.RadioItem
+						value={theme.value}
+						aria-label={theme.accessibleLabel}
+						class="min-h-11 gap-2 pl-2"
+						closeOnSelect
+					>
 						<theme.icon aria-hidden="true" />{theme.label}
 					</DropdownMenu.RadioItem>
 				{/each}
 			</DropdownMenu.RadioGroup>
 			<DropdownMenu.Separator />
-			<DropdownMenu.Label class="flex items-center justify-between gap-2 py-2">
-				Couleur d’accent <span class="text-popover-foreground" aria-hidden="true">{selectedAccent.label}</span>
+			<DropdownMenu.Label aria-hidden="true" class="flex flex-wrap items-center justify-between gap-2 py-2">
+				Couleur d’accent <span class="text-popover-foreground">{selectedAccent.label}</span>
 			</DropdownMenu.Label>
 			<DropdownMenu.RadioGroup
 				class="grid grid-cols-4"
@@ -75,7 +80,7 @@
 						aria-label={accent.label}
 						title={accent.label}
 						textValue={accent.label}
-						class="min-h-11 min-w-11 justify-center p-0 [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden"
+						class="min-h-11 min-w-[44px] justify-center p-0 [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden"
 						onkeydown={moveBetweenAccents}
 						closeOnSelect
 					>
