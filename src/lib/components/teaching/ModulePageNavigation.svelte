@@ -110,7 +110,7 @@
 
 <div class="module-page-navigation">
 	{@render children()}
-	<nav aria-label="Pages du module" class="module-page-links">
+	<nav aria-label="Pages du cours" class="module-page-links">
 		{#each pages as item (item.id)}
 			<a
 				href={disabled ? undefined : item.href}
@@ -129,26 +129,36 @@
 						{...props}
 						variant="outline"
 						{disabled}
-						class="w-full justify-between"
-						aria-label="Changer de page du module"
+						class="min-h-11 w-full justify-between"
+						aria-label={`Pages du cours · ${current.label}`}
 					>
-						<span class="flex items-center gap-2"><current.icon data-icon="inline-start" />{current.label}</span>
+						<span class="flex items-center gap-2"><LayoutListIcon data-icon="inline-start" />Pages du cours</span>
 						<ChevronDownIcon data-icon="inline-end" />
 					</Button>
 				{/snippet}
 			</Sheet.Trigger>
-			<Sheet.Content side="bottom" class="max-h-[85dvh] overflow-y-auto">
+			<Sheet.Content
+				side="bottom"
+				class="max-h-[85dvh] overflow-y-auto"
+				onCloseAutoFocus={(event) => {
+					const currentLink = document.querySelector<HTMLElement>('.module-page-links [aria-current]');
+					if (currentLink?.getClientRects().length) {
+						event.preventDefault();
+						currentLink.focus();
+					}
+				}}
+			>
 				<Sheet.Header>
-					<Sheet.Title>Pages du module</Sheet.Title>
+					<Sheet.Title>Pages du cours</Sheet.Title>
 					<Sheet.Description>{moduleTitle}</Sheet.Description>
 				</Sheet.Header>
-				<nav aria-label="Pages du module" class="module-page-choices">
+				<nav aria-label="Pages du cours" class="module-page-choices">
 					{#each pages as item (item.id)}
 						<Button
 							href={item.href}
 							{disabled}
 							variant={item.id === currentPage ? 'secondary' : 'ghost'}
-							class="w-full justify-start"
+							class="min-h-12 w-full justify-start"
 							aria-current={item.id === currentPage ? 'page' : undefined}
 							onclick={choosePage}
 						>
@@ -168,40 +178,50 @@
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
-		gap: clamp(0.65rem, 1.8vw, 1.35rem);
+		container: module-nav / inline-size;
+		gap: 1rem;
 	}
 	.module-page-links {
 		display: flex;
 		min-width: 0;
 		flex-wrap: wrap;
-		gap: 0 clamp(0.55rem, 2vw, 2.1rem);
-		border-top: 1px solid var(--border);
+		gap: 0 clamp(0.25rem, 1.8cqi, 1.5rem);
 		border-bottom: 1px solid var(--border);
 	}
 	.module-page-links a {
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		gap: 0.45rem;
-		padding: 0.45rem 0.15rem;
-		font-size: 0.86rem;
+		min-width: 44px;
+		gap: 0.5rem;
+		padding: 0.5rem 0.25rem;
+		border-bottom: 3px solid transparent;
+		font-size: 0.875rem;
+		font-weight: 500;
 		color: var(--muted-foreground);
-		text-underline-offset: 0.36rem;
+		transition: color var(--motion-fast) var(--ease-work);
 	}
 	.module-page-links a[aria-current='page'] {
-		color: var(--foreground);
+		color: var(--primary);
+		border-color: currentColor;
 		font-weight: 650;
-		box-shadow: inset 0 -3px var(--primary);
 	}
-	.module-page-links a:hover:not([aria-disabled='true']) {
+	.module-page-links a:hover:not([aria-disabled='true'], [aria-current]) {
 		color: var(--foreground);
-		text-decoration: underline;
+		border-color: var(--control-border);
 	}
 	.module-page-links a[aria-disabled='true'] {
 		opacity: 0.55;
 	}
 	.module-page-links :global(svg) {
-		display: none;
+		width: 1.125rem;
+		height: 1.125rem;
+		stroke-width: 1.85;
+	}
+	@container module-nav (width < 51rem) {
+		.module-page-links :global(svg) {
+			display: none;
+		}
 	}
 	.module-page-mobile {
 		display: none;
@@ -217,8 +237,6 @@
 		}
 		.module-page-mobile {
 			display: block;
-			border-top: 1px solid var(--border);
-			padding-top: 0.6rem;
 		}
 	}
 </style>
