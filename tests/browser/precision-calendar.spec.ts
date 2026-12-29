@@ -34,6 +34,18 @@ test('the calendar shows the next lesson, browses real month data and handles ye
 				},
 				{
 					contextId: app.ids.currentContext,
+					title: 'Matinée de projet',
+					startsAt: new Date('2026-11-18T08:00:00Z'),
+					endsAt: new Date('2026-11-18T10:00:00Z')
+				},
+				{
+					contextId: app.ids.publicationContext,
+					title: 'Atelier de présentation',
+					startsAt: new Date('2026-11-18T14:00:00Z'),
+					endsAt: new Date('2026-11-18T15:00:00Z')
+				},
+				{
+					contextId: app.ids.currentContext,
 					title: 'Séance du nouvel an à Paris',
 					startsAt: new Date('2026-12-31T23:30:00Z'),
 					endsAt: new Date('2027-01-01T01:00:00Z')
@@ -83,7 +95,7 @@ return withTeacherDatabase(locals, (db) => getHomeData(db, now, validTeachingMon
 		await expect(calendars).toHaveCount(1, { timeout: 5000 });
 		await expect(calendars.getByRole('button', { name: 'Mois précédent', exact: true })).toBeVisible();
 		await initial.setViewportSize({ width: 390, height: 844 });
-		const summary = initial.locator('summary').filter({ hasText: 'Afficher le calendrier du mois' });
+		const summary = initial.locator('summary').filter({ hasText: 'Calendrier du mois' });
 		await expect(calendars.getByRole('grid')).toHaveCount(0);
 		await summary.focus();
 		await summary.press('Enter');
@@ -121,6 +133,16 @@ return withTeacherDatabase(locals, (db) => getHomeData(db, now, validTeachingMon
 	await expect(calendar.getByText('novembre 2026', { exact: true })).toBeVisible();
 	await expect(calendar.getByText('lundi 2 novembre 2026, séance planifiée', { exact: true })).toBeVisible();
 	await expect(calendar.getByText('dimanche 15 novembre 2026, séance planifiée', { exact: true })).toBeVisible();
+	const pair = calendar.getByRole('button', { name: /18 novembre 2026, 2 séances planifiées/ });
+	const markers = pair.locator('.lesson-dot');
+	await expect(markers).toHaveCount(2);
+	expect(await markers.first().getAttribute('data-course')).not.toBe(await markers.last().getAttribute('data-course'));
+	await expect(calendar.getByRole('list', { name: 'Cours du mois' }).getByRole('listitem')).toHaveCount(2);
+	await pair.click();
+	await expect(calendar.getByRole('link')).toHaveCount(2);
+	await expect(calendar.getByRole('link').first()).toContainText('Matinée de projet');
+	await expect(calendar.getByRole('link').last()).toContainText('Atelier de présentation');
+	await pair.click();
 	const previous = calendar.getByRole('button', { name: 'Mois précédent', exact: true });
 	await previous.focus();
 	await page.keyboard.press('Enter');
@@ -148,6 +170,10 @@ return withTeacherDatabase(locals, (db) => getHomeData(db, now, validTeachingMon
 	await expect(calendar.getByText('janvier 2029', { exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Aucune séance à venir', exact: true })).toBeVisible();
 	await expect(calendar.getByText('Aucune séance planifiée pour ce mois.', { exact: true })).toBeVisible();
+	const currentMonth = calendar.getByRole('button', { name: 'Mois en cours', exact: true });
+	await currentMonth.press('Enter');
+	await expect(currentMonth).toBeHidden();
+	await expect(calendar.getByRole('button', { name: 'Mois précédent', exact: true })).toBeFocused();
 	for (const width of info.project.name === 'mobile' ? [375, 390] : [1280, 1728]) {
 		await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
 		for (const colorScheme of ['light', 'dark'] as const) {

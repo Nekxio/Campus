@@ -115,6 +115,53 @@ const modules = $derived(modulesByState[page.url.searchParams.get('state') ?? 'o
 const intervention = (page: Page) => page.getByRole('region', { name: 'Prochaine séance' });
 const month = (page: Page) => page.locator('.calendar-disclosure:has(> summary:visible)');
 
+test('home uses a temporary rail when enlarged text leaves too little room', async ({ page, app }) => {
+	await activate(page, app);
+	const toggle = page.locator('#sidebar-toggle');
+	const preference = () => page.evaluate(async () => (await cookieStore.get('sidebar_state'))?.value);
+	const initial = await preference();
+	await page.setViewportSize({ width: 768, height: 900 });
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await page.locator('html').evaluate((root) => (root.style.fontSize = '32px'));
+	for (const width of [768, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		await expect(month(page).locator('summary')).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Mon atelier' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Créer un cours', exact: true })).toBeInViewport();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+	}
+	const account = page.getByRole('button', { name: /Menu utilisateur de/ });
+	await account.press('Enter');
+	await expect(page.getByRole('menuitem', { name: 'Applications connectées' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(account).toBeFocused();
+	await page
+		.getByRole('navigation', { name: 'Navigation principale' })
+		.getByRole('link', { name: 'Mes cours' })
+		.click();
+	await expect(page).toHaveURL(app.origin + '/enseignant/modules');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await page.goBack();
+	await expect(page).toHaveURL(app.origin + '/');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await page.locator('html').evaluate((root) => root.style.removeProperty('font-size'));
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	expect(await preference()).toBe(initial);
+	await page.keyboard.down('Control');
+	await page.keyboard.down('b');
+	await page.keyboard.down('b');
+	await page.keyboard.up('b');
+	await page.keyboard.up('Control');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await page.locator('html').evaluate((root) => (root.style.fontSize = '32px'));
+	await expect(month(page).locator('summary')).toBeVisible();
+	await page.locator('html').evaluate((root) => root.style.removeProperty('font-size'));
+	await expect(month(page).locator('summary')).toBeHidden();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	expect(await preference()).toBe('false');
+});
+
 async function visibleKeyboardFocus(control: Locator) {
 	await expect(control).toBeFocused();
 	const focus = await control.evaluate((element) => {
@@ -176,6 +223,7 @@ test('home calendar, search and destinations retain keyboard and touch access @m
 	const reset = page.getByRole('button', { name: 'Réinitialiser la recherche', exact: true });
 	await reset.focus();
 	await page.keyboard.press('Enter');
+	await visibleKeyboardFocus(search);
 	await expect(search).toHaveValue('');
 	await expect(page.getByRole('status')).toHaveText('1 cours affiché sur 1');
 	await search.fill('  DESIGN  ');
@@ -186,6 +234,13 @@ test('home calendar, search and destinations retain keyboard and touch access @m
 		exact: true
 	});
 	await expect(preparation).toHaveAttribute('href', `/enseignant/modules/${module.id}?section=preparation`);
+	await page.setViewportSize({ width: 320, height: 640 });
+	for (const url of ['/__home-responsive?state=lesson', '/__module-library?state=many']) {
+		await page.goto(app.origin + url);
+		await expect(page.getByRole('heading', { name: longModule.title, exact: true }).first()).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+	}
 	await page.goto(`${app.origin}/__home-responsive?state=zero`);
 	await expect(intervention(page).getByRole('link', { name: 'Choisir un cours', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Créer un cours', exact: true })).toHaveAttribute(
@@ -204,7 +259,7 @@ test('real home keeps the saved future lesson and exact class/context destinatio
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.publicationModule}`);
 	await readyModuleEditor(page);
-	const selector = page.getByLabel('Section du module', { exact: true });
+	const selector = page.getByLabel('Section du cours', { exact: true });
 	if (await selector.isVisible()) await selector.selectOption('planning');
 	else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
 	await page.getByRole('button', { name: 'Ajouter une séance', exact: true }).click();
@@ -216,7 +271,7 @@ test('real home keeps the saved future lesson and exact class/context destinatio
 			response.url().endsWith(`/enseignant/modules/${app.ids.publicationModule}?/saveModule`) &&
 			response.request().method() === 'POST'
 	);
-	await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
+	await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
 	const response = await savedResponse;
 	expect(response.status()).toBe(200);
 	const saved = await readFormActionReceipt<ModuleDetail>(response);
@@ -233,10 +288,10 @@ test('real home keeps the saved future lesson and exact class/context destinatio
 	await expect(next.locator('time')).toContainText('09:00');
 	const scope = new URLSearchParams({ classe: context!.classId, contexte: context!.id }).toString();
 	const lesson = context!.lessons.find((item) => item.title === 'Séance future fictive 016')!;
-	const preparation = next.getByRole('link', { name: 'Ouvrir la préparation', exact: true });
+	const preparation = next.getByRole('link', { name: 'Ouvrir les contenus', exact: true });
 	await expect(preparation).toHaveAttribute(
 		'href',
-		`/enseignant/modules/${saved.id}/atelier?${scope}&seance=${lesson.id}`
+		`/enseignant/modules/${saved.id}/atelier?${scope}&rubrique=supports&seance=${lesson.id}`
 	);
 	await expect(next.getByRole('link', { name: 'Voir le planning', exact: true })).toHaveAttribute(
 		'href',
@@ -245,5 +300,7 @@ test('real home keeps the saved future lesson and exact class/context destinatio
 	await expect(page.getByRole('navigation', { name: 'Continuer le travail' })).toHaveCount(0);
 	await capture(page, info, 'real-saved-lesson');
 	await preparation.click();
-	await expect(page).toHaveURL(`${app.origin}/enseignant/modules/${saved.id}/atelier?${scope}&seance=${lesson.id}`);
+	await expect(page).toHaveURL(
+		`${app.origin}/enseignant/modules/${saved.id}/atelier?${scope}&rubrique=supports&seance=${lesson.id}`
+	);
 });

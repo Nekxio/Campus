@@ -14,6 +14,7 @@ import type { QuizGradeWrite } from '../../domain/quiz-content.js';
 import type { QuizParticipantCleanup } from './student-erasure.js';
 import { decidePublication, getPublicationReview } from './publications.js';
 import { requirePublicQuizRun } from './quiz-public.js';
+import { getHomeTasks } from './home.js';
 import { changeStudent } from './service.js';
 import { listTeacherActivity, recordTeacherActivity, withTeacherActivity } from '../mcp/activity.js';
 import { decideAnnualYear, getAnnualData } from './annual.js';
@@ -1021,8 +1022,45 @@ describe('quiz room orchestration', () => {
 		]);
 		expect((await commandQuizRoom(db, roomFor, ids.teacher, input.id, reviewed)).receipt).toEqual(live.receipt);
 		expect((await db.select().from(t.quizRuns))[0].gradeBaselines).toHaveLength(12);
-		const closed = await close(input.id);
-		expect(closed.view.participants.slice(0, 3).map(({ status }) => status)).toEqual(['closed', 'absent', 'absent']);
+		await expect(
+			commandQuizRoom(db, roomFor, ids.teacher, input.id, { type: 'close', requestId: crypto.randomUUID() })
+		).rejects.toMatchObject({ code: 'version_conflict' });
+		const decision = gradeZeros(input.id);
+		decision.review.decisions.find((d) => d.participantId === ids.students[1])!.decision = 'defer';
+		const closed = await commandQuizRoom(db, roomFor, ids.teacher, input.id, decision);
+		expect(closed.view.participants.slice(0, 3).map(({ status }) => status)).toEqual(['closed', 'deferred', 'absent']);
+		expect(closed.grades).toEqual({ reported: 11, conflicts: [] });
+		expect((await db.select().from(t.quizGradeReports)).map((r) => r.studentId)).not.toContain(ids.students[1]);
+		expect(await getQuizRoomCandidates(db, input.id, ids.teacher)).toContainEqual(
+			expect.objectContaining({ id: ids.students[1], kind: 'deferred' })
+		);
+		const retakes = async () =>
+			(await getHomeTasks(db, ids.teacher, new Date(now))).filter((t) => t.href.startsWith('/enseignant/quiz/'));
+		expect(await retakes()).toEqual([expect.objectContaining({ count: 1, href: expect.stringContaining(input.id) })]);
+		const retry = await startRoom({
+			...opening(),
+			sourceRunId: input.id,
+			participantIds: [ids.students[1], ids.students[2]]
+		});
+		const postpone = gradeZeros(retry.id);
+		for (const entry of postpone.review.decisions) entry.decision = 'defer';
+		expect((await commandQuizRoom(db, roomFor, ids.teacher, retry.id, postpone)).grades).toEqual({
+			reported: 0,
+			conflicts: []
+		});
+		expect(await getQuizRoomCandidates(db, retry.id, ids.teacher)).toHaveLength(2);
+		expect(await retakes()).toEqual([expect.objectContaining({ count: 2, href: expect.stringContaining(retry.id) })]);
+		expect((await db.select().from(t.quizGradeReports)).find((r) => r.studentId === ids.students[2])).toMatchObject({
+			points: 0,
+			runId: input.id
+		});
+		const last = await startRoom({
+			...opening(),
+			sourceRunId: retry.id,
+			participantIds: [ids.students[1], ids.students[2]]
+		});
+		expect((await close(last.id)).grades).toEqual({ reported: 2, conflicts: [] });
+		expect(await retakes()).toEqual([]);
 	});
 
 	it('keeps the original grade baselines when a competing reviewed start sees a stale lobby', async () => {
