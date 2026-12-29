@@ -1,3 +1,4 @@
+import { confirmQuizZeros } from '../../domain/testing/quiz-close.js';
 import { createClient } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { eq } from 'drizzle-orm';
@@ -259,7 +260,10 @@ it('requires a new review after an answer arrives and resumes an exact persisten
 			operation
 		);
 	const history = () => listTeacherActivity(db, principal.teacherId, { grantId });
-	const command = { runId: quiz.runId, command: { type: 'close' as const, requestId: crypto.randomUUID() } };
+	const command = {
+		runId: quiz.runId,
+		command: confirmQuizZeros((await operations.getRoom({ runId: quiz.runId })).view)
+	};
 	const noGradeRights = roomOperationsFor({
 		...principal,
 		scopes: roomScopes.filter((scope) => scope !== 'grades:write')
@@ -282,6 +286,7 @@ it('requires a new review after an answer arrives and resumes an exact persisten
 		status: 409
 	});
 	expect(await db.select().from(schema.quizGradeReceipts)).toHaveLength(0);
+	command.command = confirmQuizZeros((await operations.getRoom({ runId: quiz.runId })).view);
 	const refreshed = await operations.reviewCommand(command);
 	expect(refreshed?.impact?.impactFingerprint).not.toBe(review?.impact?.impactFingerprint);
 
@@ -408,7 +413,7 @@ it('controls selected participants and opens a follow-up limited to a chosen eli
 		participantId: second.participantId
 	});
 	expect(excluded.view.participants.some(({ id }) => id === second.participantId)).toBe(false);
-	await send({ type: 'close', requestId: crypto.randomUUID() });
+	await send(confirmQuizZeros(excluded.view));
 
 	const run = { runId: quiz.runId };
 	const { candidates } = await operations.getCandidates(run);

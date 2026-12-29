@@ -104,7 +104,16 @@ export const quizRuns = sqliteTable(
 		openingFingerprint: text('opening_fingerprint').notNull().default(''),
 		shuffleSeed: text('shuffle_seed').notNull().default(''),
 		gradeBaselines: text('grade_baselines', { mode: 'json' })
-			.$type<{ studentId: string; name: string; correctionRevision: number; requestId: string }[]>()
+			.$type<
+				{
+					studentId: string;
+					name: string;
+					correctionRevision: number;
+					requestId: string;
+					deferred?: true;
+					absenceRunId?: string;
+				}[]
+			>()
 			.notNull()
 			.default(sql`'[]'`),
 		sourceRunId: text('source_run_id').references((): AnySQLiteColumn => quizRuns.id, {

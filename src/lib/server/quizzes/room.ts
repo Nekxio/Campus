@@ -802,8 +802,13 @@ export class QuizRoom extends DurableObject<Cloudflare.Env> {
 				// Authorization may yield; never broadcast a snapshot predating a replacement.
 				const view = projectForActor(this.#load(), connection.actor, Date.now());
 				socket.send(JSON.stringify({ type: 'state', view }));
-			} catch {
-				socket.close(1008, 'Connection replaced');
+			} catch (cause) {
+				socket.close(
+					1008,
+					cause instanceof QuizSessionError && cause.code === 'connection_conflict'
+						? 'Connection replaced'
+						: 'Access revoked'
+				);
 			}
 		}
 	};

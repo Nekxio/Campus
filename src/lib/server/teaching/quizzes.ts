@@ -565,7 +565,8 @@ const reportQuizGrade = async (
 			previous.points !== 0 ||
 			target?.points !== 0 ||
 			previous.correctionRevision !== correction?.revision ||
-			run.sourceRunId !== previous.runId
+			(run.gradeBaselines.find((entry) => entry.studentId === input.studentId)?.absenceRunId ?? run.sourceRunId) !==
+				previous.runId
 		)
 			conflict();
 	} else if (target?.points != null) conflict();

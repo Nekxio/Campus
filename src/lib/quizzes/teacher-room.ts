@@ -11,6 +11,7 @@ import {
 export const quizRoomPageSchema = z.strictObject({
 	view: quizTeacherProjectionSchema,
 	abandonmentPending: z.literal(true).optional(),
+	transferPending: z.literal(true).optional(),
 	initializationPending: z.literal(true).optional(),
 	run: z.strictObject({
 		id: idSchema,
@@ -37,7 +38,7 @@ export const quizRoomCandidatesSchema = z.array(
 	z.strictObject({
 		id: idSchema,
 		name: z.string().min(1),
-		kind: z.enum(['ungraded', 'absence'])
+		kind: z.enum(['ungraded', 'absence', 'deferred'])
 	})
 );
 export type QuizRoomCandidate = z.infer<typeof quizRoomCandidatesSchema>[number];
@@ -53,7 +54,8 @@ export const confirmQuizRoomCommand = (roomId: string, command: QuizSessionComma
 	if (
 		result.view.id !== roomId ||
 		result.receipt.requestId !== command.requestId ||
-		result.receipt.type !== command.type
+		result.receipt.type !== command.type ||
+		(command.type === 'close' && (result.view.status !== 'closed' || !result.grades))
 	)
 		throw new Error('Quiz room confirmation does not match its command.');
 	return result;
@@ -82,5 +84,6 @@ export const quizParticipantLabels: Record<QuizParticipantStatus, string> = {
 	expired: 'Temps écoulé',
 	interrupted: 'Interrompu',
 	absent: 'Absent',
+	deferred: 'Reporté',
 	closed: 'Clôturé'
 };

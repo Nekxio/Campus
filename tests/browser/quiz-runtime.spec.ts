@@ -196,7 +196,17 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 				answerVersion: 1
 			});
 			const closedMessage = next(connection.socket, (message) => message.view?.status === 'closed');
-			const closedHttp = await post(teacherPath, { type: 'close', requestId: crypto.randomUUID() });
+			const lastView = (await (await fetch(teacherPath)).json()).view;
+			const closedHttp = await post(teacherPath, {
+				type: 'close',
+				requestId: crypto.randomUUID(),
+				review: {
+					revision: lastView.revision,
+					decisions: lastView.participants
+						.filter((p: { startedAt: number | null }) => p.startedAt === null)
+						.map((p: { id: string }) => ({ participantId: p.id, decision: 'absence' }))
+				}
+			});
 			const closed = await closedMessage;
 			const reviewCommand = { type: 'consume_review', requestId: crypto.randomUUID() };
 			const review = await send(connection.socket, reviewCommand);

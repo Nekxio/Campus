@@ -44,8 +44,10 @@ export const GET = quizEndpoint(async (event) => {
 			return quizJson({
 				...data,
 				view,
-				...(run.status !== 'closed' && view.status === 'closed' && view.startedAt === null
-					? { abandonmentPending: true }
+				...(run.status !== 'closed' && view.status === 'closed'
+					? view.startedAt === null
+						? { abandonmentPending: true }
+						: { transferPending: true }
 					: {})
 			});
 		} catch (cause) {
