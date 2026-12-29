@@ -7,6 +7,7 @@ import { activate } from './support/auth.js';
 const recoveryName = 'Voir les cours de la classe';
 const neutralHelp = 'Demandez le lien du cours à votre enseignant.';
 const generalHelp = 'Vérifiez l’adresse de la page.';
+const retryHelp = 'Réessayez dans un instant.';
 const missingId = '00000000-0000-4000-8000-000000000000';
 const privateDetails = /PRIVATE_[A-Z_]+_MARKER|teacher-browser@example|fictional\/private|coursely\.session_token/;
 
@@ -49,21 +50,20 @@ test('error boundaries offer safe recovery without exposing server details', asy
 		}
 	`
 			)
-			.replace('<PublicCourse {data} />', '{renderGuard()}<PublicCourse {data} />')
+			.replace('<PublicCourse ', '{renderGuard()}<PublicCourse ')
 	);
 	const moduleLoader = join(moduleDirectory, '+page.server.ts');
 	await writeFile(
 		moduleLoader,
 		"import { error } from '@sveltejs/kit';\n" +
 			(await readFile(moduleLoader, 'utf8'))
-				.replace('params, setHeaders, locals', 'params, setHeaders, locals, url')
 				.replace(
 					'const contextId = teachingId(params.contextId);',
 					"const contextId = teachingId(params.contextId);\n if (url.searchParams.get('failure') === 'early') error(503, 'PRIVATE_EARLY_FIXTURE_MARKER');"
 				)
 				.replace(
-					'return published;',
-					"if (url.searchParams.get('failure') === 'loader') throw new Error('PRIVATE_LOADER_FIXTURE_MARKER');\n return published;"
+					'locals.publicClassId = classId;',
+					"$&\n if (url.searchParams.get('failure') === 'loader') throw new Error('PRIVATE_LOADER_FIXTURE_MARKER');"
 				)
 	);
 	await writeFile(
@@ -223,11 +223,12 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 		await testInfo.attach(stage, { path, contentType: 'application/json' });
 		await page.screenshot({ path: testInfo.outputPath(stage + '.png'), fullPage: true });
 	}
-	async function neutral(target = page, publicPage = true) {
+	async function neutral(target = page, help = neutralHelp) {
 		await expect(target.getByRole('link', { name: recoveryName, exact: true })).toHaveCount(0);
 		await expect(target.getByRole('link', { name: /Retour à (?:l’accueil|mon accueil)/ })).toHaveCount(0);
-		await expect(target.getByText(publicPage ? neutralHelp : generalHelp, { exact: true })).toBeVisible();
-		await expect(target.getByText(publicPage ? generalHelp : neutralHelp, { exact: true })).toHaveCount(0);
+		await expect(target.getByText(help, { exact: true })).toBeVisible();
+		await expect(target.getByText(help === neutralHelp ? generalHelp : neutralHelp, { exact: true })).toHaveCount(0);
+		if (help === retryHelp) await expect(target.getByText(generalHelp, { exact: true })).toHaveCount(0);
 	}
 	function publicHeaders(response: Response) {
 		expect(response.headers()['cache-control']).toBe('no-store');
@@ -291,7 +292,7 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 	expect(network.slice(controlStart).filter((response) => response.resourceType === 'document')).toEqual([]);
 	await collectRecoveryEvidence('valid-module-to-class-spa');
 	await check('/missing-error-page', 404, 'Cette page est introuvable', 'root-404');
-	await neutral(page, false);
+	await neutral(page, generalHelp);
 	await expect(page.getByRole('link', { name: 'Réessayer', exact: true })).toHaveCount(0);
 	await skip();
 
@@ -471,7 +472,7 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 	await page.setViewportSize(viewport);
 	await page.emulateMedia({ colorScheme: 'light' });
 	await check('/__error-fixture', 500, 'Cette page ne répond pas pour le moment', 'root-500');
-	await neutral(page, false);
+	await neutral(page, retryHelp);
 	await Promise.all([
 		page.waitForEvent('load', { timeout: 15000 }),
 		page.getByRole('link', { name: 'Réessayer', exact: true }).click()
@@ -520,7 +521,7 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 				})
 			).toBeVisible();
 			expect(await response!.text()).not.toMatch(privateDetails);
-			await neutral(fatal, false);
+			await neutral(fatal, retryHelp);
 			await expect(fatal.getByRole('link', { name: 'Réessayer', exact: true })).toHaveAttribute('href', '');
 			await safe(fatal);
 			await skip(fatal, 'Aller au contenu principal');

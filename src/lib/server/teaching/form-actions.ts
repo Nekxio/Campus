@@ -1,6 +1,7 @@
 import { error, fail, isHttpError, isRedirect, type RequestEvent } from '@sveltejs/kit';
 import { superValidate, type SuperValidated } from 'sveltekit-superforms/server';
-import { zod4, type Infer, type InferIn } from 'sveltekit-superforms/adapters';
+import type { Infer, InferIn } from 'sveltekit-superforms/adapters';
+import { zod as zod4 } from 'sveltekit-superforms/adapters/zod4';
 import type { z } from 'zod';
 import { requireTeacher } from '../auth/access.js';
 import { isSameOriginFormRequest } from '../auth/csrf.js';

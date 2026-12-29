@@ -11,7 +11,7 @@ export function notify(
 ) {
 	if (typeof window === 'undefined' || !message.trim()) return;
 	return toast[kind](message, {
-		id,
+		id: id ?? `campus-${kind}-${message}`,
 		duration: options.duration ?? (kind === 'error' || kind === 'warning' ? 8000 : 5000)
 	});
 }

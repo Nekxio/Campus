@@ -77,11 +77,11 @@ test('action toasts wait for the server, preserve errors and drafts, and work wi
 	await save.click();
 	const error = page.locator('[data-sonner-toast][data-type="error"]');
 	await expect(page.getByRole('alert')).toContainText('Votre compte a changé. Vos saisies sont conservées.');
-	// Inline diagnostics and Sonner announce the same failed submission.
+	// Only the inline diagnostic announces the failed submission.
 	await page.evaluate(
 		() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 	);
-	await expect(error.filter({ hasText: 'Votre compte a changé.' })).toHaveCount(1);
+	await expect(error.filter({ hasText: 'Votre compte a changé.' })).toHaveCount(0);
 	await expect(name).toHaveValue('Brouillon à conserver');
 	await expect(success).toHaveCount(0);
 	await expect(page.locator('body')).toHaveJSProperty(
@@ -97,7 +97,7 @@ test('action toasts wait for the server, preserve errors and drafts, and work wi
 		() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 	);
 	await expect(error.filter({ hasText: 'Réponse indisponible. Vos saisies sont conservées ; réessayez.' })).toHaveCount(
-		1
+		0
 	);
 	await expect(success).toHaveCount(0);
 	await expect(name).toHaveValue('Brouillon à conserver');

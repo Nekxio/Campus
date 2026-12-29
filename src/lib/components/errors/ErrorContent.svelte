@@ -3,8 +3,6 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import WorkSurface from '#lib/components/shared/WorkSurface.svelte';
 	let {
 		status,
 		audience = 'general',
@@ -28,36 +26,15 @@
 					: 'Cette page ne répond pas pour le moment'
 				: 'Cette page n’est pas accessible'
 	);
-	const description = $derived(
-		missing
-			? teacher
-				? 'Le lien est peut-être incomplet, ou cet élément n’est plus accessible. Vérifiez l’adresse ou revenez à votre accueil.'
-				: 'Le lien est peut-être incomplet, ou la page n’est plus accessible. Vérifiez l’adresse reçue.'
-			: unavailable
-				? teacher
-					? 'La page demandée n’a pas pu être chargée. Vous pouvez réessayer ou revenir à l’accueil.'
-					: 'La page demandée n’a pas pu être chargée. Vous pouvez réessayer dans un instant.'
-				: teacher
-					? 'Vous ne pouvez pas ouvrir cette page. Revenez à l’accueil pour retrouver les pages disponibles.'
-					: 'Vous ne pouvez pas ouvrir cette page avec ce lien.'
-	);
+	const description = $derived(unavailable ? 'Réessayez dans un instant.' : 'Vérifiez l’adresse de la page.');
 </script>
 
 <PageHead {title} {description} />
-<svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 
-<WorkSurface element="div" class="error-content">
-	<div class="error-heading">
-		<h1 class="page-title">{title}</h1>
-		<Badge variant="outline"
-			>{missing ? 'Page introuvable' : unavailable ? 'Indisponibilité temporaire' : 'Accès indisponible'}</Badge
-		>
-	</div>
-	<p class="error-description reading-text">{description}</p>
+<div class="error-content">
+	<h1 class="page-title">{title}</h1>
+	{#if unavailable || teacher}<p class="error-description reading-text">{description}</p>{/if}
 	<div class="error-recovery">
-		<p class="mb-3 text-sm font-semibold">
-			{audience === 'public' && missing ? 'Pour retrouver votre cours' : 'Pour reprendre'}
-		</p>
 		<div class="error-actions flex flex-wrap gap-3">
 			{#if unavailable}
 				<Button href={page.url.href} data-sveltekit-reload>Réessayer</Button>
@@ -70,26 +47,19 @@
 				<Button variant="outline" href={resolve('/')}>Retour à mon accueil</Button>
 			{:else if audience === 'public'}
 				<p class="text-sm leading-relaxed text-muted-foreground">Demandez le lien du cours à votre enseignant.</p>
-			{:else}
-				<p class="text-sm leading-relaxed text-muted-foreground">Vérifiez l’adresse de la page.</p>
+			{:else if !unavailable}
+				<p class="text-sm leading-relaxed text-muted-foreground">{description}</p>
 			{/if}
 		</div>
 	</div>
-</WorkSurface>
+</div>
 
 <style>
-	:global(.error-content) {
-		max-width: 50rem;
+	.error-content {
+		max-width: 38rem;
+		margin-block: clamp(1.5rem, 7vh, 6rem);
+		margin-inline: auto;
 		overflow-wrap: anywhere;
-	}
-	.error-heading {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 1rem;
-	}
-	h1 {
-		max-width: 24ch;
 	}
 	.error-description {
 		max-width: 65ch;
@@ -97,31 +67,12 @@
 		color: var(--muted-foreground);
 	}
 	.error-recovery {
-		margin-top: 2rem;
-		border-top: 1px solid var(--border);
-		padding-top: 1.5rem;
+		margin-top: 1rem;
 	}
 	@media (max-width: 25rem) {
 		.error-actions {
 			flex-direction: column;
 			align-items: stretch;
-		}
-	}
-	@media (min-width: 50rem) {
-		:global(.error-content) {
-			display: grid;
-			grid-template-columns: 1fr 1fr;
-			gap: 2rem;
-			max-width: 65rem;
-		}
-		.error-heading {
-			grid-row: span 2;
-		}
-		.error-description {
-			margin-top: 0;
-		}
-		.error-recovery {
-			margin-top: 0;
 		}
 	}
 </style>

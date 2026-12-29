@@ -5,26 +5,32 @@
 	import { page } from '$app/state';
 	import { consumeNavigationNotice } from '#lib/client/notifications.js';
 
-	const correctionOpen = $derived(page.route.id === '/enseignant/notation/[contextId]/[studentId]');
+	const hasBottomActions = $derived(
+		page.route.id === '/enseignant/notation/[contextId]/[studentId]' ||
+			page.route.id === '/enseignant/modules/nouveau' ||
+			page.route.id === '/enseignant/modules/[moduleId]' ||
+			page.route.id === '/enseignant/modules/[moduleId]/quiz' ||
+			page.route.id === '/enseignant/modules/[moduleId]/bareme'
+	);
 	onMount(consumeNavigationNotice);
 </script>
 
 <Toaster
 	class="campus-toaster"
 	theme={mode.current}
-	position={correctionOpen ? 'top-right' : 'bottom-right'}
+	position={hasBottomActions ? 'top-right' : 'bottom-right'}
 	closeButton
 	visibleToasts={3}
 	pauseWhenPageIsHidden
 	containerAriaLabel="Notifications"
 	closeButtonAriaLabel="Fermer la notification"
 	offset={{
-		top: 'max(16px, env(safe-area-inset-top))',
+		top: 'calc(var(--workspace-band-height) + 0.5rem + env(safe-area-inset-top))',
 		bottom: 'max(24px, env(safe-area-inset-bottom))',
 		right: 'max(24px, env(safe-area-inset-right))'
 	}}
 	mobileOffset={{
-		top: 'max(16px, env(safe-area-inset-top))',
+		top: 'calc(var(--workspace-band-height) + 0.5rem + env(safe-area-inset-top))',
 		bottom: 'max(16px, env(safe-area-inset-bottom))',
 		right: 'max(16px, env(safe-area-inset-right))',
 		left: 'max(16px, env(safe-area-inset-left))'
@@ -37,6 +43,10 @@
 />
 
 <style>
+	:global(body:has([data-mobile='true'][data-sidebar='sidebar']) .campus-toaster[data-sonner-toaster]) {
+		visibility: hidden;
+	}
+
 	/* Sonner 1.2.1 has no close-button position option. Keep its native behavior and hit area. */
 	:global(
 		.campus-toaster[data-sonner-toaster][data-sonner-theme]
