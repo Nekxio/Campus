@@ -237,13 +237,13 @@ const main = async () => {
 		);
 		if (process.env.CAMPUS_RELEASE_BRANCH !== `release/${plan.version}`)
 			throw new Error('The release branch must match its package version.');
-	} else if (['inspect', 'tag', 'sync'].includes(command ?? '')) {
+	} else if (['inspect', 'tag', 'sync', 'finish'].includes(command ?? '')) {
 		const release = await inspectRelease(process.env);
-		if (command === 'tag') await tagRelease(process.env, release);
-		if (command === 'sync') await synchronizeRelease(process.env, release);
+		if (command === 'tag' || command === 'finish') await tagRelease(process.env, release);
+		if (command === 'sync' || command === 'finish') await synchronizeRelease(process.env, release);
 	} else
 		throw new Error(
-			'Usage: tsx scripts/release-flow.ts prepare <release-version> <next-development-version> | inspect | tag | sync'
+			'Usage: tsx scripts/release-flow.ts prepare <release-version> <next-development-version> | check-plan | inspect | finish | tag | sync'
 		);
 };
 
