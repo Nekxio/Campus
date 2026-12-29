@@ -39,7 +39,6 @@
 	);
 </script>
 
-<svelte:head><meta name="robots" content="noindex" /></svelte:head>
 <TeacherWorkspace
 	userName={data.user.name}
 	{active}
@@ -68,7 +67,7 @@
 >
 	{#key data.calendarSession}<DailyCalendarSync session={data.calendarSession} />{/key}
 	{#if accountView}
-		<AccountWorkspace userName={data.user.name} currentView={accountView}>
+		<AccountWorkspace currentView={accountView}>
 			{@render children()}
 		</AccountWorkspace>
 	{:else}

@@ -24,9 +24,12 @@ const reviewedVersion = (consent: Pick<typeof oauthConsent.$inferSelect, 'update
 		.filter((part) => part !== null)
 		.join(':');
 
+export const invalidApplicationRequest =
+	'Cette demande n’est plus valide. Relancez la connexion depuis l’application concernée.';
+
 export async function readOAuthRequest(auth: Auth, client: Client, query: string, origin: string, teacherId?: string) {
 	if (!query || query.length > 12000 || !(await verifyOAuthQueryParams(query, (await auth.$context).secret)))
-		error(400, 'La demande a expiré ou a été modifiée. Reprenez depuis Codex.');
+		error(400, invalidApplicationRequest);
 	const params = new URLSearchParams(query);
 	for (const name of ['client_id', 'scope', 'resource', 'redirect_uri', 'code_challenge', 'code_challenge_method'])
 		if (params.getAll(name).length !== 1) error(400, 'Demande de connexion invalide.');
@@ -56,7 +59,7 @@ export async function readOAuthRequest(auth: Auth, client: Client, query: string
 			return expected.hostname === actual.hostname && expected.pathname === actual.pathname;
 		})
 	)
-		error(400, 'Application indisponible. Reprenez depuis Codex.');
+		error(400, invalidApplicationRequest);
 	const [previous] = teacherId
 		? await createDatabase(client)
 				.select({ scopes: oauthConsent.scopes, grantReference: oauthConsent.grantReference })
@@ -123,6 +126,7 @@ export async function readApplications(db: Pick<Database, 'select'>, teacherId: 
 			clientId: row.clientId,
 			name: row.name || 'Application sans nom',
 			scopes: stringArray(row.scopes).filter(isMcpScope),
+			persistent: isPersistentGrant(row.grantReference),
 			createdAt: row.createdAt.toISOString(),
 			reviewedVersion: reviewedVersion(row),
 			activityGrantId: await teacherActivityGrantId(row.id, row.grantReference)
@@ -177,8 +181,8 @@ export async function browserOAuth(
 			body: JSON.stringify(path === '/oauth2/continue' ? { ...body, postLogin: true } : body)
 		})
 	);
-	if (!response.ok)
-		error(response.status >= 500 ? 503 : 400, 'La demande a expiré ou a été modifiée. Reprenez depuis Codex.');
+	if (response.status >= 500) error(503, 'Connexion momentanément indisponible. Réessayez plus tard.');
+	if (!response.ok) error(400, invalidApplicationRequest);
 	const result = z
 		.object({ url: z.string().min(1).max(16000), redirect: z.boolean().optional() })
 		.parse(await response.json());

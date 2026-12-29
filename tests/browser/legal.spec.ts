@@ -2,7 +2,11 @@ import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 import type { NativeQuizFixture } from '../../src/lib/server/db/testing/quiz-fixtures.js';
 
-test('legal information is public, readable without JavaScript and navigable', async ({ browser, page, app }) => {
+test('legal information is public, readable without JavaScript and navigable @mobile', async ({
+	browser,
+	page,
+	app
+}) => {
 	const routes = [
 		['mentions-legales', 'Mentions légales'],
 		['confidentialite', 'Politique de confidentialité'],
@@ -19,6 +23,9 @@ test('legal information is public, readable without JavaScript and navigable', a
 			expect(response?.status()).toBe(200);
 			expect(response?.headers()['x-robots-tag']).toBe('noindex, nofollow');
 			await expect(reader.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+			if (path === 'confidentialite') {
+				await expect(reader.locator('#destinataires')).toContainText('adresse scolaire ou personnelle');
+			}
 			await expect(reader.getByRole('navigation', { name: 'Sommaire' })).toBeVisible();
 			const contents = reader.getByRole('navigation', { name: 'Sommaire' });
 			const toggle = contents.locator('summary');
@@ -119,7 +126,10 @@ test('legal information is public, readable without JavaScript and navigable', a
 });
 
 test('legal footers remain public and are absent from teacher and access shells', async ({ page, app }) => {
-	for (const path of ['/connexion', '/activation', '/connexion/application', '/autoriser']) {
+	const consent = await page.request.get(app.origin + '/autoriser', { maxRedirects: 0 });
+	expect(consent.status()).toBe(303);
+	expect(new URL(consent.headers().location, app.origin).pathname).toBe('/connexion/application');
+	for (const path of ['/connexion', '/activation', '/connexion/application']) {
 		await page.goto(app.origin + path);
 		await expect(page.getByRole('main')).toHaveCount(1);
 		await expect(page.getByRole('contentinfo')).toHaveCount(0);
@@ -130,6 +140,7 @@ test('legal footers remain public and are absent from teacher and access shells'
 	});
 	for (const path of [
 		'/',
+		'/autoriser',
 		'/enseignant/modules',
 		'/enseignant/classes',
 		'/enseignant/classes/annees',

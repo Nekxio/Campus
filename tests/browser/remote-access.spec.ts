@@ -115,7 +115,7 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 		await expect(page.locator('p[role="status"]')).toContainText('La connexion n’a pas abouti');
 		await expect(
 			page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'La connexion n’a pas abouti' })
-		).toBeVisible();
+		).toHaveCount(0);
 		await page.unroute('**/api/auth/passkey/generate-authenticate-options');
 		await page.getByRole('button', { name: 'Continuer avec ma clé d’accès' }).focus();
 		await page.keyboard.press('Enter');
@@ -145,6 +145,9 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 		await createDrafts.check();
 		await page.locator('summary', { hasText: 'Connexion' }).click();
 		await page.getByRole('checkbox', { name: 'Renouveler la connexion (optionnel)', exact: true }).check();
+		const persistent = page.getByRole('checkbox', { name: 'Maintenir l’accès jusqu’à révocation', exact: true });
+		await expect(persistent).not.toBeChecked();
+		await persistent.check();
 		await responsiveLayout(page);
 		await page.screenshot({
 			path: resolve(captures, `consentement-${suffix}.png`),
@@ -167,11 +170,12 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 			page
 				.locator('[data-sonner-toast][data-type="error"]')
 				.filter({ hasText: 'La décision n’a pas pu être confirmée.' })
-		).toBeVisible();
+		).toHaveCount(0);
 		await expect(
 			page.getByRole('checkbox', { name: 'Modifier les brouillons (optionnel)', exact: true })
 		).not.toBeChecked();
 		await expect(createDrafts).toBeChecked();
+		await expect(persistent).toBeChecked();
 		await page.unroute('**/autoriser?**/decideConsent');
 		await page.getByRole('button', { name: 'Autoriser Codex', exact: true }).click();
 		await expect(page).toHaveURL(new RegExp('^http://127\\.0\\.0\\.1:47913/callback\\?'));
@@ -208,8 +212,12 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 		await expect(page.getByRole('heading', { name: 'Applications connectées', exact: true })).toBeVisible();
 		await expect(page.locator('form[action="?/revokeApplication"]')).toHaveAttribute('data-enhanced', 'true');
 		await expect(page.getByText('Autorisation accordée', { exact: true })).toBeVisible();
+		await expect(
+			page.getByText('Renouvellement autorisé après la fin de la session, jusqu’à révocation.')
+		).toBeVisible();
 		await expect(page.getByText('Modifier les brouillons', { exact: true })).toHaveCount(0);
 		const revocationSummary = page.locator('summary', { hasText: 'Révoquer l’accès' });
+		const revocationHeading = page.getByRole('heading', { name: 'Révoquer l’accès de l’application « Codex » ?' });
 		await expect(revocationSummary).toBeVisible();
 		await responsiveLayout(page);
 		await page.screenshot({
@@ -257,12 +265,23 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 				path: resolve(captures, `revocation-${theme}-${suffix}.png`),
 				fullPage: true
 			});
-			await page.getByRole('heading', { name: 'Révoquer l’accès de Codex ?' }).scrollIntoViewIfNeeded();
+			await revocationHeading.scrollIntoViewIfNeeded();
 			await page.screenshot({
 				path: resolve(captures, `revocation-viewport-${theme}-${suffix}.png`)
 			});
 		}
 		await page.emulateMedia({ colorScheme: 'light' });
+		await page.route(
+			'**/enseignant/applications?/revokeApplication',
+			(route) => fulfillFormAction(route, { status: 409, message: 'Cette autorisation a changé.' }),
+			{ times: 1 }
+		);
+		await page.getByRole('button', { name: 'Révoquer l’accès', exact: true }).click();
+		await expect(page.getByRole('alert')).toContainText('Cette autorisation a changé');
+		await page.getByRole('link', { name: 'Actualiser l’autorisation' }).click();
+		await expect(revocationSummary).toBeFocused();
+		await revocationSummary.click();
+		await expect(page.getByRole('alert')).toHaveCount(0);
 		const db = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 		try {
 			await db.execute({
@@ -276,9 +295,9 @@ test('connexion passkey, consentement, MCP et révocation dans les écrans appro
 		await expect(page.getByRole('alert')).toContainText('Cette autorisation a changé');
 		await expect(
 			page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Cette autorisation a changé.' })
-		).toBeVisible();
+		).toHaveCount(0);
 		await page.getByRole('link', { name: 'Actualiser l’autorisation' }).click();
-		await expect(page.getByRole('heading', { name: 'Révoquer l’accès de Codex ?' })).not.toBeVisible();
+		await expect(revocationHeading).not.toBeVisible();
 		await revocationSummary.click();
 		await page.route('**/enseignant/applications?/revokeApplication', (route) =>
 			fulfillFormAction(route, { status: 503, message: 'La révocation n’a pas pu être confirmée. Réessayez.' })

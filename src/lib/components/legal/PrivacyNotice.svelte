@@ -8,7 +8,7 @@
 	{@render children()}
 	<a href={resolve('/confidentialite')} target="_blank" rel="noopener noreferrer"
 		>Protection des données<span class="sr-only"> (nouvel onglet)</span></a
-	>.
+	>
 </p>
 
 <style>
@@ -23,6 +23,17 @@
 	a {
 		text-decoration: underline;
 		text-underline-offset: 0.2em;
+	}
+	@media (any-pointer: coarse) {
+		a {
+			display: flex;
+			align-items: center;
+			min-height: 44px;
+			width: fit-content;
+		}
+		.privacy-notice {
+			margin-block-end: 0;
+		}
 	}
 	a:hover {
 		color: var(--foreground);

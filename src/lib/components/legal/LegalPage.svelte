@@ -7,14 +7,17 @@
 	let {
 		title,
 		description,
+		updated = '2026-11-12',
 		sections,
 		children
 	}: {
 		title: string;
 		description: string;
+		updated?: string;
 		sections: { id: string; title: string }[];
 		children: Snippet;
 	} = $props();
+	const dateFormat = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' });
 </script>
 
 {#snippet indexLinks()}
@@ -26,7 +29,6 @@
 {/snippet}
 
 <PageHead {title} {description} publicContent />
-<svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 
 <div class="legal-document">
 	<PublicHeader mainId="legal-content" homeLink />
@@ -34,10 +36,10 @@
 		<header>
 			<h1 class="page-title">{title}</h1>
 			<p class="introduction">{description}</p>
-			<p class="updated">Version du <time datetime="2026-11-12">12 novembre 2026</time></p>
+			<p class="updated">Version du <time datetime={updated}>{dateFormat.format(new Date(updated))}</time></p>
 		</header>
 		<div class="legal-layout">
-			<nav aria-label="Sommaire" class="legal-contents work-surface">
+			<nav aria-label="Sommaire" class="legal-contents">
 				<details class="group compact-contents">
 					<summary class="flex min-h-11 items-center justify-between gap-3 rounded-control">
 						<span class="item-title">Sommaire</span>
@@ -65,9 +67,13 @@
 
 <style>
 	.legal-document {
+		container: legal / inline-size;
 		display: flex;
 		flex-direction: column;
 		min-height: 100svh;
+	}
+	.legal-document :global(a.campus-wordmark) {
+		min-height: 44px;
 	}
 	main {
 		width: min(calc(100% - 2.5rem), 70ch);
@@ -75,7 +81,14 @@
 		overflow-wrap: anywhere;
 	}
 	header {
-		margin-bottom: 2rem;
+		margin-bottom: 1.5rem;
+		border-bottom: 1px solid var(--workspace-divider);
+		padding-bottom: 1.5rem;
+	}
+	h1 {
+		font: 500 clamp(2.25rem, 4vw, 3.75rem)/1.07 var(--font-editorial);
+		letter-spacing: -0.035em;
+		text-wrap: balance;
 	}
 	.introduction {
 		margin-top: 1rem;
@@ -86,9 +99,6 @@
 		margin-top: 1rem;
 		color: var(--muted-foreground);
 		font-size: 0.875rem;
-	}
-	.legal-contents {
-		padding: 1.25rem;
 	}
 	.legal-contents summary {
 		list-style: none;
@@ -131,6 +141,7 @@
 		outline-offset: 4px;
 	}
 	.legal-copy {
+		container: copy / inline-size;
 		--tw-prose-body: var(--foreground);
 		--tw-prose-headings: var(--foreground);
 		--tw-prose-links: var(--primary);
@@ -223,7 +234,7 @@
 	.legal-copy :global(.storage-duration strong) {
 		font-weight: 500;
 	}
-	@media (min-width: 40rem) {
+	@container copy (width >= 32rem) {
 		.legal-copy :global(.legal-facts > div) {
 			grid-template-columns: 8rem minmax(0, 1fr);
 		}
@@ -246,31 +257,37 @@
 	}
 	.legal-contents {
 		align-self: start;
+		background: var(--muted);
 		border-radius: var(--radius-control);
 		padding: 0.5rem 1rem;
 	}
 	.wide-contents {
 		display: none;
 	}
-	@media (min-width: 64rem) {
+	@container legal (width >= 64rem) {
 		main {
-			width: min(calc(100% - 5rem), 72rem);
+			width: min(calc(100% - 5rem), 68rem);
+			display: grid;
+			grid-template-columns: minmax(0, 65ch) minmax(10rem, 16rem);
+			align-items: start;
+			gap: 0 clamp(2.5rem, 5vw, 5.5rem);
 		}
-		main > header {
-			max-width: 66ch;
-			margin-bottom: clamp(2rem, 4vw, 3.8rem);
+		header {
+			grid-column: 1;
 		}
 		.legal-layout {
-			grid-template-columns: minmax(10rem, 15.5rem) minmax(0, 65ch);
-			align-items: start;
-			gap: clamp(2.5rem, 5vw, 5.5rem);
+			display: contents;
 		}
 		.legal-contents {
+			grid-area: 1 / 2 / 3;
 			position: sticky;
 			top: 1.5rem;
 			max-height: calc(100dvh - 3rem);
 			overflow: auto;
-			padding: 1rem 1.15rem;
+			padding: 1.25rem 0;
+			background: transparent;
+			border-radius: 0;
+			border-top: 1px solid var(--workspace-divider);
 		}
 		.compact-contents {
 			display: none;

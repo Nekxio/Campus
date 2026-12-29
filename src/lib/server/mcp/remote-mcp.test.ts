@@ -430,9 +430,11 @@ describe('MCP distant et OAuth réels sur base fictive', () => {
 		await expect(read(afterEightHours.access_token)).rejects.toMatchObject({ status: 401 });
 		const afterBreak = await rotate(first.clientId, afterEightHours.refresh_token);
 		const secondAfterBreak = await rotate(second.clientId, second.token.refresh_token);
-		const application = (await listApplications(client, teacherId)).find(
-			(candidate) => candidate.clientId === first.clientId
-		)!;
+		const applications = await listApplications(client, teacherId);
+		const application = applications.find((candidate) => candidate.clientId === first.clientId)!;
+		expect(application.persistent).toBe(true);
+		for (const { clientId } of [temporary, legacy])
+			expect(applications.find((candidate) => candidate.clientId === clientId)?.persistent).toBe(false);
 		await revokeApplication(client, teacherId, application);
 		await expect(read(afterBreak.access_token)).rejects.toMatchObject({ status: 401 });
 		expect((await refresh(first.clientId, afterBreak.refresh_token)).ok).toBe(false);

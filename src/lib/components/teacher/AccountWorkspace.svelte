@@ -2,98 +2,97 @@
 	import type { Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import UserRoundIcon from '@lucide/svelte/icons/user-round';
+	import BlocksIcon from '@lucide/svelte/icons/blocks';
 
-	let {
-		userName,
-		currentView,
-		children
-	}: {
-		userName: string;
-		currentView: 'account' | 'applications';
-		children: Snippet;
-	} = $props();
+	let { currentView, children }: { currentView: 'account' | 'applications'; children: Snippet } = $props();
 </script>
 
 <div class="account-workspace page-sections">
 	<header>
-		<h1 class="page-title">Compte</h1>
-		<p class="account-name">{userName}</p>
-	</header>
-	<div class="account-columns">
-		<nav class="account-navigation" aria-label="Sections du compte">
-			<div class="account-links">
-				<Button
-					variant="ghost"
-					href={resolve('/enseignant/compte')}
-					aria-current={currentView === 'account' ? 'page' : undefined}
-				>
-					Informations et accès
-				</Button>
-				<Button
-					variant="ghost"
-					href={resolve('/enseignant/applications')}
-					aria-current={currentView === 'applications' ? 'page' : undefined}
-				>
-					Applications connectées
-				</Button>
-			</div>
+		{#if currentView === 'account'}
+			<h1 class="page-title">Compte</h1>
+		{:else}
+			<h1 id="applications-heading" class="page-title" tabindex="-1">Applications connectées</h1>
+		{/if}
+		<nav aria-label="Sections du compte">
+			<Button
+				variant="ghost"
+				href={resolve('/enseignant/compte')}
+				aria-current={currentView === 'account' ? 'page' : undefined}
+			>
+				<UserRoundIcon aria-hidden="true" />Informations et accès
+			</Button>
+			<Button
+				variant="ghost"
+				href={resolve('/enseignant/applications')}
+				aria-current={currentView === 'applications' ? 'page' : undefined}
+			>
+				<BlocksIcon aria-hidden="true" />Applications connectées
+			</Button>
 		</nav>
-		<div class="account-content">
-			{@render children()}
-		</div>
-	</div>
+	</header>
+	{@render children()}
 </div>
 
 <style>
 	.account-workspace {
-		max-width: 78rem;
+		max-width: 72rem;
+		container: account / inline-size;
+		gap: 1.25rem;
 	}
-	.account-workspace header {
+	header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.85rem;
-		flex-wrap: wrap;
-	}
-	.account-name {
-		font: 0.87rem var(--font-ui);
-		color: var(--muted-foreground);
-		overflow-wrap: anywhere;
-	}
-	.account-columns,
-	.account-content {
-		min-width: 0;
-	}
-	.account-navigation {
-		border-bottom: 1px solid var(--border);
-		margin-bottom: 1.5rem;
-	}
-	.account-links {
-		display: flex;
-		align-items: end;
+		justify-content: space-between;
 		gap: 1rem;
-		flex-wrap: wrap;
 	}
-	.account-links :global(a) {
-		min-height: 44px;
-		padding: 0.5rem 0.1rem;
-		border-radius: 0;
+	nav {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.25rem;
+		border-radius: var(--radius-panel);
+		background: var(--muted);
+		padding: 0.25rem;
+	}
+	nav :global(a) {
 		color: var(--muted-foreground);
-		font-size: 0.865rem;
-		white-space: normal;
-		text-align: start;
+		line-height: 1.3;
+		text-align: center;
+		text-wrap: balance;
 	}
-	.account-links :global(a[aria-current='page']) {
-		font-weight: 620;
-		color: var(--foreground);
-		box-shadow: inset 0 -2px var(--primary);
-	}
-	.account-links :global(a:hover) {
-		background: transparent;
+	nav :global(a[aria-current='page']) {
+		background: var(--card);
+		border-color: var(--border);
+		font-weight: 600;
 		color: var(--primary);
 	}
-	@media (max-width: 30rem) {
-		.account-links {
-			gap: 0.65rem;
+	@media (max-height: 31rem) {
+		.account-workspace {
+			gap: 0.75rem;
+		}
+		h1 {
+			font-size: 1.75rem;
+		}
+		nav :global(svg) {
+			display: none;
+		}
+	}
+	@container account (max-width: 32rem) {
+		nav {
+			width: 100%;
+		}
+		nav :global(a) {
+			padding-inline: 0.25rem;
+		}
+		nav :global(svg) {
+			display: none;
+		}
+	}
+	@container account (max-width: 17rem) {
+		nav {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>
