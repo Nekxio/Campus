@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { notify } from '#lib/client/notifications.js';
+
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -88,7 +88,6 @@
 		}
 		const validated = await purgeForm.validateForm({ update: true, focusOnError: false });
 		if (!validated.valid) {
-			notify('Vérifiez les champs indiqués avant de clôturer l’année.', 'error');
 			await tick();
 			const id = validated.errors.nextAcademicYear?.length
 				? 'annual-next-year'
