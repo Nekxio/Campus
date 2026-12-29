@@ -1,13 +1,19 @@
 <script lang="ts">
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import { onMount } from 'svelte';
+	import { navigating } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 
 	let { label, disabled, onclick }: { label: string; disabled: boolean; onclick: () => void } = $props();
+	let shortcut = $state('Ctrl K');
+	onMount(() => {
+		if (/Mac|iPhone|iPad|iPod/.test(navigator.platform)) shortcut = '⌘ K';
+	});
 </script>
 
 <Button
 	data-command-trigger
-	{disabled}
+	disabled={disabled || !!navigating.to}
 	{onclick}
 	variant="outline"
 	class="command-trigger"
@@ -15,17 +21,26 @@
 	aria-haspopup="dialog"
 	aria-keyshortcuts="Meta+K Control+K"
 >
-	<SearchIcon aria-hidden="true" /><span>Rechercher</span><kbd aria-hidden="true">⌘ K</kbd>
+	<SearchIcon aria-hidden="true" /><span>Rechercher</span><kbd aria-hidden="true">{shortcut}</kbd>
 </Button>
 
 <style>
 	:global(.command-trigger) {
-		gap: 0.55rem;
-		min-height: 2.2rem;
+		gap: 0.65rem;
+		min-height: 44px;
 		padding-inline: 0.65rem;
 		min-width: 44px;
 		color: var(--muted-foreground);
-		font-size: 0.8rem;
+		font-size: 0.85rem;
+	}
+	@container toolbar (width > 46rem) {
+		:global(.command-trigger) {
+			width: min(27cqw, 20rem);
+			justify-content: flex-start;
+		}
+		kbd {
+			margin-inline-start: auto;
+		}
 	}
 	kbd {
 		font: 0.68rem var(--font-ui);
@@ -42,6 +57,7 @@
 			min-height: 44px;
 			padding: 0;
 			border-color: transparent;
+			background: transparent;
 		}
 	}
 	@media (pointer: coarse) {

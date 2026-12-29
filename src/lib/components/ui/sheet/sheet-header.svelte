@@ -10,6 +10,11 @@
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> = $props();
 </script>
 
-<div bind:this={ref} data-slot="sheet-header" class={cn('flex flex-col gap-2 p-6', className)} {...restProps}>
+<div
+	bind:this={ref}
+	data-slot="sheet-header"
+	class={cn('flex flex-col gap-2 p-6 pr-16 wrap-anywhere', className)}
+	{...restProps}
+>
 	{@render children?.()}
 </div>

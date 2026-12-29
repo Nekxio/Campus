@@ -4,6 +4,7 @@
 
 <script lang="ts">
 	import { Dialog as SheetPrimitive } from 'bits-ui';
+	import { revealDialogFocus } from '#lib/client/dialog-focus.js';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { cn, type WithoutChildrenOrChild } from '#lib/utils.js';
@@ -50,12 +51,17 @@
 	>
 		{#snippet child({ props })}
 			<!-- Bits UI 2 hardcodes aria-modal; the child override matches the inspector behavior. -->
-			<div {...props} aria-modal={modal ? 'true' : 'false'}>
+			<div {...props} aria-modal={modal ? 'true' : 'false'} {@attach revealDialogFocus}>
 				{@render children?.()}
 				{#if showCloseButton}
 					<SheetPrimitive.Close data-slot="sheet-close">
 						{#snippet child({ props: closeProps })}
-							<Button variant="ghost" class="absolute top-4 right-4 size-11 bg-secondary" size="icon" {...closeProps}>
+							<Button
+								variant="ghost"
+								class="absolute top-4 right-4 size-11 bg-secondary text-secondary-foreground"
+								size="icon"
+								{...closeProps}
+							>
 								<XIcon />
 								<span class="sr-only">Fermer le panneau</span>
 							</Button>

@@ -23,7 +23,7 @@
 		{sideOffset}
 		{align}
 		class={cn(
-			'z-50 max-h-(--bits-dropdown-menu-content-available-height) w-(--bits-dropdown-menu-anchor-width) min-w-48 origin-(--bits-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-container border border-transparent bg-popover p-2 text-popover-foreground shadow-lg ring-1 ring-foreground/5 duration-100 dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0',
+			'z-50 max-h-(--bits-dropdown-menu-content-available-height) w-[max(12rem,var(--bits-dropdown-menu-anchor-width))] max-w-[calc(100vw-1rem)] origin-(--bits-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-container border border-transparent bg-popover p-2 wrap-anywhere text-popover-foreground shadow-lg ring-1 ring-foreground/5 transition-opacity duration-100 dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0',
 			className
 		)}
 		{...restProps}
