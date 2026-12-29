@@ -104,11 +104,6 @@ export function gradePdfDefinition(document: FinalGradeExport): TDocumentDefinit
 }
 
 export async function downloadGradePdf(document: FinalGradeExport) {
-	// Loaded only after a teacher asks for an export; fonts are local bundled assets, no remote fetch.
-	const [{ default: pdfMake }, { default: fonts }] = await Promise.all([
-		import('pdfmake/build/pdfmake.js'),
-		import('pdfmake/build/vfs_fonts.js')
-	]);
-	pdfMake.addVirtualFileSystem(fonts);
+	const { default: pdfMake } = await import('./download-pdf.js');
 	await pdfMake.createPdf(gradePdfDefinition(document)).download(gradePdfFilename(document));
 }

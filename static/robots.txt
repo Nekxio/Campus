@@ -1,3 +1,4 @@
 # Campus is shared by link. This is a crawling preference, not access control.
 User-agent: *
 Disallow: /
+Content-Signal: search=no, ai-input=no, ai-train=no

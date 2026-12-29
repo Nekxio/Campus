@@ -7,6 +7,20 @@
 			content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
 		/>
 		<meta name="text-scale" content="scale" />
+		<meta name="robots" content="noindex, nofollow" />
+		<script nonce="%sveltekit.nonce%">
+			// Apply the saved appearance before paint. ModeWatcher takes over on hydration.
+			try {
+				const root = document.documentElement;
+				const mode = localStorage.getItem('mode-watcher-mode') || 'system';
+				const dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+				root.classList.toggle('dark', dark);
+				root.style.colorScheme = dark ? 'dark' : 'light';
+				root.dataset.theme = localStorage.getItem('mode-watcher-theme') || '';
+			} catch {
+				// Storage may be disabled.
+			}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

@@ -101,11 +101,7 @@ export function studentGradePdfDefinition(document: StudentGradeExport): TDocume
 	};
 }
 export async function downloadStudentGradePdf(document: StudentGradeExport) {
-	const [{ default: pdfMake }, { default: fonts }] = await Promise.all([
-		import('pdfmake/build/pdfmake.js'),
-		import('pdfmake/build/vfs_fonts.js')
-	]);
-	pdfMake.addVirtualFileSystem(fonts);
+	const { default: pdfMake } = await import('./download-pdf.js');
 	const filename =
 		`bilan-${document.name}-${document.moduleTitle}`
 			.normalize('NFD')
