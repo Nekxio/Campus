@@ -8,7 +8,7 @@ import * as t from '../db/schema.js';
 import { publicationSnapshotSchema } from '../../domain/publication.js';
 import { listPublicQuizzes, requirePublicQuizRun } from './quiz-public.js';
 import { getQuizDraft, setQuizArchive } from './quizzes.js';
-import { decidePublication, getPublicationReview, getPublicModule } from './publications.js';
+import { decidePublication, getPublicationReview, getPublicModule, getPublicClassPage } from './publications.js';
 let client: Client;
 let db: Database;
 let ids: Awaited<ReturnType<typeof seedFoundationFixtures>>;
@@ -108,6 +108,30 @@ const createQuiz = async (
 };
 
 describe('public quiz availability', () => {
+	it('only announces open activities of the published class using permanent IDs without revealing the roster or questions', async () => {
+		await publish();
+		const { runId } = await createQuiz(ids.currentContext);
+		const publicId = crypto.randomUUID();
+		await db
+			.update(t.publicModuleLinks)
+			.set({ id: publicId })
+			.where(eq(t.publicModuleLinks.contextId, ids.currentContext));
+		const read = () => getPublicClassPage(db, ids.currentClass);
+		const page = await read();
+		expect(page.activities).toEqual([
+			{ runId, contextId: publicId, title: 'Visible quiz title', course: 'Fictional public module', status: 'lobby' }
+		]);
+		expect(JSON.stringify(page)).not.toMatch(
+			/Private question|Private student|Secret answer|correctOptionIds|gradeBaselines/
+		);
+		await db.update(t.quizRuns).set({ status: 'running' });
+		expect((await read()).activities[0].status).toBe('running');
+		await db.update(t.quizRuns).set({ status: 'closed' });
+		expect((await read()).activities).toEqual([]);
+		await db.update(t.quizRuns).set({ status: 'lobby' });
+		await db.update(t.modulePublications).set({ unpublishedAt: new Date() });
+		expect((await read()).activities).toEqual([]);
+	});
 	it('fails closed for an invalid or unpublished course before exposing quiz data', async () => {
 		await expect(listPublicQuizzes(db, ids.currentContext)).rejects.toMatchObject({ status: 404 });
 	});
