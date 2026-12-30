@@ -2,20 +2,23 @@ allowBuilds:
   workerd: true
   esbuild: true
 
-# Security floors for transitive dependencies; see README.md#dependency-maintenance.
+# Transitive dependency overrides; see README.md#dependency-maintenance.
 overrides:
+  # Drop once bits-ui and svelte-toolbelt use a SvelteKit 3 compatible release.
+  'runed@0.35': 0.38.0
   '@esbuild-kit/core-utils>esbuild': 0.28.2
   'zod@>=4 <5': 4.6.6
   'ip-address@>=10 <11': 10.7.4
   'body-parser@>=2 <3': 2.4.0
   'undici@>=7 <8': 7.30.1
   'fast-uri@>=3 <4': 3.1.9
-  'postcss-selector-parser@>=6 <7': 6.1.5
+  'postcss-selector-parser@>=6 <7': 6.1.6
+  'postcss-selector-parser@>=7 <7.1.8': 7.1.8
+  'hono@>=4 <4.13.26': 4.13.26
+  'semver@>=7 <7.8.6': 7.8.6
+  '@stryker-mutator/core>minimatch@10': 11.0.10
   'qs@>=6 <7': 6.16.2
   'joi@>=17 <18': 17.13.9
   'cross-spawn@>=7 <7.1.1': 7.1.1
   'minimatch@>=11 <11.0.10': 11.0.10
   'ws@>=8 <8.23.0': 8.23.0
-
-patchedDependencies:
-  minimatch@10.2.6: patches/minimatch@10.2.6.patch
