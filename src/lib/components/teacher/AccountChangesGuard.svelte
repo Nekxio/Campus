@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { beforeNavigate, goto } from '$app/navigation';
 	import type { ResolvedPathname } from '$app/types';
-	import { notify } from '#lib/client/notifications.js';
+	let issue = $state('');
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 
 	let {
@@ -39,6 +39,7 @@
 		if (navigation.willUnload || !navigation.to) return;
 		destination = (navigation.to.url.pathname + navigation.to.url.search + navigation.to.url.hash) as ResolvedPathname;
 		historyDelta = navigation.type === 'popstate' ? navigation.delta : undefined;
+		issue = '';
 		confirmOpen = true;
 	});
 
@@ -52,13 +53,14 @@
 		try {
 			await goto(destination);
 		} catch {
-			notify('La page est indisponible. Vos saisies sont conservées ; réessayez.', 'error');
+			issue = 'La page est indisponible. Vos saisies sont conservées. Réessayez.';
 		} finally {
 			resetNavigation();
 		}
 	};
 </script>
 
+{#if issue}<p role="alert" class="mb-4 text-sm text-destructive">{issue}</p>{/if}
 <AlertDialog.Root bind:open={confirmOpen}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>

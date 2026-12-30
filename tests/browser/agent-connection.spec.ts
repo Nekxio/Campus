@@ -24,7 +24,7 @@ test('agent buttons copy connection commands and recover from unavailable clipbo
 		Codex: `codex mcp add campus-local --url '${app.origin}/mcp'`,
 		Claude: `claude mcp add --transport http --scope user campus-local '${app.origin}/mcp' && claude mcp login campus-local`
 	};
-	const success = page.locator('[data-sonner-toast][data-type="success"]').filter({ hasText: 'Commande copiée' });
+	const success = page.getByRole('button', { name: 'Copié', exact: true });
 	for (const agent of ['Codex', 'Claude'] as const) {
 		const textbox = page.getByRole('textbox', { name: `Commande ${agent}`, exact: true });
 		await expect(textbox).toBeVisible();
@@ -35,15 +35,18 @@ test('agent buttons copy connection commands and recover from unavailable clipbo
 			'viewBox',
 			agent === 'Codex' ? '0 0 24 24' : '0 0 26 28'
 		);
+		const width = (await button.boundingBox())?.width;
 		await button.focus();
 		await page.keyboard.press('Enter');
-		await expect(success).toBeVisible();
+		await expect(success).toBeFocused();
+		expect((await success.boundingBox())?.width).toBe(width);
+		await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
 		await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(commands[agent]);
 		if (agent === 'Codex') {
 			await expect(success).toHaveCSS('opacity', '1');
 			await capture('applications-copied');
 		}
-		await success.getByRole('button', { name: 'Fermer la notification' }).click();
+		await expect(button).toBeFocused();
 		await expect(success).toHaveCount(0);
 	}
 	await expect(page.getByRole('heading', { name: 'Aucune application autorisée' })).toBeVisible();
@@ -70,6 +73,23 @@ test('agent buttons copy connection commands and recover from unavailable clipbo
 		await fallback.evaluate((node: HTMLTextAreaElement) => node.value.slice(node.selectionStart, node.selectionEnd))
 	).toBe(commands.Codex);
 	await expect(success).toHaveCount(0);
+	await page.evaluate(() => {
+		const writes: string[] = [];
+		Object.defineProperty(navigator.clipboard, 'writeText', {
+			configurable: true,
+			value: async (text: string) => {
+				writes.push(text);
+				document.body.dataset.commandWrites = JSON.stringify(writes);
+			}
+		});
+	});
+	await page.getByRole('button', { name: 'Copier la commande Codex', exact: true }).dblclick({ delay: 55 });
+	await expect(success).toBeFocused();
+	await expect(page.locator('body')).toHaveAttribute(
+		'data-command-writes',
+		JSON.stringify([commands.Codex, commands.Codex])
+	);
+	await expect(page.getByRole('alert').filter({ hasText: 'Copie impossible' })).toHaveCount(0);
 	await page.evaluate(() => {
 		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
 	});

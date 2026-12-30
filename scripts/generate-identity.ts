@@ -9,7 +9,12 @@ const generateIdentity = async () => {
 	const iconColors = ['--primary', '--primary-foreground'].map((name) => {
 		const value = tokens.match(new RegExp(`${name}: ([^;]+);`))?.[1];
 		if (!value) throw new Error(`The ${name} identity token is missing.`);
-		return `${name}: ${value};`;
+		const color = value.replace(/var\((--[\w-]+)\)/, (_, token) => {
+			const resolved = tokens.match(new RegExp(`${token}: (#[0-9a-f]+);`))?.[1];
+			if (!resolved) throw new Error(`The ${token} identity color is missing.`);
+			return resolved;
+		});
+		return `${name}: ${color};`;
 	});
 	const svg = (await readFile(iconSource, 'utf8')).replace(/:root\s*\{[^}]*\}/, `:root { ${iconColors.join(' ')} }`);
 	await writeFile(iconSource, svg);
@@ -54,11 +59,43 @@ const generateIdentity = async () => {
 			* { box-sizing: border-box; } body { margin: 0; background: var(--background); color: var(--foreground); font-family: Instrument, sans-serif; }
 			main { position:relative; height: 630px; padding: 80px 96px; display: flex; flex-direction: column; justify-content: space-between; }
 			header { display: flex; align-items: center; gap: 24px; color: var(--primary); font-size: 56px; font-weight: 600; letter-spacing: -0.025em; }
-			svg { width: 64px; height: 64px; } .course-object{position:absolute;right:75px;top:125px;width:365px;height:365px;background:url(data:image/webp;base64,${objects.toString('base64')}) 0 0 / 200% 200% no-repeat} p { margin: 0; font-size: 56px; line-height: 1.25; letter-spacing: -0.025em; font-weight: 400; }
+			svg { width: 64px; height: 64px; } .course-object{filter:hue-rotate(235deg) saturate(1.5);position:absolute;right:75px;top:125px;width:365px;height:365px;background:url(data:image/webp;base64,${objects.toString('base64')}) 0 0 / 200% 200% no-repeat} p { margin: 0; font-size: 56px; line-height: 1.25; letter-spacing: -0.025em; font-weight: 400; }
 		</style><main><header>${svg}<span>Campus</span></header><p>Préparer, évaluer,<br>partager les cours.</p><span class="course-object" aria-hidden="true"></span></main>`);
 		await page.evaluate(() => document.fonts.ready);
 		await page.screenshot({ path: new URL('../static/campus-og.png', import.meta.url).pathname });
-		console.log('Generated Campus icons and the 1200 × 630 sharing image.');
+		const share = new URL('../static/share/', import.meta.url);
+		await mkdir(share, { recursive: true });
+		await page.addStyleTag({
+			content: `
+			main { background: var(--tint); padding: 82px 88px 106px; overflow: hidden; }
+			header { color: white; font-size: 52px; }
+			svg { --primary: white; --primary-foreground: var(--tint); }
+			p { max-width: 615px; color: white; font-size: 80px; line-height: 1.06; font-weight: 650;
+				letter-spacing: -0.035em; white-space: pre-line; }
+			main::before { content: ""; position: absolute; width: 720px; height: 720px;
+				left: 696px; top: -45px; border-radius: 50%; background: var(--background); }
+			.course-object { width: 400px; height: 400px; right: 52px; top: 115px; }
+		`
+		});
+		for (const [file, text, tint, position, filter] of [
+			['course', 'Supports et\nconsignes\ndu cours', '#314bee', '0 0', 'hue-rotate(235deg) saturate(1.5)'],
+			['directory', 'Les cours\nde la classe', '#104bb5', '0 100%', 'hue-rotate(46deg) saturate(1.35)'],
+			['quiz', 'Rejoindre\nle quiz', '#6134cf', '100% 100%', 'none']
+		] as const) {
+			await page.evaluate(
+				({ text, tint, position, filter }) => {
+					document.documentElement.style.setProperty('--tint', tint);
+					document.querySelector('p')!.textContent = text;
+					const illustration = document.querySelector<HTMLElement>('.course-object')!;
+					illustration.style.backgroundPosition = position;
+					illustration.style.filter = filter;
+				},
+				{ text, tint, position, filter }
+			);
+			await page.evaluate(() => document.fonts.ready);
+			await page.screenshot({ path: new URL(file + '.png', share).pathname });
+		}
+		console.log('Generated Campus icons and four 1200 × 630 sharing images.');
 	} finally {
 		await browser.close();
 	}

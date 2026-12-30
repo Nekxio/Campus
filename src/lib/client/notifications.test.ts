@@ -47,8 +47,8 @@ describe('action notifications', () => {
 		vi.stubGlobal('window', {});
 		notify('À vérifier', 'warning');
 		notify('Erreur locale', 'error');
-		expect(calls.warning).toHaveBeenCalledWith('À vérifier', { id: undefined, duration: 8000 });
-		expect(calls.error).toHaveBeenCalledWith('Erreur locale', { id: undefined, duration: 8000 });
+		expect(calls.warning).toHaveBeenCalledWith('À vérifier', { id: 'campus-warning-À vérifier', duration: 8000 });
+		expect(calls.error).toHaveBeenCalledWith('Erreur locale', { id: 'campus-error-Erreur locale', duration: 8000 });
 	});
 	it('delivers only allowlisted navigation feedback once and stores no private content', () => {
 		vi.stubGlobal('window', {});
@@ -63,7 +63,7 @@ describe('action notifications', () => {
 		consumeNavigationNotice();
 		consumeNavigationNotice();
 		expect(calls.success).toHaveBeenCalledExactlyOnceWith('Connexion réussie.', {
-			id: undefined,
+			id: 'campus-success-Connexion réussie.',
 			duration: 5000
 		});
 		values.set('campus-action-notice', 'Untrusted message');
@@ -84,7 +84,7 @@ describe('action notifications', () => {
 		notifyAfterNavigation('signed-out');
 		consumeNavigationNotice();
 		expect(calls.success).toHaveBeenCalledWith('Vous êtes déconnecté.', {
-			id: undefined,
+			id: 'campus-success-Vous êtes déconnecté.',
 			duration: 5000
 		});
 	});

@@ -10,8 +10,8 @@
 <PageHead
 	title="Quiz · {data.courseTitle}"
 	description="Rejoindre le quiz, répondre aux questions et remettre ses réponses."
+	image="quiz"
 />
-<svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 <PublicHeader className={data.className} academicYear={data.academicYear} mainId="quiz" />
 <main id="quiz" tabindex="-1" class="quiz-page mx-auto min-h-svh">
 	{#key `${data.contextId}:${data.runId}`}

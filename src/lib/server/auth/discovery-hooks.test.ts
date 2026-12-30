@@ -91,6 +91,7 @@ describe('Same-origin framing boundary', () => {
 				})
 		} as unknown as Parameters<Handle>[0]);
 		expect(response.status).toBe(status);
+		expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
 		expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN');
 		expect(response.headers.get('content-security-policy')).toBe(
 			"default-src 'self'; script-src 'nonce-fictional', frame-ancestors 'self'"

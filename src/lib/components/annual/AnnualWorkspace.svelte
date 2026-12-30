@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
+
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
+
 	import { tick, untrack, onMount } from 'svelte';
 	import { z } from 'zod';
 	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import ArchiveIcon from '@lucide/svelte/icons/archive';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -202,7 +202,6 @@
 	});
 
 	async function focusFeedback() {
-		if (errorMessage) notify(errorMessage, 'error');
 		await tick();
 		feedback?.focus();
 	}
@@ -324,7 +323,7 @@
 				retryCommand = null;
 			}
 			if (!confirmOpen) await focusFeedback();
-			else notify(errorMessage, 'error');
+
 			return error.fields;
 		} finally {
 			pending = false;
@@ -425,7 +424,7 @@
 			};
 		} catch {
 			pdfFeedback = { ...pdfFeedback, [context.id]: { message: problem, failed: true } };
-			notify(problem, 'error');
+
 			await tick();
 			document.getElementById(`annual-pdf-error-${context.id}`)?.focus();
 			if (needsRefresh)
@@ -470,7 +469,7 @@
 						? cause.message
 						: 'Historique indisponible. Réessayez.'
 			};
-			notify(historyErrors[context.id], 'error');
+
 			if (needsRefresh) errorMessage = 'Le contexte a changé. Actualisez le dossier avant toute nouvelle décision.';
 		} finally {
 			historyPending = null;
@@ -487,21 +486,19 @@
 	};
 </script>
 
-<ActionNotice message={status} dismissOnClear />
 <form method="POST" use:purgeTransport.enhance hidden novalidate></form>
 
 <div class="annual-workspace page-sections">
-	<div class="flex flex-col gap-2">
+	<div class="year-options">
 		<h1 class="page-title">Fin d’année et historique</h1>
-		<p class="max-w-prose text-sm text-muted-foreground">
-			Choisissez une année, puis archivez-la sans supprimer ses données ou préparez sa clôture.
-		</p>
+		{#if review.years.length}
+			<PrivacyNotice>
+				L’archivage conserve les données étudiantes. La clôture les supprime pour l’année choisie, après votre
+				confirmation.
+			</PrivacyNotice>
+		{/if}
 	</div>
 	{#if review.years.length}
-		<PrivacyNotice>
-			L’archivage conserve les données étudiantes. La clôture de l’année les supprime après votre confirmation ; aucune
-			suppression n’est automatique.
-		</PrivacyNotice>
 		<div class="annual-scope flex min-w-0 flex-wrap items-center gap-x-6 gap-y-4">
 			<Field.Field class="w-full sm:w-64"
 				><Field.FieldLabel for="annual-year">Année à consulter</Field.FieldLabel><NativeSelect.Root
@@ -555,6 +552,9 @@
 		</p>{/if}
 	{#if errorMessage || status || needsRefresh || retryCommand || receipt?.action === 'purge'}
 		<div {@attach feedbackElement} tabindex="-1" class="outline-none">
+			{#if status && !errorMessage && receipt?.action !== 'purge'}
+				<p role="status" class="text-sm text-muted-foreground">{status}</p>
+			{/if}
 			{#if !confirmOpen && (errorMessage || needsRefresh || retryCommand)}
 				<Alert.Root variant="destructive"
 					><CircleAlertIcon aria-hidden="true" /><Alert.Title
@@ -611,22 +611,17 @@
 				>{/if}
 		</div>
 	{/if}
-	{#if !selected}
+	{#if !selected && !review.years.length}
 		<Empty.Root variant="surface"
 			><Empty.Header
 				><Empty.Media variant="icon"><HistoryIcon aria-hidden="true" /></Empty.Media><Empty.Title
-					>{review.years.length ? 'Choisissez une année' : 'Aucune année disponible'}</Empty.Title
-				><Empty.Description
-					>{review.years.length
-						? 'Ouvrez son dossier pour vérifier les PDF, les données annuelles et ce qui sera conservé.'
-						: 'Créez une classe pour commencer. Son année scolaire sera disponible ici.'}</Empty.Description
+					>Aucune année disponible</Empty.Title
+				><Empty.Description>Créez une classe pour commencer. Son année scolaire sera disponible ici.</Empty.Description
 				></Empty.Header
 			>
-			{#if !review.years.length}
-				<Empty.Content><Button href={resolve('/enseignant/classes')}>Voir les classes</Button></Empty.Content>
-			{/if}
+			<Empty.Content><Button href={resolve('/enseignant/classes')}>Voir les classes</Button></Empty.Content>
 		</Empty.Root>
-	{:else}
+	{:else if selected}
 		<div class={['annual-decision-layout', (reviewChoice || selected.status !== 'active') && 'detail-active']}>
 			<AnnualDecision
 				status={selected.status}
@@ -905,11 +900,13 @@
 	.annual-workspace {
 		min-width: 0;
 	}
+	.year-options {
+		display: grid;
+		gap: 0.85rem;
+		max-width: 70ch;
+	}
 	.annual-scope {
-		padding: 1.3rem;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-panel);
+		padding-block-end: 0.5rem;
 	}
 	.annual-decision-layout {
 		display: grid;

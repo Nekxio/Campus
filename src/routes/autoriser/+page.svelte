@@ -11,7 +11,6 @@
 	title="Autoriser une application"
 	description="Choisir les données et les actions accessibles à une application connectée."
 />
-<svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 <ApplicationAccess>
 	{#if data.application}{#key data.application.oauthQuery}<ApplicationConsent
 				application={data.application}

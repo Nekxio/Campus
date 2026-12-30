@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { notify, notifyAfterNavigation } from '#lib/client/notifications.js';
+	import { notifyAfterNavigation } from '#lib/client/notifications.js';
 	import { onMount, tick } from 'svelte';
 	import { passkeySignInSchema, passkeyActivationSchema } from '#lib/teaching/action-responses.js';
 	import { resolve } from '$app/paths';
@@ -105,12 +105,11 @@
 			const invitedIdentity = await prepareInvitation(invitationToken);
 			if (!disposed && version === invitationVersion) {
 				identity = invitedIdentity;
-				notify('Invitation vérifiée. Vous pouvez créer votre clé d’accès.', 'info');
 			}
 		} catch (error) {
 			if (!disposed && version === invitationVersion) {
 				issue = authIssue(error, 'activation');
-				notify(issue.description, 'error');
+
 				if (!issue.retry) invitationToken = undefined;
 			}
 		} finally {
@@ -139,7 +138,7 @@
 				!(mode === 'activation' ? passkeyActivationSchema : passkeySignInSchema).safeParse(result.data).success
 			) {
 				issue = authIssue(result.error, mode);
-				notify(issue.description, 'error');
+
 				await tick();
 				issueElement?.focus();
 				return;
@@ -153,7 +152,7 @@
 			if (!disposed) {
 				opening = false;
 				issue = authIssue(error, mode);
-				notify(issue.description, 'error');
+
 				await tick();
 				issueElement?.focus();
 			}
@@ -237,21 +236,6 @@
 			<p class="explanation">
 				Votre appareil ou votre gestionnaire de clés d’accès vous demandera de confirmer votre identité.
 			</p>
-			<p class="explanation">
-				{mode === 'activation'
-					? 'Votre accueil s’ouvrira automatiquement après la création. Votre clé d’accès suffira pour revenir.'
-					: 'Utilisez l’appareil sur lequel votre clé est disponible. Une invitation est nécessaire pour activer votre accès.'}
-			</p>
-			{#if mode === 'sign-in'}
-				<details class="mt-3 text-sm">
-					<summary class="min-h-11 cursor-pointer py-3 font-medium">Clé d’accès perdue ou nouvel appareil</summary>
-					<p>
-						Essayez une autre clé déjà associée au compte ou votre gestionnaire de clés. Si aucune clé ne fonctionne,
-						demandez à la personne qui gère le déploiement de révoquer les anciens accès et de vous inviter de nouveau
-						avec la même adresse. Vos cours et vos corrections sont conservés.
-					</p>
-				</details>
-			{/if}
 		</section>
 	{/snippet}
 	<div class="access-main">
@@ -272,17 +256,9 @@
 		<h1 class="page-title">
 			{mode === 'activation' ? 'Activer mon espace enseignant' : 'Accès enseignant'}
 		</h1>
-		<p class="intro">
-			{#if mode === 'activation'}
-				{#if identity}
-					Votre invitation est prête. Créez une clé d’accès pour ouvrir votre espace.
-				{:else}
-					Vérifiez votre invitation, puis créez une clé d’accès pour ouvrir votre espace.
-				{/if}
-			{:else}
-				Ouvrez Campus avec votre clé d’accès.
-			{/if}
-		</p>
+		{#if mode === 'activation' && !activeIssue}
+			<p class="intro">Vérifiez votre identité avant de créer votre clé d’accès.</p>
+		{/if}
 
 		{#if activeIssue}
 			<Alert.Root appearance="inline" class="mb-7" bind:ref={issueElement} tabindex={-1}>
@@ -296,7 +272,7 @@
 			<p class="intro">Activez JavaScript dans votre navigateur pour utiliser votre clé d’accès.</p>
 		</noscript>
 
-		{#if mode === 'activation'}
+		{#if mode === 'activation' && (identity || preparing || !mounted || canRetryInvitation)}
 			<section class="invitation-identity" aria-labelledby="invitation-title">
 				<h2 id="invitation-title" class="item-title">Votre invitation</h2>
 				{#if identity}<div class="identity">
@@ -315,7 +291,7 @@
 							<Skeleton class="h-4 w-3/5" /><Skeleton class="h-4 w-4/5" />
 						</div>
 					</div>
-				{:else}<p class="explanation">Votre invitation doit être vérifiée avant de créer une clé d’accès.</p>{/if}
+				{/if}
 				{#if canRetryInvitation}<Button
 						variant="outline"
 						class="mt-4 h-auto min-h-11 w-full py-3"
@@ -326,8 +302,7 @@
 		{/if}
 		<div class="access-action">
 			<PrivacyNotice>
-				Votre identité et votre clé d’accès servent à sécuriser votre compte. Campus ne reçoit aucune donnée biométrique
-				de votre appareil.
+				Votre clé d’accès sécurise la connexion. Campus ne reçoit aucune donnée biométrique.
 			</PrivacyNotice>
 			{#if mode === 'activation'}
 				<p class="explanation">
@@ -335,13 +310,27 @@
 						href={resolve('/conditions-utilisation')}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+						class="inline-flex min-h-11 items-center underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
 						>Consulter les conditions d’utilisation<span class="sr-only"> (nouvel onglet)</span></a
 					>
 				</p>
 			{/if}
-			{@render primaryAction()}
+			{#if mode === 'sign-in' || identity || !activeIssue}{@render primaryAction()}{/if}
 		</div>
+		{#if mode === 'sign-in'}
+			<details class="text-sm">
+				<summary
+					class="min-h-11 cursor-pointer rounded-control py-3 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+				>
+					Clé d’accès perdue ou nouvel appareil
+				</summary>
+				<p class="mt-3 leading-relaxed text-muted-foreground">
+					Essayez une autre clé déjà associée au compte ou votre gestionnaire de clés. Si aucune clé ne fonctionne,
+					demandez à la personne qui gère le déploiement de révoquer les anciens accès et de vous inviter de nouveau
+					avec la même adresse. Vos cours et vos corrections sont conservés.
+				</p>
+			</details>
+		{/if}
 		{#if mode === 'activation'}<div class="existing-access">
 				<Button variant="link" href={resolve('/connexion')} class="h-auto min-h-11 max-w-full"
 					><span class="min-w-0 whitespace-normal">J’ai déjà une clé d’accès</span></Button
@@ -375,14 +364,20 @@
 	}
 	.intro {
 		max-width: 48ch;
-		margin-bottom: 2rem;
+		margin-bottom: 1.25rem;
 	}
 	.explanation {
-		margin: 0 0 1rem;
+		margin: 0;
 	}
 	.progress {
 		margin: 0.75rem 0 0;
 		min-height: 1.5rem;
+	}
+	.access-help .explanation {
+		color: inherit;
+	}
+	.access-help p:last-child {
+		margin-bottom: 0;
 	}
 	.compact-steps {
 		display: flex;
@@ -438,7 +433,7 @@
 	}
 	.existing-access {
 		margin-top: 1rem;
-		text-align: center;
+		text-align: start;
 	}
 	@media (min-width: 64rem) {
 		.access-help {

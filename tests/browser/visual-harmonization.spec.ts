@@ -97,9 +97,9 @@ test('header theme stays reachable with closed navigation and preserves appearan
 		'aria-checked',
 		'true'
 	);
-	const coral = accents().getByRole('menuitemradio', { name: 'Corail', exact: true });
-	const blue = accents().getByRole('menuitemradio', { name: 'Bleu', exact: true });
-	await expect(coral).toBeChecked();
+	const indigo = accents().getByRole('menuitemradio', { name: 'Indigo', exact: true });
+	const blue = accents().getByRole('menuitemradio', { name: 'Azur', exact: true });
+	await expect(indigo).toBeChecked();
 	const systemBounds = await appearance().getByRole('menuitemradio', { name: 'Thème système' }).boundingBox();
 	const targets = await accents().getByRole('menuitemradio').all();
 	const row = await Promise.all(targets.map((target) => target.boundingBox()));
@@ -110,7 +110,7 @@ test('header theme stays reachable with closed navigation and preserves appearan
 		expect(bounds!.y).toBe(row[0]!.y);
 	}
 	await page.screenshot({ path: info.outputPath('compact-accent-menu.png'), animations: 'disabled' });
-	await coral.focus();
+	await indigo.focus();
 	await page.keyboard.press('ArrowRight');
 	await expect(blue).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -118,9 +118,9 @@ test('header theme stays reachable with closed navigation and preserves appearan
 	await expect(trigger).toBeFocused();
 	const primary = () =>
 		page.locator('html').evaluate((node) => getComputedStyle(node).getPropertyValue('--primary').trim());
-	await expect.poll(primary).toBe('#2e689f');
+	await expect.poll(primary).toBe('#0066bd');
 	await page.emulateMedia({ colorScheme: 'dark' });
-	await expect.poll(primary).toBe('#94c1f1');
+	await expect.poll(primary).toBe('#78cfff');
 	await expectNoOverflow(page);
 
 	if (info.project.name === 'desktop') {
@@ -134,7 +134,7 @@ test('header theme stays reachable with closed navigation and preserves appearan
 		await expect(trigger).toBeInViewport();
 	}
 	await page.goto(`${app.origin}/modules/${app.ids.publicationContext}`);
-	await expect.poll(primary).toBe('#94c1f1');
+	await expect.poll(primary).toBe('#78cfff');
 	await expect(page.locator('header').getByRole('button', { name: 'Choisir le thème' })).toHaveCount(1);
 	await openThemeMenu(page);
 	await expect(page.getByRole('menuitemradio', { name: 'Thème système', exact: true })).toHaveAttribute(
@@ -142,7 +142,7 @@ test('header theme stays reachable with closed navigation and preserves appearan
 		'true'
 	);
 	await expect(blue).toBeChecked();
-	await coral.click();
-	await expect.poll(primary).toBe('#ffa184');
+	await indigo.click();
+	await expect.poll(primary).toBe('#a2b7ff');
 	await expectNoOverflow(page);
 });

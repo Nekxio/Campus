@@ -21,7 +21,6 @@ import {
 	type QuizSessionCommand,
 	type QuizSessionCreate
 } from '../../domain/quiz-session.js';
-import { isQuizTeacherAuthorized } from './teacher-authorization.js';
 import { quizRoomTransport } from './transport.js';
 
 const headers = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' };
@@ -74,6 +73,7 @@ export const quizRoomStub = (event: RequestEvent, runId: string) => {
 			const identity = { teacherId: teacher.id, sessionId: event.locals.session!.id };
 			if (dev)
 				return withTeacherDatabase(event.locals, async (db) => {
+					const { isQuizTeacherAuthorized } = await import('./teacher-authorization.js');
 					if (!(await isQuizTeacherAuthorized(db, { ...identity, runId }))) error(403, 'Accès refusé.');
 					return reportQuizRoomGrade(db, teacher.id, await rpc({ method: 'teacherState' }), input);
 				});

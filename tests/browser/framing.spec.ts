@@ -27,7 +27,13 @@ test('blocks third-party frames, permits same-origin previews and protects error
 		const response = await page.request.get(app.origin + path);
 		expect(response.status()).toBe(status);
 		expect(response.headers()['x-frame-options']).toBe('SAMEORIGIN');
-		expect(response.headers()['content-security-policy']).toContain("frame-ancestors 'self'");
+		const policy = response.headers()['content-security-policy'];
+		expect(policy).toContain("frame-ancestors 'self'");
+		if (path === '/connexion') {
+			expect(policy).toContain("default-src 'self'");
+			expect(policy).toMatch(/script-src 'self' 'nonce-[^']+'/);
+			expect(policy).not.toMatch(/script-src[^;,]*'unsafe-(inline|eval)'/);
+		}
 	}
 	const target = app.origin + '/__frame-fixture';
 	await expect.poll(async () => (await page.request.get(target)).status()).toBe(200);

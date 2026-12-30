@@ -1,8 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import CopyButton from '#lib/components/shared/CopyButton.svelte';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import { notify } from '#lib/client/notifications.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { mcpScopes } from '#lib/domain/remote-mcp.js';
@@ -37,31 +35,13 @@
 		agent: 'Codex',
 		value: `codex mcp login ${connection.name} --scopes ${mcpScopes.join(',')}`
 	});
-	let copying = $state(false);
-	let ready = $state(false);
-	let failed = $state<string>();
-	onMount(() => {
-		ready = true;
-	});
-
-	const copyCommand = async (command: ConnectionCommand) => {
-		if (copying) return;
-		copying = true;
-		try {
-			await navigator.clipboard.writeText(command.value);
-			failed = undefined;
-			notify('Commande copiée', 'success', `${id}-copy`);
-		} catch {
-			failed = command.key;
-			const field = document.getElementById(`${id}-${command.key}`);
-			if (field instanceof HTMLTextAreaElement) {
-				field.focus();
-				field.select();
-			}
-		} finally {
-			copying = false;
+	function selectCommand(key: string) {
+		const field = document.getElementById(`${id}-${key}`);
+		if (field instanceof HTMLTextAreaElement) {
+			field.focus();
+			field.select();
 		}
-	};
+	}
 </script>
 
 {#snippet agentIcon(agent: ConnectionCommand['agent'])}
@@ -82,8 +62,20 @@
 {/snippet}
 
 {#snippet commandField(command: ConnectionCommand)}
-	<div class="flex min-w-0 flex-col items-start gap-2">
-		<Label for={`${id}-${command.key}`}>Commande {command.description}</Label>
+	<div class="flex min-w-0 flex-col gap-2">
+		<div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+			<Label for={`${id}-${command.key}`}>Commande {command.description}</Label>
+			<CopyButton
+				variant="outline"
+				value={command.value}
+				label="Copier"
+				accessibleLabel={`Copier la commande ${command.description}`}
+				failure="Copie impossible. Copiez manuellement la commande sélectionnée."
+				selectFallback={() => selectCommand(command.key)}
+			>
+				{@render agentIcon(command.agent)}
+			</CopyButton>
+		</div>
 		<Textarea
 			id={`${id}-${command.key}`}
 			value={command.value}
@@ -91,29 +83,13 @@
 			spellcheck={false}
 			class="min-h-11 border-border font-mono wrap-anywhere"
 		/>
-		{#if ready}
-			<Button
-				variant="outline"
-				class="h-auto min-h-11 max-w-full py-2 text-start whitespace-normal"
-				disabled={copying}
-				onclick={() => copyCommand(command)}
-			>
-				{@render agentIcon(command.agent)}
-				Copier la commande {command.description}
-			</Button>
-		{/if}
-		{#if failed === command.key}
-			<p role="alert" class="text-sm text-destructive">
-				Copie impossible. Copiez manuellement la commande sélectionnée.
-			</p>
-		{/if}
 	</div>
 {/snippet}
 
-<div class="@container flex min-w-0 flex-col gap-3">
-	<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
-		Exécutez la commande dans un terminal équipé de Codex ou de Claude Code. Puis choisissez les droits à accorder dans
-		Campus. Au premier accès, la lecture des modules suffit.
+<div class="@container mt-2 flex min-w-0 flex-col gap-4">
+	<p class="max-w-prose supporting-text">
+		Exécutez la commande de votre assistant dans le terminal, puis choisissez ses droits dans Campus. La lecture des
+		modules suffit pour commencer.
 	</p>
 	<div class="grid min-w-0 gap-4 @min-[40rem]:grid-cols-2">
 		{#each commands as command (command.key)}
@@ -126,10 +102,9 @@
 			Reconnecter Codex ou modifier ses droits
 		</summary>
 		<div class="mt-1 flex min-w-0 flex-col gap-3">
-			<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
-				Après expiration ou révocation, gardez la configuration existante. Cette commande ouvre une nouvelle demande de
-				connexion dans le navigateur. Dans Campus, choisissez les droits utiles ou cochez « Tout autoriser ». Le
-				maintien de l’accès après déconnexion se choisit séparément.
+			<p class="max-w-prose supporting-text">
+				Cette commande conserve votre configuration et ouvre une nouvelle demande dans le navigateur. Vous choisissez
+				les droits à accorder et, séparément, le maintien de l’accès après déconnexion.
 			</p>
 			{@render commandField(expanded)}
 		</div>

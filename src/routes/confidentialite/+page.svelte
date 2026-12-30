@@ -124,6 +124,7 @@
 
 <LegalPage
 	title="Politique de confidentialité"
+	updated="2026-12-29"
 	description="Les données personnelles des étudiants et visiteurs de Campus, leurs finalités, leurs destinataires et vos droits."
 	{sections}
 >

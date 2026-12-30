@@ -1,6 +1,6 @@
 import { isHttpError, redirect } from '@sveltejs/kit';
 import { withAuth } from '#lib/server/auth/runtime.js';
-import { readOAuthRequest, browserOAuth } from '#lib/server/mcp/consent.js';
+import { browserOAuth, invalidApplicationRequest, readOAuthRequest } from '#lib/server/mcp/consent.js';
 import { requireTeacher } from '#lib/server/auth/access.js';
 import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ url, locals, request }) => {
@@ -33,7 +33,7 @@ export const load: PageServerLoad = async ({ url, locals, request }) => {
 			application: null,
 			issue:
 				cause.status === 400
-					? 'La demande a expiré ou a été modifiée. Relancez la connexion depuis l’application à l’origine de la demande.'
+					? invalidApplicationRequest
 					: 'La connexion de l’application est momentanément indisponible. Réessayez plus tard.'
 		};
 	}

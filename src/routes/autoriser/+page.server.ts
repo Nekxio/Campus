@@ -1,7 +1,7 @@
 import { isHttpError, redirect } from '@sveltejs/kit';
 import { requireTeacher } from '#lib/server/auth/access.js';
 import { withAuth } from '#lib/server/auth/runtime.js';
-import { decideOAuth, readOAuthRequest } from '#lib/server/mcp/consent.js';
+import { decideOAuth, invalidApplicationRequest, readOAuthRequest } from '#lib/server/mcp/consent.js';
 import { consentDecisionSchema } from '#lib/domain/remote-mcp.js';
 import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -23,7 +23,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			name: teacher.name,
 			issue:
 				cause.status === 400
-					? 'Votre décision ne peut plus être enregistrée. Relancez la connexion depuis l’application à l’origine de la demande pour recevoir une nouvelle demande.'
+					? invalidApplicationRequest
 					: 'La vérification de la demande est momentanément indisponible. Réessayez plus tard.'
 		};
 	}

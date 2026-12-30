@@ -57,6 +57,61 @@ test('authentication creates and uses a verified resident passkey', async ({ app
 	await expect(page).toHaveURL(app.origin + '/');
 });
 
+test('sign-in recovery opens and closes in the compact card by keyboard @mobile', async ({ app, page }) => {
+	const signInUrl = app.origin + '/connexion';
+	await page.goto(signInUrl);
+	const card = page.locator('.access-content');
+	const privacyLink = card.getByRole('link', { name: /Protection des données/ });
+	const signIn = card.getByRole('button', { name: 'Me connecter', exact: true });
+	const details = card.locator('details');
+	const summary = details.locator('summary').filter({ hasText: 'Clé d’accès perdue ou nouvel appareil' });
+	const help = details.getByText(/Essayez une autre clé/);
+	const mainFrameNavigations: string[] = [];
+	page.on('framenavigated', (frame) => {
+		if (frame === page.mainFrame()) mainFrameNavigations.push(frame.url());
+	});
+
+	await expect(signIn).toBeEnabled();
+	await expect(help).toBeHidden();
+	mainFrameNavigations.length = 0;
+	await privacyLink.focus();
+	await page.keyboard.press('Tab');
+	await expect(signIn).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(summary).toBeFocused();
+	await expect(summary.and(page.locator(':focus-visible'))).toHaveCount(1);
+	await expect(summary).toHaveCSS('outline-style', 'solid');
+	await expect(summary).toHaveCSS('outline-width', '2px');
+
+	for (const key of ['Enter', 'Space']) {
+		await page.keyboard.press(key);
+		await expect(help).toBeVisible();
+		await expect(summary).toBeFocused();
+		await expect(page).toHaveURL(signInUrl);
+		await page.keyboard.press(key);
+		await expect(help).toBeHidden();
+		await expect(summary).toBeFocused();
+		await expect(page).toHaveURL(signInUrl);
+	}
+	expect(mainFrameNavigations).toEqual([]);
+
+	await page.addInitScript(() => Object.defineProperty(window, 'PublicKeyCredential', { value: undefined }));
+	await page.reload();
+	await expect(card.getByText('Clé d’accès indisponible', { exact: true })).toBeVisible();
+	await expect(signIn).toBeDisabled();
+	await expect(help).toBeHidden();
+	mainFrameNavigations.length = 0;
+	await privacyLink.focus();
+	await page.keyboard.press('Tab');
+	await expect(summary).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(help).toBeVisible();
+	await page.keyboard.press('Space');
+	await expect(help).toBeHidden();
+	await expect(page).toHaveURL(signInUrl);
+	expect(mainFrameNavigations).toEqual([]);
+});
+
 test('authentication boundaries refuse anonymous writes before decoding and keep public readers anonymous', async ({
 	app,
 	page,

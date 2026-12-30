@@ -9,7 +9,7 @@ import { fulfillFormAction, readFormActionCommand } from './support/form-actions
 import type { CalendarCommand } from '../../src/lib/domain/calendar-subscription.js';
 import type { CalendarSettings } from '../../src/lib/domain/calendar-subscription.js';
 
-test('calendar connection previews explicit mappings, preserves choices on failure and disconnects safely', async ({
+test('calendar connection previews explicit mappings, preserves choices on failure and disconnects safely @mobile', async ({
 	page,
 	app
 }) => {
@@ -17,8 +17,10 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	await page.clock.setFixedTime(new Date('2026-11-12T12:00:00Z'));
 	const contextId = '11111111-1111-4111-8111-111111111111';
 	const lessonId = '22222222-2222-4222-8222-222222222222';
-	const startsAt = '2026-11-04T08:00:00.000Z';
-	const endsAt = '2026-11-04T10:00:00.000Z';
+	const startsAt = '2026-11-18T08:00:00.000Z';
+	const endsAt = '2026-11-18T10:00:00.000Z';
+	const past = { startsAt: '2026-11-04T08:00:00.000Z', endsAt: '2026-11-04T10:00:00.000Z' };
+	const course = 'Web et intégration — groupe de démonstration';
 	const state: CalendarSettings = {
 		connection: {
 			active: false,
@@ -26,17 +28,19 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 			lastSuccess: null,
 			lastAttempt: null,
 			error: '',
-			previewAt: '2026-10-31T08:00:00.000Z',
+			previewAt: '2026-11-12T11:59:00.000Z',
 			mappings: [],
 			events: [
 				{
 					key: 'event-1',
-					course: 'Web et intégration — groupe de démonstration',
+					course,
 					title: 'Cours Web',
 					startsAt,
 					endsAt,
 					cancelled: false
-				}
+				},
+				{ key: 'past', course, title: 'Cours passé', ...past, cancelled: false },
+				{ key: 'cancelled', course, title: 'Cours annulé', startsAt, endsAt, cancelled: true }
 			]
 		},
 		contexts: [
@@ -44,7 +48,10 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 				id: contextId,
 				label: 'Initiation au web · B2 Démo',
 				academicYear: '2026-2027',
-				lessons: [{ id: lessonId, title: 'Séance préparée', startsAt, endsAt }]
+				lessons: [
+					{ id: lessonId, title: 'Séance préparée', startsAt, endsAt },
+					{ id: '55555555-5555-4555-8555-555555555555', title: 'Séance passée', ...past }
+				]
 			},
 			{
 				id: '33333333-3333-4333-8333-333333333333',
@@ -70,7 +77,10 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	});
 	await page.route('**/enseignant/applications?/calendarCommand', async (route) => {
 		const command = await readFormActionCommand<CalendarCommand>(route.request());
-		if (command.action === 'sync') return fulfillFormAction(route, { receipt: { ...state, connection: null } });
+		if (command.action === 'sync') {
+			state.connection!.error = 'Actualisation impossible. Les dernières séances sont conservées.';
+			return fulfillFormAction(route, { receipt: state });
+		}
 		if (command.action === 'preview') {
 			if (command.url.startsWith('http:'))
 				return fulfillFormAction(route, {
@@ -133,30 +143,38 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	const mapping = page.getByLabel('Module Campus pour Web et intégration — groupe de démonstration');
 	await expect(mapping).toHaveValue('');
 	await expect(mapping.locator('option')).toHaveText(['Ne pas importer ce cours', 'Initiation au web · B2 Démo']);
-	const connectionButtons = page.getByRole('button', { name: 'Connecter les cours sélectionnés', exact: true });
-	await expect(connectionButtons).toHaveCount(2);
-	await connectionButtons.first().click();
+	const connect = page.getByRole('button', { name: 'Connecter les cours sélectionnés', exact: true });
+	await expect(page.getByRole('heading', { name: 'Associer les cours' })).toBeFocused();
+	await connect.click();
 	await expect(mapping).toBeFocused();
 	await expect(mapping).toHaveAttribute('aria-invalid', 'true');
+	await expect(mapping).toHaveAccessibleDescription('Choisissez au moins un cours à importer.');
+	await expect(page.getByRole('alert')).toHaveCount(1);
 	await mapping.selectOption(contextId);
+	await expect(page.getByText('1 séance à venir', { exact: true })).toBeVisible();
+	await expect(page.getByLabel(/Séance existante pour Cours (passé|annulé)/)).toHaveCount(0);
 	const adoption = page.getByLabel('Séance existante pour Cours Web');
 	await expect(adoption).toHaveValue('');
-	await connectionButtons.last().click();
+	await connect.click();
 	await expect(adoption).toBeFocused();
 	await expect(adoption).toHaveAttribute('aria-invalid', 'true');
 	await expect(adoption).toHaveAttribute('aria-required', 'true');
 	await adoption.selectOption(lessonId);
-	await connectionButtons.first().click();
+	const reviewedUrl = await urlField.inputValue();
+	await urlField.fill('https://example.test/other.ics');
+	await expect(connect).toBeDisabled();
+	await expect(page.getByText('Examinez le nouveau lien pour mettre à jour cet aperçu.')).toBeVisible();
+	await urlField.fill(reviewedUrl);
+	await expect(adoption).toHaveValue(lessonId);
+	await connect.click();
 	await expect(page.getByRole('alert')).toContainText('Le planning a changé. Vérifiez vos choix.');
 	await expect(mapping).toHaveValue(contextId);
 	await expect(adoption).toHaveValue(lessonId);
 	failConnection = false;
 	try {
-		await connectionButtons.last().click();
-		const pendingButtons = page.getByRole('button', { name: 'Connexion en cours…', exact: true });
-		await expect(pendingButtons).toHaveCount(2);
-		await expect(pendingButtons.first()).toBeDisabled();
-		await expect(pendingButtons.last()).toBeDisabled();
+		await connect.click();
+		await expect(page.getByRole('button', { name: 'Connexion en cours…', exact: true })).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Examiner le calendrier', exact: true })).toBeDisabled();
 		await expect.poll(() => connectionRequests).toBe(2);
 	} finally {
 		releaseConnection();
@@ -164,11 +182,25 @@ test('calendar connection previews explicit mappings, preserves choices on failu
 	await expect(page.getByText('Synchronisation active', { exact: true })).toBeVisible();
 	await expect(page.getByLabel('Lien d’abonnement iCalendar')).toHaveCount(0);
 	await expect(page.getByText('icalsecurise=fictional')).toHaveCount(0);
+	const refresh = page.getByRole('button', { name: 'Actualiser maintenant' });
+	await refresh.click();
+	await expect(refresh).toHaveAccessibleDescription(/Actualisation impossible/);
+	await expect(refresh).toBeFocused();
 	await page.getByRole('button', { name: 'Déconnecter le calendrier', exact: true }).click();
 	await expect(page.getByText('Les séances et leur préparation resteront dans Campus.', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Garder la connexion' })).toBeFocused();
-	await page.getByRole('button', { name: 'Confirmer la déconnexion' }).click();
+	await page.getByRole('button', { name: 'Garder la connexion' }).click();
+	const disconnect = page.getByRole('button', { name: 'Déconnecter le calendrier', exact: true });
+	await expect(disconnect).toBeFocused();
+	await disconnect.click();
+	const confirm = page.getByRole('button', { name: 'Confirmer la déconnexion' });
+	await expect(confirm).toBeInViewport({ ratio: 1 });
+	await expect(confirm).toHaveAccessibleDescription('Les séances et leur préparation resteront dans Campus.');
+	await confirm.click();
 	await expect(page.getByText('Synchronisation arrêtée', { exact: true })).toBeVisible();
+	await expect(urlField).toHaveValue('');
+	await expect(urlField).not.toHaveAttribute('aria-invalid', 'true');
+	await expect(page.locator('#calendar-form')).not.toContainText('Renseignez le lien');
 });
 
 test('imported lesson planning protects school times and preserves saved notes during module edits', async ({
@@ -228,7 +260,7 @@ test('imported lesson planning protects school times and preserves saved notes d
 		await activate(page, app);
 		await page.goto(`${app.origin}/enseignant/modules/${moduleId}?section=planning&contexte=${contextId}`);
 		await readyModuleEditor(page);
-		const section = page.getByLabel('Section du module', { exact: true });
+		const section = page.getByLabel(/^Section du (module|cours)$/);
 		if (await section.isVisible()) await section.selectOption('planning');
 		else await page.getByRole('tab', { name: 'Classe et planning', exact: false }).click();
 		const lessonTitle = page.getByLabel('Intitulé de la séance', { exact: true });
@@ -258,8 +290,8 @@ test('imported lesson planning protects school times and preserves saved notes d
 		await page.goto(`${app.origin}/enseignant/modules/${moduleId}?contexte=${contextId}`);
 		await readyModuleEditor(page);
 		const moduleTitle = 'Test calendrier — Module renommé';
-		await page.getByLabel('Nom du module', { exact: true }).fill(moduleTitle);
-		const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
+		await page.getByLabel(/^Nom du (module|cours)$/).fill(moduleTitle);
+		const save = page.getByRole('button', { name: /^Enregistrer le (module|cours)$/ }).first();
 		await save.click();
 		await expect
 			.poll(async () => (await db.select().from(tables.modules).where(eq(tables.modules.id, moduleId)))[0]?.title)

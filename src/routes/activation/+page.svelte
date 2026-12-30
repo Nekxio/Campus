@@ -10,6 +10,5 @@
 	title="Activer mon espace enseignant"
 	description="Activer le compte enseignant de Campus avec une clé d’accès."
 />
-<svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
 
 <TeacherAccess mode="activation" authReady={data.authReady} serviceUnavailable={data.serviceUnavailable} />

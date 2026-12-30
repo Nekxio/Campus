@@ -1,6 +1,6 @@
 <script lang="ts">
 	import PageHead from '#lib/components/shared/PageHead.svelte';
-	import { notify, notifyAfterNavigation } from '#lib/client/notifications.js';
+	import { notifyAfterNavigation } from '#lib/client/notifications.js';
 	import { passkeySignInSchema } from '#lib/teaching/action-responses.js';
 	import { onMount } from 'svelte';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
@@ -19,6 +19,8 @@
 			window.isSecureContext &&
 			typeof window.PublicKeyCredential !== 'undefined' &&
 			typeof navigator.credentials?.get === 'function';
+		if (!ready)
+			issue = 'Ouvrez cette demande dans un navigateur compatible avec les clés d’accès, en connexion sécurisée.';
 	});
 	const signIn = async () => {
 		if (!data.application || busy || !ready) return;
@@ -35,7 +37,7 @@
 				cause instanceof Error && cause.message.startsWith('La connexion')
 					? cause.message
 					: 'La connexion n’a pas abouti. Réessayez avec votre clé d’accès.';
-			notify(issue, 'error');
+
 			busy = false;
 		}
 	};
@@ -45,8 +47,7 @@
 	title="Connexion d’une application"
 	description="Se connecter avant de choisir les droits accordés à une application."
 />
-<svelte:head><meta name="robots" content="noindex, nofollow" /></svelte:head>
-<ApplicationAccess>
+<ApplicationAccess compact={!!data.application}>
 	{#if !data.application}
 		<h1 class="mb-4 page-title">La demande est indisponible</h1>
 		<p class="text-sm leading-normal text-muted-foreground">{data.issue}</p>
@@ -54,35 +55,28 @@
 		<h1 class="mb-4 page-title">
 			Connecter {data.application.name} à Campus
 		</h1>
-		<p class="mb-8 text-sm leading-normal text-muted-foreground">
-			Connectez-vous avec votre clé d’accès. Vous choisirez ensuite les droits accordés à cette application.
+		<p class="supporting-text">
+			La connexion confirme votre identité. Elle n’accorde aucun nouveau droit à l’application.
 		</p>
 		<div class="mb-5">
 			<PrivacyNotice>
-				Votre identité et votre clé d’accès servent à sécuriser votre compte. Campus ne reçoit aucune donnée biométrique
-				de votre appareil.
+				Votre clé d’accès sécurise votre compte. Campus ne reçoit aucune donnée biométrique.
 			</PrivacyNotice>
 		</div>
-		<Button type="button" class="w-full" onclick={signIn} disabled={!ready || busy} aria-busy={busy}
+		<noscript><p class="mb-4 supporting-text">Activez JavaScript pour utiliser votre clé d’accès.</p></noscript>
+		<Button type="button" class="min-h-12 w-full" onclick={signIn} disabled={!ready || busy} aria-busy={busy}
 			>{#if busy}<Spinner aria-hidden="true" />{:else}<KeyRoundIcon aria-hidden="true" />{/if}Continuer avec ma clé
 			d’accès</Button
 		>
 		<p
-			class={['text-sm leading-normal', { 'mt-4 min-h-6': issue || busy }]}
-			class:text-destructive={!!issue}
-			class:text-muted-foreground={!issue}
+			class={[
+				'text-sm leading-normal',
+				(issue || busy) && 'mt-4 min-h-6',
+				issue ? 'text-destructive' : 'text-muted-foreground'
+			]}
 			role="status"
 		>
 			{issue || (busy ? 'Choisissez votre clé d’accès dans la fenêtre de votre appareil.' : '')}
 		</p>
-		<section class="mt-8 border-t pt-6">
-			<h2 class="mb-3 text-base font-semibold">Votre clé d’accès</h2>
-			<p class="text-sm leading-normal text-muted-foreground">
-				Votre appareil ou votre gestionnaire de clés d’accès vous demandera de confirmer votre identité.
-			</p>
-			<p class="mt-3 text-sm leading-normal text-muted-foreground">
-				Aucun droit n’est accordé à l’application à cette étape.
-			</p>
-		</section>
 	{/if}
 </ApplicationAccess>

@@ -1,8 +1,6 @@
 <script lang="ts">
-	import { onDestroy, type Snippet } from 'svelte';
-	import CopyIcon from '@lucide/svelte/icons/copy';
-	import CheckIcon from '@lucide/svelte/icons/check';
-	import { Button } from '#lib/components/ui/button/index.js';
+	import type { Snippet } from 'svelte';
+	import CopyButton from './CopyButton.svelte';
 
 	let {
 		label,
@@ -11,43 +9,16 @@
 		copyLabel = 'Copier le code',
 		children
 	}: { label: string; language?: string; value?: string; copyLabel?: string; children: Snippet } = $props();
-	let feedback = $state<{ value: string; status: 'copied' | 'failed' }>();
-	let pending = $state(false);
-	const status = $derived(feedback?.value === value ? feedback?.status : undefined);
 	let pre: HTMLPreElement;
 	let code: HTMLElement;
-	let timeout: ReturnType<typeof setTimeout> | undefined;
-	let destroyed = false;
-
-	const copy = async () => {
-		if (value === undefined || pending) return;
-		const copiedValue = value;
-		pending = true;
-		feedback = undefined;
-		clearTimeout(timeout);
-		try {
-			await navigator.clipboard.writeText(copiedValue);
-			if (destroyed || value !== copiedValue) return;
-			feedback = { value: copiedValue, status: 'copied' };
-			timeout = setTimeout(() => (feedback = undefined), 2000);
-		} catch {
-			if (destroyed || value !== copiedValue) return;
-			feedback = { value: copiedValue, status: 'failed' };
-			pre.focus();
-			const selection = window.getSelection();
-			const range = document.createRange();
-			range.selectNodeContents(code);
-			selection?.removeAllRanges();
-			selection?.addRange(range);
-		} finally {
-			pending = false;
-		}
-	};
-
-	onDestroy(() => {
-		destroyed = true;
-		clearTimeout(timeout);
-	});
+	function selectCode() {
+		pre.focus();
+		const selection = window.getSelection();
+		const range = document.createRange();
+		range.selectNodeContents(code);
+		selection?.removeAllRanges();
+		selection?.addRange(range);
+	}
 </script>
 
 <div class="code-block">
@@ -55,25 +26,16 @@
 		<div class="code-header">
 			<span class="code-language">{language ?? 'Code'}</span>
 			{#if value !== undefined}
-				<Button
-					variant="ghost"
+				<CopyButton
+					{value}
 					size="icon"
-					aria-label={status === 'copied' ? 'Code copié' : copyLabel}
-					title={status === 'copied' ? 'Code copié' : copyLabel}
-					aria-busy={pending}
-					aria-disabled={pending}
-					onclick={copy}
-				>
-					{#if status === 'copied'}<CheckIcon aria-hidden="true" />{:else}<CopyIcon aria-hidden="true" />{/if}
-				</Button>
+					label={copyLabel}
+					success="Code copié"
+					selectFallback={selectCode}
+					failure="Copie impossible. Utilisez la commande Copier sur le code sélectionné."
+				/>
 			{/if}
 		</div>
-	{/if}
-	{#if value !== undefined}
-		<p role="status" class={status === 'failed' ? 'code-message' : 'sr-only'}>
-			{#if status === 'copied'}Le code a été copié.{:else if status === 'failed'}Copie impossible. Le code est
-				sélectionné : utilisez la commande Copier de votre appareil.{/if}
-		</p>
 	{/if}
 	<!-- Scrollable source text must be reachable without a pointer. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -91,6 +53,7 @@
 	}
 	.code-header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
@@ -104,7 +67,7 @@
 		font-size: 0.75rem;
 		font-weight: 500;
 	}
-	.code-message {
+	.code-header :global([role='alert']) {
 		padding: 0.5rem 1rem 0;
 		color: var(--destructive);
 		font-size: 0.875rem;

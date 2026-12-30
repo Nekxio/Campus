@@ -28,7 +28,6 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 	context,
 	request
 }) => {
-	await activate(page, app);
 	const fixture = await app.call<NativeQuizFixture>('native-quiz');
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	const pendingQuiz = 'Quiz fictif · Passation à venir';
@@ -48,6 +47,7 @@ test('published quiz uses real HTTP, durable WebSocket ACKs, reconnect retries a
 	} finally {
 		client.close();
 	}
+	await activate(page, app);
 	const teacherPath = `/api/teaching/quiz-rooms/${fixture.runId}`;
 	const publicPath = `/api/quizzes/${fixture.contextId}/rooms/${fixture.runId}`;
 	const opened = await context.request.post(`${app.origin}/api/teaching/quizzes/${fixture.quizId}/rooms`, {

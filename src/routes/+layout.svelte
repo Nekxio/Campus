@@ -1,15 +1,13 @@
 <script lang="ts">
 	import './layout.css';
 	import { asset } from '$app/paths';
-	import { page } from '$app/state';
 	import { ModeWatcher } from 'mode-watcher';
 	import ActionToaster from '#lib/components/ActionToaster.svelte';
 	import { initializeWorkspaceNavigation } from '#lib/components/teaching/workspace-navigation.svelte.js';
-	import favicon from '#lib/assets/favicon.svg';
+	import favicon from '#lib/assets/favicon.svg?no-inline';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
-	const sharingImage = $derived(new URL(asset('campus-og.png'), page.url.href).href);
 	initializeWorkspaceNavigation();
 </script>
 
@@ -22,15 +20,8 @@
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="Campus" />
 	<meta property="og:locale" content="fr_FR" />
-	<meta property="og:image" content={sharingImage} />
-	<meta property="og:image:width" content="1200" />
-	<meta property="og:image:height" content="630" />
-	<meta property="og:image:alt" content="Campus. Préparer, évaluer, partager les cours." />
-	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:image" content={sharingImage} />
-	<meta name="twitter:image:alt" content="Campus. Préparer, évaluer, partager les cours." />
 </svelte:head>
 
-<ModeWatcher />
+<ModeWatcher disableHeadScriptInjection />
 <ActionToaster />
 {@render children()}

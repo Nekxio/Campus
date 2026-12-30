@@ -7,7 +7,8 @@
 
 <PageHead
 	title="{data.snapshot.title} · {data.snapshot.className}"
-	description={data.snapshot.description.slice(0, 160)}
+	description={data.snapshot.description.trim().slice(0, 160) || 'Consulter les supports et les consignes du cours.'}
+	image="course"
 	publicContent
 />
 {#key data.contextId}

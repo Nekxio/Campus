@@ -94,7 +94,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	if (studentRoute) {
 		response.headers.set('Cache-Control', 'no-store');
 	}
-	if (studentRoute || legalRoute) response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+	response.headers.set('X-Robots-Tag', 'noindex, nofollow');
 	if (timing && (!annualDecision || event.locals.user?.role === 'teacher'))
 		response.headers.append('Server-Timing', timing.header());
 	response.headers.set('Referrer-Policy', 'no-referrer');

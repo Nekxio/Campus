@@ -33,7 +33,22 @@ test('recent activity is private and attributes a committed teacher action witho
 	await expect(row).toContainText('Vous');
 	await expect(row).toContainText('Terminée');
 	await expect(row.locator('time')).toHaveAttribute('datetime', /^20\d\d-/);
-	await expect(row.locator('code')).toHaveText(/^[0-9a-f-]{36}$/);
+	const receipt = row.locator('code');
+	await expect(receipt).toBeHidden();
+	await row.locator('summary').press('Enter');
+	await expect(receipt).toBeVisible();
+	await expect(receipt).toHaveText(/^[0-9a-f-]{36}$/);
 	await expect(activity).not.toContainText('Nom témoin confidentiel');
 	await expect(activity).not.toContainText('teacher-browser@example.test');
+	await page.setViewportSize({ width: 320, height: 680 });
+	await page.locator('html').evaluate((element) => (element.style.fontSize = '200%'));
+	await expect(row.getByText('Terminée', { exact: true })).toBeVisible();
+	const overflows = await page
+		.locator('main :is(summary, span, label, p):not(.sr-only)')
+		.evaluateAll((elements) =>
+			elements
+				.filter((element) => element.clientWidth && element.scrollWidth > element.clientWidth + 1)
+				.map((element) => element.textContent?.trim())
+		);
+	expect(overflows).toEqual([]);
 });

@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
-test('teacher can save or abandon a profile name without changing identity', async ({ page, app }, info) => {
+test('teacher can save or abandon a profile name without changing identity @mobile', async ({ page, app }, info) => {
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/compte');
 	await expect(page.getByRole('heading', { name: 'Compte', exact: true })).toBeVisible();
@@ -54,13 +54,22 @@ test('teacher can save or abandon a profile name without changing identity', asy
 	await expect(name).toHaveAttribute('aria-describedby', /(?:^|\s)profile-full-name-error(?:\s|$)/);
 	await expect(
 		page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: 'Vérifiez les champs signalés.' }).last()
-	).toBeVisible();
+	).toHaveCount(0);
 	await name.fill('   ');
 	await page.getByRole('button', { name: 'Enregistrer' }).click();
 	await expect(page.getByText('Indiquez votre nom et prénom.', { exact: true })).toBeVisible();
+	const longName = 'A'.repeat(101);
+	await name.fill(longName);
+	await name.press('Enter');
+	await expect(name).toHaveValue(longName);
+	await expect(name).toHaveAccessibleDescription(/Le nom ne peut pas dépasser 100 caractères/);
+	await name.fill(longName.slice(0, 100));
+	await expect(name).toHaveAccessibleDescription(/100 \/ 100 caractères/);
 	await expect.poll(() => saveRequests).toBe(0);
 	await page.getByRole('button', { name: 'Annuler' }).click();
 	await expect(name).toHaveValue('Nom enregistré');
+	await expect(name).toHaveAccessibleDescription('');
+	await expect(page.locator('#profile-full-name-description')).toBeHidden();
 	await expect(name).not.toHaveAttribute('aria-invalid', 'true');
 });
 

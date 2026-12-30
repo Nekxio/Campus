@@ -1,4 +1,5 @@
 import { getContext, setContext } from 'svelte';
+import { MediaQuery } from 'svelte/reactivity';
 import { IsMobile } from '#lib/hooks/is-mobile.svelte.js';
 import { SIDEBAR_KEYBOARD_SHORTCUT } from './constants.js';
 
@@ -26,6 +27,7 @@ class SidebarState {
 	openMobile = $state(false);
 	setOpen: SidebarStateProps['setOpen'];
 	#isMobile: IsMobile;
+	#compactLandscape = new MediaQuery('(pointer: coarse) and (max-width: 60rem) and (max-height: 31rem)');
 	state = $derived.by(() => (this.open ? 'expanded' : 'collapsed'));
 
 	constructor(props: SidebarStateProps) {
@@ -37,15 +39,21 @@ class SidebarState {
 	// Convenience getter for checking if the sidebar is mobile
 	// without this, we would need to use `sidebar.isMobile.current` everywhere
 	get isMobile() {
-		return this.#isMobile.current;
+		return this.#isMobile.current || this.#compactLandscape.current;
 	}
 
 	// Event handler to apply to the `<svelte:window>`
 	handleShortcutKeydown = (e: KeyboardEvent) => {
-		if (e.key === SIDEBAR_KEYBOARD_SHORTCUT && (e.metaKey || e.ctrlKey)) {
-			e.preventDefault();
-			this.toggle();
-		}
+		if (e.key !== SIDEBAR_KEYBOARD_SHORTCUT || !(e.metaKey || e.ctrlKey)) return;
+		if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return;
+		if (
+			document.querySelector(
+				'[role="dialog"][data-state="open"]:not([data-sidebar]),[role="alertdialog"][data-state="open"]'
+			)
+		)
+			return;
+		e.preventDefault();
+		if (!e.repeat) this.toggle();
 	};
 
 	setOpenMobile = (value: boolean) => {
@@ -53,7 +61,7 @@ class SidebarState {
 	};
 
 	toggle = () => {
-		return this.#isMobile.current ? (this.openMobile = !this.openMobile) : this.setOpen(!this.open);
+		return this.isMobile ? (this.openMobile = !this.openMobile) : this.setOpen(!this.open);
 	};
 }
 

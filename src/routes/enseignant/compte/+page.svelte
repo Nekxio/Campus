@@ -5,13 +5,15 @@
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import { getInitials } from '#lib/profile.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { profileSchema, type ProfileInput } from '#lib/domain/profile.js';
-	import { notify } from '#lib/client/notifications.js';
+
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -34,6 +36,7 @@
 	const { form: profileData, errors } = profileForm;
 	const transport = createFormActionTransport(profileForm);
 	const fieldError = $derived($errors.name?.[0] ?? '');
+	const nameLength = $derived($profileData.name.trim().length);
 	let issue = $state(untrack(() => actionData?.message ?? ''));
 	let saved = $state(untrack(() => Boolean(actionData && 'receipt' in actionData)));
 	let busy = $state(false);
@@ -63,7 +66,7 @@
 		const checked = await profileForm.validateForm({ update: true });
 		if (!checked.valid) {
 			busy = false;
-			notify('Vérifiez les champs signalés.', 'error');
+
 			await tick();
 			nameInput?.focus();
 			return;
@@ -83,19 +86,16 @@
 				await invalidateAll();
 			} catch {
 				issue = 'Nom enregistré, mais l’espace enseignant ne s’est pas actualisé. Rechargez la page.';
-				notify(issue, 'warning');
 			}
 		} catch (cause) {
 			if (cause instanceof TeachingRequestError && cause.status === 422) {
 				errors.set({ name: [cause.fields.name ?? 'Nom invalide.'] });
-				notify('Vérifiez les champs signalés.', 'error');
 			} else {
 				saveUnconfirmed = !(cause instanceof TeachingRequestError && cause.decodedServerError);
 				issue =
 					cause instanceof TeachingRequestError
 						? cause.message
 						: 'Le nom n’a pas pu être enregistré. Réessayez sans quitter la page.';
-				notify(issue, 'error');
 			}
 		} finally {
 			busy = false;
@@ -109,29 +109,23 @@
 <noscript
 	>{#if saved}<p role="status">Votre nom a été enregistré.</p>{/if}</noscript
 >
-<ActionNotice message={saved ? 'Votre nom a été enregistré.' : ''} />
+<ActionNotice message={saved && !issue ? 'Votre nom a été enregistré.' : ''} />
 
-<PageHead title="Compte" description="Gérer le profil du compte enseignant et ses clés d’accès." />
+<PageHead title="Compte" description="Modifier le nom du profil et consulter les informations de connexion." />
 <AccountChangesGuard
 	dirty={canSave}
 	pending={busy}
 	title="Quitter les informations du compte ?"
-	description="L’enregistrement de votre nom n’est pas confirmé. Vous pouvez continuer à le modifier ou quitter cette page."
+	description={saveUnconfirmed
+		? 'L’enregistrement de votre nom n’a pas pu être confirmé.'
+		: 'Si vous quittez cette page, vous perdrez les modifications de votre nom.'}
 />
 
-<div class="account-dossier">
-	{#if issue}<Alert.Root variant="destructive" bind:ref={issueElement} tabindex={-1}
-			><Alert.Title>Vérifiez l’enregistrement</Alert.Title><Alert.Description>{issue}</Alert.Description></Alert.Root
-		>{/if}
-	<WorkSurface aria-labelledby="profile-heading">
-		<header class="section-introduction profile-heading">
+<WorkSurface element="div" class="account-dossier">
+	<section aria-labelledby="profile-heading">
+		<header>
+			<span class="initials" aria-hidden="true">{getInitials(persistedName)}</span>
 			<h2 id="profile-heading" tabindex="-1" class="panel-title">Informations personnelles</h2>
-			<div class="profile-actions">
-				<Button type="reset" form="profile-form" variant="outline" disabled={busy}>Annuler</Button>
-				<Button type="submit" form="profile-form" disabled={mounted && (busy || !canSave)}
-					>{busy ? 'Enregistrement…' : 'Enregistrer'}</Button
-				>
-			</div>
 		</header>
 		<form
 			id="profile-form"
@@ -148,10 +142,6 @@
 			}}
 			aria-busy={busy}
 		>
-			<PrivacyNotice>
-				Votre nom, votre e-mail et les informations publiques de votre clé d’accès servent à gérer et sécuriser votre
-				compte. Campus ne reçoit aucune donnée biométrique.
-			</PrivacyNotice>
 			<Form.Field form={profileForm} name="name">
 				<Form.Control id="profile-full-name">
 					{#snippet children({ props })}
@@ -165,89 +155,152 @@
 							bind:value={$profileData.name}
 							oninput={() => errors.clear()}
 							onchange={() => profileForm.validate('name', { update: 'errors' })}
-							maxlength={100}
 							required
 						/>
 					{/snippet}
 				</Form.Control>
-				<Form.Description id="profile-full-name-description">
-					Votre nom et prénom apparaissent dans votre espace enseignant.
+				<Form.Description id="profile-full-name-description" class="empty:hidden">
+					{#if nameLength >= 90 && !fieldError}{nameLength} / 100 caractères{/if}
 				</Form.Description>
 				<Form.FieldErrors id="profile-full-name-error" />
 			</Form.Field>
+			{#if issue}
+				<Alert.Root variant="destructive" bind:ref={issueElement} tabindex={-1}>
+					<Alert.Title>Vérifiez l’enregistrement</Alert.Title>
+					<Alert.Description>{issue}</Alert.Description>
+				</Alert.Root>
+			{/if}
+			<div class="profile-actions">
+				<Button type="reset" form="profile-form" variant="outline" disabled={busy}>Annuler</Button>
+				<Button type="submit" form="profile-form" disabled={mounted && (busy || !canSave)}
+					>{busy ? 'Enregistrement…' : 'Enregistrer'}</Button
+				>
+			</div>
 		</form>
-	</WorkSurface>
-	<WorkSurface aria-labelledby="access-heading">
-		<div class="section-introduction">
+	</section>
+	<section aria-labelledby="access-heading" class="access-details">
+		<header>
+			<KeyRoundIcon class="size-5 text-primary" aria-hidden="true" />
 			<h2 id="access-heading" tabindex="-1" class="panel-title">Accès</h2>
-		</div>
+		</header>
 		<dl>
 			<div>
-				<dt>Adresse email</dt>
+				<dt>Adresse e-mail</dt>
 				<dd>{data.email}</dd>
 			</div>
 			<div>
 				<dt>Rôle</dt>
 				<dd>Enseignant</dd>
 			</div>
+			<div>
+				<dt>Connexion</dt>
+				<dd>Clé d’accès</dd>
+			</div>
 		</dl>
-		<p class="access-explanation">
-			Le changement d’adresse email et le remplacement de votre clé d’accès ne sont actuellement pas disponibles depuis
-			votre compte.
-		</p>
-	</WorkSurface>
-</div>
+		<p class="mt-4 text-sm text-muted-foreground">L’e-mail et la clé d’accès ne se modifient pas ici.</p>
+	</section>
+</WorkSurface>
+<PrivacyNotice>
+	Campus utilise votre nom, votre e-mail et la partie publique de votre clé d’accès pour sécuriser votre compte. Aucune
+	donnée biométrique ne lui est transmise.
+</PrivacyNotice>
 
 <style>
-	.section-introduction {
+	:global(.account-dossier) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.75rem;
+		overflow-wrap: anywhere;
+	}
+	section {
+		min-width: 0;
+	}
+	header {
 		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 0.5rem;
-		margin-bottom: 1.5rem;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 0.75rem;
+		min-height: 2.75rem;
+		margin-bottom: 1.25rem;
+	}
+	h2 {
+		min-width: 0;
+	}
+	.initials {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 2.75rem;
+		aspect-ratio: 1;
+		background: var(--accent);
+		color: var(--accent-foreground);
+		font-weight: 650;
+		border-radius: 50%;
+	}
+	form {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-fields);
 	}
 	.profile-actions {
 		display: flex;
-		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-label);
-		margin-inline-start: auto;
-	}
-	.profile-heading {
-		flex-direction: row;
 		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
+	}
+	@media (max-height: 31rem) {
+		header {
+			margin-bottom: 0.75rem;
+		}
+		form {
+			gap: 0.5rem;
+		}
+	}
+	@media (max-width: 37rem), (any-pointer: coarse) {
+		.profile-actions :global([type='submit']) {
+			flex: 1 1 8rem;
+		}
+	}
+	.access-details {
+		border-block-start: 1px solid var(--border);
+		padding-block-start: 1rem;
 	}
 	dl {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-fields);
+		display: grid;
+		gap: 0.8rem 1rem;
 		font-size: 0.875rem;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	dl div {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
+	dl div:first-child {
+		grid-column: 1 / -1;
 	}
 	dt {
 		color: var(--muted-foreground);
 	}
 	dd {
-		overflow-wrap: anywhere;
+		margin-block-start: 0.2rem;
+		font-weight: 500;
 	}
-	.access-explanation {
-		max-width: 65ch;
-		margin-top: 1.5rem;
-		color: var(--muted-foreground);
-		font-size: 0.875rem;
-		line-height: 1.65;
+	@container account (max-width: 20rem) {
+		dl,
+		.profile-actions {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.initials {
+			display: none;
+		}
 	}
-	.account-dossier {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-sections);
-		min-width: 0;
+	@container account (min-width: 45rem) {
+		:global(.account-dossier) {
+			grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+			gap: clamp(2rem, 4cqi, 3rem);
+		}
+		.access-details {
+			border-block-start: 0;
+			padding-block-start: 0;
+			padding-inline-start: clamp(2rem, 4cqi, 3rem);
+			border-inline-start: 1px solid var(--border);
+		}
 	}
 </style>

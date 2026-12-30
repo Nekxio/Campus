@@ -60,6 +60,7 @@ export const rejectCrossOriginForm = (request: Request, url: URL): Response | un
 			status: 403,
 			headers: {
 				'Cache-Control': 'private, no-store',
+				'X-Robots-Tag': 'noindex, nofollow',
 				'X-Frame-Options': 'SAMEORIGIN',
 				'Content-Security-Policy': "frame-ancestors 'self'",
 				'Referrer-Policy': 'no-referrer',
