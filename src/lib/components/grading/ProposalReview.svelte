@@ -1,8 +1,6 @@
 <script lang="ts">
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
 	import { tick } from 'svelte';
 	import { refreshAll } from '$app/navigation';
@@ -31,6 +29,7 @@
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { followRowLink } from '#lib/client/table-row-link.js';
 	import ProposalReviewDraft from './ProposalReviewDraft.svelte';
+	import { localSearch } from '#lib/teaching/workspace-search.js';
 	let { data }: { data: ProposalReviewData } = $props();
 	const fallbackForm = superForm(
 		defaults(
@@ -53,19 +52,20 @@
 	const fallbackTransport = createFormActionTransport(fallbackForm);
 	let query = $state('');
 	let queueFilter = $state('all');
+	const matches = $derived(localSearch(query));
 	const filteredQueue = $derived(
 		data.queue.filter((item) => {
 			if (queueFilter === 'points' && item.state !== 'pending') return false;
 			if (queueFilter === 'comments' && item.commentState !== 'pending') return false;
-			const text = [item.studentName, item.className, item.academicYear, item.moduleTitle, item.assessmentTitle]
-				.join(' ')
-				.toLocaleLowerCase('fr');
-			return text.includes(query.trim().toLocaleLowerCase('fr'));
+			return matches(
+				[item.studentName, item.className, item.academicYear, item.moduleTitle, item.assessmentTitle].join(' ')
+			);
 		})
 	);
 	const resetFilters = () => {
 		query = '';
 		queueFilter = 'all';
+		document.getElementById('proposal-search')?.focus();
 	};
 	const selection = $derived(data.selected);
 	const contextId = $derived(page.url.searchParams.get('contexte') ?? selection?.contextId);
@@ -76,10 +76,8 @@
 	const loading = $derived(navigating.to?.route.id === '/enseignant/propositions');
 	let refreshing = $state(false);
 	let errorMessage = $state('');
-	let decisionMessage = $state('');
 	let errorSummary = $state<HTMLDivElement | null>(null);
 	async function focusError() {
-		notify(errorMessage, 'error');
 		await tick();
 		errorSummary?.focus();
 	}
@@ -106,10 +104,8 @@
 			return;
 		deciding = true;
 		errorMessage = '';
-		decisionMessage = '';
 		const id = selection.proposal.id;
 		const retryKey = `${id}:${action}`;
-		const acceptedComment = fallbackProposal.commentState === 'accepted';
 		try {
 			const request = retryDecision({ action, expectedRevision: fallbackProposal.revision }, decisionRetries[retryKey]);
 			decisionRetries[retryKey] = request.retry;
@@ -119,12 +115,6 @@
 				(value) => proposalDecisionReceiptSchema.refine((receipt) => receipt.id === id).parse(value)
 			);
 			decisionReceipt = result;
-			decisionMessage =
-				action === 'keep_comment'
-					? 'Votre commentaire enregistré est conservé.'
-					: acceptedComment
-						? 'Proposition refusée. Les points enregistrés sont conservés ; le commentaire déjà repris reste enregistré.'
-						: 'Proposition refusée. Les points enregistrés et votre commentaire actuel sont conservés.';
 			try {
 				await refresh();
 			} catch {
@@ -176,7 +166,6 @@
 	onsubmit={fallbackTransport.handleSubmit((event) => event.preventDefault())}
 ></form>
 
-<ActionNotice message={decisionMessage} />
 {#if errorMessage}<Alert.Root variant="destructive" class="mb-4" bind:ref={errorSummary} tabindex={-1}
 		><CircleAlertIcon aria-hidden="true" /><Alert.Title>Propositions indisponibles</Alert.Title><Alert.Description
 			>{errorMessage}</Alert.Description
@@ -189,15 +178,11 @@
 	{/key}
 {:else}
 	<div class="proposal-inbox page-sections" aria-busy={loading || refreshing || deciding}>
-		<div class="flex flex-col items-start gap-3">
-			<Button href={gradingPath} variant="outline" class="min-h-11">Retour à la grille</Button>
+		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div class="flex flex-col gap-2">
 				<h1 class="page-title">Propositions de correction</h1>
-				<p class="max-w-prose text-sm text-muted-foreground">
-					Examinez les points proposés pour chaque étudiant, puis enregistrez votre décision. Le commentaire se décide
-					séparément.
-				</p>
 			</div>
+			<Button href={gradingPath} variant="outline" class="min-h-11">Retour à la grille</Button>
 		</div>
 		{#if loading || refreshing}<p role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
 				<Spinner />Ouverture des propositions…
@@ -225,7 +210,9 @@
 								onclick={() => decideUnavailable('reject')}
 								>{#if deciding}<Spinner data-icon="inline-start" />{/if}Refuser la proposition</Button
 							>{:else if fallbackProposal?.state === 'rejected'}<p role="status">
-								Cette proposition a été refusée. Les points enregistrés sont conservés.
+								{fallbackProposal.commentState === 'accepted'
+									? 'Proposition refusée. Les points enregistrés sont conservés. Le commentaire déjà repris reste enregistré.'
+									: 'Proposition refusée. Les points enregistrés et votre commentaire actuel sont conservés.'}
 							</p>{/if}
 						{#if fallbackProposal?.commentState === 'pending'}<Button
 								type="button"
@@ -234,7 +221,9 @@
 								disabled={refreshing || deciding}
 								onclick={() => decideUnavailable('keep_comment')}
 								>{#if deciding}<Spinner data-icon="inline-start" />{/if}Conserver mon commentaire</Button
-							>{:else if fallbackProposal?.commentState === 'kept'}<p role="status">
+							>{:else if fallbackProposal?.commentState === 'kept' && fallbackProposal.state !== 'rejected'}<p
+								role="status"
+							>
 								Votre commentaire enregistré est conservé.
 							</p>{/if}
 					</div></Alert.Description
@@ -258,17 +247,22 @@
 						onValueChange={(value) => (queueFilter = value || 'all')}
 						aria-label="Filtrer les propositions"
 					>
-						<ToggleGroup.Item value="all" class="max-w-full min-w-0 whitespace-normal">Toutes</ToggleGroup.Item>
-						<ToggleGroup.Item value="points" class="max-w-full min-w-0 whitespace-normal"
+						<ToggleGroup.Item value="all" class="h-auto min-h-11 max-w-full min-w-0 whitespace-normal"
+							>Toutes</ToggleGroup.Item
+						>
+						<ToggleGroup.Item value="points" class="h-auto min-h-11 max-w-full min-w-0 whitespace-normal"
 							>Points à examiner</ToggleGroup.Item
 						>
-						<ToggleGroup.Item value="comments" class="max-w-full min-w-0 whitespace-normal"
+						<ToggleGroup.Item value="comments" class="h-auto min-h-11 max-w-full min-w-0 whitespace-normal"
 							>Commentaires à examiner</ToggleGroup.Item
 						>
 					</ToggleGroup.Root>
 					<p role="status" class="text-sm text-muted-foreground">
 						{filteredQueue.length} proposition{filteredQueue.length > 1 ? 's' : ''}
 					</p>
+					{#if filteredQueue.length && (queueFilter !== 'all' || query.trim())}
+						<Button variant="ghost" class="min-h-11" onclick={resetFilters}>Réinitialiser les filtres</Button>
+					{/if}
 				</div>
 			{/if}
 			{#if !data.queue.length}<Empty.Root variant="surface"
@@ -276,8 +270,7 @@
 						><Empty.Media variant="icon"><ClipboardCheckIcon aria-hidden="true" /></Empty.Media><Empty.Title
 							>Aucune proposition à examiner</Empty.Title
 						><Empty.Description
-							>Une application autorisée peut vous soumettre des points et un commentaire privé à examiner. Vous pouvez
-							aussi corriger directement depuis la notation.</Empty.Description
+							>Une application autorisée peut vous soumettre des points et un commentaire privé.</Empty.Description
 						></Empty.Header
 					><Empty.Content class="gap-3"
 						><Button href={gradingPath}>Corriger depuis la notation</Button>
@@ -293,7 +286,6 @@
 					<Empty.Header
 						><Empty.Media variant="icon"><SearchXIcon aria-hidden="true" /></Empty.Media><Empty.Title
 							>Aucune proposition pour ces filtres</Empty.Title
-						><Empty.Description>Modifiez le nom recherché ou affichez toutes les propositions.</Empty.Description
 						></Empty.Header
 					>
 					<Empty.Content
@@ -349,8 +341,7 @@
 		flex-wrap: wrap;
 		align-items: end;
 		gap: 1rem 1.5rem;
-		padding-block: 1.25rem;
-		border-block: 1px solid var(--border);
+		padding-block-end: 0.5rem;
 	}
 	.queue-toolbar :global([data-slot='field-group']) {
 		flex: 1 1 18rem;
@@ -359,6 +350,20 @@
 		flex-wrap: wrap;
 	}
 
+	@container proposal-inbox (width < 36rem) {
+		.queue-toolbar {
+			gap: 0.75rem;
+		}
+		.queue-toolbar :global([data-slot='toggle-group']) {
+			width: 100%;
+			gap: 0.5rem;
+		}
+		.queue-toolbar :global([data-slot='toggle-group'] button) {
+			flex: 1 1 5rem;
+			padding-inline: 0.25rem;
+			overflow-wrap: anywhere;
+		}
+	}
 	.proposal-queue {
 		container: proposal-table / inline-size;
 		overflow: hidden;
@@ -406,38 +411,6 @@
 		display: grid;
 		min-width: 0;
 		gap: 1rem;
-	}
-	.proposal-queue {
-		border-top: 1px solid var(--border);
-	}
-	.queue-toolbar {
-		border-top: 1px solid var(--border);
-		border-bottom: 0;
-	}
-	@container proposal-inbox (min-width: 57rem) {
-		.proposal-register:has(.queue-toolbar) {
-			grid-template-columns: minmax(12rem, 0.48fr) minmax(0, 2fr);
-			gap: clamp(2rem, 4vw, 5rem);
-			align-items: start;
-		}
-		.queue-toolbar {
-			align-items: stretch;
-			flex-direction: column;
-			position: sticky;
-			top: 5rem;
-		}
-		.queue-toolbar :global([data-slot='field-group']) {
-			flex: 0 0 auto;
-		}
-		.queue-toolbar :global([data-slot='toggle-group']) {
-			flex-direction: column;
-			align-items: stretch;
-		}
-		.queue-toolbar :global([data-slot='toggle-group-item']) {
-			justify-content: flex-start;
-			text-align: left;
-			width: 100%;
-		}
 	}
 	.proposal-queue {
 		border: 1px solid var(--border);

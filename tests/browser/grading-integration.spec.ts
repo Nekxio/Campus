@@ -4,6 +4,7 @@ import { activate } from './support/auth.js';
 import { readFormActionReceipt } from './support/form-actions.js';
 import { readPdfText } from './support/pdf.js';
 import {
+	rubricEditor,
 	classPdfPanel,
 	classPdfTrigger,
 	closeClassPdf,
@@ -38,8 +39,9 @@ test('a saved section rubric opens its class grid, computes the total and export
 	expect(created.status()).toBe(200);
 	const module = (await created.json()) as { id: string };
 	await page.goto(app.origin + '/enseignant/modules/' + module.id + '/bareme?retour=notation&contexte=' + contextId);
+	await page.locator('#rubric-calculation').click();
 	await expect(page.getByRole('heading', { name: 'Total du barème', exact: true })).toBeVisible();
-	const section = page.getByRole('tabpanel');
+	const section = rubricEditor(page);
 	await expect(async () => {
 		await page.getByRole('button', { name: 'Ajouter une section', exact: true }).first().click();
 		await expect(section.getByLabel('Nom de la section', { exact: true })).toBeVisible({

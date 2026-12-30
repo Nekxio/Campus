@@ -1,7 +1,7 @@
 <script lang="ts">
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
+	import { assessmentFeedback } from '#lib/grading/assessment-feedback.js';
+	import CopyButton from '#lib/components/shared/CopyButton.svelte';
 	import PrivacyNotice from '#lib/components/legal/PrivacyNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import StudentGradeExport from './StudentGradeExport.svelte';
@@ -10,11 +10,10 @@
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { defaults, superForm, setError, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
-	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -138,6 +137,7 @@
 	let historyOpen = $state(false);
 	let detailsOpen = $state(false);
 	let message = $state('');
+	let commentSaved = $state(false);
 	let errorMessage = $state('');
 	let conflict = $state(false);
 	let errorSummary = $state<HTMLDivElement | null>(null);
@@ -167,9 +167,20 @@
 		$draft.assessments.filter((item, index) => JSON.stringify(item) !== baselines[index]).length
 	);
 	const commentDirty = $derived($commentDraft.content !== commentBaseline);
-	const dirty = $derived(dirtyCount > 0 || commentDirty);
+	// A lost receipt may have committed even if the draft has since returned to its baseline.
+	const dirty = $derived(dirtyCount > 0 || commentDirty || !!retryAssessment || !!retryComment);
 	const activeGroup = $derived(groupSelections[assessment.id] ?? assessment.groups[0].id);
 	const deadline = $derived(context?.deadlines.find((item) => item.assessmentId === assessment.id));
+	const feedback = $derived(
+		!selectedDirty && !pending && !retryAssessment && !conflict && !selectedInvalid
+			? assessmentFeedback(
+					assessment,
+					savedStudent.corrections.find((c) => c.assessmentId === assessment.id),
+					deadline?.dueAt,
+					context?.latenessPolicy
+				)
+			: null
+	);
 	const sequence = $derived.by(() => {
 		if (data.queueMode === 'blocages') return data.blockingQueue;
 		return data.roster.map((member) => ({ studentId: member.id, assessmentId: assessment.id }));
@@ -242,7 +253,6 @@
 		message = '';
 	}
 	async function focusError() {
-		notify(errorMessage, 'error');
 		await tick();
 		errorSummary?.focus();
 	}
@@ -321,7 +331,7 @@
 			}));
 			baselines[index] = JSON.stringify(fresh);
 			form.errors.set({});
-			message = `${rubric.assessments[index].title} enregistré.`;
+			if (event) message = `${rubric.assessments[index].title} enregistré.`;
 		} catch (error) {
 			autoBlocked = true;
 			if (error instanceof TeachingRequestError) {
@@ -349,6 +359,7 @@
 		if (pending || conflict) return;
 		pending = true;
 		savingComment = true;
+		commentSaved = false;
 		backgroundSaving = !event;
 		errorMessage = '';
 		message = '';
@@ -376,7 +387,7 @@
 			}));
 			commentBaseline = saved.content;
 			savedStudent = { ...savedStudent, comment: saved };
-			message = 'Commentaire privé enregistré.';
+			commentSaved = true;
 		} catch (error) {
 			autoBlocked = true;
 			if (error instanceof TeachingRequestError) {
@@ -421,17 +432,6 @@
 		}, 900);
 		return () => clearTimeout(timer);
 	});
-	async function copyComment() {
-		message = '';
-		errorMessage = '';
-		try {
-			await navigator.clipboard.writeText($commentDraft.content);
-			message = 'Commentaire copié.';
-		} catch {
-			errorMessage = 'Copie indisponible. Sélectionnez le commentaire pour le copier.';
-			await focusError();
-		}
-	}
 	beforeNavigate((navigation) => {
 		if (allowNavigation || (!dirty && !pending)) return;
 		navigation.cancel();
@@ -524,7 +524,6 @@
 		autoBlocked = false;
 	}}
 />
-<ActionNotice {message} />
 
 <div class="grading-frame">
 	<div class="correction flex min-w-0 flex-col gap-4" data-bounded={true} {@attach reserveDesktopViewport}>
@@ -564,7 +563,7 @@
 				<Field.Field class="gap-1"
 					><Field.FieldLabel for="assessment-choice">Évaluation</Field.FieldLabel><NativeSelect.Root
 						id="assessment-choice"
-						disabled={pending || !!retryAssessment}
+						disabled={!ready || pending || !!retryAssessment}
 						value={String(selectedIndex)}
 						class="w-full"
 						onchange={(event) => changeAssessment(Number(event.currentTarget.value))}
@@ -610,6 +609,7 @@
 						variant="outline"
 						class="correction-jump mr-auto min-h-11"
 						aria-controls="correction-summary"
+						disabled={!ready}
 						onclick={() => jumpTo('correction-summary')}>Bilan</Button
 					>
 					<span class="mr-1 text-sm text-muted-foreground tabular-nums"
@@ -664,7 +664,7 @@
 				class="min-h-11"
 				aria-expanded={submissionOpen}
 				aria-controls="submission-fields"
-				disabled={pending}
+				disabled={!ready || pending}
 				onclick={toggleSubmission}>Modifier la remise</Button
 			>
 			<Button
@@ -674,7 +674,7 @@
 				aria-label="Commentaire privé du semestre"
 				aria-expanded={commentOpen}
 				aria-controls="semester-comment"
-				disabled={pending}
+				disabled={!ready || pending}
 				onclick={toggleComment}>Commentaire privé<ChevronRightIcon data-icon="inline-end" /></Button
 			>
 		</aside>
@@ -812,13 +812,20 @@
 									class="min-h-11"
 									disabled={pending || conflict || (!commentDirty && !retryComment)}
 									>{#if savingComment}<Spinner data-icon="inline-start" />{/if}Enregistrer le commentaire</Button
-								><Button
-									type="button"
-									variant="ghost"
-									class="min-h-11"
+								><CopyButton
+									value={$commentDraft.content}
 									disabled={!$commentDraft.content}
-									onclick={copyComment}><CopyIcon data-icon="inline-start" />Copier</Button
-								>{#if commentDirty}<span class="text-sm text-muted-foreground">Commentaire non enregistré</span>{/if}
+									variant="ghost"
+									failure="Copie indisponible. Sélectionnez le commentaire pour le copier."
+								/><span class="text-sm text-muted-foreground" role="status"
+									>{savingComment
+										? 'Enregistrement du commentaire…'
+										: commentDirty || retryComment
+											? 'Commentaire non enregistré'
+											: commentSaved
+												? 'Commentaire privé enregistré.'
+												: ''}</span
+								>
 							</div>
 						</Field.FieldGroup>
 					</form>
@@ -853,6 +860,38 @@
 						></Alert.Root
 					>{/if}
 				<StudentGradeExport {rubric} contextId={initial.contextId} student={savedStudent} disabled={dirty || pending} />
+				{#key assessment.id}
+					<details class="min-w-0 border-y">
+						<summary class="min-h-11 cursor-pointer py-3 text-sm font-medium"
+							>Retour individuel · {assessment.title}</summary
+						>
+						{#if feedback}
+							<p class="text-sm text-muted-foreground">
+								Relisez le retour pour {savedStudent.name}. Le commentaire privé et le lien de remise sont exclus.
+							</p>
+							<p class="my-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap select-text" data-feedback>
+								{feedback}
+							</p>
+							<div class="mb-3 flex flex-wrap items-center gap-2">
+								<CopyButton
+									value={feedback}
+									variant="outline"
+									label="Copier le retour"
+									failure="Sélectionnez le retour ci-dessus pour le copier."
+								/>
+								<a
+									class="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4"
+									href={`data:text/plain;charset=utf-8,${encodeURIComponent(feedback)}`}
+									download={`Retour - ${savedStudent.name} - ${assessment.title}.txt`}>Télécharger le texte</a
+								>
+							</div>
+						{:else}
+							<p class="pb-3 text-sm text-muted-foreground">
+								Le retour est disponible après enregistrement d’une évaluation complète et vérifiée.
+							</p>
+						{/if}
+					</details>
+				{/key}
 				<p class="text-xs text-muted-foreground">
 					{assessment.groups.map((group) => `${group.title} ${groupTotal(group.id)}`).join(' + ')}
 				</p>
@@ -897,18 +936,20 @@
 					class="min-h-11"
 					aria-expanded={detailsOpen}
 					aria-controls="calculation-details"
+					disabled={!ready}
 					onclick={toggleCalculationDetails}
 					>{rubric.results.length > 1
 						? `Détails du bilan (${rubric.results.length} résultats)`
 						: 'Détails du bilan'}</Button
 				>
 			</div>
-			<div class="summary-actions flex flex-wrap items-center gap-3">
+			<div class="summary-actions flex flex-wrap items-center gap-2">
 				<Button
 					type="button"
 					variant="outline"
 					class="correction-jump min-h-11"
 					aria-controls="correction-entry"
+					disabled={!ready}
 					onclick={() => jumpTo('correction-entry')}>Revenir à la saisie</Button
 				>
 				<p role="status" aria-live="polite" class="save-state text-sm text-muted-foreground">
@@ -918,17 +959,19 @@
 							? 'Corrigez les champs signalés avant d’enregistrer. Vos saisies sont conservées.'
 							: reviewRequired
 								? 'Barème modifié : vérifiez puis enregistrez cette évaluation.'
-								: pending
-									? savingComment
-										? 'Enregistrement du commentaire…'
-										: 'Enregistrement de l’évaluation…'
-									: dirtyCount
+								: pending && !savingComment
+									? 'Enregistrement de l’évaluation…'
+									: dirtyCount || retryAssessment
 										? autoBlocked
 											? 'Sauvegarde interrompue. Réessayez.'
 											: 'Sauvegarde automatique en attente…'
-										: commentDirty
-											? 'Commentaire non enregistré.'
-											: 'Aucune modification en attente.'}
+										: savingComment || commentDirty || retryComment
+											? commentOpen
+												? ''
+												: savingComment
+													? 'Enregistrement du commentaire…'
+													: 'Commentaire non enregistré.'
+											: message || 'Aucune modification en attente.'}
 				</p>
 				{#if savedStudent.retiredScores.length}<Button
 						type="button"
@@ -936,6 +979,7 @@
 						class="min-h-11"
 						aria-expanded={historyOpen}
 						aria-controls="retired-score-history"
+						disabled={!ready}
 						onclick={toggleHistory}>Critères retirés ({savedStudent.retiredScores.length})</Button
 					>{/if}
 
@@ -996,8 +1040,8 @@
 		min-width: 0;
 	}
 	.correction-title {
-		font-family: var(--font-ui);
-		line-height: 1.04;
+		font-family: var(--font-display);
+		line-height: 1.08;
 		letter-spacing: -0.034em;
 		margin-bottom: 0.3rem;
 		overflow-wrap: anywhere;
@@ -1036,11 +1080,12 @@
 		overflow-wrap: anywhere;
 	}
 	.correction-body {
-		padding-block: 0.65rem 1rem;
-		border-top: 1px solid var(--border);
+		padding: 0.85rem 1rem;
+		border-radius: var(--radius-lg);
+		background: var(--card);
 	}
 	.bottom-summary {
-		padding: 0.8rem 1rem;
+		padding-block: 0.8rem;
 		border-top: 1px solid var(--border);
 		align-items: center;
 	}
@@ -1080,8 +1125,17 @@
 			width: 100%;
 			justify-content: start;
 		}
+		.summary-actions :global(button) {
+			flex: 1 1 9rem;
+			min-height: 2.75rem;
+			white-space: normal;
+		}
+		.summary-actions .save-state:not(:empty),
 		.summary-actions :global(button[type='submit']) {
-			width: 100%;
+			flex-basis: 100%;
+		}
+		.summary-actions .save-state:empty {
+			margin: 0;
 		}
 		.correction-links :global(a) {
 			padding-inline: 0.4rem;
@@ -1144,26 +1198,15 @@
 	@container assessment-desk (min-width: 61rem) {
 		.correction {
 			grid-template-columns: clamp(10rem, 16%, 16rem) minmax(0, 1fr) clamp(13rem, 18%, 19rem);
-			grid-template-areas: 'links links links' 'master context facts' 'master body facts' 'master summary summary';
+			grid-template-areas: 'links links links' 'master context context' 'master body facts' 'master summary summary';
 			row-gap: 0.75rem;
 		}
-		.context-facts {
-			border-top: 1px solid var(--border);
-		}
 		.context-identity {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			align-items: end;
-		}
-		.context-identity > div:first-child {
-			grid-area: 1/1/2/-1;
+			grid-template-columns: minmax(0, 1fr) repeat(2, minmax(10rem, 0.58fr)) auto;
 		}
 		.context-identity nav {
-			grid-area: 1/2;
-			align-self: start;
-			justify-content: end;
-		}
-		.context-identity > div:first-child {
-			padding-right: 7rem;
+			grid-column: auto;
+			max-width: 15rem;
 		}
 	}
 	@media (min-width: 80rem) and (min-height: 36rem) {
@@ -1219,30 +1262,13 @@
 		container: assessment-desk / inline-size;
 	}
 	.correction-title {
-		font-size: clamp(1.75rem, 3.2vw, 2.9rem);
+		font-size: clamp(1.7rem, 2.8vw, 2.5rem);
 		font-weight: 650;
-	}
-	.bottom-summary {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		background: var(--card);
-	}
-	.context-facts {
-		background: var(--card);
-		border: 1px solid var(--border);
-		padding: 0.9rem;
-		border-radius: var(--radius-lg);
 	}
 	.context-facts h2 {
 		margin-bottom: 0.25rem;
 	}
 	.bottom-summary .save-state {
 		font-size: 0.8125rem;
-	}
-	.correction-body {
-		background: var(--card);
-		border: 1px solid var(--border);
-		padding: 0.85rem 1rem;
-		border-radius: var(--radius-lg);
 	}
 </style>

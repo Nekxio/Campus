@@ -29,11 +29,7 @@
 
 {#snippet groupFields(group: RubricAssessment['groups'][number])}
 	<div class="criteria-scroll" role="region" aria-label={`Critères de ${group.title}`} tabindex="-1">
-		<Form.Field
-			{form}
-			name={`assessments[${assessmentIndex}].scores`}
-			class="criterion-list flex flex-col gap-0 border-t"
-		>
+		<Form.Field {form} name={`assessments[${assessmentIndex}].scores`} class="criterion-list flex flex-col gap-0">
 			{#each assessment.lines as line, lineIndex (line.id)}{#if line.groupId === group.id}<CriterionScore
 						{form}
 						{assessmentIndex}
@@ -48,10 +44,10 @@
 	</div>
 {/snippet}
 
-<div class="work-area mt-4">
+<div class="work-area">
 	<Tabs.Root orientation="horizontal" value={activeGroup} onValueChange={onGroupChange} class="min-w-0 flex-col gap-2">
-		<div class="criteria-heading flex flex-wrap items-center justify-between gap-3">
-			<div class="criteria-title flex flex-wrap items-center gap-3">
+		<div class="criteria-heading flex min-w-0 flex-col gap-2">
+			<div class="criteria-title flex min-w-0 flex-wrap items-center justify-between gap-3 wrap-anywhere">
 				<h2 id="correction-entry" tabindex="-1" class="correction-jump-target panel-title">
 					{assessment.groups.find((group) => group.id === activeGroup)?.title}
 				</h2>
@@ -90,15 +86,8 @@
 	.work-area {
 		min-width: 0;
 	}
-	.criteria-heading {
-		display: grid;
-	}
-	.criteria-title {
-		justify-content: space-between;
-	}
 	.criteria-title h2 {
-		font-family: var(--font-ui);
-		line-height: 1.12;
+		font: 620 1.25rem/1.12 var(--font-ui);
 	}
 	.work-area :global(.criteria-index) {
 		width: fit-content;
@@ -127,15 +116,5 @@
 	}
 	.correction-jump-target {
 		scroll-margin-block: 0.75rem;
-	}
-	.criteria-title h2 {
-		font-size: clamp(1.25rem, 2vw, 1.7rem);
-		font-weight: 620;
-	}
-	.criteria-heading {
-		gap: 0.4rem;
-	}
-	.work-area :global(.criteria-index [aria-selected='true']) {
-		background: var(--muted);
 	}
 </style>

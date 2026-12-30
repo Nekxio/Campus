@@ -95,7 +95,7 @@
 									value={value.current}
 									{disabled}
 									density="compact"
-									class="w-16 text-center"
+									class="w-16 text-end tabular-nums pointer-coarse:min-h-11"
 									oninput={(event) => update(event.currentTarget.value)}
 									onchange={() => form.validate(name, { update: 'errors' })}
 								/>
@@ -144,7 +144,15 @@
 	.retained-value {
 		align-self: start;
 	}
-	@container comparison (min-width: 41rem) {
+	@container comparison (width < 16rem) {
+		.proposal-score :global(.comparison-line) {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.retained-value {
+			grid-column: 1 / -1;
+		}
+	}
+	@container comparison (min-width: 38rem) {
 		.proposal-score {
 			padding-block: 0;
 		}
@@ -160,7 +168,8 @@
 			grid-column: auto;
 		}
 		.comparison-value {
-			align-items: center;
+			align-items: end;
+			text-align: end;
 		}
 		.retained-value {
 			align-self: center;

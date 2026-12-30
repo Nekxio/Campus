@@ -183,7 +183,7 @@ export const registerTeachingTools = (
 	tool(
 		'save_correction',
 		correctionWriteSchema.safeExtend({ contextId: idSchema, studentId: idSchema, assessmentId: idSchema }),
-		'Write the selected assessment correction, scores, submission and lateness decision using current rubric/correction revisions. Reread after conflict or lost response.',
+		'For project grading, show the selected student, scoring lines, delay and mark and wait for explicit teacher approval before writing. Save one assessment with current rubric/correction revisions. Preserve submission and delay decisions unless explicitly changed. Reread after saving, conflict or lost response.',
 		({ contextId, studentId, assessmentId, ...input }, approval) =>
 			approvedWrite(
 				db,

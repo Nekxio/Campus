@@ -1,3 +1,4 @@
+import { editRubricSection } from './support/grading.js';
 import { createHash } from 'node:crypto';
 import type { Locator, Page, Route } from '@playwright/test';
 import { test, expect } from './fixtures.js';
@@ -100,18 +101,7 @@ test('rubric malformed success preserves the draft and local removal is informat
 }) => {
 	await activate(page, app);
 	await page.goto(app.origin + '/enseignant/modules/' + app.ids.module + '/bareme');
-	const tabs = page.getByRole('tablist', { name: 'Sections du module' }).getByRole('tab');
-	const sectionSelect = page.getByLabel('Section du barème', { exact: true });
-	const hasSectionSelect = await sectionSelect.isVisible();
-	await expect(async () => {
-		if (hasSectionSelect) await sectionSelect.selectOption({ index: 1 });
-		else await tabs.nth(1).click();
-		await expect(page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true })).toHaveValue('Projet', {
-			timeout: 1000
-		});
-	}).toPass({ timeout: 60000 });
-	if (hasSectionSelect) await sectionSelect.selectOption({ index: 0 });
-	else await tabs.first().click();
+	await editRubricSection(page, 'Quiz');
 	const title = page.getByLabel('Nom de la section', { exact: true }).filter({ visible: true });
 	await expect(title).toBeVisible();
 	await title.fill('Section feedback fictive');
@@ -126,8 +116,9 @@ test('rubric malformed success preserves the draft and local removal is informat
 	await save.focus();
 	await save.press('Enter');
 	await expect(successes(page).filter({ hasText: 'Barème enregistré.' })).toHaveCount(1);
-	const savedSection = page.getByRole(hasSectionSelect ? 'option' : 'tab', { name: /^Section feedback fictive/ });
+	const savedSection = page.getByRole('heading', { name: 'Section feedback fictive', exact: true });
 	await expect(savedSection).toHaveCount(1);
+	await editRubricSection(page, 'Section feedback fictive');
 	await page.getByRole('button', { name: 'Retirer la section', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Retirer du brouillon', exact: true }).click();
 	await expect(

@@ -62,7 +62,7 @@
 								inputmode="numeric"
 								value={value.current}
 								{disabled}
-								class="h-11 min-h-11 w-16 text-center sm:h-9 sm:min-h-9"
+								class="h-11 min-h-11 w-16 text-end tabular-nums sm:pointer-fine:h-9 sm:pointer-fine:min-h-9"
 								oninput={(event) => update(event.currentTarget.value)}
 								onblur={() => form.validate(name, { update: 'errors' })}
 							/>
@@ -77,8 +77,10 @@
 </Form.ElementField>
 
 <style>
+	:global(.criterion-score + .criterion-score) {
+		border-top: 1px solid var(--border);
+	}
 	:global(.criterion-score) {
-		border-bottom: 1px solid var(--border);
 		padding-block: 0.55rem;
 	}
 	:global(.criterion-score:focus-within) {

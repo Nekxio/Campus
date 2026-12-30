@@ -3,11 +3,10 @@
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { z } from 'zod';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import {
 		annualPolicyWriteSchema,
-		gradePolicySchema,
+		annualPolicyReceiptSchema,
 		defaultGradePolicy,
 		applyProjectDelay,
 		type GradePolicy
@@ -79,11 +78,7 @@
 			if (!checked.valid) return;
 			failed = false;
 			message = '';
-			const saved = await transport.submit(
-				path,
-				checked.data,
-				gradePolicySchema.extend({ revision: z.int().positive() }).parse
-			);
+			const saved = await transport.submit(path, checked.data, annualPolicyReceiptSchema.parse);
 			const next = { ...checked.data, expectedRevision: saved.revision };
 			form.reset({ data: next });
 			baseline = JSON.stringify(next);
@@ -124,8 +119,8 @@
 		<Sheet.Header class="shrink-0 pr-16">
 			<Sheet.Title>Politique de retard · {year}</Sheet.Title>
 			<Sheet.Description>
-				Ces paramètres s’appliquent aux projets en cours de toute l’année {year}. Les résultats finalisés et les
-				exceptions individuelles sont conservés.
+				Cette règle vaut pour tous les projets de l’année {year}. Les résultats finalisés et les exceptions
+				individuelles restent inchangés.
 			</Sheet.Description>
 		</Sheet.Header>
 		<form

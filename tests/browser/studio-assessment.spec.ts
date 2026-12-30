@@ -66,9 +66,10 @@ test('proposal search can recover from an empty result without changing the queu
 		});
 	}).toPass({ timeout: 60000 });
 	await page.getByRole('button', { name: 'Réinitialiser les filtres', exact: true }).click();
+	await expect(search).toBeFocused();
 	await expect(search).toHaveValue('');
 	await expect(page.getByRole('link', { name: /Examiner la proposition pour/ }).first()).toBeVisible();
-	await search.fill('Aline');
+	await search.fill('Projet Aline');
 	await expect(page.getByRole('link', { name: /Examiner la proposition pour Aline/ }).first()).toBeVisible();
 	await page
 		.getByRole('link', { name: /Examiner la proposition pour Aline/ })

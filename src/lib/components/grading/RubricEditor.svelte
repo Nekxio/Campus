@@ -1,11 +1,11 @@
 <script lang="ts">
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
+	import { courseErrorMessage } from '#lib/client/form-feedback.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	import ModulePageNavigation from '#lib/components/teaching/ModulePageNavigation.svelte';
 	import { tick, untrack } from 'svelte';
 	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -21,7 +21,8 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as Form from '#lib/components/ui/form/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import RubricCriteria from './RubricCriteria.svelte';
+	import { sectionWeightLabel } from '#lib/domain/grade-export.js';
 	import { rubricUpdateSchema, rubricSaveReviewSchema, type RubricData } from '#lib/domain/grading.js';
 	import { TeachingRequestError } from '#lib/teaching/api.js';
 	import { createFormActionTransport } from '#lib/teaching/form-actions.js';
@@ -34,7 +35,8 @@
 		rubricToInput,
 		savedDeadlineDates,
 		moveRubricItem,
-		rubricMaximumLabel as maximum,
+		rubricMaximumLabel,
+		rubricSectionMaximum,
 		syncRubricSections,
 		type RubricEditorInput
 	} from '#lib/grading/rubric-form.js';
@@ -71,24 +73,42 @@
 	const { form: formData, errors, allErrors } = form;
 	const requestedSection = (parameter: string | null, sections: { id: string }[]) =>
 		sections.find((item) => item.id === parameter)?.id;
-	let assessmentId = $state(
-		untrack(
-			() =>
-				requestedSection(page.url.searchParams.get('evaluation'), initial.assessments) ??
-				initial.assessments[0]?.id ??
-				''
-		)
-	);
-	afterNavigate(async ({ from, to }) => {
+	let assessmentId = $state('');
+	async function jump(id: string) {
+		await tick();
+		const target = document.getElementById(id);
+		const details = target?.closest('details');
+		if (details) details.open = true;
+		target?.focus({ preventScroll: true });
+		target?.scrollIntoView({ block: 'start' });
+	}
+	function jumpToSave() {
+		const actions = document.getElementById('rubric-actions');
+		if (!actions) return;
+		actions.focus({ preventScroll: true });
+		// Blur validation can insert a summary above the form before the next paint.
+		requestAnimationFrame(() => {
+			if (document.activeElement === actions) actions.scrollIntoView({ block: 'end', behavior: 'instant' });
+		});
+	}
+	async function editSection(id: string) {
+		assessmentId = id;
+		await tick();
+		document.getElementById('assessment-' + id + '-title')?.focus();
+	}
+	afterNavigate(({ to }) => {
 		if (!to || to.url.pathname !== page.url.pathname) return;
 		const target = requestedSection(to.url.searchParams.get('evaluation'), $formData.assessments);
-		if (!target || (from?.url.href === to.url.href && assessmentId === target)) return;
-		assessmentId = target;
-		const titleId = 'assessment-' + target + '-title';
-		if (to.url.hash === '#' + titleId) {
-			await tick();
-			document.getElementById(titleId)?.focus();
-		}
+		const anchor = to.url.hash.slice(1);
+		if (
+			anchor.startsWith('echeances') ||
+			anchor.startsWith('deadline-') ||
+			anchor === 'rubric-calculation' ||
+			anchor.startsWith('section-')
+		)
+			void jump(anchor);
+		else if (target && anchor === 'assessment-' + target + '-title') void editSection(target);
+		else if (target) void jump('section-' + target);
 	});
 	let expandedDescriptions = $state<string[]>([]);
 	let pending = $state(false);
@@ -96,10 +116,11 @@
 	let errorMessage = $state('');
 	let conflict = $state(false);
 	let status = $state('');
+	let reviewCount = $state(0);
 	let statusKind = $state<'success' | 'info'>('info');
 	let summary = $state<HTMLDivElement | null>(null);
 	let confirmOpen = $state(false);
-	let confirmKind = $state<'leave' | 'reload'>('leave');
+	let confirmKind = $state<'leave' | 'reload' | 'cancel'>('leave');
 	let removalOpen = $state(false);
 	let removalId = $state('');
 	let destination = $state<ResolvedPathname>(resolve('/'));
@@ -114,6 +135,19 @@
 			groups: assessment.groups.map((group) => ({ ...group })),
 			lines: assessment.lines.map((line) => ({ ...line }))
 		}))
+	);
+	const draft = $derived(rubricToDomain($formData, dates));
+	const sections = $derived(
+		assessments.map((assessment) => {
+			const quiz =
+				assessment.kind === 'quiz' && $formData.calculationMode === 'sections' && assessment.purpose === 'graded';
+			const points = quiz ? rubricSectionMaximum(assessment, $formData.quizMaxima) : null;
+			return {
+				id: 'section-' + assessment.id,
+				title: assessment.title || 'Nouvelle section',
+				maximum: quiz ? (points === null ? 'Maximum à définir' : points + ' pts') : rubricMaximumLabel(assessment)
+			};
+		})
 	);
 	const removalAssessment = $derived(assessments.find((assessment) => assessment.id === removalId));
 	const removalResults = $derived(
@@ -226,6 +260,7 @@
 	}
 	function applySaved(value: RubricData) {
 		saved = value;
+		reviewCount = 0;
 		saveUnconfirmed = false;
 		dates = savedDeadlineDates(value);
 		const input = rubricToInput(value);
@@ -233,8 +268,10 @@
 		baseline = JSON.stringify($formData);
 		conflict = false;
 		errorMessage = '';
-		if (!value.assessments.some((assessment) => assessment.id === assessmentId))
-			assessmentId = value.assessments[0]?.id ?? '';
+		const previous = assessmentId;
+		assessmentId = '';
+		expandedDescriptions = [];
+		if (previous) void jump('section-' + previous);
 	}
 	function fieldLabel(path: string) {
 		const parts = path.replace(/\[(\d+)\]/g, '.$1').split('.');
@@ -294,7 +331,8 @@
 		} else summary?.focus();
 	}
 	async function focusErrors() {
-		notify(errorMessage || 'Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
+		const path = errorEntries[0]?.[0];
+		if (path) await showError(path);
 		await tick();
 		summary?.focus();
 	}
@@ -335,11 +373,9 @@
 				...rubricSaveReviewSchema.parse(payload)
 			}));
 			applySaved(value);
+			reviewCount = value.reviewRequiredCorrections;
 			statusKind = 'success';
-			status =
-				value.reviewRequiredCorrections > 0
-					? 'Barème enregistré. Les points sont conservés ; les sections touchées par une modification numérique sont à revoir.'
-					: 'Barème enregistré.';
+			status = reviewCount ? '' : 'Barème enregistré.';
 		} catch (error) {
 			if (!(error instanceof TeachingRequestError) || !error.decodedServerError) saveUnconfirmed = true;
 			if (error instanceof TeachingRequestError) {
@@ -347,21 +383,13 @@
 				requestErrors(error.fields);
 				errorMessage = conflict
 					? 'Le barème ou le calendrier a changé depuis son ouverture. Votre brouillon est conservé. Comparez-le à la version actuelle avant de recharger.'
-					: error.message;
+					: courseErrorMessage('saveRubric', error);
 			} else errorMessage = 'Enregistrement impossible. Vos saisies sont conservées ; réessayez.';
 			await focusErrors();
 		} finally {
 			pending = false;
 		}
 	}
-	const focusRubricSection = (event: MouseEvent & { currentTarget: HTMLAnchorElement }) => {
-		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-		const section = document.getElementById(event.currentTarget.hash.slice(1));
-		if (!section) return;
-		event.preventDefault();
-		section.focus({ preventScroll: true });
-		section.scrollIntoView({ block: 'start' });
-	};
 	beforeNavigate((navigation) => {
 		if (allowNavigation || (!canSave && !pending)) return;
 		navigation.cancel();
@@ -408,7 +436,11 @@
 	async function confirmDiscard() {
 		if (pending) return;
 		confirmOpen = false;
-		if (confirmKind === 'reload') {
+		if (confirmKind === 'cancel') {
+			applySaved(saved);
+			statusKind = 'info';
+			status = 'Modifications annulées.';
+		} else if (confirmKind === 'reload') {
 			pending = true;
 			try {
 				await refreshAll();
@@ -437,14 +469,6 @@
 
 <ActionNotice message={status} kind={statusKind} />
 
-{#snippet saveButton()}
-	<Button type="submit" form="rubric-form" disabled={pending || !canSave}
-		>{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
-			? 'Enregistrement…'
-			: 'Enregistrer le barème'}</Button
-	>
-{/snippet}
-
 <div class="rubric-editor page-sections">
 	<ModulePageNavigation
 		moduleId={saved.module.id}
@@ -458,31 +482,18 @@
 		rubricReturn={returnToModule ? 'module' : 'notation'}
 		disabled={pending}
 	>
-		<div class="flex min-w-0 flex-col items-start gap-4">
+		<div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+			<div class="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
+				<h1 class="page-title">Barème</h1>
+				<p class="text-sm wrap-anywhere text-muted-foreground">{saved.module.title}</p>
+			</div>
 			{#if !returnToModule}
 				<Button type="button" variant="outline" class="min-h-11" disabled={pending} onclick={returnToGrid}
 					><ArrowLeftIcon data-icon="inline-start" />Retour à la grille</Button
 				>
 			{/if}
-			<div class="section-header w-full">
-				<div class="flex min-w-0 flex-col gap-2">
-					<h1 class="page-title">Barème et calculs</h1>
-					<p class="text-sm wrap-break-word text-muted-foreground">{saved.module.title}</p>
-					<p class="max-w-prose text-sm text-muted-foreground">
-						Configurez les sections, les lignes du barème et les résultats calculés. Les points des étudiants se
-						saisissent dans la correction.
-					</p>
-				</div>
-				{@render saveButton()}
-			</div>
 		</div>
 	</ModulePageNavigation>
-	<nav class="rubric-header-links" aria-label="Dans le barème">
-		<a href="#rubric-definition" onclick={focusRubricSection}>Évaluations et critères</a><a
-			href="#rubric-calculation"
-			onclick={focusRubricSection}>Calcul des résultats</a
-		><a href="#echeances" onclick={focusRubricSection}>Dates de remise</a>
-	</nav>
 	{#if errorMessage || errorEntries.length}
 		<Alert.Root
 			variant="destructive"
@@ -532,221 +543,282 @@
 			>
 		</Alert.Root>
 	{/if}
-	<form hidden id="rubric-simulation-inputs" onsubmit={(event) => event.preventDefault()}></form>
-	<form
-		method="POST"
-		id="rubric-form"
-		action={actionPath}
-		use:actionTransport.enhance
-		novalidate
-		onsubmit={actionTransport.handleSubmit(save)}
-		aria-busy={pending}
-	>
-		<fieldset disabled={pending} class="min-w-0">
-			<div class="rubric-definition-layout">
-				<section
-					id="rubric-definition"
-					tabindex="-1"
-					class="rubric-definition min-w-0"
-					aria-label="Évaluations et critères"
-				>
-					<Tabs.Root bind:value={assessmentId} orientation="vertical" class="assessment-workbench">
-						{#if assessments.length}
-							<RubricSectionIndex
-								bind:value={assessmentId}
-								sections={assessments.map((assessment) => ({
-									id: assessment.id,
-									title: assessment.title || 'Nouvelle section',
-									maximum: assessment.kind === 'quiz' ? null : maximum(assessment)
-								}))}
-								onAdd={addAssessment}
-							/>
-						{/if}
-
-						<div class="grid min-w-0 gap-8">
-							<div class="min-w-0">
-								{#each assessments as assessment, assessmentIndex (assessment.id)}
-									<Tabs.Content value={assessment.id} class="min-w-0">
-										<RubricAssessmentEditor
-											{form}
-											{assessment}
-											{assessmentIndex}
-											assessmentCount={assessments.length}
-											isSavedAssessment={saved.assessments.some((item) => item.id === assessment.id)}
-											{pending}
-											bind:expandedDescriptions
-											onRemove={() => requestRemoveAssessment(assessment.id)}
-											onReorder={(direction) => reorderAssessment(assessmentIndex, direction)}
-											onRevalidate={revalidate}
-											onStatus={(message) => {
-												status = message;
-												statusKind = 'info';
-											}}
-										/>
-									</Tabs.Content>
-								{:else}<Empty.Root
-										><Empty.Header
-											><Empty.Title>Définissez votre première section</Empty.Title><Empty.Description
-												>Reprenez les critères et les points de votre grille&nbsp;: dossier, soutenance ou tout autre
-												livrable.</Empty.Description
-											></Empty.Header
-										><Empty.Content
-											><Button type="button" class="min-h-11" onclick={addAssessment}
-												><PlusIcon data-icon="inline-start" />Ajouter une section</Button
-											></Empty.Content
-										></Empty.Root
-									>{/each}
-							</div>
-						</div>
-					</Tabs.Root>
-				</section>
-				<aside
-					id="rubric-calculation"
-					tabindex="-1"
-					class="rubric-calculation min-w-0"
-					aria-label="Calcul des résultats"
-				>
-					<RubricSummary {form} />
-					<RubricSimulation rubric={rubricToDomain($formData, dates)} valid={!invalid} {scoreRanges} />
-					{#if $formData.calculationMode === 'custom'}
-						<details class="mt-6 min-w-0 border-t pt-3">
-							<summary class="min-h-11 cursor-pointer py-3 font-medium">Configurer les résultats existants</summary
-							><RubricResults {form} />
-						</details>
-					{/if}
-				</aside>
-			</div>
-			<div class="deadline-surface mt-(--space-sections)">
-				<Form.Fieldset
-					{form}
-					name="contexts"
-					id="echeances"
-					tabindex={-1}
-					class="deadline-section flex min-w-0 flex-col gap-5"
-				>
-					<Form.Legend class="text-xl font-semibold tracking-tight">Dates et consignes de remise</Form.Legend
-					><Form.Description>Le calendrier appartient à la classe associée.</Form.Description>
-					{#each $formData.contexts as context, contextIndex (context.id)}
-						{@const savedContext = saved.contexts.find((value) => value.id === context.id)}
-						<Form.Fieldset
-							{form}
-							name={`contexts[${contextIndex}].deadlines`}
-							id={`echeances-${context.id}`}
-							tabindex={-1}
-							class="flex min-w-0 flex-col gap-4"
+	{#if reviewCount && !dirty && !pending}
+		<Alert.Root role="status">
+			<Alert.Title>Barème enregistré. Les points sont conservés.</Alert.Title>
+			<Alert.Description
+				>{reviewCount} correction{reviewCount > 1 ? 's' : ''} à revoir dans la grille après la modification des points.</Alert.Description
+			>
+		</Alert.Root>
+	{/if}
+	<div class="rubric-layout">
+		{#if sections.length}
+			<RubricSectionIndex {sections} onJump={jump} />
+		{/if}
+		<form hidden id="rubric-simulation-inputs" onsubmit={(event) => event.preventDefault()}></form>
+		<form
+			method="POST"
+			id="rubric-form"
+			action={actionPath}
+			use:actionTransport.enhance
+			novalidate
+			onsubmit={actionTransport.handleSubmit(save)}
+			aria-busy={pending}
+		>
+			<fieldset disabled={pending} class="min-w-0">
+				<section id="rubric-definition" tabindex="-1" aria-label="Évaluations et critères" class="grid min-w-0 gap-8">
+					{#each assessments as assessment, assessmentIndex (assessment.id)}
+						{@const section = sections[assessmentIndex]}
+						{@const editing = assessmentId === assessment.id}
+						<section
+							id={section.id}
+							tabindex="-1"
+							aria-labelledby={section.id + '-heading'}
+							class="rubric-section grid min-w-0 gap-2"
 						>
-							<Form.Legend class="mb-2 text-muted-foreground">Classe associée</Form.Legend>
-							<p class="text-base font-medium wrap-anywhere">
-								{savedContext?.className || 'Classe'}
-								{#if savedContext && savedContext.academicYear !== currentAcademicYear()}
-									· {savedContext.academicYear}{/if}
-							</p>
-							{#each context.deadlines as deadline, deadlineIndex (deadline.assessmentId)}
-								<div class="deadline-editor min-w-0">
-									<h3 class="mb-3 font-medium wrap-break-word">
-										{assessments.find((assessment) => assessment.id === deadline.assessmentId)?.title || 'Section'}
-									</h3>
-									<Field.FieldGroup class="deadline-fields grid min-w-0 gap-4"
-										><RubricField
-											{form}
-											name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].dueAt`}
-											id={`deadline-${context.id}-${deadline.assessmentId}-due`}
-											label="Date et heure de remise"
-											type="datetime-local"
-										/><RubricField
-											{form}
-											name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].submissionInstructions`}
-											required={false}
-											id={`deadline-${context.id}-${deadline.assessmentId}-instructions`}
-											label="Consignes de remise"
-											multiline
-											maxlength={10000}
-										/></Field.FieldGroup
-									>
-									<div class="mt-2 flex justify-end">
+							<header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+								<div class="flex min-w-0 flex-1 basis-44 flex-wrap items-baseline gap-x-3 gap-y-1">
+									<h2 class="panel-title wrap-anywhere" id={section.id + '-heading'}>{section.title}</h2>
+									<p class="text-sm wrap-anywhere text-muted-foreground tabular-nums">
+										{section.maximum}
+										{#if assessment.purpose === 'formative'}
+											· Formatif
+										{:else if !invalid}
+											· {sectionWeightLabel(assessment, draft.results, assessments)}{/if}
+									</p>
+								</div>
+								<Button
+									id={'edit-' + assessment.id}
+									type="button"
+									class="min-h-11"
+									variant="outline"
+									aria-label={(editing ? 'Terminer' : 'Modifier') + ' · ' + section.title}
+									aria-expanded={editing}
+									onclick={() => {
+										if (editing) assessmentId = '';
+										else void editSection(assessment.id);
+									}}>{editing ? 'Terminer' : 'Modifier'}</Button
+								>
+							</header>
+							{#if editing}
+								<div role="region" aria-label="Modification de la section" class="min-w-0">
+									<RubricAssessmentEditor
+										{form}
+										{assessment}
+										{assessmentIndex}
+										assessmentCount={assessments.length}
+										isSavedAssessment={saved.assessments.some((item) => item.id === assessment.id)}
+										{pending}
+										bind:expandedDescriptions
+										onRemove={() => requestRemoveAssessment(assessment.id)}
+										onReorder={(direction) => reorderAssessment(assessmentIndex, direction)}
+										onRevalidate={revalidate}
+										onStatus={(message) => {
+											status = message;
+											statusKind = 'info';
+										}}
+									/>
+									{#if canSave}
 										<Button
+											class="save-jump mt-4 min-h-11 w-full"
 											type="button"
-											variant="destructive-ghost"
-											class="min-h-11"
-											onclick={() => removeDeadline(context.id, deadline.assessmentId)}
-											><TrashIcon data-icon="inline-start" />Retirer la date de remise</Button
+											variant="outline"
+											aria-controls="rubric-actions"
+											onmousedown={(event) => {
+												// Keep blur validation from moving the target between pointer down and click.
+												if (event.button === 0) event.preventDefault();
+											}}
+											onclick={jumpToSave}>Aller à l’enregistrement du barème</Button
 										>
-									</div>
+									{/if}
 								</div>
 							{:else}
-								{#if assessments.length === 0}
-									<Empty.Root>
-										<Empty.Header>
-											<Empty.Title>Créez d’abord une évaluation</Empty.Title>
-											<Empty.Description>
-												Une échéance est liée à une évaluation. Ajoutez une section au barème, puis définissez sa date
-												et ses consignes de remise pour cette classe.
-											</Empty.Description>
-										</Empty.Header>
-										<Empty.Content>
-											<Button
-												type="button"
-												class="h-auto min-h-11 max-w-full whitespace-normal"
-												onclick={addAssessment}
+								<div class="min-w-0 border-y bg-card">
+									<RubricCriteria {assessment} />
+								</div>
+							{/if}
+						</section>
+					{:else}<Empty.Root
+							><Empty.Header><Empty.Title>Définissez votre première section</Empty.Title></Empty.Header><Empty.Content
+								><Button type="button" class="min-h-11" onclick={addAssessment}
+									><PlusIcon data-icon="inline-start" />Ajouter une section</Button
+								></Empty.Content
+							></Empty.Root
+						>{/each}
+					{#if assessments.length}
+						<Button
+							type="button"
+							variant="outline"
+							class="min-h-11 justify-self-start"
+							disabled={assessments.length >= 100}
+							onclick={addAssessment}
+						>
+							<PlusIcon data-icon="inline-start" />Ajouter une section</Button
+						>
+					{/if}
+				</section>
+				<details class="mt-8 border-y">
+					<summary id="rubric-calculation" class="cursor-pointer py-4 font-semibold">Calcul des résultats</summary>
+					<div class="grid min-w-0 gap-4 pb-5">
+						<RubricSummary {form} />
+						<RubricSimulation rubric={draft} valid={!invalid} {scoreRanges} />
+						{#if $formData.calculationMode === 'custom'}
+							<details class="mt-6 min-w-0 border-t pt-3">
+								<summary class="min-h-11 cursor-pointer py-3 font-medium">Configurer les résultats existants</summary
+								><RubricResults {form} />
+							</details>
+						{/if}
+					</div>
+				</details>
+				<details>
+					<summary id="echeances" class="cursor-pointer py-4 font-semibold">Dates et consignes de remise</summary>
+					<div class="pb-5">
+						<Form.Fieldset {form} name="contexts" tabindex={-1} class="deadline-section flex min-w-0 flex-col gap-5">
+							<Form.Legend class="sr-only">Dates et consignes de remise</Form.Legend>
+							{#each $formData.contexts as context, contextIndex (context.id)}
+								{@const savedContext = saved.contexts.find((value) => value.id === context.id)}
+								<Form.Fieldset
+									{form}
+									name={`contexts[${contextIndex}].deadlines`}
+									id={`echeances-${context.id}`}
+									tabindex={-1}
+									class="flex min-w-0 flex-col gap-4"
+								>
+									<Form.Legend class="mb-2 text-muted-foreground">Classe associée</Form.Legend>
+									<p class="text-base font-medium wrap-anywhere">
+										{savedContext?.className || 'Classe'}
+										{#if savedContext && savedContext.academicYear !== currentAcademicYear()}
+											· {savedContext.academicYear}{/if}
+									</p>
+									{#each context.deadlines as deadline, deadlineIndex (deadline.assessmentId)}
+										<div class="deadline-editor min-w-0">
+											<h3 class="mb-3 font-medium wrap-break-word">
+												{assessments.find((assessment) => assessment.id === deadline.assessmentId)?.title || 'Section'}
+											</h3>
+											<Field.FieldGroup class="deadline-fields grid min-w-0 gap-4"
+												><RubricField
+													{form}
+													name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].dueAt`}
+													id={`deadline-${context.id}-${deadline.assessmentId}-due`}
+													label="Date et heure de remise"
+													type="datetime-local"
+												/><RubricField
+													{form}
+													name={`contexts[${contextIndex}].deadlines[${deadlineIndex}].submissionInstructions`}
+													required={false}
+													id={`deadline-${context.id}-${deadline.assessmentId}-instructions`}
+													label="Consignes de remise"
+													multiline
+													maxlength={10000}
+												/></Field.FieldGroup
 											>
-												<PlusIcon data-icon="inline-start" />Créer une évaluation pour fixer une échéance
-											</Button>
-										</Empty.Content>
-									</Empty.Root>
-								{:else}
-									<p class="text-sm text-muted-foreground">Aucune date de remise définie pour cette classe.</p>
-								{/if}
-							{/each}
-							<div class="flex flex-wrap gap-2">
-								{#each assessments.filter((assessment) => !context.deadlines.some((deadline) => deadline.assessmentId === assessment.id)) as assessment (assessment.id)}<Button
-										type="button"
-										variant="outline"
-										class="h-auto min-h-11 max-w-full wrap-anywhere whitespace-normal"
-										onclick={() => addDeadline(context.id, assessment.id)}
-										><PlusIcon data-icon="inline-start" />Date · {assessment.title || 'Section sans nom'}</Button
-									>{/each}
-							</div>
-							<Form.FieldErrors />
+											<div class="mt-2 flex justify-end">
+												<Button
+													type="button"
+													variant="destructive-ghost"
+													class="min-h-11"
+													onclick={() => removeDeadline(context.id, deadline.assessmentId)}
+													><TrashIcon data-icon="inline-start" />Retirer la date de remise</Button
+												>
+											</div>
+										</div>
+									{:else}
+										{#if assessments.length === 0}
+											<Empty.Root>
+												<Empty.Header>
+													<Empty.Title>Créez d’abord une évaluation</Empty.Title>
+													<Empty.Description>Une échéance est liée à une évaluation.</Empty.Description>
+												</Empty.Header>
+												<Empty.Content>
+													<Button
+														type="button"
+														class="h-auto min-h-11 max-w-full whitespace-normal"
+														onclick={addAssessment}
+													>
+														<PlusIcon data-icon="inline-start" />Créer une évaluation pour fixer une échéance
+													</Button>
+												</Empty.Content>
+											</Empty.Root>
+										{:else}
+											<p class="text-sm text-muted-foreground">Aucune date de remise définie pour cette classe.</p>
+										{/if}
+									{/each}
+									<div class="flex flex-wrap gap-2">
+										{#each assessments.filter((assessment) => !context.deadlines.some((deadline) => deadline.assessmentId === assessment.id)) as assessment (assessment.id)}<Button
+												type="button"
+												variant="outline"
+												class="h-auto min-h-11 max-w-full wrap-anywhere whitespace-normal"
+												onclick={() => addDeadline(context.id, assessment.id)}
+												><PlusIcon data-icon="inline-start" />Date · {assessment.title || 'Section sans nom'}</Button
+											>{/each}
+									</div>
+									<Form.FieldErrors />
+								</Form.Fieldset>
+							{:else}<p class="text-sm text-muted-foreground">
+									Rattachez le module à une classe pour définir ses dates de remise.
+								</p>{/each}<Form.FieldErrors />
 						</Form.Fieldset>
-					{:else}<p class="text-sm text-muted-foreground">
-							Rattachez le module à une classe pour définir ses dates de remise.
-						</p>{/each}<Form.FieldErrors />
-				</Form.Fieldset>
-			</div>
-		</fieldset>
-	</form>
-	<div class="editor-save-bar">
-		<div role="status" aria-live="polite" class="min-h-5 text-sm text-muted-foreground">
-			{pending
-				? 'Enregistrement et recalcul en cours…'
-				: invalid
-					? 'Corrigez les champs signalés avant d’enregistrer. Vos saisies sont conservées.'
-					: saveUnconfirmed
-						? 'Enregistrement non confirmé. Réessayez.'
-						: dirty
-							? 'Modifications non enregistrées.'
-							: 'Toutes les modifications sont enregistrées.'}
-		</div>
-		{@render saveButton()}
+					</div>
+				</details>
+			</fieldset>
+		</form>
 	</div>
+	{#if canSave || pending}
+		<div id="rubric-actions" tabindex="-1" class="editor-save-bar">
+			<div role="status" class="min-h-5 text-sm text-muted-foreground">
+				{pending
+					? 'Enregistrement et recalcul en cours…'
+					: invalid
+						? 'Corrigez les champs signalés avant d’enregistrer. Vos saisies sont conservées.'
+						: saveUnconfirmed
+							? 'Enregistrement non confirmé. Réessayez.'
+							: 'Modifications non enregistrées.'}
+			</div>
+			<div class="rubric-actions flex flex-wrap gap-2">
+				<Button
+					type="button"
+					variant="ghost"
+					disabled={pending}
+					onclick={() => {
+						confirmKind = 'cancel';
+						confirmOpen = true;
+					}}>Annuler les modifications</Button
+				>
+				<Button type="submit" form="rubric-form" disabled={pending || !canSave}>
+					{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
+						? 'Enregistrement…'
+						: 'Enregistrer le barème'}
+				</Button>
+			</div>
+		</div>
+	{/if}
 </div>
-
 <AlertDialog.Root bind:open={confirmOpen}
 	><AlertDialog.Content class="max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] overflow-y-auto"
 		><AlertDialog.Header
 			><AlertDialog.Title
-				>{confirmKind === 'reload' ? 'Recharger le barème ?' : 'Quitter le barème ?'}</AlertDialog.Title
+				>{confirmKind === 'cancel'
+					? 'Annuler les modifications ?'
+					: confirmKind === 'reload'
+						? 'Recharger le barème ?'
+						: 'Quitter le barème ?'}</AlertDialog.Title
 			><AlertDialog.Description
-				>{confirmKind === 'reload'
-					? 'La version actuelle remplacera votre brouillon. Les modifications non enregistrées seront perdues.'
-					: 'Vos modifications ne sont pas enregistrées. En quittant cette page, vous les perdrez.'}</AlertDialog.Description
+				>{confirmKind === 'cancel'
+					? 'Toutes les sections retrouveront leur dernière version enregistrée. Les modifications du calcul et des dates seront également annulées.'
+					: confirmKind === 'reload'
+						? 'La version actuelle remplacera votre brouillon. Les modifications non enregistrées seront perdues.'
+						: 'Vos modifications ne sont pas enregistrées. En quittant cette page, vous les perdrez.'}</AlertDialog.Description
 			></AlertDialog.Header
 		><AlertDialog.Footer
 			><AlertDialog.Cancel class="min-h-11">Continuer à modifier</AlertDialog.Cancel><AlertDialog.Action
 				class="min-h-11"
 				disabled={pending}
 				onclick={confirmDiscard}
-				>{confirmKind === 'reload' ? 'Recharger et remplacer' : 'Quitter sans enregistrer'}</AlertDialog.Action
+				>{confirmKind === 'cancel'
+					? 'Annuler les modifications'
+					: confirmKind === 'reload'
+						? 'Recharger et remplacer'
+						: 'Quitter sans enregistrer'}</AlertDialog.Action
 			></AlertDialog.Footer
 		></AlertDialog.Content
 	></AlertDialog.Root
@@ -775,30 +847,53 @@
 >
 
 <style>
-	.rubric-definition:focus-visible,
-	.rubric-calculation:focus-visible,
-	.rubric-editor :global(.deadline-section:focus-visible) {
-		outline: 2px solid var(--ring);
-		outline-offset: 4px;
+	@media (min-width: 64rem) and (height > 36rem) and (not (any-pointer: coarse)) {
+		.rubric-editor :global(.save-jump) {
+			display: none;
+		}
+	}
+	@container rubric (max-width: 34rem) {
+		.rubric-actions {
+			width: 100%;
+		}
+		.rubric-actions :global(button) {
+			flex: 1 1 11rem;
+			min-height: 2.75rem;
+			white-space: normal;
+		}
 	}
 
-	.rubric-definition-layout {
-		display: grid;
-		min-width: 0;
-		gap: 1.5rem;
+	@media (min-width: 75rem) {
+		.rubric-layout:has(:global(.rubric-index)) {
+			display: grid;
+			grid-template-columns: minmax(12rem, 20%) minmax(0, 1fr);
+			gap: var(--space-sections);
+			align-items: start;
+		}
+		.rubric-layout :global(.rubric-index) {
+			position: sticky;
+			top: 5rem;
+			max-height: calc(100dvh - 6rem);
+			overflow-y: auto;
+		}
 	}
-	.rubric-definition,
-	.rubric-calculation,
-	.deadline-surface {
+	#rubric-form {
 		min-width: 0;
+	}
+	@media (width < 75rem) {
+		.rubric-layout :global(.rubric-index) {
+			margin-bottom: 1.5rem;
+		}
+	}
+	.rubric-section,
+	summary,
+	#rubric-definition {
 		scroll-margin-top: 5rem;
 	}
-	.rubric-calculation {
-		align-self: start;
-	}
-	.rubric-calculation :global(section) {
-		border-bottom: 0;
-		padding-bottom: 0;
+	.rubric-section:focus-visible,
+	#rubric-definition:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: 4px;
 	}
 	.rubric-editor :global(.deadline-section > legend) {
 		margin-bottom: 0.75rem;
@@ -815,18 +910,6 @@
 	.rubric-editor {
 		container: rubric / inline-size;
 	}
-	.rubric-editor :global(.assessment-workbench) {
-		display: grid;
-		min-width: 0;
-		gap: 1.5rem;
-	}
-	@container rubric (min-width: 58rem) {
-		.rubric-editor :global(.assessment-workbench:has(.section-index)) {
-			grid-template-columns: 13rem minmax(0, 1fr);
-			align-items: start;
-		}
-	}
-
 	.rubric-editor :global([data-fs-field-errors]:empty) {
 		display: none;
 	}
@@ -848,74 +931,5 @@
 		.rubric-editor :global(select) {
 			font-size: 1rem;
 		}
-	}
-
-	.rubric-header-links {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.25rem 1rem;
-		padding-block: 0.3rem;
-		border-block: 1px solid var(--border);
-	}
-	.rubric-header-links a {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-		font-size: 0.875rem;
-		font-weight: 550;
-		text-underline-offset: 0.22em;
-	}
-	.rubric-header-links a:hover {
-		text-decoration: underline;
-	}
-	.rubric-definition,
-	.rubric-calculation,
-	.deadline-surface {
-		padding: 0.75rem 0;
-		background: transparent;
-		border-radius: 0;
-	}
-	.rubric-calculation,
-	.deadline-surface {
-		border-top: 1px solid var(--border);
-	}
-	.rubric-calculation {
-		min-width: 0;
-	}
-	.rubric-editor :global(.section-index) {
-		border-top: 1px solid var(--border);
-		padding-top: 0.75rem;
-	}
-	@container rubric (min-width:68rem) {
-		.rubric-definition-layout {
-			grid-template-columns: minmax(0, 2.55fr) minmax(15rem, 0.82fr);
-			gap: clamp(1.5rem, 3vw, 3rem);
-			align-items: start;
-		}
-		.rubric-calculation {
-			position: sticky;
-			top: 5rem;
-			max-height: calc(100dvh - 6rem);
-			overflow: auto;
-			scrollbar-width: thin;
-		}
-		.rubric-editor :global(.assessment-workbench:has(.section-index)) {
-			grid-template-columns: clamp(9rem, 15%, 12rem) minmax(0, 1fr);
-			gap: 1.25rem;
-		}
-	}
-	.rubric-calculation {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		padding: 1rem;
-		background: var(--card);
-	}
-	.rubric-header-links {
-		border-top: 0;
-	}
-	.rubric-header-links a {
-		border-radius: var(--radius-sm);
-		padding-inline: 0.4rem;
 	}
 </style>

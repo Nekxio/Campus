@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import { localSearch } from '#lib/teaching/workspace-search.js';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import GradeDecision from './GradeDecision.svelte';
@@ -8,7 +9,8 @@
 	import GradeExport from './GradeExport.svelte';
 	import ModulePageNavigation from '#lib/components/teaching/ModulePageNavigation.svelte';
 	import StudentGradeSummary from './StudentGradeSummary.svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { useWorkspaceNavigation } from '#lib/components/teaching/workspace-navigation.svelte.js';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -34,6 +36,8 @@
 	let { data }: { data: GradeWorkspaceData } = $props();
 	let search = $state('');
 	let filter = $state('all');
+	let queueSearch = $state('');
+	let queueLimit = $state(40);
 	let contextExpanded = $state(false);
 	let filtersOpen = $state(false);
 	let overviewSelectionId = $state<string | null>(null);
@@ -83,12 +87,7 @@
 	const completeContext = $derived(
 		Boolean(matchingGrid && chosen.academicYear && chosen.classId && chosen.moduleId && chosen.contextId && data.rubric)
 	);
-	function normalized(value: string) {
-		return value
-			.normalize('NFD')
-			.replace(/\p{Diacritic}/gu, '')
-			.toLocaleLowerCase('fr');
-	}
+	const matches = $derived(localSearch(search));
 	const calculatedStudents = $derived(
 		(rubric ? data.students : []).map((student) => ({
 			student,
@@ -104,7 +103,7 @@
 	const filtered = $derived(
 		calculatedStudents.filter(
 			(item) =>
-				normalized(item.student.name).includes(normalized(search)) &&
+				matches(item.student.name) &&
 				(filter === 'all' ||
 					(filter === 'complete'
 						? item.calculation.complete
@@ -116,6 +115,34 @@
 	const selected = $derived(
 		filtered.find((item) => item.student.id === (selectedId ?? overviewSelectionId)) ?? filtered[0]
 	);
+	const navigation = useWorkspaceNavigation();
+	beforeNavigate(({ to }) => {
+		if (to?.route.id !== '/enseignant/notation/[contextId]/[studentId]' || data.contextId !== to.params?.contextId)
+			return;
+		navigation.gradingReturn = {
+			contextId: data.contextId,
+			view,
+			search: view === 'etudiants' ? search : queueSearch,
+			filter,
+			limit: queueLimit
+		};
+	});
+	untrack(() => {
+		const previous = navigation.gradingReturn;
+		if (!previous || previous.contextId !== data.contextId || previous.view !== view) return;
+		if (view !== 'etudiants') {
+			queueSearch = previous.search;
+			queueLimit = previous.limit;
+			return;
+		}
+		search = previous.search;
+		filter = previous.filter;
+		// The teacher may have moved to another student or completed the last pending result.
+		if (selectedId && !filtered.some(({ student }) => student.id === selectedId)) {
+			search = '';
+			filter = 'all';
+		}
+	});
 	const returnSection = $derived.by(() => {
 		const section = selectionUrl.searchParams.get('section');
 		return section && ['information', 'preparation', 'resources', 'planning'].includes(section)
@@ -162,6 +189,8 @@
 			if (version !== requestVersion) return;
 			search = '';
 			filter = 'all';
+			queueSearch = '';
+			queueLimit = 40;
 			overviewSelectionId = null;
 			rosterPosition = null;
 		} catch {
@@ -172,9 +201,12 @@
 			if (version === requestVersion) pending = false;
 		}
 	};
+	function desktopLayout() {
+		return Boolean(document.getElementById('grading-search')?.getClientRects().length);
+	}
 	async function selectStudent(id: string) {
 		const contextId = data.contextId;
-		if (!window.matchMedia('(min-width: 64rem)').matches) {
+		if (!desktopLayout()) {
 			rosterPosition = { contextId, studentId: id, x: window.scrollX, y: window.scrollY };
 		}
 		const query = new SvelteURLSearchParams(selectionUrl.search);
@@ -184,10 +216,13 @@
 			replace: true,
 			state: page.state
 		});
-		if (!window.matchMedia('(min-width: 64rem)').matches) {
-			await tick();
-			if (pending || data.contextId !== contextId || selectedId !== id) return;
-			const summary = document.getElementById('selected-student-summary');
+		await tick();
+		if (pending || data.contextId !== contextId || selectedId !== id) return;
+		const summary = document.getElementById('selected-student-summary');
+		if (desktopLayout()) {
+			// A new student starts at the top even if the previous record was scrolled.
+			summary?.scrollTo({ top: 0, behavior: 'instant' });
+		} else {
 			summary?.focus({ preventScroll: true });
 			summary?.scrollIntoView({
 				block: 'start',
@@ -247,41 +282,37 @@
 	function resetFilters() {
 		search = '';
 		filter = 'all';
+		document.getElementById(desktopLayout() ? 'grading-search' : 'grading-filter-trigger')?.focus();
 	}
 	function closeFiltersFocus(event: Event) {
-		if (window.matchMedia('(min-width: 64rem)').matches) {
+		if (desktopLayout()) {
 			event.preventDefault();
 			document.getElementById('grading-search')?.focus({ preventScroll: true });
 		}
 	}
 	function trackResponsiveLayout(node: HTMLDivElement) {
-		const desktop = window.matchMedia('(min-width: 64rem)');
-		const table = window.matchMedia('(min-width: 80rem)');
-		async function recoverFocus() {
+		const observer = new ResizeObserver(async () => {
 			const active = document.activeElement;
-			if (desktop.matches) filtersOpen = false;
+			const desktop = desktopLayout();
+			if (desktop) filtersOpen = false;
 			await tick();
 			if (!(active instanceof HTMLElement) || !node.contains(active) || active.getClientRects().length) return;
 			if (active.id === 'grading-context-toggle') {
 				document.getElementById('grading-context')?.focus({ preventScroll: true });
 			} else if (active.closest('#grading-context-controls')) {
 				document.getElementById('grading-context-toggle')?.focus({ preventScroll: true });
-			} else if (!desktop.matches && mobileDetailOpen) {
+			} else if (!desktop && mobileDetailOpen) {
 				document.getElementById('selected-student-summary')?.focus({ preventScroll: true });
 			} else if (active.matches('[data-student-id]')) {
 				focusStudentRow(active.dataset.studentId);
-			} else if (!desktop.matches) {
+			} else if (!desktop) {
 				document.getElementById('grading-filter-trigger')?.focus({ preventScroll: true });
 			} else {
 				document.getElementById('grading-search')?.focus({ preventScroll: true });
 			}
-		}
-		desktop.addEventListener('change', recoverFocus);
-		table.addEventListener('change', recoverFocus);
-		return () => {
-			desktop.removeEventListener('change', recoverFocus);
-			table.removeEventListener('change', recoverFocus);
-		};
+		});
+		observer.observe(node);
+		return () => observer.disconnect();
 	}
 
 	function correctionLink(studentId: string) {
@@ -291,6 +322,14 @@
 		});
 	}
 </script>
+
+{#snippet resultMark(grade: CalculatedGrade)}
+	{#if grade.state === 'pending'}
+		<span aria-hidden="true">—</span><span class="sr-only">Note absente</span>
+	{:else}
+		{resultLabel(grade)}
+	{/if}
+{/snippet}
 
 {#snippet filterControls(surface: 'desktop' | 'mobile')}
 	<Field.FieldGroup class="search-filters control-toolbar min-w-0 gap-4">
@@ -326,15 +365,7 @@
 <div class="grade-grid page-sections" data-detail-open={mobileDetailOpen} {@attach trackResponsiveLayout}>
 	{#snippet gridHeading()}
 		<header class="grading-heading flex flex-wrap items-start justify-between gap-4">
-			<div class="flex min-w-0 flex-col gap-2">
-				<h1 class="page-title">Notation</h1>
-			</div>
-			<Button
-				variant="outline"
-				href={(resolve('/enseignant/propositions') +
-					(rubric && data.contextId ? `?contexte=${data.contextId}` : '')) as ResolvedPathname}
-				>{rubric && data.contextId ? 'Propositions de ce module' : 'Propositions de correction'}</Button
-			>
+			<h1 class="page-title">Notation</h1>
 		</header>
 	{/snippet}
 	{#if rubric}
@@ -368,7 +399,7 @@
 			<aside class="grading-scope" aria-label="Classe de travail et export">
 				{#if completeContext}
 					<div class="grading-identity flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-						<div class="min-w-0 flex-1">
+						<div class="min-w-0 flex-1 basis-32">
 							<p class="font-semibold wrap-anywhere">{data.rubric?.module.title}</p>
 							<p class="text-sm wrap-anywhere text-muted-foreground">
 								{context?.className}
@@ -415,7 +446,10 @@
 								>{#each classOptions as item (item.id)}<NativeSelect.Option value={item.id}
 										>{item.name}</NativeSelect.Option
 									>{/each}</NativeSelect.Root
-							></Field.Field
+							>
+							<span class="context-value" aria-hidden="true">
+								{classOptions.find((item) => item.id === chosen.classId)?.name ?? 'Choisir une classe'}
+							</span></Field.Field
 						>
 						<Field.Field
 							><Field.FieldLabel for="grading-module">Module</Field.FieldLabel><NativeSelect.Root
@@ -436,13 +470,24 @@
 								>{#each moduleOptions as item (item.id)}<NativeSelect.Option value={item.id}
 										>{item.title}</NativeSelect.Option
 									>{/each}</NativeSelect.Root
-							></Field.Field
+							>
+							<span class="context-value" aria-hidden="true">
+								{moduleOptions.find((item) => item.id === chosen.moduleId)?.title ?? 'Choisir un module'}
+							</span></Field.Field
 						>
 					</Field.FieldGroup>
 				</section>
-				{#if rubric && data.contextId}{#key data.contextId}<GradeExport {data} compact />{/key}{/if}
+				{#if rubric && data.contextId}{#key data.contextId}<GradeExport
+							{data}
+							compact
+							blockersHref={viewHref('blocages')}
+							viewingBlockers={view === 'blocages'}
+						/>{/key}{/if}
 				<div id="grading-decisions" class="grading-decisions" data-expanded={contextExpanded || !completeContext}>
-					{#if rubric && data.contextId}{#key data.contextId}<GradeDecision {data} />{/key}{/if}
+					{#if rubric && data.contextId}{#key data.contextId}<GradeDecision
+								{data}
+								blockersHref={viewHref('blocages')}
+							/>{/key}{/if}
 					{#if context && !data.finalization?.finalizedAt}{#key context.academicYear}<AnnualGradePolicy
 								year={context.academicYear}
 								initial={context.latenessPolicy}
@@ -450,7 +495,9 @@
 				</div>
 				{#if rubric && context}
 					<section aria-labelledby="grading-orals-title" class="oral-links grid min-w-0 gap-2">
-						<h2 id="grading-orals-title" class="text-sm font-semibold">Soutenance</h2>
+						<h2 id="grading-orals-title" class={oralAssessments.length > 1 ? 'text-sm font-semibold' : 'sr-only'}>
+							Soutenance
+						</h2>
 						{#each oralAssessments as oral (oral.id)}
 							<Button
 								href={resolve('/enseignant/notation/[contextId]/soutenance/[assessmentId]', {
@@ -458,9 +505,9 @@
 									assessmentId: oral.id
 								})}
 								variant="outline"
-								class="h-auto min-h-11 justify-start text-start wrap-anywhere whitespace-normal"
+								class="h-auto min-h-11 flex-1 justify-start text-start wrap-anywhere whitespace-normal"
 							>
-								{oral.title}
+								{oralAssessments.length === 1 ? 'Ouvrir la soutenance' : oral.title}
 							</Button>
 						{:else}
 							<Button href={rubricLink} variant="link" class="justify-self-start px-0 text-start underline"
@@ -492,8 +539,7 @@
 				<Empty.Root variant="surface"
 					><Empty.Header>
 						<Empty.Media variant="icon"><UsersIcon aria-hidden="true" /></Empty.Media>
-						<Empty.Title>Aucune classe sélectionnée</Empty.Title>
-						<Empty.Description>Choisissez une classe pour retrouver ses modules et ses étudiants.</Empty.Description>
+						<Empty.Title>Choisissez une classe</Empty.Title>
 					</Empty.Header></Empty.Root
 				>
 			{:else if !rubric}
@@ -501,15 +547,16 @@
 					><Empty.Header
 						><Empty.Media variant="icon"><BookIcon aria-hidden="true" /></Empty.Media><Empty.Title
 							>{data.modules.length ? 'Choisissez un module' : 'Aucun module pour cette classe'}</Empty.Title
-						><Empty.Description
-							>{data.modules.length
-								? 'Sélectionnez le module dont vous souhaitez consulter les résultats.'
-								: 'Rattachez un module à cette classe pour commencer la notation.'}</Empty.Description
-						></Empty.Header
-					><Empty.Content
-						><Button href={resolve('/enseignant/modules')} variant="outline" class="min-h-11">Voir les modules</Button
-						></Empty.Content
-					></Empty.Root
+						>{#if !data.modules.length}<Empty.Description>Rattachez un module à cette classe.</Empty.Description
+							>{/if}</Empty.Header
+					><Empty.Content>
+						{#if !data.modules.length}
+							<Button href={resolve(`/enseignant/classes?classe=${data.classId}#class-modules-title`)} class="min-h-11"
+								>Voir les cours associés</Button
+							>
+						{/if}
+						<Button href={resolve('/enseignant/modules')} variant="outline" class="min-h-11">Voir les modules</Button>
+					</Empty.Content></Empty.Root
 				>
 			{:else if !data.contextId}
 				<Empty.Root variant="surface"
@@ -532,7 +579,6 @@
 					><Empty.Header
 						><Empty.Media variant="icon"><ListChecksIcon aria-hidden="true" /></Empty.Media><Empty.Title
 							>Le barème est à préparer</Empty.Title
-						><Empty.Description>Ajoutez les évaluations, les groupes et les critères du module.</Empty.Description
 						></Empty.Header
 					><Empty.Content><Button href={rubricLink} class="min-h-11">Préparer le barème</Button></Empty.Content
 					></Empty.Root
@@ -542,16 +588,18 @@
 					><Empty.Header
 						><Empty.Media variant="icon"><UsersIcon aria-hidden="true" /></Empty.Media><Empty.Title
 							>Aucun étudiant dans cette classe</Empty.Title
-						><Empty.Description>Ajoutez les étudiants à la classe pour ouvrir leurs corrections.</Empty.Description
 						></Empty.Header
 					><Empty.Content
-						><Button href={resolve('/enseignant/classes')} variant="outline" class="min-h-11">Voir les classes</Button
+						><Button
+							href={resolve(`/enseignant/classes?classe=${data.classId}#class-roster`)}
+							variant="outline"
+							class="min-h-11">Ouvrir la liste des étudiants</Button
 						></Empty.Content
 					></Empty.Root
 				>
 			{:else}
 				<nav aria-label="Modes de notation" class="grade-modes">
-					{#each [['etudiants', 'Par étudiant'], ['evaluations', 'Par évaluation'], ['blocages', 'Blocages d’export']] as mode (mode[0])}
+					{#each [['etudiants', 'Par étudiant'], ['evaluations', 'Par évaluation']] as mode (mode[0])}
 						<Button
 							href={viewHref(mode[0])}
 							variant={view === mode[0] ? 'secondary' : 'ghost'}
@@ -563,6 +611,8 @@
 					<CorrectionQueue
 						grid={data}
 						mode={view}
+						bind:search={queueSearch}
+						bind:limit={queueLimit}
 						assessmentId={selectionUrl.searchParams.get('evaluation')}
 						onassessment={(id) => goto(viewHref('evaluations', id))}
 					/>
@@ -573,7 +623,9 @@
 								<h2 id="student-list-title" tabindex="-1" class="text-lg font-semibold tracking-tight">Étudiants</h2>
 								<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
 									{filtered.length} / {data.students.length} étudiant{data.students.length > 1 ? 's' : ''} ·
-									{completeCount}&nbsp;résultat{completeCount > 1 ? 's complets' : ' complet'}
+									{completeCount}&nbsp;résultat{completeCount > 1 ? 's complets' : ' complet'}{activeFilterCount
+										? ' dans la classe'
+										: ''}
 								</p>
 							</div>
 							<Sheet.Root bind:open={filtersOpen}>
@@ -606,7 +658,7 @@
 									</div>
 									<Sheet.Footer class="shrink-0">
 										<p class="text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-											{filtered.length} / {data.students.length} étudiants
+											{filtered.length} / {data.students.length} étudiant{data.students.length > 1 ? 's' : ''}
 										</p>
 										<Sheet.Close>
 											{#snippet child({ props })}
@@ -636,11 +688,7 @@
 					<div class="results-layout">
 						<section class="roster-pane min-w-0" aria-labelledby="student-list-title">
 							{#if filtered.length === 0}<Empty.Root
-									><Empty.Header
-										><Empty.Title>Aucun étudiant trouvé</Empty.Title><Empty.Description
-											>Modifiez la recherche ou le filtre pour retrouver un étudiant.</Empty.Description
-										></Empty.Header
-									><Empty.Content
+									><Empty.Header><Empty.Title>Aucun étudiant trouvé</Empty.Title></Empty.Header><Empty.Content
 										><Button type="button" variant="outline" class="min-h-11" onclick={resetFilters}
 											>Réinitialiser les filtres</Button
 										></Empty.Content
@@ -654,7 +702,7 @@
 										><Table.Header
 											><Table.Row
 												><Table.Head>Étudiant</Table.Head>{#each rubric.results as result (result.id)}<Table.Head
-														>{result.title}</Table.Head
+														class="text-end">{result.title}</Table.Head
 													>{/each}<Table.Head>État</Table.Head></Table.Row
 											></Table.Header
 										><Table.Body
@@ -666,14 +714,15 @@
 														><Button
 															type="button"
 															variant="ghost"
-															class="min-h-11 max-w-full justify-start text-left whitespace-normal"
+															class="min-h-11 w-full justify-start px-0 text-left wrap-anywhere whitespace-normal"
 															aria-pressed={selected?.student.id === item.student.id}
 															aria-controls="selected-student-summary"
 															data-student-id={item.student.id}
 															onclick={() => selectStudent(item.student.id)}>{item.student.name}</Button
 														></Table.Cell
-													>{#each rubric.results as result (result.id)}<Table.Cell class="tabular-nums"
-															>{resultLabel(item.calculation.results[result.id])}</Table.Cell
+													>{#each rubric.results as result (result.id)}<Table.Cell
+															class="text-end font-medium tabular-nums"
+															>{@render resultMark(item.calculation.results[result.id])}</Table.Cell
 														>{/each}<Table.Cell
 														><Badge variant={item.calculation.complete ? 'outline' : 'secondary'}
 															>{item.calculation.complete ? 'Complet' : 'En attente'}</Badge
@@ -688,15 +737,15 @@
 										<!-- The named button remains the keyboard control; the row adds a larger pointer target. -->
 										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 										<div
-											class="student-row flex min-w-0 cursor-pointer flex-col gap-1 border-b py-2 focus-within:bg-muted hover:bg-muted"
+											class="student-row flex min-w-0 cursor-pointer flex-col border-b py-1 last:border-b-0 focus-within:bg-muted hover:bg-muted"
 											data-selected={selected?.student.id === item.student.id}
 											onclick={(event) => selectStudentFromRow(event, item.student.id)}
 										>
-											<div class="flex min-w-0 items-center gap-1 pr-2">
+											<div class="flex min-w-0 flex-wrap items-center gap-1 pr-2">
 												<Button
 													type="button"
 													variant="ghost"
-													class="h-auto min-h-11 min-w-0 flex-1 justify-start text-left whitespace-normal"
+													class="h-auto min-h-11 min-w-0 flex-1 basis-32 justify-start text-left whitespace-normal"
 													aria-pressed={selected?.student.id === item.student.id}
 													aria-controls="selected-student-summary"
 													data-student-id={item.student.id}
@@ -709,15 +758,15 @@
 													{item.calculation.complete ? 'Complet' : 'En attente'}
 												</Badge>
 											</div>
-											<dl class="flex min-w-0 flex-wrap gap-x-4 gap-y-1 px-3 pb-1">
+											<dl class="grid min-w-0 gap-1 px-3 pb-1">
 												{#each rubric.results as result (result.id)}<div
-														class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
+														class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1"
 													>
 														<dt class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
 															{result.title}
 														</dt>
 														<dd class="text-sm tabular-nums">
-															{resultLabel(item.calculation.results[result.id])}
+															{@render resultMark(item.calculation.results[result.id])}
 														</dd>
 													</div>{/each}
 											</dl>
@@ -737,7 +786,7 @@
 								<Button
 									type="button"
 									variant="ghost"
-									class="mobile-control min-h-11 self-start"
+									class="mobile-control min-h-11 justify-start"
 									onclick={returnToClass}
 								>
 									<ArrowLeftIcon data-icon="inline-start" />Retour à la classe
@@ -749,6 +798,7 @@
 									calculation={selected.calculation}
 									contextId={data.contextId}
 									correctionHref={correctionLink(selected.student.id)}
+									finalized={Boolean(data.finalization?.finalizedAt)}
 									{resultLabel}
 								/>
 							</aside>{/if}
@@ -765,54 +815,18 @@
 		min-width: 0;
 		gap: 1.5rem;
 	}
-	.grading-scope {
-		min-width: 0;
-	}
-	.grading-decisions {
-		padding-inline: 1.25rem;
-	}
-	.grading-scope :global(#grading-orals-title + a) {
-		margin-inline: 1.25rem;
-		margin-bottom: 0.75rem;
-	}
 	.grading-register {
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
 	}
-	.grading-scope :global(.grade-export) {
-		padding: 0.75rem 1.25rem;
-	}
-
-	.grading-identity {
-		padding: 1rem 1.25rem;
-		border-radius: var(--radius);
-		background: var(--card);
-	}
-	.context-controls {
-		padding: 1.25rem;
-	}
-	.class-tools {
-		padding-top: 0.75rem;
-	}
-	.roster-pane {
-		overflow: hidden;
+	.roster-pane:only-child {
+		grid-column: 1 / -1;
 	}
 
 	.student-row {
 		padding-inline: 0.25rem;
 	}
-	@media (max-width: 39.99rem) {
-		.grading-scope :global(.grade-export) {
-			padding-inline: 1rem;
-		}
-		.context-controls,
-		.grading-identity,
-		.student-summary {
-			padding: 1rem;
-		}
-	}
-
 	.grade-grid :global([data-slot='native-select']) {
 		min-height: 2.75rem;
 		font-size: 1rem;
@@ -822,11 +836,6 @@
 	:global(.grade-filter-sheet .search-filters) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-	}
-	@media (min-width: 64rem) {
-		.grade-grid :global(.grid-filters) {
-			grid-template-columns: minmax(15rem, 1fr) minmax(0, 1.4fr);
-		}
 	}
 	.results-layout {
 		display: grid;
@@ -869,7 +878,7 @@
 		min-height: 2.75rem;
 		font-size: 1rem;
 	}
-	@media (max-width: 63.99rem) {
+	@container workspace (width < 44rem) {
 		.context-controls[data-expanded='false'],
 		.grading-decisions[data-expanded='false'],
 		.grade-grid[data-detail-open='true'] .class-tools,
@@ -888,7 +897,7 @@
 	.student-row[data-selected='true'] :global([data-slot='button'][aria-pressed='true']) {
 		color: var(--accent-foreground);
 	}
-	@media (min-width: 64rem) {
+	@container workspace (width >= 44rem) {
 		.grading-identity,
 		.grade-grid :global(.mobile-control) {
 			display: none;
@@ -905,15 +914,34 @@
 		}
 		.student-summary {
 			position: sticky;
-			top: 5rem;
+			top: calc(var(--workspace-band-height) + 1rem);
+			max-height: calc(100dvh - var(--workspace-band-height) - 2rem);
+			overflow-y: auto;
+			padding: 0.25rem;
+			scrollbar-width: thin;
 		}
 	}
-	@media (min-width: 80rem) {
+	@container workspace (width >= 44rem) and (width < 54rem) {
+		@media (max-height: 30rem) {
+			.grade-grid :global(.grid-filters) {
+				grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr);
+			}
+		}
+	}
+	@container workspace (width >= 54rem) {
+		.grade-grid :global(.grid-filters) {
+			grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
+		}
+	}
+	@container workspace (width >= 59rem) {
 		.desktop-grid {
 			display: block;
 		}
 		.mobile-grid {
 			display: none;
+		}
+		.desktop-grid :global(td) {
+			padding-block: 0.125rem;
 		}
 		.desktop-grid :global([data-slot='table-row'][data-selected='true']) {
 			background: var(--accent);
@@ -937,33 +965,13 @@
 		}
 	}
 
-	.grading-heading h1 {
-		font: 650 clamp(2rem, 3.5vw, 3.5rem)/1.08 var(--font-ui);
-		letter-spacing: -0.036em;
-	}
-	.grading-scope {
-		border-block: 1px solid var(--border);
-		padding-block: 0.75rem;
-	}
-	.grading-identity,
-	.roster-pane,
-	.student-summary {
-		background: transparent;
-		border-radius: 0;
-	}
 	.context-controls,
 	.grading-decisions,
 	.grading-scope :global(.grade-export) {
 		padding: 0.55rem 0;
 	}
-	.grading-scope :global(#grading-orals-title) {
-		padding-inline: 0;
-	}
-	.grading-scope :global(#grading-orals-title + a) {
-		margin: 0;
-	}
 	.grading-register {
-		gap: 1.15rem;
+		gap: 1rem;
 	}
 	.grade-modes {
 		display: flex;
@@ -984,14 +992,10 @@
 		color: var(--foreground);
 		font-weight: 650;
 	}
-	.roster-pane,
-	.student-summary {
-		border-top: 1px solid var(--border);
-	}
 	.class-tools :global(#student-list-title) {
 		font: 620 clamp(1.3rem, 2vw, 1.8rem)/1.2 var(--font-ui);
 	}
-	@media (min-width: 64rem) {
+	@container workspace (width >= 44rem) {
 		.grading-scope {
 			display: grid;
 			grid-template-columns: minmax(0, 1.3fr) minmax(14rem, 0.7fr);
@@ -1017,9 +1021,6 @@
 		.grading-scope :global(.grade-export) {
 			grid-area: export;
 		}
-		.grade-grid :global(.grid-filters) {
-			grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
-		}
 		.class-tools {
 			display: grid;
 			grid-template-columns: minmax(12rem, 0.64fr) minmax(0, 1.36fr);
@@ -1031,33 +1032,52 @@
 		}
 		.results-layout {
 			grid-template-columns: minmax(0, 1.55fr) minmax(16rem, 0.7fr);
-			gap: clamp(2rem, 4vw, 5rem);
-		}
-		.student-summary {
-			padding: 1rem 0;
+			gap: 1.25rem;
 		}
 	}
 	.grading-scope {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		background: var(--card);
-		padding: 0.7rem 1rem;
+		min-width: 0;
 	}
 	.roster-pane {
+		overflow: clip;
 		background: var(--card);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-lg);
 	}
 	.student-summary {
-		padding: 1rem;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
+		gap: 0.9rem;
 	}
-	.grade-modes {
-		padding: 0;
+	@container workspace (width >= 67rem) {
+		.grading-workbench {
+			grid-template-columns: clamp(16rem, 24%, 20rem) minmax(0, 1fr);
+			align-items: start;
+			gap: 1.5rem;
+		}
+		.grading-scope {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'context' 'export' 'decisions' 'oral';
+			row-gap: 0.5rem;
+
+			padding-inline-end: 1rem;
+			border-inline-end: 1px solid var(--border);
+		}
+		.grading-scope :global(.grid-filters) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.grading-scope :global(.grade-export),
+		.grading-decisions,
+		.oral-links {
+			border-top: 1px solid var(--border);
+			padding-top: 0.875rem;
+		}
+		.oral-links {
+			display: grid;
+		}
+		.results-layout {
+			grid-template-columns: minmax(0, 1fr) minmax(16rem, 34%);
+		}
 	}
-	@media (max-width: 63.99rem) {
+	@container workspace (width < 44rem) {
 		.grade-grid {
 			gap: 0.9rem;
 		}
@@ -1065,12 +1085,9 @@
 			align-items: center;
 			gap: 0.3rem 0.6rem;
 		}
-		.grading-heading h1 {
-			font-size: clamp(1.7rem, 5vw, 2.1rem);
-		}
+
 		.grading-identity {
-			padding: 0 0 0.4rem;
-			border-bottom: 1px solid var(--border);
+			padding-block-end: 0.2rem;
 		}
 		.grading-workbench,
 		.grading-register {
@@ -1078,6 +1095,12 @@
 		}
 		.grading-scope :global(.grade-export) {
 			padding: 0.35rem 0;
+		}
+		.grading-scope :global(.grade-export section) {
+			gap: 0.25rem;
+		}
+		.grading-scope :global(.grade-export section > button[aria-haspopup]) {
+			flex-basis: 100%;
 		}
 		.oral-links {
 			display: flex;
@@ -1088,21 +1111,89 @@
 		.grade-modes {
 			display: grid;
 			grid-auto-flow: column;
-			grid-auto-columns: minmax(0, auto);
+			grid-auto-columns: minmax(0, 1fr);
 			gap: 0;
 		}
 		.grade-modes :global(a) {
 			padding-inline: 0.25rem;
 			line-height: 1.15;
 			overflow-wrap: anywhere;
+			justify-content: center;
 			text-align: center;
-		}
-		.class-tools {
-			padding-top: 0;
 		}
 		.class-tools > :first-child {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) auto;
+		}
+	}
+	@container workspace (width >= 33rem) and (width < 44rem) {
+		.grading-scope {
+			display: grid;
+			grid-template-columns: minmax(0, 1.35fr) minmax(10rem, 0.65fr);
+			column-gap: 1rem;
+			align-items: start;
+		}
+		.grading-identity,
+		.context-controls,
+		.grading-decisions {
+			grid-column: 1/-1;
+		}
+		.oral-links {
+			padding-block-start: 0.35rem;
+		}
+		.grading-scope:has(.grading-decisions[data-expanded='true']) :global(.grade-export) {
+			grid-column: 1/-1;
+		}
+	}
+	.context-value {
+		display: none;
+	}
+	/* A closed native select cannot wrap its value onto a second line. */
+	@container workspace (width < 18rem) {
+		.context-controls :global([data-slot='field']) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.context-controls :global([data-slot='native-select-wrapper']),
+		.context-value {
+			grid-area: 2 / 1;
+		}
+		.context-controls :global(select) {
+			height: 100%;
+			color: transparent;
+		}
+		.context-value {
+			display: block;
+			align-self: center;
+			position: relative;
+			padding: 0.35rem 2rem 0.35rem 0.5rem;
+			overflow-wrap: anywhere;
+			pointer-events: none;
+		}
+		:global([data-slot='native-select-wrapper']:has(select:disabled)) + .context-value {
+			opacity: 0.5;
+		}
+	}
+	@container workspace (width < 23rem) or (width >= 67rem) {
+		.grading-scope :global(.grade-export :is(button[aria-haspopup], summary)) {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			gap: 0.25rem;
+			padding-inline: 0.25rem;
+		}
+		.grading-scope :global(.grade-export span + span) {
+			grid-column: 2;
+			justify-self: start;
+		}
+		.grading-scope :global(.grade-export svg:last-child) {
+			grid-area: 1 / 3;
+		}
+	}
+	@container workspace (width < 16rem) {
+		.grade-modes,
+		.class-tools > :first-child {
+			grid-auto-flow: row;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

@@ -146,7 +146,9 @@
 										void form.validate(`students[${index}].reviewed`, { update: 'errors' });
 									}}
 								/>
-								<Form.Label>J’ai vérifié la fiche de {student.name} avec le barème actuel</Form.Label>
+								<Form.Label class="min-h-11 grow cursor-pointer"
+									>J’ai vérifié la fiche de {student.name} avec le barème actuel</Form.Label
+								>
 							</div>
 						{/snippet}
 					</Form.Control>
@@ -167,7 +169,7 @@
 						{disabled}
 						multiline
 						maxlength={10000}
-						description="Facultative, réservée à l’intervenant pour cette soutenance."
+						description="Facultative, réservée à l’intervenant."
 					/>
 				</div>
 			</details>
@@ -239,7 +241,7 @@
 		{#each assessment.groups as section (section.id)}
 			<fieldset class="min-w-0">
 				<legend class="mb-2 text-base font-semibold wrap-anywhere">{section.title}</legend>
-				<div class="divide-y border-y">
+				<div class="divide-y">
 					{#each assessment.lines as criterion, lineIndex (criterion.id)}
 						{#if section.id === criterion.groupId}<div class="min-w-0 py-3">
 								{@render points(active, lineIndex, false)}
@@ -278,7 +280,7 @@
 						type="text"
 						inputmode="numeric"
 						autocomplete="off"
-						class="h-11 w-24 text-base"
+						class="h-11 w-24 text-end text-base tabular-nums"
 						aria-describedby="oral-common-range"
 						{disabled}
 						bind:value={commonPoints}

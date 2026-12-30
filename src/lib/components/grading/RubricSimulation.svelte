@@ -42,9 +42,7 @@
 		>
 			<Sheet.Header class="shrink-0 pr-16">
 				<Sheet.Title>Simuler un résultat</Sheet.Title>
-				<Sheet.Description
-					>Essayez des points fictifs avec le barème en cours de modification. Les notes des étudiants sont conservées.</Sheet.Description
-				>
+				<Sheet.Description>Les points fictifs utilisent le barème en cours sans modifier les notes.</Sheet.Description>
 			</Sheet.Header>
 			<div class="grid min-h-0 min-w-0 gap-4 overflow-y-auto overscroll-contain px-6 pb-6">
 				{#if incompatible.length}<div role="status" class="grid gap-1 text-sm wrap-anywhere">

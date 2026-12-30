@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { readFormActionCommand, submitWithDelayedReceipt } from './support/form-actions.js';
 import { activate } from './support/auth.js';
-import { showGradingContext } from './support/grading.js';
+import { gradingRows, showGradingContext, setGradingFilters } from './support/grading.js';
 import type { BrowserFixture } from './support/process.js';
 
 const openDesk = async (page: Page, app: BrowserFixture, url: string) => {
@@ -23,8 +23,35 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 	const { currentContext, module: moduleId } = app.ids;
 	const grid = app.origin + `/enseignant/notation?module=${moduleId}&contexte=${currentContext}`;
 	await openDesk(page, app, grid);
-	await page.getByRole('link', { name: 'Blocages d’export', exact: true }).click();
+	await expect(page.getByRole('navigation', { name: 'Modes de notation' }).getByRole('link')).toHaveText([
+		'Par étudiant',
+		'Par évaluation'
+	]);
+	await expect(page.getByRole('link', { name: 'Ouvrir la soutenance', exact: true })).toHaveAttribute(
+		'href',
+		`/enseignant/notation/${currentContext}/soutenance/${app.ids.oral}`
+	);
+	const pending = gradingRows(page).filter({ hasText: 'Noé Petit' });
+	await expect(pending.getByText('—', { exact: true })).toBeVisible();
+	await expect(pending.getByText('Note absente', { exact: true })).toBeAttached();
+	await expect(pending.getByText('En attente', { exact: true })).toBeVisible();
+	const exportLinks = page.getByRole('region', { name: 'Export PDF du module' }).getByRole('link');
+	await expect(exportLinks).toHaveAccessibleName('7 corrections pour 3 étudiants');
+	const queueHref = (await exportLinks.getAttribute('href'))!;
+	await showGradingContext(page);
+	await page.getByRole('button', { name: 'Finalisation des résultats' }).click();
+	const incompleteDecision = page.getByRole('dialog', { name: 'Finalisation des résultats' });
+	await expect(incompleteDecision.getByRole('button', { name: 'Finaliser la classe' })).toBeDisabled();
+	const resume = incompleteDecision.getByRole('link', { name: 'Voir les corrections en attente' });
+	await expect(resume).toHaveAttribute('href', queueHref);
+	await resume.click();
+	await expect(incompleteDecision).toBeHidden();
+	await expect(page.getByRole('region', { name: 'Blocages de l’export' }).getByRole('link')).toHaveCount(7);
+	await page.goto(grid);
+	await exportLinks.click();
 	const blockers = page.getByRole('region', { name: 'Blocages de l’export' });
+	await expect(exportLinks).toHaveAttribute('aria-current', 'page');
+	await expect(blockers.getByRole('link')).toHaveCount(7);
 	await expect(blockers.getByRole('link').first()).toBeVisible();
 	await blockers.getByRole('link').first().click();
 	await expect(page.getByRole('link', { name: 'Blocage suivant' })).toBeVisible();
@@ -61,8 +88,19 @@ test('grading desk follows an assessment through the roster, autosaves and ident
 			.toBe(true);
 		await page.screenshot({ path: testInfo.outputPath('correction-' + width + '.png') });
 	}
-	await app.call('complete-class');
 	await page.goto(grid);
+	await expect(page.getByRole('button', { name: 'Actualiser', exact: true })).toBeEnabled();
+	await setGradingFilters(page, { search: 'o' });
+	await page.getByRole('button', { name: 'Zoé Dupont', exact: true }).click();
+	await expect(page).toHaveURL(/etudiant=/);
+	const selection = page.url();
+	await app.call('complete-class');
+	await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
+	await expect(page.getByRole('button', { name: /^PDF de la classe/ })).toContainText('12/12');
+	await expect(page).toHaveURL(selection);
+	await expect(page.locator('#selected-student-summary')).toHaveAccessibleName('Bilan de Zoé Dupont');
+	await expect(page.getByRole('searchbox', { name: 'Rechercher un étudiant' })).toHaveValue('o');
+	await expect(exportLinks).toHaveCount(0);
 	await showGradingContext(page);
 	await page.getByRole('button', { name: 'Finalisation des résultats', exact: true }).click();
 	await page.getByRole('button', { name: 'Finaliser la classe' }).click();
@@ -131,7 +169,8 @@ test('reviews the class queue, simulates annual and rubric changes, and advances
 	}, assessmentHref(oral));
 	await expect(page.locator('#assessment-' + oral + '-title')).toBeFocused();
 	await page.goto(rubricPath + '?evaluation=' + crypto.randomUUID());
-	await expect(page.locator('#assessment-' + app.ids.quiz + '-title')).toBeVisible();
+	await expect(page.locator('#section-' + app.ids.quiz)).toBeVisible();
+	await page.locator('#rubric-calculation').click();
 	await page.getByRole('button', { name: 'Simuler un résultat', exact: true }).click();
 	const simulation = page.getByRole('dialog', { name: 'Simuler un résultat', exact: true });
 	await simulation.locator('summary').filter({ hasText: 'Projet' }).click();

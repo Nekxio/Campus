@@ -6,8 +6,6 @@
 	import { notifyAfterNavigation } from '#lib/client/notifications.js';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import { tick } from 'svelte';
 	import HomeIcon from '@lucide/svelte/icons/house';
 	import BookIcon from '@lucide/svelte/icons/book-open';
@@ -35,7 +33,6 @@
 	const sidebar = Sidebar.useSidebar();
 	const railButtonLayout =
 		'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!';
-	const proposalsOpen = $derived(page.url.pathname === '/enseignant/propositions');
 	const destinationsList = [
 		{ key: 'home', label: 'Accueil', href: '/', icon: HomeIcon },
 		{ key: 'modules', label: 'Mes cours', href: '/enseignant/modules', icon: BookIcon },
@@ -60,6 +57,11 @@
 	$effect(() => {
 		// Reset the portaled menu when navigation hides; a derived open value would reopen it later.
 		if (!navigationVisible) userMenuOpen = false;
+		if (!sidebar.isMobile && sidebar.openMobile) {
+			userMenuOpen = false;
+			sidebar.setOpenMobile(false);
+			document.getElementById('sidebar-toggle')?.focus({ preventScroll: true });
+		}
 	});
 
 	async function signOut(event: Event) {
@@ -95,7 +97,7 @@
 </script>
 
 <ActionNotice
-	message={signOutFailed ? 'La déconnexion n’a pas pu être confirmée. Réessayez.' : ''}
+	message={signOutFailed && !inlineSignOutVisible ? 'La déconnexion n’a pas pu être confirmée. Réessayez.' : ''}
 	kind="error"
 	duration={Infinity}
 	dismissOnClear
@@ -106,7 +108,7 @@
 		<Avatar.Fallback style="--muted-foreground: var(--foreground)">{initials}</Avatar.Fallback>
 	</Avatar.Root>
 	<div class="grid min-w-0 flex-1 text-start leading-tight">
-		<span class="truncate text-sm font-medium text-foreground">{userName}</span>
+		<span class="text-sm font-medium wrap-anywhere whitespace-normal text-foreground">{userName}</span>
 		<span
 			class="text-xs wrap-anywhere whitespace-normal text-muted-foreground"
 			style="--muted-foreground: var(--foreground)">Espace enseignant</span
@@ -131,7 +133,7 @@
 					><p class="sidebar-caption">{group.name}</p>
 					<Sidebar.Menu>
 						{#each group.items as item (item.href)}
-							{@const selected = active === item.key && !(item.key === 'grading' && proposalsOpen)}
+							{@const selected = active === item.key}
 							<Sidebar.MenuItem
 								><Sidebar.MenuButton isActive={selected} tooltipContent={item.label} class={railButtonLayout}>
 									{#snippet child({ props })}<a
@@ -146,20 +148,6 @@
 								</Sidebar.MenuButton></Sidebar.MenuItem
 							>
 						{/each}
-						{#if group.name === 'Évaluation' && active === 'grading'}
-							<Sidebar.MenuItem
-								><Sidebar.MenuButton isActive={proposalsOpen} tooltipContent="Propositions" class={railButtonLayout}>
-									{#snippet child({ props })}<a
-											{...props}
-											href={resolve('/enseignant/propositions')}
-											aria-label="Propositions"
-											aria-current={proposalsOpen ? 'page' : undefined}
-											onclick={closeNavigation}
-											><ListChecksIcon aria-hidden="true" /><span class="nav-label">Propositions</span></a
-										>{/snippet}
-								</Sidebar.MenuButton></Sidebar.MenuItem
-							>
-						{/if}
 					</Sidebar.Menu>
 				</Sidebar.Group>
 			{/each}
@@ -184,7 +172,7 @@
 					>
 					<DropdownMenu.Content
 						id="sidebar-account-menu"
-						class="min-w-56"
+						class="w-56"
 						side={sidebar.isMobile ? 'top' : 'right'}
 						align="end"
 						sideOffset={4}
@@ -192,13 +180,12 @@
 					>
 						<DropdownMenu.Group>
 							<DropdownMenu.Label class="p-0">
-								<div class="flex items-center gap-2 px-3 py-3">{@render identity()}</div>
+								<div class="flex items-center gap-2 px-2 py-3">{@render identity()}</div>
 							</DropdownMenu.Label>
-							<DropdownMenu.Label>Espace enseignant</DropdownMenu.Label>
 						</DropdownMenu.Group>
 						<DropdownMenu.Separator />
 						<DropdownMenu.Group>
-							<DropdownMenu.Item>
+							<DropdownMenu.Item class="gap-2 px-2">
 								{#snippet child({ props })}
 									<a
 										{...props}
@@ -208,7 +195,7 @@
 									>
 								{/snippet}
 							</DropdownMenu.Item>
-							<DropdownMenu.Item>
+							<DropdownMenu.Item class="gap-2 px-2">
 								{#snippet child({ props })}
 									<a
 										{...props}
@@ -221,7 +208,7 @@
 						</DropdownMenu.Group>
 						<DropdownMenu.Separator />
 						<DropdownMenu.Group>
-							<DropdownMenu.Item disabled={signingOut} onSelect={signOut}
+							<DropdownMenu.Item class="gap-2 px-2" disabled={signingOut} onSelect={signOut}
 								><LogOutIcon aria-hidden="true" />{signingOut ? 'Déconnexion…' : 'Se déconnecter'}</DropdownMenu.Item
 							>
 						</DropdownMenu.Group>
@@ -243,8 +230,8 @@
 		display: flex;
 		align-items: center;
 		gap: 0.62rem;
-		color: var(--foreground);
-		font: 650 1.3rem/1.1 var(--font-display);
+		color: var(--sidebar-foreground);
+		font: 680 1.45rem/1.1 var(--font-display);
 		letter-spacing: -0.036em;
 	}
 	.brand-home :global(img) {
@@ -252,10 +239,20 @@
 		height: 1.75rem;
 	}
 	.sidebar-caption {
-		color: var(--muted-foreground);
-		font-size: 0.73rem;
-		font-weight: 580;
-		margin: 0.55rem 0.65rem;
+		color: var(--sidebar-muted);
+		font-size: 0.75rem;
+		font-weight: 550;
+		margin: 0.65rem 0.75rem 0.35rem;
+	}
+	:global(.campus-sidebar[data-mobile='true'] > button) {
+		top: calc((var(--workspace-band-height) - 44px) / 2 + env(safe-area-inset-top));
+		right: 0.5rem;
+		color: var(--sidebar-foreground);
+		background: var(--sidebar-accent);
+	}
+	:global(.campus-sidebar[data-mobile='true'] [data-slot='sidebar-header']) {
+		padding: env(safe-area-inset-top) 3.75rem 0 max(1rem, env(safe-area-inset-left));
+		min-height: calc(var(--workspace-band-height) + env(safe-area-inset-top));
 	}
 	:global(.campus-sidebar [data-slot='sidebar-header']) {
 		min-height: var(--workspace-band-height);
@@ -263,13 +260,24 @@
 	}
 	:global(.campus-sidebar [data-sidebar='menu-button']) {
 		color: var(--sidebar-foreground);
-		font-size: 0.88rem;
+		font-size: 0.9rem;
+		border-radius: var(--radius-control);
+		gap: 0.75rem;
 		min-height: 44px;
-		padding-inline: 0.65rem;
+		padding-inline: 0.75rem;
+	}
+	:global(.campus-sidebar [data-sidebar='menu-button'] svg) {
+		--icon-size: 1.2rem;
+	}
+	:global(.campus-sidebar :focus-visible) {
+		outline-color: var(--sidebar-ring);
+	}
+	:global(.campus-sidebar [data-sidebar='menu-button']:is(:hover, [data-state='open'])) {
+		background: var(--sidebar-accent);
 	}
 	:global(.campus-sidebar [data-sidebar='menu-button'][aria-current='page']) {
-		background: var(--sidebar-accent);
-		color: var(--sidebar-accent-foreground);
+		background: var(--card);
+		color: var(--foreground);
 		font-weight: 620;
 	}
 	:global(.campus-sidebar [data-sidebar='menu-button'][aria-current='page'] svg) {
@@ -284,10 +292,9 @@
 		place-items: center;
 		width: 1.95rem;
 		height: 1.95rem;
-		background: var(--muted);
-		color: var(--foreground);
-		border: 1px solid var(--border);
-		border-radius: 0.5rem;
+		background: var(--accent);
+		color: var(--accent-foreground);
+		border-radius: 50%;
 		font: 600 0.76rem var(--font-ui);
 	}
 	.identity-label {
@@ -302,8 +309,8 @@
 		font-weight: 600;
 	}
 	.identity-label small {
-		font-size: 0.72rem;
-		color: var(--muted-foreground);
+		font-size: 0.75rem;
+		color: var(--sidebar-muted);
 	}
 	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .nav-label),
 	:global([data-slot='sidebar'][data-state='collapsed'] .campus-sidebar .sidebar-caption),

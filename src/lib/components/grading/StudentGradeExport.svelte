@@ -1,17 +1,15 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { resolve } from '$app/paths';
-	import { z } from 'zod';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import type { RubricData, StudentGrading } from '#lib/domain/grading.js';
 	import { calculateStudent } from '#lib/domain/grade-calculation.js';
-	import { studentGradeExportSchema } from '#lib/domain/student-export.js';
+	import { gradeExportError } from '#lib/domain/grade-export.js';
+	import { studentGradeExportResponse } from '#lib/domain/student-export.js';
 	let {
 		rubric,
 		contextId,
@@ -26,7 +24,6 @@
 	let failed = $state(false);
 	let errorSummary = $state<HTMLDivElement | null>(null);
 	async function focusError() {
-		notify(message, 'error');
 		await tick();
 		errorSummary?.focus();
 	}
@@ -73,10 +70,10 @@
 			if (disposed || scope !== selected) return;
 			if (!response.ok) {
 				if (response.status === 404 || response.status === 409) staleScope = selected;
-				problem = z.object({ message: z.string() }).safeParse(payload).data?.message ?? problem;
+				problem = gradeExportError.safeParse(payload).data?.message ?? problem;
 				throw new Error(problem);
 			}
-			const { document } = z.strictObject({ document: studentGradeExportSchema }).parse(payload);
+			const { document } = studentGradeExportResponse.parse(payload);
 			const { downloadStudentGradePdf } = await import('#lib/client/student-grade-pdf.js');
 			if (disposed || scope !== selected) return;
 			await downloadStudentGradePdf(document);
@@ -99,8 +96,8 @@
 			await invalidateAll();
 			if (disposed || scope !== selected) return;
 			staleScope = '';
-			message = '';
-			notify('Résultats actualisés.', 'info');
+			failed = false;
+			message = 'Résultats actualisés.';
 		} catch {
 			if (disposed || scope !== selected) return;
 			failed = true;
@@ -112,8 +109,6 @@
 	}
 </script>
 
-<ActionNotice message={!failed && feedbackScope === scope ? message : ''} />
-
 <div class="student-export flex flex-col gap-2">
 	<Button
 		type="button"
@@ -124,6 +119,9 @@
 	>
 		{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}PDF individuel
 	</Button>
+	<p role="status" class="text-sm wrap-anywhere text-muted-foreground empty:hidden">
+		{!failed && feedbackScope === scope ? message : ''}
+	</p>
 	{#if !ready}<p class="text-sm text-muted-foreground">
 			PDF final en attente des résultats requis de cet étudiant.
 		</p>{/if}

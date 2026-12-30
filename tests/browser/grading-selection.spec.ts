@@ -1,3 +1,4 @@
+import { editRubricSection } from './support/grading.js';
 import { createClient } from '@libsql/client';
 import { pathToFileURL } from 'node:url';
 import { createDatabase } from '../../src/lib/server/db/index.js';
@@ -134,6 +135,7 @@ test('returning to class filters retains unsaved correction and rubric drafts un
 	await expect(moduleSelect(page)).toHaveValue(app.ids.module);
 	await expect(page.locator('#selected-student-summary')).toHaveAccessibleName('Bilan de Aline Moreau');
 	await (await openModulePages(page)).getByRole('link', { name: 'Barème', exact: true }).click();
+	await editRubricSection(page, 'Quiz');
 	const title = page.locator('input[name="assessments[0].title"]');
 	await expect(title).toHaveValue('Quiz');
 	await expect(async () => {

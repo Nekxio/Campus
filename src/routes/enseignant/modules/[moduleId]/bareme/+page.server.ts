@@ -14,9 +14,10 @@ export const actions = {
 		{ id: 'module-rubric' }
 	)
 } satisfies Actions;
-export const load: PageServerLoad = ({ locals, params }) => {
+export const load: PageServerLoad = ({ locals, params, depends }) => {
 	requireTeacherPage(locals);
 	const moduleId = teachingId(params.moduleId);
+	depends(`campus:rubric-${moduleId}`);
 	return withTeacherDatabase(locals, async (db) => {
 		const [rubric, scoreRanges] = await Promise.all([getRubric(db, moduleId), getRubricScoreRanges(db, moduleId)]);
 		return { rubric, scoreRanges };

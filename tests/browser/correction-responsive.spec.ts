@@ -242,8 +242,12 @@ async function belowHeader(page: Page, target: Locator) {
 
 async function jumpRoundTrip(page: Page) {
 	const url = page.url();
-	const draft = () =>
-		page
+	const draft = async () => {
+		// Autosave temporarily locks the assessment and comment while the viewport changes.
+		await expect(
+			page.locator('#correction-form[aria-busy="true"], #semester-comment-form[aria-busy="true"]')
+		).toHaveCount(0);
+		return page
 			.locator(
 				'#correction-form input, #correction-form select, #correction-form textarea, #semester-comment-form textarea, #assessment-status, #assessment-choice'
 			)
@@ -253,6 +257,7 @@ async function jumpRoundTrip(page: Page) {
 					return { id: field.id, value: field.value, disabled: field.disabled };
 				})
 			);
+	};
 	const before = await draft();
 	// focus() + keyboard events do not wait for the sidebar's responsive layout to settle.
 	await stableCorrectionLayout(page);
@@ -288,6 +293,14 @@ test('local jumps preserve one draft through resize, invalid points, absence and
 	} else {
 		await expect(bilan(page)).toBeHidden();
 		await expect(returnToEntry(page)).toBeHidden();
+		const active = page.locator('.file-list a[aria-current="page"]');
+		await expect(active).toBeInViewport({ ratio: 1 });
+		expect(
+			await active.evaluate((link) => {
+				const { left, right, top, height } = link.getBoundingClientRect();
+				return [left + 3, right - 3].every((x) => link.contains(document.elementFromPoint(x, top + height / 2)));
+			})
+		).toBe(true);
 	}
 	await selectProject(page);
 	const point = page.getByRole('textbox', { name: /^Navigation(?: \(optionnel\))?$/ });

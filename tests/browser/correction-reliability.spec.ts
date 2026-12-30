@@ -1,3 +1,4 @@
+import { editRubricSection, rubricEditor } from './support/grading.js';
 import { chmod } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
@@ -208,17 +209,8 @@ test('a new correction persists, exports both fictional students despite a filte
 		expect(classText).not.toMatch(/PRIVATE_RELIABILITY|https?:\/\//);
 		const before = await db.select().from(tables.scores).orderBy(tables.scores.id);
 		await page.goto(`${app.origin}/enseignant/modules/${module.id}/bareme`);
-		const presentation = page.getByRole('tab', { name: 'Présentation', exact: false });
-		await expect(async () => {
-			const section = page.getByLabel('Section du barème', { exact: true });
-			if (await section.isVisible()) await section.selectOption(rubric.assessments[1].id);
-			else await presentation.click();
-			await expect(page.getByRole('tabpanel').getByLabel('Nom de la section', { exact: true })).toHaveValue(
-				'Présentation',
-				{ timeout: 1000 }
-			);
-		}).toPass({ timeout: 60000 });
-		const panel = page.getByRole('tabpanel');
+		await editRubricSection(page, 'Présentation');
+		const panel = rubricEditor(page);
 		await panel.getByLabel('Maximum du critère 1 (pts)', { exact: true }).fill('19');
 		await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
 		await expect(page.getByText(/Barème enregistré\. Les points sont conservés/).first()).toBeVisible();
@@ -226,6 +218,7 @@ test('a new correction persists, exports both fictional students despite a filte
 		expect(
 			await db.select().from(tables.corrections).where(eq(tables.corrections.assessmentId, rubric.assessments[1].id))
 		).toEqual(expect.arrayContaining([expect.objectContaining({ needsReview: true })]));
+		await editRubricSection(page, 'Présentation');
 		await panel.getByRole('button', { name: 'Retirer la section', exact: true }).click();
 		const removal = page.getByRole('alertdialog');
 		await expect(removal).toContainText('Les points déjà enregistrés seront conservés');

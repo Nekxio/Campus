@@ -22,10 +22,15 @@ test('students can filter published modules and recover an empty search', async 
 	await expect(page.getByText('Ouvrir le cours', { exact: true })).toHaveCount(0);
 	const firstCourse = courses.first();
 	await expect(firstCourse.locator('.module-description')).toHaveCSS('-webkit-line-clamp', '2');
+	await search.fill('demo web');
+	await expect(firstCourse).toBeVisible();
 	const cardCorner = { position: { x: 8, y: 8 } };
 	if (info.project.name === 'mobile') await firstCourse.tap(cardCorner);
 	else await firstCourse.click(cardCorner);
 	await expect(page.getByRole('banner')).toContainText('B2 Demo');
+	await page.goBack();
+	await expect(search).toHaveValue('demo web');
+	await expect(firstCourse).toBeVisible();
 });
 
 test('student course navigation stays compact on mobile and retains all four sections @mobile', async ({
@@ -89,7 +94,7 @@ test('student course navigation stays compact on mobile and retains all four sec
 		await page.setViewportSize({ width, height: 900 });
 		await expect(dialog).toHaveCount(0);
 		await expect(trigger).toBeHidden();
-		const tabs = page.getByRole('tablist', { name: 'Contenu du module', exact: true });
+		const tabs = page.getByRole('tablist', { name: 'Contenu du cours', exact: true });
 		await expect(tabs).toHaveAttribute('aria-orientation', 'vertical');
 		await expect(tabs.getByRole('tab')).toHaveCount(4);
 		await expect(tabs.getByRole('tab', { name: 'Ressources complémentaires', exact: true })).toHaveAttribute(

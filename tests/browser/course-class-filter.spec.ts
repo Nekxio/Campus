@@ -17,4 +17,8 @@ test('a teacher filters the catalogue by class and resumes a course from the sam
 	await page.goBack();
 	await expect(page.getByRole('searchbox', { name: 'Rechercher un cours' })).toHaveValue('Application web');
 	await expect(classChoice).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'Réinitialiser les filtres' }).press('Enter');
+	await expect(page.getByRole('searchbox', { name: 'Rechercher un cours' })).toBeFocused();
+	await expect(page.getByRole('searchbox', { name: 'Rechercher un cours' })).toHaveValue('');
+	await expect(shelf.getByRole('button', { name: 'Toutes les classes' })).toHaveAttribute('aria-pressed', 'true');
 });

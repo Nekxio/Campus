@@ -58,3 +58,16 @@ export async function setGradingFilters(
 		await expect(panel).not.toBeVisible();
 	}
 }
+
+export const rubricEditor = (page: Page) =>
+	page.getByRole('region', { name: 'Modification de la section', exact: true });
+
+export async function editRubricSection(page: Page, title: string) {
+	const button = page.getByRole('button', { name: 'Modifier · ' + title, exact: true });
+	await expect(async () => {
+		if (await button.isVisible()) await button.click();
+		await expect(rubricEditor(page).getByLabel('Nom de la section', { exact: true })).toHaveValue(title, {
+			timeout: 1000
+		});
+	}).toPass({ timeout: 30000 });
+}

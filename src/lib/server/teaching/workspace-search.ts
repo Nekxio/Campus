@@ -59,8 +59,6 @@ const resultHref = (row: SearchRow) => {
 			return '/enseignant/notation/' + row.contextId + '/soutenance/' + row.itemId;
 		case 'Correction':
 			return '/enseignant/notation/' + row.contextId + '/' + row.studentId + '?evaluation=' + row.itemId;
-		case 'Proposition':
-			return scoped('/enseignant/propositions', { proposition: row.itemId });
 		case 'Évaluation':
 			return scoped(
 				course + '/bareme',
@@ -122,7 +120,6 @@ export const searchTeacherWorkspace = async (
 			union all select 'Classe', c.name, c.academic_year, null, null, c.id, c.id, null from current_classes c
 			union all select 'Étudiant', p.name, '', null, null, p.class_id, p.id, null from student p join current_classes c on c.id = p.class_id
 			union all select 'Correction', p.name || ' · ' || a.title, '', s.module_id, s.id, s.class_id, a.id, p.id from correction k join scope s on s.id = k.context_id join student p on p.id = k.student_id and p.class_id = s.class_id join assessment a on a.id = k.assessment_id and a.retired_at is null
-			union all select 'Proposition', p.name, '', s.module_id, s.id, s.class_id, v.id, p.id from correction_proposal v join scope s on s.id = v.context_id join student p on p.id = v.student_id and p.class_id = s.class_id where v.state = 'pending'
 		), catalog as (
 			select o.kind, o.title, o.item_id as itemId, o.student_id as studentId, m.id as moduleId, m.title as moduleTitle,
 				s.id as contextId, c.id as classId, c.name as className, c.academic_year as academicYear,

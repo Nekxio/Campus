@@ -97,7 +97,9 @@
 			<Button href={gridLink} variant="ghost" size="sm" class="-ms-2"
 				><ArrowLeftIcon aria-hidden="true" />Notation</Button
 			>
-			<h1 class="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere">Mode soutenance</h1>
+			<h1 class="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere">
+				{data.orals.length > 1 ? 'Mode soutenance' : data.assessment.title}
+			</h1>
 			<p class="mt-1 text-sm wrap-anywhere text-muted-foreground">
 				{data.module.title} · {data.className} · {data.academicYear}
 			</p>
@@ -118,7 +120,7 @@
 					{#each data.orals as oral (oral.id)}<NativeSelect.Option value={oral.id}>{oral.title}</NativeSelect.Option
 						>{/each}
 				</NativeSelect.Root>
-			{:else}<p class="text-base font-semibold wrap-anywhere">{data.assessment.title}</p>{/if}
+			{/if}
 			{#if data.assessment.purpose === 'formative'}<p class="text-sm text-muted-foreground">
 					Évaluation formative
 				</p>{/if}
@@ -152,8 +154,8 @@
 		{/key}
 	{:else}
 		{#if !data.assessment.lines.length}<OralRubricNotice {data} />{/if}
-		<div class="chooser-layout">
-			<section aria-labelledby="oral-chooser" class="chooser flex min-w-0 flex-col gap-4">
+		<section aria-labelledby="oral-chooser" class="chooser flex min-w-0 flex-col gap-4">
+			<div class="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h2
 						id="oral-chooser"
@@ -164,15 +166,14 @@
 					>
 						Choisir un passage
 					</h2>
-					<p class="mt-1 text-sm text-muted-foreground">Sélectionnez une personne ou un groupe dans la classe.</p>
 				</div>
-				{#if notice}<p id="oral-result" role="status" class="rounded-control bg-muted px-3 py-2 text-sm font-medium">
-						{notice}
-					</p>{/if}
-				{#key data.contextId + data.assessment.id}<OralRoster roster={data.roster} onopen={open} />{/key}
-			</section>
-			{#key data.contextId + data.assessment.id}<OralSchedule {data} onopen={open} />{/key}
-		</div>
+				{#key data.contextId + data.assessment.id}<OralSchedule {data} onopen={open} />{/key}
+			</div>
+			{#if notice}<p id="oral-result" role="status" class="rounded-control bg-muted px-3 py-2 text-sm font-medium">
+					{notice}
+				</p>{/if}
+			{#key data.contextId + data.assessment.id}<OralRoster roster={data.roster} onopen={open} />{/key}
+		</section>
 	{/if}
 </div>
 
@@ -189,7 +190,7 @@
 		gap: 1rem;
 	}
 	.session-context h1 {
-		font: 650 clamp(2rem, 3.5vw, 3.5rem)/1.08 var(--font-ui);
+		font: 635 var(--type-page)/1.08 var(--font-display);
 		letter-spacing: -0.035em;
 	}
 	.oral-workspace[data-live='true'] .session-context {
@@ -201,51 +202,21 @@
 		font-weight: 650;
 		letter-spacing: -0.01em;
 	}
-	.chooser-layout {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 1.25rem;
-		align-items: start;
-	}
-	.chooser {
-		border-top: 1px solid var(--border);
-	}
 	.chooser :global(.panel-title) {
 		font: 620 clamp(1.2rem, 1.8vw, 1.55rem)/1.2 var(--font-ui);
 	}
-	@container assessment-live (min-width: 48rem) {
-		.chooser-layout {
-			grid-template-columns: minmax(0, 1.55fr) minmax(15rem, 0.75fr);
-			gap: clamp(1.25rem, 3vw, 3rem);
-		}
-		.chooser-layout:has(> :global(details[open])) {
-			grid-template-columns: minmax(16rem, 0.8fr) minmax(0, 1.3fr);
-		}
-	}
-	@container oral-chooser (min-width: 28rem) {
-		.chooser :global(.roster-list) {
-			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			column-gap: 1rem;
-		}
-		.chooser :global(.roster-list > div) {
-			border-bottom: 1px solid var(--border);
-		}
-	}
+
 	.oral-workspace :global([data-slot='native-select']) {
 		min-height: 2.75rem;
 	}
 	.oral-workspace {
 		container: assessment-live / inline-size;
 	}
+	.oral-workspace[data-live='false'] {
+		max-width: 64rem;
+		margin-inline: auto;
+	}
 	.chooser {
 		container: oral-chooser / inline-size;
-		padding: 1rem;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-	}
-	.session-context h1 {
-		font-weight: 650;
 	}
 </style>

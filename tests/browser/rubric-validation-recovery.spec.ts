@@ -1,3 +1,4 @@
+import { editRubricSection } from './support/grading.js';
 import { createClient } from '@libsql/client';
 import { pathToFileURL } from 'node:url';
 import { createDatabase } from '../../src/lib/server/db/index.js';
@@ -7,7 +8,7 @@ import { emptyModule } from '../../src/lib/teaching/types.js';
 import { test, expect } from './fixtures.js';
 import { activate } from './support/auth.js';
 
-test('three invalid maxima block saving, preserve the draft and recover against the saved baseline', async ({
+test('three invalid maxima block saving, preserve the draft and recover against the saved baseline @mobile', async ({
 	app,
 	page
 }, info) => {
@@ -76,6 +77,7 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 			expect(await getRubric(db, module.id)).toEqual(rubric);
 		}
 		await page.goto(`${app.origin}/enseignant/modules/${module.id}/bareme`);
+		await editRubricSection(page, 'Dossier');
 		const save = page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first();
 		const title = page.getByLabel('Nom de la section', { exact: true });
 		await expect(async () => {
@@ -83,7 +85,7 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 			await expect(save).toBeEnabled({ timeout: 1000 });
 		}).toPass({ timeout: 60000 });
 		await title.fill('Dossier');
-		await expect(save).toBeDisabled();
+		await expect(save).toHaveCount(0);
 		await page.getByLabel('Libellé du critère 2', { exact: true }).scrollIntoViewIfNeeded();
 		await page.screenshot({
 			path: info.outputPath('rubric-labels-before-validation.png'),
@@ -91,6 +93,12 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 		});
 		for (const index of [1, 2, 3]) {
 			await page.getByLabel(`Maximum du critère ${index} (pts)`, { exact: true }).fill('0');
+		}
+		if (info.project.use.hasTouch) {
+			// A validation message on blur must not move the jump button out from under the finger.
+			await page.getByRole('button', { name: 'Aller à l’enregistrement du barème', exact: true }).tap();
+			await expect(page.locator('#rubric-actions')).toBeFocused();
+			await expect(save).toBeInViewport({ ratio: 1 });
 		}
 		const firstMaximum = page.getByLabel('Maximum du critère 1 (pts)', { exact: true });
 		const total = page.getByRole('status', {
@@ -105,24 +113,8 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 		);
 		await expect(total).toHaveText('Maximum à corriger');
 		await expect(page.getByText(/NaN|Infinity/)).toHaveCount(0);
-		const sectionSelect = page.getByLabel('Section du barème', { exact: true });
-		if (await sectionSelect.isVisible()) {
-			await expect(sectionSelect.locator('option:checked')).toHaveText(/Dossier/);
-		} else {
-			const sectionTitle = page
-				.getByRole('tablist', { name: 'Sections du module', exact: true })
-				.getByRole('tab')
-				.first()
-				.locator('span')
-				.first();
-			expect(
-				await sectionTitle.evaluate((title) => {
-					const range = document.createRange();
-					range.selectNodeContents(title);
-					return range.getClientRects().length;
-				})
-			).toBe(1);
-		}
+		await expect(page.getByRole('heading', { name: 'Dossier', exact: true })).toBeVisible();
+		await expect(page.getByLabel('Groupe du critère 1', { exact: true })).toHaveCount(0);
 		for (const [index, label] of labels.entries()) {
 			await expect(page.getByLabel(`Libellé du critère ${index + 1}`, { exact: true })).toHaveValue(label);
 			await expect(page.getByLabel(`Maximum du critère ${index + 1} (pts)`, { exact: true })).toHaveValue('0');
@@ -143,7 +135,7 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 			await page.getByLabel(`Maximum du critère ${index + 1} (pts)`, { exact: true }).fill(String(value));
 		}
 		await expect(firstMaximum).not.toHaveAttribute('aria-invalid', 'true');
-		await expect(save).toBeDisabled();
+		await expect(save).toHaveCount(0);
 		await expect(total).toHaveText('20 pts');
 		await firstMaximum.fill('9');
 		await expect(save).toBeEnabled();
@@ -153,8 +145,9 @@ test('three invalid maxima block saving, preserve the draft and recover against 
 		);
 		await save.click();
 		expect((await savedResponse).status()).toBe(200);
-		await expect(save).toBeDisabled();
+		await expect(save).toHaveCount(0);
 		await page.reload();
+		await editRubricSection(page, 'Dossier');
 		await expect(firstMaximum).toHaveValue('9');
 		const longLabel = page.getByLabel('Libellé du critère 2', { exact: true });
 		await longLabel.focus();

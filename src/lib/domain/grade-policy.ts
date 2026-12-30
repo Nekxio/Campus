@@ -6,6 +6,7 @@ export const gradePolicySchema = z.strictObject({
 	limitDays: z.int().min(0).max(365),
 	afterLimit: z.enum(['zero', 'cap'])
 });
+export const annualPolicyReceiptSchema = gradePolicySchema.extend({ revision: z.int().positive() });
 export type GradePolicy = z.infer<typeof gradePolicySchema>;
 export const defaultGradePolicy: GradePolicy = { pointsPerDay: 1, limitDays: 5, afterLimit: 'zero' };
 export const annualPolicyWriteSchema = gradePolicySchema.extend({

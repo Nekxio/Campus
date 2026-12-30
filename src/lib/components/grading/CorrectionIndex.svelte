@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { normalizeSearch } from '#lib/teaching/workspace-search.js';
+	import { localSearch } from '#lib/teaching/workspace-search.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { goto } from '$app/navigation';
 	import type { ResolvedPathname } from '$app/types';
@@ -32,10 +32,12 @@
 		ready = true;
 	});
 	let query = $state('');
+	let searchInput = $state<HTMLInputElement | null>(null);
+	const matches = $derived(localSearch(query));
 	const visibleEntries = $derived(
 		entries
 			.map((entry, index) => ({ entry, index }))
-			.filter(({ entry }) => normalizeSearch(entry.label + ' ' + (entry.detail ?? '')).includes(normalizeSearch(query)))
+			.filter(({ entry }) => matches(entry.label + ' ' + (entry.detail ?? '')))
 	);
 	const choose = (event: Event & { currentTarget: HTMLSelectElement }) => {
 		const entry = entries[Number(event.currentTarget.value)];
@@ -50,7 +52,7 @@
 			<Field.FieldLabel for={id}>{choiceLabel}</Field.FieldLabel>
 			<NativeSelect.Root
 				{id}
-				class="w-full"
+				class="min-h-11 w-full"
 				disabled={!ready || disabled || !entries.length}
 				value={String(current)}
 				onchange={choose}
@@ -65,7 +67,14 @@
 	<div class="file-list">
 		<h2>{title}<span aria-hidden="true" class="index-count">{entries.length}</span></h2>
 		{#if entries.length > 8}<div class="index-filter">
-				<Input type="search" bind:value={query} aria-label="Rechercher dans l’index" placeholder="Rechercher…" />
+				<Input
+					type="search"
+					bind:ref={searchInput}
+					bind:value={query}
+					aria-label="Rechercher dans l’index"
+					placeholder="Rechercher…"
+				/>
+				<p role="status" class="sr-only">{visibleEntries.length} sur {entries.length} fiches</p>
 			</div>{/if}
 		<ul>
 			{#each visibleEntries as { entry, index } (entry.key)}
@@ -83,7 +92,18 @@
 						{#if index === current}<ChevronRightIcon aria-hidden="true" />{/if}
 					</Button>
 				</li>
-			{:else}<li class="index-empty">Aucune fiche trouvée.</li>{/each}
+			{:else}<li class="index-empty">
+					Aucune fiche trouvée.
+					{#if entries.length > 8 && query}
+						<Button
+							variant="link"
+							onclick={() => {
+								query = '';
+								searchInput?.focus();
+							}}>Effacer la recherche</Button
+						>
+					{/if}
+				</li>{/each}
 		</ul>
 	</div>
 </nav>
@@ -104,8 +124,6 @@
 		}
 		.file-list {
 			display: block;
-			border-top: 1px solid var(--border);
-			padding-top: 0.7rem;
 		}
 		.file-list h2 {
 			font-size: 1rem;
@@ -166,8 +184,5 @@
 		font-size: 0.875rem;
 		color: var(--muted-foreground);
 		padding: 0.5rem;
-	}
-	.file-list ul {
-		margin-inline: -0.25rem;
 	}
 </style>

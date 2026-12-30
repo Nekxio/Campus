@@ -26,7 +26,7 @@ Private module references contain the local source folder and links. Archived te
 
 Ordinary valid edits in an existing course are debounced and acknowledged by the server. An active continuous student link updates in the same transaction. Private references, scoring keys, rosters and grades stay outside that projection. Old public pages keep the approved version until the teacher enables continuous sharing. A three-way comparison retains simultaneous edits. Divergent fields present the teacher’s value and the current value for a decision.
 
-The grading grid groups students by assessment, opens the next blocking correction and presents the annual delay policy. The rubric simulator works with fictional points. Explicit finalization freezes the saved rubric, computed results and the eligible roster for that context. Reopening requires a separate teacher decision. Personal snapshots are erased through the existing individual and annual lifecycle.
+The grading grid groups students by assessment, opens the next blocking correction and presents the annual delay policy. The teacher reads all rubric sections, descriptions, maxima and result weights together. Editing one section leaves the others readable. Section changes, calculations and deadlines share one draft until explicit save or cancellation. The rubric simulator works with fictional points. Explicit finalization freezes the saved rubric, computed results and the eligible roster for that context. Reopening requires a separate teacher decision. Personal snapshots are erased through the existing individual and annual lifecycle.
 
 ## Operating Context
 
@@ -128,6 +128,8 @@ erasing points. Group and assessment maxima derive from scoring lines; result ru
 components or raw-point aggregation with independent /20 outputs and formative exclusions. The
 15/25/60 fixture is not a global formula. Project delay uses Paris calendar days with explicit
 exemptions/refusals; refusal resolves the project to zero. Acknowledged saves, retained edits and revision checks protect each assessment and its separately saved, copyable semester comment. Local agent corrections use proposals requiring explicit review; they do not overwrite recorded results automatically. Remote OAuth clients can use separately delegated grading and decision rights through the same checked services. The first version does not add a support editor, AI chat or a backup/restore UI.
+
+For project grading, the teacher reviews one student's scoring lines and mark in the terminal before instructing the OAuth agent to record that assessment. The teacher can refresh the class or assessment view without losing the selection. Export blockers, including retakes, are accessible from the class PDF. Private proposals remain accessible by direct link only.
 
 ### Oral defenses
 

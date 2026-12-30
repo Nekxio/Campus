@@ -25,6 +25,7 @@ test('rubric simulation preserves the layout and keeps fictional scores when clo
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/bareme`);
 
+	await page.locator('#rubric-calculation').click();
 	const trigger = page.getByRole('button', { name: 'Simuler un résultat', exact: true });
 	const deadlines = page.locator('#echeances');
 	const description = page.getByText(/^Essayez des points fictifs/);
