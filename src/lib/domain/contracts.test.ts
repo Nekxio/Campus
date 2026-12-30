@@ -6,6 +6,7 @@ import {
 	modulePublicationSchema,
 	resultRuleSchema
 } from './contracts.js';
+import { practiceQuestionSchema } from './pedagogy.js';
 import { moduleDraftSchema } from './teaching.js';
 import { emptyModule } from '../teaching/types.js';
 
@@ -64,6 +65,19 @@ describe('Foundation contracts', () => {
 		).toBe(false);
 		expect(resultRuleSchema.safeParse('evaluate(quiz + project)').success).toBe(false);
 		expect(resultRuleSchema.safeParse({ kind: 'points_ratio', assessmentIds: [id] }).success).toBe(true);
+	});
+	it('keeps public practice separate from signed sittings and requires distinct answers with feedback', () => {
+		const question = { id, prompt: 'Question', answer: 'Oui', alternatives: ['Non'], explanation: 'Pourquoi' };
+		expect(practiceQuestionSchema.safeParse(question).success).toBe(true);
+		for (const invalid of [
+			{ explanation: '' },
+			{ alternatives: [' oui '] },
+			{ alternatives: [] },
+			{ correctOptionIds: [id] },
+			{ quizId: id }
+		]) {
+			expect(practiceQuestionSchema.safeParse({ ...question, ...invalid }).success).toBe(false);
+		}
 	});
 	it('rejects private fields in the public publication projection', () => {
 		expect(modulePublicationSchema.safeParse(publication).success).toBe(true);

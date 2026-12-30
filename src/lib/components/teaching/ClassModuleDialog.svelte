@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { notify } from '#lib/client/notifications.js';
-	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
+
+	import { courseErrorMessage, focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import { resolve } from '$app/paths';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -38,8 +38,8 @@
 	let open = $state(true);
 	const moduleSchema = z.strictObject({
 		moduleId: z
-			.uuid('Choisissez un module disponible.')
-			.refine((id) => available.some((module) => module.id === id), 'Choisissez un module disponible.')
+			.uuid('Choisissez un cours disponible.')
+			.refine((id) => available.some((module) => module.id === id), 'Choisissez un cours disponible.')
 	});
 	const moduleForm = superForm(defaults({ moduleId: '' }, zod4Client(moduleSchema)), {
 		id: `class-module-${original.id}`,
@@ -66,7 +66,6 @@
 		try {
 			const validated = await moduleForm.validateForm({ update: true });
 			if (!validated.valid || !chosen) {
-				notify('Choisissez un module disponible.', 'error');
 				await focusFirstInvalidField(formElement);
 				return;
 			}
@@ -82,7 +81,7 @@
 				attachmentReceiptSchema.parse
 			);
 			onClose();
-			await onSaved('Le module a été rattaché à la classe.');
+			await onSaved('Le cours a été rattaché à la classe.');
 		} catch (cause) {
 			error =
 				cause instanceof TeachingRequestError
@@ -131,9 +130,9 @@
 		}}
 	>
 		<Dialog.Header>
-			<Dialog.Title>Rattacher un module</Dialog.Title>
+			<Dialog.Title>Rattacher un cours</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere"
-				>Associez un module existant à {original.name}. Sa préparation reste réutilisable.</Dialog.Description
+				>Associez un cours existant à {original.name}. Sa préparation reste réutilisable.</Dialog.Description
 			>
 		</Dialog.Header>
 		{#if available.length}
@@ -150,7 +149,7 @@
 						<Form.Field form={moduleForm} name="moduleId">
 							<Form.Control id="class-module">
 								{#snippet children({ props })}
-									<Form.Label>Module à rattacher</Form.Label>
+									<Form.Label>Cours à rattacher</Form.Label>
 									<NativeSelect.Root
 										{...props}
 										bind:value={$moduleData.moduleId}
@@ -165,7 +164,7 @@
 										class="w-full"
 										disabled={pending}
 									>
-										<NativeSelect.Option value="" disabled>Choisir un module</NativeSelect.Option>
+										<NativeSelect.Option value="" disabled>Choisir un cours</NativeSelect.Option>
 										{#each available as module (module.id)}<NativeSelect.Option value={module.id}
 												>{module.title}</NativeSelect.Option
 											>{/each}
@@ -173,28 +172,33 @@
 								{/snippet}
 							</Form.Control>
 							<Form.Description
-								>Les modules déjà associés à cette classe ne figurent pas dans cette liste. Un module d’une autre classe
-								crée une copie indépendante, sans étudiants, notes ou dates. Un module mis de côté est repris en
+								>Les cours déjà associés à cette classe ne figurent pas dans cette liste. Un cours d’une autre classe
+								crée une copie indépendante, sans étudiants, notes ou dates. Un cours mis de côté est repris en
 								brouillon.</Form.Description
 							>
 							<Form.FieldErrors aria-live="polite" />
 						</Form.Field>
 					</Field.Field>
 				</Field.FieldGroup>
-				<ClassMutationFeedback {error} {pending} onReload={reload} />
+				<ClassMutationFeedback
+					{error}
+					message={error ? courseErrorMessage('attachModule', error) : undefined}
+					{pending}
+					onReload={reload}
+				/>
 				<p role="status" class="sr-only">{pending ? 'Rattachement en cours…' : ''}</p>
 				<Dialog.Footer>
 					<Button variant="outline" class="min-h-11" disabled={pending} onclick={requestClose}>Annuler</Button>
 					<Button type="submit" class="min-h-11" disabled={pending}
-						>{pending ? 'Rattachement…' : 'Rattacher le module'}</Button
+						>{pending ? 'Rattachement…' : 'Rattacher le cours'}</Button
 					>
 				</Dialog.Footer>
 			</form>
 		{:else}
 			<p class="text-sm text-muted-foreground">
 				{modules.length
-					? 'Tous vos modules sont déjà associés à cette classe.'
-					: 'Créez votre premier module pour pouvoir l’associer à cette classe.'}
+					? 'Tous vos cours sont déjà associés à cette classe.'
+					: 'Créez votre premier cours pour pouvoir l’associer à cette classe.'}
 			</p>
 			<Dialog.Footer>
 				<Button variant="outline" class="min-h-11" onclick={requestClose}>Fermer</Button>

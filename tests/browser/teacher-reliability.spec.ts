@@ -56,7 +56,7 @@ test('the empty class module dialog preserves its class and year through draft c
 	await activate(page, app);
 	await page.goto(`${app.origin}/enseignant/classes?classe=${app.ids.currentClass}`);
 	await expect(async () => {
-		await page.getByRole('button', { name: 'Rattacher un module', exact: true }).click();
+		await page.getByRole('button', { name: 'Rattacher un cours', exact: true }).click();
 		await expect(page.getByRole('dialog')).toBeVisible({ timeout: 1000 });
 	}).toPass({ timeout: 60000 });
 	const create = page.getByRole('dialog').getByRole('link', { name: 'Créer un cours', exact: true });
@@ -65,7 +65,7 @@ test('the empty class module dialog preserves its class and year through draft c
 		`/enseignant/modules/nouveau?classe=${app.ids.currentClass}&annee=2026-2027`
 	);
 	await create.press('Enter');
-	await page.getByLabel('Nom du module', { exact: true }).fill('Origine classe fictive');
+	await page.getByLabel('Nom du cours', { exact: true }).fill('Origine classe fictive');
 	await readyModuleEditor(page);
 	const saved = page.waitForResponse(
 		(response) =>

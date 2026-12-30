@@ -51,22 +51,24 @@
 		color: var(--foreground);
 		background: var(--card);
 		border-bottom: 1px solid var(--border);
-		padding: calc(0.45rem + env(safe-area-inset-top, 0px)) max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-right))
-			0.45rem max(clamp(1.15rem, 4vw, 4rem), env(safe-area-inset-left));
+		--gutter: clamp(min(1.15rem, 5vw), 4vw, 4rem);
+		padding: calc(0.45rem + env(safe-area-inset-top, 0px)) max(var(--gutter), env(safe-area-inset-right)) 0.45rem
+			max(var(--gutter), env(safe-area-inset-left));
 	}
 	.header-inner {
 		container: toolbar / inline-size;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		width: min(100%, 76rem);
 		margin-inline: auto;
 		min-height: 3rem;
-		gap: 0.25rem clamp(0.8rem, 3vw, 2.5rem);
+		gap: 0.25rem min(3vw, 2.5rem);
 	}
 	.campus-wordmark {
 		display: inline-flex;
 		align-items: center;
-		font: 700 1.35rem/1 var(--font-ui, Inter, sans-serif);
+		font: 670 1.25rem/1 var(--font-display);
 		color: inherit;
 		letter-spacing: -0.035em;
 	}
@@ -96,12 +98,33 @@
 		outline: 2px solid currentColor;
 		outline-offset: 3px;
 	}
-	@media (max-width: 24rem) {
+	@container toolbar (width < 32rem) {
+		.public-context {
+			order: 1;
+			flex-basis: 100%;
+		}
+	}
+	@container toolbar (width < 22rem) {
 		.campus-wordmark {
 			font-size: 1.2rem;
 		}
 		.public-context {
 			font-size: 0.75rem;
+		}
+	}
+	@container toolbar (width < 16rem) {
+		.campus-wordmark {
+			font-size: 1rem;
+			gap: 0.25rem;
+		}
+		.campus-wordmark :global(img) {
+			width: 1.35rem;
+			height: 1.35rem;
+		}
+		.header-inner :global(.theme-switcher button) {
+			min-width: 44px;
+			width: max(44px, 1.5rem);
+			padding: 0;
 		}
 	}
 </style>

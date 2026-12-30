@@ -10,6 +10,7 @@ import { and, asc, desc, eq, gte, gt, lt, inArray, isNull, ne, notInArray, sql, 
 import type { Database } from '../db/index.js';
 import {
 	classes,
+	quizDrafts,
 	students,
 	modules,
 	resources,
@@ -61,13 +62,60 @@ import {
 } from './student-erasure.js';
 
 type Store = Pick<Database, 'select' | 'update' | 'insert' | 'delete'>;
-export const listDossierAssessments = (db: Pick<Database, 'select'>, moduleId: string) =>
+const planQuizzesQuery = (db: Pick<Database, 'select'>, moduleId: string) =>
 	db
-		.select({ id: assessments.id, title: assessments.title })
-		.from(assessments)
-		.where(and(eq(assessments.moduleId, moduleId), ne(assessments.kind, 'quiz'), isNull(assessments.retiredAt)))
-		.orderBy(asc(assessments.position), asc(assessments.id))
-		.all();
+		.select({
+			id: quizDrafts.lineId,
+			title: sql<string>`json_extract(${quizDrafts.content},'$.title')`,
+			lessonId: quizDrafts.lessonId
+		})
+		.from(quizDrafts)
+		.innerJoin(teachingContexts, eq(teachingContexts.id, quizDrafts.contextId))
+		.where(
+			and(
+				eq(quizDrafts.moduleId, moduleId),
+				eq(quizDrafts.archived, false),
+				isNull(teachingContexts.archivedAt),
+				eq(teachingContexts.academicYear, currentAcademicYear())
+			)
+		)
+		.orderBy(asc(quizDrafts.createdAt));
+const dossierFilter = (moduleId: string) =>
+	and(eq(assessments.moduleId, moduleId), ne(assessments.kind, 'quiz'), isNull(assessments.retiredAt));
+export const getEditorAssociations = async (db: Database, moduleId: string) => {
+	const [items, quizzes] = await db.batch([
+		db
+			.select({
+				id: assessments.id,
+				title: assessments.title,
+				contextId: teachingContexts.id,
+				dueAt: assessmentDeadlines.dueAt
+			})
+			.from(assessments)
+			.leftJoin(
+				teachingContexts,
+				and(
+					eq(teachingContexts.moduleId, assessments.moduleId),
+					isNull(teachingContexts.archivedAt),
+					eq(teachingContexts.academicYear, currentAcademicYear())
+				)
+			)
+			.leftJoin(
+				assessmentDeadlines,
+				and(
+					eq(assessmentDeadlines.contextId, teachingContexts.id),
+					eq(assessmentDeadlines.assessmentId, assessments.id)
+				)
+			)
+			.where(dossierFilter(moduleId))
+			.orderBy(asc(assessments.position), asc(assessments.id)),
+		planQuizzesQuery(db, moduleId)
+	]);
+	return {
+		dossierAssessments: items.map((item) => ({ ...item, dueAt: item.dueAt?.toISOString() ?? null })),
+		planQuizzes: quizzes.flatMap((row) => (row.id ? [{ ...row, id: row.id }] : []))
+	};
+};
 
 const missing = () => error(404, 'Cet élément n’est plus disponible.');
 const conflict = () =>
@@ -579,7 +627,7 @@ export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id
 		description: record.description,
 		objectives: record.objectives,
 		sourcePath: record.sourcePath,
-		preparation: preparationReferences(record.preparation.sourceLinks),
+		preparation: preparationReferences(record.preparation.sourceLinks, record.preparation),
 		studentContent: scopeLessonSemesters(
 			record.studentContent,
 			schedule.map(({ id }) => id)
@@ -598,6 +646,7 @@ export async function getModule(db: Store & Partial<Pick<Database, 'batch'>>, id
 					endsAt: endsAt.toISOString(),
 					recap,
 					toDo,
+					...(context.preparation.lessonSteps?.[id] && { stepId: context.preparation.lessonSteps[id] }),
 					...(exerciseIds.length ? { exerciseIds } : {})
 				}))
 		}))
@@ -623,6 +672,19 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 			tx,
 			{
 				...editableModule(source),
+				preparation: {
+					...source.preparation,
+					workDrafts: source.preparation.workDrafts?.map((work) => ({ ...work, id: crypto.randomUUID() })),
+					progression: source.preparation.progression?.map((step) => ({
+						id: crypto.randomUUID(),
+						title: step.title,
+						exerciseIds: step.exerciseIds.map(identify),
+						resourceIds: step.resourceIds.map(identify),
+						quizLineIds: step.quizLineIds
+							.filter((id) => rubric.assessments.some((a) => a.kind === 'quiz' && a.lines.some((l) => l.id === id)))
+							.map(identify)
+					}))
+				},
 				contexts: [{ id: crypto.randomUUID(), classId, lessons: [] }],
 				...(source.reader && {
 					reader: remapCourseReader(source.reader, {
@@ -658,6 +720,7 @@ export async function copyModuleToClass(db: Pick<Database, 'transaction'>, modul
 					exercises: content.exercises.map((exercise) => ({
 						...exercise,
 						id: identify(exercise.id),
+						...(exercise.practice && { practice: exercise.practice.map((q) => ({ ...q, id: crypto.randomUUID() })) }),
 						resourceIds: exercise.resourceIds?.map(identify),
 						links: exercise.links?.map(({ label, target }) => ({
 							label,
@@ -783,6 +846,26 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 		if (!annualClass) missing();
 		await requireActiveYear(tx, annualClass.academicYear);
 		const [existing] = await tx.select().from(teachingContexts).where(eq(teachingContexts.id, context.id));
+		const previous = existing?.preparation.lessonSteps ?? {};
+		const lessonSteps: Record<string, string> = {};
+		const changed = new Set<string>();
+		for (const lesson of context.lessons) {
+			if (lesson.stepId === undefined && previous[lesson.id]) lesson.stepId = previous[lesson.id];
+			if (lesson.stepId) lessonSteps[lesson.id] = lesson.stepId;
+			if (lessonSteps[lesson.id] !== previous[lesson.id]) {
+				if (
+					annualClass.academicYear !== currentAcademicYear() ||
+					currentAcademicYear(new Date(lesson.startsAt)) !== annualClass.academicYear ||
+					Date.parse(lesson.startsAt) <= Date.now()
+				)
+					error(409, 'Choisissez des créneaux à venir de l’année en cours.');
+				changed.add(lesson.id);
+			}
+		}
+		const preparation = {
+			...(existing?.preparation ?? preparationReferences([])),
+			lessonSteps: Object.keys(lessonSteps).length ? lessonSteps : undefined
+		};
 		if (existing) {
 			if (existing.moduleId !== moduleId || existing.classId !== context.classId || existing.archivedAt)
 				error(422, 'Rattachement invalide.');
@@ -792,6 +875,7 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 				.set({
 					className: annualClass.name,
 					academicYear: annualClass.academicYear,
+					preparation,
 					revision: sql`${teachingContexts.revision} + 1`
 				})
 				.where(and(eq(teachingContexts.id, context.id), eq(teachingContexts.revision, existing.revision)))
@@ -809,14 +893,17 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 				moduleId,
 				classId: annualClass.id,
 				className: annualClass.name,
-				academicYear: annualClass.academicYear
+				academicYear: annualClass.academicYear,
+				...(changed.size && { preparation })
 			});
 		}
-		await guardManagedLessons(tx, context);
+		await guardManagedLessons(tx, context, changed);
 		const lessonIds = context.lessons.map((v) => v.id);
 		if (lessonIds.length) {
 			const existingLessons = await tx.select().from(lessons).where(inArray(lessons.id, lessonIds));
 			if (existingLessons.some((v) => v.contextId !== context.id)) error(422, 'Identifiant de séance invalide.');
+			if (existingLessons.some((row) => changed.has(row.id) && row.startsAt.getTime() <= Date.now()))
+				error(409, 'Une séance passée ne peut pas être réaffectée.');
 			const byId = new Map(existingLessons.map((item) => [item.id, item]));
 			for (const lesson of context.lessons) {
 				if (lesson.exerciseIds === undefined) lesson.exerciseIds = byId.get(lesson.id)?.exerciseIds;
@@ -830,12 +917,15 @@ async function writeModuleParts(tx: Store, moduleId: string, draft: ModuleDraft)
 					: eq(lessons.contextId, context.id)
 			);
 		for (const rows of batches(
-			context.lessons.map((lesson) => ({
-				...lesson,
+			context.lessons.map(({ id, title, recap, toDo, exerciseIds, startsAt, endsAt }) => ({
+				id,
+				title,
+				recap,
+				toDo,
 				contextId: context.id,
-				startsAt: new Date(lesson.startsAt),
-				endsAt: new Date(lesson.endsAt),
-				exerciseIds: lesson.exerciseIds ?? []
+				startsAt: new Date(startsAt),
+				endsAt: new Date(endsAt),
+				exerciseIds: exerciseIds ?? []
 			}))
 		))
 			await tx
@@ -882,7 +972,7 @@ function creationFingerprint(draft: ModuleDraft) {
 		description: draft.description,
 		objectives: draft.objectives,
 		sourcePath: draft.sourcePath,
-		preparation: preparationReferences(draft.preparation.sourceLinks),
+		preparation: preparationReferences(draft.preparation.sourceLinks, draft.preparation),
 		studentContent: draft.studentContent ?? emptyStudentContent(),
 		reader: draft.reader ?? {},
 		resources: draft.resources,
@@ -895,6 +985,7 @@ function creationFingerprint(draft: ModuleDraft) {
 					.sort((a, b) => a.id.localeCompare(b.id))
 					.map(({ exerciseIds, ...v }) => ({
 						...v,
+						stepId: v.stepId ?? undefined,
 						...(exerciseIds?.length ? { exerciseIds } : {}),
 						startsAt: new Date(v.startsAt).toISOString(),
 						endsAt: new Date(v.endsAt).toISOString()
@@ -920,6 +1011,7 @@ const retainMaterialLinks = (content: StudentContent, previous?: StudentContent)
 			const links = resourceIds ?? saved?.resourceIds;
 			return {
 				links: saved?.links,
+				...(saved?.practice && { practice: saved.practice }),
 				...exercise,
 				...(selectedSemester ? { semester: selectedSemester } : {}),
 				...(links ? { resourceIds: links } : {})
@@ -935,7 +1027,9 @@ const checkDossierAssessments = async (
 	pending: PendingAssessment[]
 ) => {
 	if (!content.dossiers?.length) return;
-	const available = new Set((await listDossierAssessments(db, moduleId)).map((item) => item.id));
+	const available = new Set(
+		(await db.select({ id: assessments.id }).from(assessments).where(dossierFilter(moduleId))).map((item) => item.id)
+	);
 	// A combined import or copy writes its rubric in this same transaction.
 	for (const item of pending) {
 		if (item.kind === 'quiz') available.delete(item.id);
@@ -1005,7 +1099,7 @@ export async function createModule(
 			description,
 			objectives,
 			sourcePath,
-			preparation: preparationReferences(preparation.sourceLinks),
+			preparation: preparationReferences(preparation.sourceLinks, preparation),
 			studentContent: draft.studentContent,
 			reader: draft.reader
 		});
@@ -1028,6 +1122,14 @@ export async function updateModule(
 		const { expectedRevision, ...draft } = parsed.data;
 		const saved = await claimModule(tx, id, expectedRevision);
 		const finishDelivery = await prepareCourseDelivery(tx, id, delivery);
+		draft.preparation.progression ??= saved.preparation.progression;
+		draft.preparation.workDrafts ??= saved.preparation.workDrafts;
+		const previousLines = new Set(saved.preparation.progression?.flatMap((s) => s.quizLineIds));
+		const added = draft.preparation.progression?.flatMap((s) => s.quizLineIds).filter((id) => !previousLines.has(id));
+		if (added?.length) {
+			const available = new Set((await planQuizzesQuery(tx, id)).map((q) => q.id));
+			if (added.some((line) => !available.has(line))) error(422, 'Choisissez des quiz actifs de ce module.');
+		}
 		if (mode === 'form') {
 			const supplied = draft.studentContent;
 			const currentLessonIds = draft.contexts.flatMap(({ lessons }) => lessons.map(({ id }) => id));
@@ -1055,7 +1157,7 @@ export async function updateModule(
 				description,
 				objectives,
 				sourcePath,
-				preparation: preparationReferences(preparation.sourceLinks),
+				preparation: preparationReferences(preparation.sourceLinks, preparation),
 				studentContent: draft.studentContent,
 				...(draft.reader && { reader: draft.reader })
 			})

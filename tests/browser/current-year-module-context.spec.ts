@@ -37,7 +37,7 @@ test('an explicitly opened historical publication keeps its year and can still b
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 	await page.screenshot({ path: info.outputPath('historical-publication-context.png'), fullPage: true });
 	await page.getByRole('button', { name: 'Dépublier', exact: true }).click();
-	const confirmation = page.getByRole('alertdialog', { name: 'Dépublier ce module ?', exact: true });
+	const confirmation = page.getByRole('alertdialog', { name: 'Dépublier ce cours ?', exact: true });
 	await expect(confirmation).toContainText('2026-2027');
 	const decided = page.waitForResponse(
 		(response) =>
@@ -45,7 +45,7 @@ test('an explicitly opened historical publication keeps its year and can still b
 			response.request().method() === 'POST',
 		{ timeout: 30000 }
 	);
-	await confirmation.getByRole('button', { name: 'Dépublier ce module', exact: true }).click();
+	await confirmation.getByRole('button', { name: 'Dépublier ce cours', exact: true }).click();
 	const saved = await decided;
 	expect(saved.status()).toBe(200);
 	expect(await readFormActionCommand(saved.request())).toMatchObject({
@@ -53,5 +53,7 @@ test('an explicitly opened historical publication keeps its year and can still b
 		action: 'unpublish',
 		confirm: true
 	});
-	await expect(page.getByText('La page du module est dépubliée.', { exact: true })).toBeVisible();
+	await expect(page.locator('.publication-state')).toContainText('La page du cours n’est plus consultable.');
+	await expect(page.locator('.publication-state')).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Dépublier', exact: true })).toHaveCount(0);
 });

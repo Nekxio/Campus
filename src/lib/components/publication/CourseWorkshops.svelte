@@ -168,7 +168,7 @@
 			{#if results.total}
 				<section class="flex min-w-0 flex-col gap-3" aria-labelledby={`${listId}-title`}>
 					<h3 id={`${listId}-title`} class="text-base font-semibold">Ateliers</h3>
-					<ul id={listId} aria-label="Ateliers disponibles" class="divide-y divide-border border-y border-border">
+					<ul id={listId} aria-label="Ateliers disponibles" class="divide-y divide-border">
 						{#each results.items as support, index (support.id)}
 							{@const rowId = `${idPrefix}-exercise-${support.id}`}
 							{#if results.hasScheduledWorkshops && !support.lesson && (index === 0 || results.items[index - 1].lesson)}
@@ -188,7 +188,12 @@
 								>
 									<PencilLineIcon class="size-4 text-practice-foreground" aria-hidden="true" />
 									<span class="min-w-0 flex-1 wrap-anywhere">
-										<span id={`${rowId}-title`}>{support.title}</span>
+										<span id={`${rowId}-title`}
+											>{support.title}{#if support.hasPractice}<span
+													class="mt-1 block text-sm font-medium text-practice-foreground"
+													>Quiz d’entraînement · non noté</span
+												>{/if}</span
+										>
 										{#if support.lesson}
 											<span id={`${rowId}-lesson`} class="mt-1 block text-sm font-normal text-muted-foreground">
 												{support.lesson.label} ·
@@ -240,7 +245,7 @@
 					{#if results.references.length}
 						<section class="flex min-w-0 flex-col gap-3" aria-labelledby={`${listId}-references-title`}>
 							<h3 id={`${listId}-references-title`} class="text-base font-semibold">Cas et données</h3>
-							<ul class="divide-y divide-border border-y border-border">
+							<ul class="divide-y divide-border">
 								{#each results.references as reference (reference.id)}
 									<li class="min-w-0">
 										<Button
@@ -262,7 +267,7 @@
 					{#if results.documents.length}
 						<section class="flex min-w-0 flex-col gap-3" aria-labelledby={`${listId}-documents-title`}>
 							<h3 id={`${listId}-documents-title`} class="text-base font-semibold">Documents</h3>
-							<ul class="divide-y divide-border border-y border-border">
+							<ul class="divide-y divide-border">
 								{#each results.documents as resource (resource.id)}
 									<li class="min-w-0">
 										<Button
@@ -291,7 +296,7 @@
 				{#if supports.length}
 					Aucun support trouvé.
 				{:else}
-					Aucun support de cours n’est indiqué pour le moment.
+					Aucun support de cours pour le moment.
 				{/if}
 			</p>
 			{#if supports.length}<Button variant="outline" size="sm" class="min-h-11" onclick={clearFilters}

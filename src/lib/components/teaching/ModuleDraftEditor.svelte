@@ -8,6 +8,7 @@
 		toModuleEditorInput,
 		type ModuleEditorInput
 	} from './module-editor-input.js';
+	import { setCourseRemoval, type CourseRemoval } from './course-removal.js';
 	import { reconcileCourseEdits, type CourseEditChoice, type CourseConflict } from './course-reconciliation.js';
 	import { cn } from '#lib/utils.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
@@ -17,14 +18,20 @@
 	import ModuleInformation from './ModuleInformation.svelte';
 	import ModulePreparation from './ModulePreparation.svelte';
 	import ActionNotice from '#lib/components/ActionNotice.svelte';
-	import { notify } from '#lib/client/notifications.js';
+	import { courseErrorMessage } from '#lib/client/form-feedback.js';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURL, SvelteURLSearchParams } from 'svelte/reactivity';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import { defaults, setError, superForm, type FormPathLeavesWithErrors } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import {
+		defaults,
+		setError,
+		superForm,
+		type FormPathLeaves,
+		type FormPathLeavesWithErrors
+	} from 'sveltekit-superforms';
+	import { zod as zod4, zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
+	import { afterNavigate, beforeNavigate, goto, invalidate, refreshAll, snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { page } from '$app/state';
@@ -47,7 +54,7 @@
 		type ModuleCreationCommand
 	} from '#lib/teaching/module-creation.js';
 	import type { EditorData, ModuleDetail, ModuleDraft } from '#lib/teaching/types.js';
-	import EditorFields from './EditorFields.svelte';
+	import EditorFields, { nameLimit } from './EditorFields.svelte';
 	import LinkEditor from './LinkEditor.svelte';
 	import PlanningEditor from './PlanningEditor.svelte';
 	import StudentContentEditor from './StudentContentEditor.svelte';
@@ -95,7 +102,7 @@
 			? resolve('/enseignant/modules/[moduleId]', { moduleId }) + '?/saveModule'
 			: resolve('/enseignant/modules/nouveau') + '?/createModule'
 	);
-	const { form: formData, errors, allErrors } = form;
+	const { form: formData, errors, allErrors, submitting } = form;
 	let persistedIds = $state(initial?.contexts.map((context) => context.id) ?? []);
 	let persistedLessonIds = $state(
 		initial?.contexts.flatMap((context) => context.lessons.map((lesson) => lesson.id)) ?? []
@@ -125,6 +132,18 @@
 	let creationConfirmed = $state(false);
 	let saveUnconfirmed = $state(false);
 	let summary = $state<HTMLDivElement | null>(null);
+	let removal = $state.raw<CourseRemoval | null>(null);
+	let removalOpen = $state(false);
+	setCourseRemoval((request) => {
+		removal = request;
+		removalOpen = true;
+	});
+	function confirmRemoval() {
+		if (!removalOpen || !removal || !removal.trigger.isConnected || conflict || (pending && !automatic)) return;
+		removalOpen = false;
+		removal.remove();
+	}
+
 	let confirmOpen = $state(false);
 	let confirmKind = $state<'leave' | 'reload'>('leave');
 	let destination = $state<ResolvedPathname>(resolve('/'));
@@ -138,12 +157,17 @@
 	let online = $state(true);
 	onMount(() => {
 		online = navigator.onLine;
+		const viewport = window.visualViewport;
+		const reveal = () => void revealFocusedField(document.activeElement);
+		viewport?.addEventListener('resize', reveal);
+		return () => viewport?.removeEventListener('resize', reveal);
 	});
 	let lastAutomatic = '';
 	let automatic = $state(false);
 	let validationPending = $state(false);
 	const dirty = $derived(moduleEditorFingerprint($formData) !== baseline);
-	const canSave = $derived(!pending && (moduleId === null || dirty || saveUnconfirmed));
+	const titleLimit = $derived(nameLimit($formData.title));
+	const canSave = $derived(!pending && !titleLimit.exceeded && (moduleId === null || dirty || saveUnconfirmed));
 	const privateReferenceCount = $derived(
 		Number(Boolean($formData.sourcePath.trim())) + $formData.preparation.sourceLinks.length
 	);
@@ -159,9 +183,23 @@
 		)
 	);
 	const creationClass = $derived(!moduleId ? data.classes.find((item) => item.id === $formData.addClassId) : undefined);
+	const publication = $derived(data.publication);
+	const publicationLabel = $derived.by(() => {
+		if (!moduleId) return 'Privé jusqu’au partage avec les étudiants.';
+		if (!publication?.publicPath) return 'Page non publiée';
+		if (publication.continuous) return 'En ligne · mise à jour automatique';
+		if (publication.changes === 0) return 'En ligne · version approuvée';
+		if (publication.changes === null) return 'En ligne · modifications privées';
+		return publication.changes === 1
+			? 'En ligne · 1 modification privée'
+			: `En ligne · ${publication.changes} modifications privées`;
+	});
 	const completeEditor = $derived(Boolean(moduleId || fullEditor || section !== 'information'));
-	const openFullEditor = async () => {
-		fullEditor = true;
+	const inlineTitleError = $derived(
+		!completeEditor && !errorMessage && errorEntries.length === 1 && errorEntries[0][0] === 'title'
+	);
+	const toggleEditor = async () => {
+		fullEditor = !fullEditor;
 		await tick();
 		document.getElementById('module-title')?.focus();
 	};
@@ -181,7 +219,7 @@
 	const contentPanels = [
 		{ id: 'all', label: 'Tout' },
 		{ id: 'links', label: 'Liens' },
-		{ id: 'instructions', label: 'Consignes' },
+		{ id: 'instructions', label: 'Consignes et dossiers' },
 		{ id: 'documents', label: 'Documents' },
 		{ id: 'exercises', label: 'Exercices' },
 		{ id: 'reader', label: 'Présentation' }
@@ -189,6 +227,23 @@
 	const contentPanel = $derived(
 		contentPanels.find((item) => item.id === sectionUrl.searchParams.get('contenu'))?.id ?? 'all'
 	);
+	// Formsnap assigns the requested control ID after the browser's initial fragment lookup.
+	afterNavigate(async ({ type, to }) => {
+		if (type !== 'enter' || !to?.url.hash || to.scroll?.y) return;
+		const [entry] = performance.getEntriesByType('navigation');
+		if (!entry || !('type' in entry) || entry.type !== 'navigate') return;
+		await tick();
+		if (window.scrollY || document.activeElement !== document.body) return;
+		const field = document.getElementById(to.url.hash.slice(1));
+		if (field?.matches('#module-form [data-fs-control]')) field.focus();
+	});
+	// Shallow filter changes keep focus and skip SvelteKit's default scroll restoration.
+	snapshot({
+		capture: () => (section === 'resources' ? window.scrollY : null),
+		restore: (top) => {
+			if (top !== null) void tick().then(() => window.scrollTo(0, top));
+		}
+	});
 	const selectContent = async (id: string) => {
 		if (contentPanel === id) return;
 		const destination = new SvelteURL(sectionUrl.href);
@@ -228,7 +283,9 @@
 		choices = {};
 	}
 	function sectionFor(path: string) {
-		if (path.startsWith('contexts') || path === 'addClassId') return 'planning';
+		if (path.startsWith('preparation.workDrafts')) return 'resources';
+		if (path.startsWith('preparation.progression') || path.startsWith('contexts') || path === 'addClassId')
+			return 'planning';
 		if (path.startsWith('resources') || path.startsWith('studentContent') || path.startsWith('readerSettings'))
 			return 'resources';
 		if (path.startsWith('preparation') || path === 'sourcePath') return 'preparation';
@@ -240,7 +297,7 @@
 			.split('.')
 			.filter((part) => part !== '_errors');
 		const labels: Record<string, string> = {
-			title: 'Nom du module',
+			title: 'Nom du cours',
 			description: 'Description',
 			objectives: 'Objectifs pédagogiques',
 			sourcePath: 'Dossier source local',
@@ -265,6 +322,15 @@
 			projectInstructions: 'Consignes du projet',
 			semester: 'Semestre',
 			resourceIds: 'Fichiers et liens associés',
+			practice: 'Quiz d’entraînement',
+			prompt: 'Énoncé de la question',
+			answer: 'Bonne réponse',
+			alternatives: 'Autres choix',
+			explanation: 'Explication',
+			quizLineIds: 'Quiz associés au barème',
+			criteria: 'Critères d’évaluation',
+			deliverables: 'Livrables attendus',
+			assignmentUrl: 'Lien de dépôt externe',
 			exerciseIds: 'Ateliers de la séance',
 			dossiers: 'Dossiers à remettre',
 			exercises: 'Exercices non notés',
@@ -272,14 +338,17 @@
 			solution: 'Corrigé',
 			code: 'Code du corrigé',
 			lessons: 'Séances',
-			expectedRevision: 'Version du module',
+			expectedRevision: 'Version du cours',
 			addClassId: 'Classe à associer'
 		};
+		if (parts.join('.') === 'studentContent.instructions') return 'Consignes générales';
 		if (parts[0] === 'objectives') return labels.objectives;
 		if (parts[0] === 'studentContent' && (parts[1] === 'exercises' || parts[1] === 'dossiers') && parts[2])
 			return `${parts[1] === 'exercises' ? 'Exercice' : 'Dossier'} ${Number(parts[2]) + 1} · ${parts.at(-1) === 'title' ? 'Titre' : (labels[parts.at(-1) ?? ''] ?? 'Contenu')}`;
 		if (parts[0] === 'resources' && parts[1])
 			return `Support ${Number(parts[1]) + 1} · ${labels[parts.at(-1) ?? ''] ?? 'Lien'}`;
+		if (parts[1] === 'progression' || parts[1] === 'workDrafts')
+			return `${parts[1] === 'progression' ? 'Progression' : 'Travail en préparation'} ${parts[2] ? Number(parts[2]) + 1 : ''} · ${parts.at(-1) === 'title' ? 'Intitulé' : (labels[parts.at(-1) ?? ''] ?? 'Contenu')}`;
 		if (parts[1] === 'sourceLinks' && parts[2])
 			return `Référence ${Number(parts[2]) + 1} · ${labels[parts.at(-1) ?? ''] ?? 'Lien'}`;
 		if (parts[0] === 'contexts' && parts[1]) {
@@ -288,7 +357,7 @@
 			const label = parts[2] === 'lessons' && parts[3] ? `Séance ${Number(parts[3]) + 1} · ` : '';
 			return `${item?.name ?? 'Classe'} · ${label}${parts.at(-1) === 'title' ? 'Intitulé' : (labels[parts.at(-1) ?? ''] ?? 'Planning')}`;
 		}
-		return labels[parts.at(-1) ?? ''] ?? 'Module';
+		return labels[parts.at(-1) ?? ''] ?? 'Cours';
 	}
 	const conflictLabel = (parts: string[]) => {
 		let cursor: unknown = $formData;
@@ -313,7 +382,9 @@
 		for (const [rawPath, message] of Object.entries(friendlyModuleFields(fields))) {
 			let path = rawPath.startsWith('objectives') ? 'objectives' : rawPath.replace(/\.(\d+)(?=\.|$)/g, '[$1]');
 			if (
-				/^(resources|contexts|preparation\.sourceLinks|studentContent\.(dossiers|exercises))$/.test(path) ||
+				/^(resources|contexts|preparation\.(sourceLinks|progression|workDrafts)|studentContent\.(dossiers|exercises))$/.test(
+					path
+				) ||
 				/\.(lessons|resourceIds|exerciseIds)$/.test(path)
 			)
 				path += '._errors';
@@ -336,8 +407,18 @@
 		await selectSection(targetSection);
 		if (targetSection === 'resources' && contentPanel !== 'all') await selectContent('all');
 	};
+	function revalidateField(event: Event) {
+		const field = event.target;
+		if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+		if ($allErrors.some(({ path }) => path === field.name))
+			void form.validate(field.name as FormPathLeaves<ModuleEditorInput>, { update: 'errors' });
+	}
 	async function focusErrors() {
-		notify(errorMessage || 'Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
+		if (inlineTitleError) {
+			// Restore the fieldset before moving focus to its invalid input.
+			pending = false;
+			return jumpToError('title');
+		}
 		if ($allErrors[0]) await revealErrorSection($allErrors[0].path);
 		await tick();
 		summary?.focus();
@@ -353,8 +434,11 @@
 				(field) =>
 					field.getAttribute('name')?.startsWith(`${name}.`) || field.getAttribute('name')?.startsWith(`${name}[`)
 			);
-		if (target) target.focus();
-		else summary?.focus();
+		if (target) {
+			const details = target.closest('details');
+			if (details) details.open = true;
+			target.focus();
+		} else summary?.focus();
 	}
 	async function readSavedModule(id: string) {
 		const response = await fetch(`/api/teaching/modules/${id}`, { credentials: 'same-origin' });
@@ -371,6 +455,23 @@
 			: typeof value === 'string'
 				? value || 'Vide'
 				: JSON.stringify(value, null, 2);
+	async function refreshSavedCourse() {
+		const loaded = data.module;
+		if (!loaded) return;
+		const newlyAssociated = persistedIds.some((id) => !loaded.contexts.some((context) => context.id === id));
+		const refreshPublication = Boolean(publication?.publicPath || newlyAssociated);
+		try {
+			// A hover or a cancelled navigation may have preloaded an older rubric revision.
+			await invalidate(
+				(url) =>
+					url.href === `campus:rubric-${loaded.id}` || (refreshPublication && url.href === 'campus:editor-publication'),
+				true
+			);
+		} catch {
+			statusKind = 'warning';
+			status = 'Cours enregistré. L’actualisation de la page est indisponible.';
+		}
+	}
 	const resolveConflict = (saved: ModuleDetail) => {
 		const current = toModuleEditorInput(saved);
 		const merged = reconcileCourseEdits(baseEditor, $formData, current, choices);
@@ -380,7 +481,8 @@
 		applySaved(saved);
 		$formData = { ...merged.value, contexts: reconcileContextRevisions(merged.value.contexts, saved) };
 		lastAutomatic = '';
-		status = dirty ? 'Modifications réunies. Enregistrement en cours.' : 'La version enregistrée est à jour.';
+		status = dirty ? 'Modifications réunies.' : 'La version enregistrée est à jour.';
+		if (!dirty) void refreshSavedCourse();
 	};
 	const loadConflict = async () => {
 		if (!moduleId) return;
@@ -392,6 +494,7 @@
 		if (
 			!moduleId ||
 			!dirty ||
+			titleLimit.exceeded ||
 			pending ||
 			conflict ||
 			!online ||
@@ -421,7 +524,6 @@
 		automatic = background;
 		validationPending = false;
 		pending = true;
-		errorMessage = '';
 		errorTitle = 'Enregistrement non confirmé';
 		status = '';
 		statusKind = 'success';
@@ -434,7 +536,6 @@
 				const classId = $formData.addClassId;
 				if (!data.classes.some((item) => item.id === classId)) {
 					applyRequestErrors({ addClassId: 'Choisissez une classe disponible.' });
-					errorMessage = 'Vérifiez la classe choisie. Vos saisies sont conservées.';
 					await focusErrors();
 					return;
 				}
@@ -455,7 +556,6 @@
 						validationPending = true;
 						return;
 					}
-					errorMessage = 'Vérifiez les champs indiqués. Vos saisies sont conservées.';
 					await focusErrors();
 					return;
 				}
@@ -481,6 +581,8 @@
 				$formData = { ...$formData, contexts };
 				creationCommand = undefined;
 				conflict = false;
+				saveUnconfirmed = false;
+				errorMessage = '';
 				errors.set({});
 				creationConfirmed = true;
 				status = 'Cours créé.';
@@ -494,7 +596,6 @@
 					contexts: reconcileContextRevisions(editsSinceSubmit.value.contexts, saved)
 				};
 			creationCommand = undefined;
-			status = creating || background ? '' : 'Module enregistré.';
 			if (creating) {
 				try {
 					allowNavigation = true;
@@ -516,12 +617,14 @@
 				} finally {
 					allowNavigation = false;
 				}
-			} else if (!background) {
+			} else if (background) {
+				await refreshSavedCourse();
+			} else {
 				try {
 					await refreshAll();
 				} catch {
 					statusKind = 'warning';
-					status = 'Module enregistré. L’actualisation de la page est indisponible.';
+					status = 'Cours enregistré. L’actualisation de la page est indisponible.';
 				}
 			}
 		} catch (error) {
@@ -531,6 +634,7 @@
 			)
 				saveUnconfirmed = true;
 			if (!retainModuleCreation(error)) creationCommand = undefined;
+			if (creationCommand) saveUnconfirmed = true;
 			if (error instanceof TeachingRequestError) {
 				conflict = error.status === 409;
 				if (conflict && moduleId && !creationCommand) {
@@ -555,9 +659,10 @@
 				applyRequestErrors(
 					Object.fromEntries(Object.entries(error.fields).map(([path, text]) => [path.replace(/^draft\./, ''), text]))
 				);
-				errorMessage = conflict
-					? 'Une autre version du cours a été enregistrée. Choisissez les valeurs à conserver.'
-					: error.message;
+				if (conflict)
+					errorMessage = 'Une autre version du cours a été enregistrée. Choisissez les valeurs à conserver.';
+				else if (error.status !== 422 || !Object.keys(error.fields).length)
+					errorMessage = courseErrorMessage(updateAttempted ? 'saveModule' : 'createModule', error);
 			} else errorMessage = 'Enregistrement impossible. Vos saisies sont conservées ; réessayez.';
 			if (!background) await focusErrors();
 		} finally {
@@ -593,6 +698,7 @@
 				applySaved(await readSavedModule(id));
 				creationCommand = undefined;
 				status = 'Version actuelle rechargée.';
+				await refreshSavedCourse();
 			} catch {
 				errorTitle = 'Actualisation impossible';
 				errorMessage = 'Actualisation impossible. Vos saisies sont conservées ; réessayez.';
@@ -614,12 +720,13 @@
 		}
 	}
 	async function cancelEditing() {
+		const returnClass = openedClass ?? data.classes.find((item) => item.id === originClassId);
 		try {
 			await goto(
-				openedClass
-					? openedClass.academicYear === currentAcademicYear()
-						? resolve(`/enseignant/classes?classe=${openedClass.id}`)
-						: resolve(`/enseignant/classes/annees?annee=${openedClass.academicYear}`)
+				returnClass
+					? returnClass.academicYear === currentAcademicYear()
+						? resolve(`/enseignant/classes?classe=${returnClass.id}`)
+						: resolve(`/enseignant/classes/annees?annee=${returnClass.academicYear}`)
 					: resolve('/enseignant/modules')
 			);
 		} catch {
@@ -669,12 +776,21 @@
 	const revealFocusedField = async (target: EventTarget | null) => {
 		if (
 			!(target instanceof HTMLElement) ||
-			!target.matches('input, textarea, select') ||
-			!target.closest('#module-form')
+			!target.matches('input, textarea, select, button:focus-visible, summary:focus-visible, a:focus-visible') ||
+			!target.closest('.module-editor') ||
+			saveBar?.contains(target)
 		)
 			return;
 		await tick();
-		if (document.activeElement !== target || !saveBar || getComputedStyle(saveBar).position !== 'sticky') return;
+		if (document.activeElement !== target || !saveBar) return;
+		const sticky = getComputedStyle(saveBar).position === 'sticky';
+		const viewport = window.visualViewport;
+		const field = target.getBoundingClientRect();
+		const header = document.querySelector<HTMLElement>('.teacher-header');
+		const top =
+			(viewport?.offsetTop ?? 0) + (header && getComputedStyle(header).position === 'sticky' ? header.offsetHeight : 0);
+		const edge = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight);
+		const available = sticky ? Math.min(edge, saveBar.getBoundingClientRect().top) : edge;
 		const descriptions = (target.getAttribute('aria-describedby') ?? '')
 			.split(' ')
 			.map((id) => document.getElementById(id))
@@ -683,8 +799,11 @@
 			target.getBoundingClientRect().bottom,
 			...descriptions.map((node) => node.getBoundingClientRect().bottom)
 		);
-		const covered = bottom - saveBar.getBoundingClientRect().top;
-		if (covered > 0) window.scrollBy({ top: covered + 16, behavior: 'instant' });
+		const end = bottom - field.top + 16 <= available - top ? bottom : field.bottom;
+		if (field.top < top || end > available) {
+			const shift = Math.min(field.top - top - 8, Math.max(0, end - available + 8));
+			window.scrollBy({ top: shift, behavior: 'instant' });
+		}
 	};
 </script>
 
@@ -697,7 +816,7 @@
 />
 
 {#snippet moduleName()}
-	<EditorFields id="module-title" label="Nom du module" {form} name="title" required maxlength={200} />
+	<EditorFields id="module-title" label="Nom du cours" {form} name="title" required limit={titleLimit} />
 {/snippet}
 {#snippet optionalInformation(compact: boolean)}
 	<EditorFields
@@ -728,10 +847,10 @@
 		form="module-form"
 		disabled={!canSave || conflict || !online}
 		onpointerdown={retainActionPointer}
-		>{#if pending}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{pending
+		>{#if $submitting}<Spinner data-icon="inline-start" aria-hidden="true" />{/if}{$submitting
 			? 'Enregistrement…'
 			: moduleId
-				? 'Enregistrer le module'
+				? 'Enregistrer le cours'
 				: 'Créer le cours'}</Button
 	>
 {/snippet}
@@ -743,19 +862,29 @@
 				? 'Hors connexion. Vos saisies sont conservées dans cette page.'
 				: conflict
 					? 'Conflit à résoudre.'
-					: pending
-						? 'Enregistrement du cours en cours…'
+					: $submitting
+						? 'Enregistrement…'
 						: saveUnconfirmed
-							? 'Enregistrement non confirmé. Vos saisies sont conservées.'
-							: dirty && validationPending
-								? 'Saisie conservée. Complétez les champs pour enregistrer.'
-								: dirty
-									? creationConfirmed
-										? 'Cours créé. Vos modifications actuelles restent à enregistrer.'
-										: 'Modifications en cours d’enregistrement.'
-									: moduleId
-										? 'Toutes les modifications sont enregistrées.'
-										: 'Le cours sera privé à sa création.'}
+							? errorMessage
+								? ''
+								: 'Enregistrement non confirmé. Vos saisies sont conservées.'
+							: titleLimit.exceeded
+								? completeEditor
+									? 'Raccourcissez le nom du cours dans Informations pour enregistrer.'
+									: ''
+								: !moduleId
+									? dirty
+										? 'Modifications non enregistrées.'
+										: ''
+									: dirty && validationPending
+										? 'Saisie conservée. Complétez les champs pour enregistrer.'
+										: dirty
+											? creationConfirmed
+												? 'Cours créé. Vos modifications actuelles restent à enregistrer.'
+												: 'Modifications à enregistrer.'
+											: pending
+												? 'Actualisation du cours…'
+												: 'Toutes les modifications sont enregistrées.'}
 		</div>
 		<div class="flex flex-wrap items-center gap-3">
 			<Button
@@ -771,9 +900,9 @@
 	</div>
 {/snippet}
 
-<ActionNotice message={status} kind={statusKind} />
+<ActionNotice message={statusKind === 'success' ? status : ''} />
 
-<div class="module-editor page-sections">
+<div class="module-editor page-sections" onfocusin={(event) => revealFocusedField(event.target)}>
 	{#if data.module?.needsReview}<Alert.Root role="region" aria-label="Modifications à relire">
 			<CircleAlertIcon aria-hidden="true" /><Alert.Title>Modifications à relire</Alert.Title>
 			<Alert.Description
@@ -784,31 +913,51 @@
 			>
 		</Alert.Root>{/if}
 	{#snippet moduleHeading()}
-		<div class="module-heading section-header" data-persisted={Boolean(moduleId)}>
+		{@const schoolClass = moduleId ? publication?.context : (openedClass ?? creationClass)}
+		<div class="module-heading section-header">
 			<div class="flex min-w-0 flex-col gap-label">
 				<h1 class="min-w-0 page-title">
 					{moduleId ? $formData.title || initial?.title : 'Créer un cours'}
 				</h1>
 				<p class="min-w-0 text-sm text-muted-foreground">
-					{#if openedClass || creationClass}{@const schoolClass = openedClass ?? creationClass!}
+					{#if schoolClass}
 						{[
-							schoolClass.name,
-							section === 'planning' || schoolClass.academicYear !== currentAcademicYear()
+							'className' in schoolClass ? schoolClass.className : schoolClass.name,
+							section === 'planning' ||
+							publication?.context.archived ||
+							schoolClass.academicYear !== currentAcademicYear()
 								? schoolClass.academicYear
 								: null
 						]
 							.filter(Boolean)
-							.join(' · ')}<span aria-hidden="true"> · </span>
+							.join(' · ')}<span aria-hidden="true">&nbsp;· </span>
 					{/if}
-					{moduleId ? 'Préparation privée' : 'Nouveau cours privé'}
+					<span>{publicationLabel}</span>
 				</p>
-				{#if !moduleId}<p class="text-sm text-muted-foreground">Le nom suffit pour créer le cours.</p>{/if}
+				{#if publication?.continuous}
+					<p class="max-w-prose text-sm text-muted-foreground">
+						La mise à jour automatique concerne le nom, la description, les objectifs, les liens visibles, les
+						consignes, les exercices et corrigés, les documents publiés et le suivi des séances. Si vous rendez visible
+						un lien masqué ou un document en brouillon, elle s’arrête. La classe garde la version approuvée jusqu’à
+						votre validation dans Partage. Les références privées et les documents en brouillon restent confidentiels.
+					</p>
+				{/if}
 			</div>
-			<div class="section-actions">
-				{#if moduleId && data.publishedPath}
+			{#if !moduleId && fullEditor && section === 'information'}
+				<Button
+					type="button"
+					variant="link"
+					class="px-0"
+					disabled={pending}
+					onpointerdown={retainActionPointer}
+					onclick={toggleEditor}>Revenir au formulaire court</Button
+				>
+			{/if}
+			{#if moduleId && publication?.publicPath}
+				<div class="section-actions">
 					<Button
 						variant="outline"
-						href={data.publishedPath as ResolvedPathname}
+						href={publication.publicPath as ResolvedPathname}
 						target="_blank"
 						rel="noopener noreferrer"
 						disabled={pending}
@@ -816,19 +965,18 @@
 						<ExternalLinkIcon data-icon="inline-start" aria-hidden="true" />Voir la page publiée
 						<span class="sr-only"> · nouvel onglet</span>
 					</Button>
-				{/if}
-				{#if completeEditor}{@render saveButton()}{/if}
-			</div>
+				</div>
+			{/if}
 		</div>
 	{/snippet}
 	{#if moduleId}
 		<ModulePageNavigation
 			{moduleId}
-			moduleTitle={$formData.title || initial?.title || 'Module'}
+			moduleTitle={$formData.title || initial?.title || 'Cours'}
 			currentPage="module"
-			classId={openedContext?.classId}
-			contextId={openedContext?.id}
-			academicYear={openedClass?.academicYear}
+			classId={publication?.context.classId ?? openedContext?.classId}
+			contextId={publication?.context.id ?? openedContext?.id}
+			academicYear={publication?.context.academicYear ?? openedClass?.academicYear}
 			returnSection={section}
 			disabled={pending}
 		>
@@ -844,7 +992,7 @@
 			<Alert.Description>{status}</Alert.Description>
 		</Alert.Root>
 	{/if}
-	{#if errorMessage || errorEntries.length > 0}
+	{#if !inlineTitleError && (errorMessage || errorEntries.length > 0)}
 		<Alert.Root
 			variant="destructive"
 			bind:ref={summary}
@@ -863,7 +1011,7 @@
 			>
 			<Alert.Description>
 				<div class="flex flex-col gap-3">
-					{#if errorMessage}<p>{errorMessage}</p>{/if}
+					<p>{errorMessage || 'Vos saisies sont conservées.'}</p>
 					{#if errorEntries.length > 0}
 						<ul class="flex flex-col gap-1">
 							{#each errorEntries as [path, message] (path)}<li>
@@ -930,43 +1078,47 @@
 		class="editor-content"
 		novalidate
 		onsubmit={actionTransport.handleSubmit(save)}
-		onfocusin={(event) => revealFocusedField(event.target)}
+		oninput={revalidateField}
+		onselectionchangecapture={({ target }) => {
+			if (target instanceof HTMLTextAreaElement && target.name === 'description') void revealFocusedField(target);
+		}}
 		aria-busy={pending}
 	>
 		<fieldset disabled={(pending && !automatic) || conflict} class="min-w-0">
 			{#if !completeEditor}
-				<div class="short-creation">
-					<div class="creation-fields flex min-w-0 flex-col gap-6">
-						{@render moduleName()}
-						{@render editorActions()}
-						<details bind:open={optionalOpen} class="group min-w-0">
-							<summary
-								class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-							>
-								<span>Informations facultatives</span>
-								<ChevronDownIcon
-									class="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
-									aria-hidden="true"
-								/>
-							</summary>
-							<Field.FieldGroup class="mt-4 gap-6">{@render optionalInformation(true)}</Field.FieldGroup>
-						</details>
-						<Button
-							type="button"
-							variant="link"
-							class="min-h-11 self-start px-0 whitespace-normal"
-							onclick={openFullEditor}>Ouvrir l’éditeur complet</Button
+				<div class="creation-fields flex min-w-0 flex-col gap-3">
+					{@render moduleName()}
+					<details bind:open={optionalOpen} class="group min-w-0">
+						<summary
+							onpointerdown={retainActionPointer}
+							class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 						>
-					</div>
-					<aside class="creation-guide">
-						<h2>Après la création</h2>
-						<p>Préparez le contenu, associez une classe et définissez les évaluations quand vous en avez besoin.</p>
-						<p>Vous pourrez activer le lien étudiant depuis Partage.</p>
-					</aside>
+							<span>Informations facultatives</span>
+							<ChevronDownIcon
+								class="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+								aria-hidden="true"
+							/>
+						</summary>
+						<Field.FieldGroup class="mt-4 gap-6">{@render optionalInformation(true)}</Field.FieldGroup>
+					</details>
+					<Button
+						type="button"
+						variant="link"
+						class="min-h-11 self-start px-0 whitespace-normal"
+						onpointerdown={retainActionPointer}
+						onclick={toggleEditor}>Ouvrir l’éditeur complet</Button
+					>
+					{@render editorActions()}
 				</div>
 			{:else}
-				<Tabs.Root orientation="vertical" value={section} onValueChange={selectSection} class="module-layout">
-					<ModuleTaskNavigation {section} {sections} onSelect={selectSection} />
+				<Tabs.Root
+					activationMode="manual"
+					orientation="vertical"
+					value={section}
+					onValueChange={selectSection}
+					class="module-layout"
+				>
+					<ModuleTaskNavigation {section} {sections} onSelect={selectSection} {retainActionPointer} />
 					<div class="editor-document">
 						<Tabs.Content value="information" class="min-w-0"
 							><ModuleInformation {moduleId} {moduleName} {optionalInformation} /></Tabs.Content
@@ -982,7 +1134,7 @@
 						<Tabs.Content value="resources" class="min-w-0">
 							<SectionHeader
 								title="Contenu étudiant"
-								description="Quand la diffusion est activée, chaque enregistrement met la page étudiante à jour. Les documents en brouillon restent privés."
+								description="Quand la diffusion automatique est activée, les enregistrements mettent à jour la page étudiante. Rendre visible un lien masqué ou un document en brouillon suspend cette diffusion jusqu’à votre validation dans Partage. Les documents en brouillon restent privés."
 							/>
 							<div class="content-index" role="group" aria-label="Afficher les contenus étudiants">
 								{#each contentPanels as item (item.id)}<Button
@@ -990,6 +1142,7 @@
 										variant={contentPanel === item.id ? 'secondary' : 'ghost'}
 										size="sm"
 										aria-pressed={contentPanel === item.id}
+										onpointerdown={retainActionPointer}
 										onclick={() => selectContent(item.id)}>{item.label}</Button
 									>{/each}
 							</div>
@@ -998,7 +1151,14 @@
 										<LinkEditor {form} student />
 									</div>{/if}
 								{#if contentPanel !== 'reader' && contentPanel !== 'links'}
-									<StudentContentEditor {form} assessments={data.dossierAssessments ?? []} panel={contentPanel} />
+									<StudentContentEditor
+										{form}
+										{pending}
+										{moduleId}
+										continuous={!!publication?.continuous}
+										assessments={data.dossierAssessments ?? []}
+										panel={contentPanel}
+									/>
 								{/if}
 								{#if contentPanel === 'all' || contentPanel === 'reader'}
 									<div id="course-reader-settings" tabindex="-1">
@@ -1023,6 +1183,7 @@
 									classes={data.classes}
 									{persistedIds}
 									{persistedLessonIds}
+									planQuizzes={data.planQuizzes}
 									managedLessons={data.managedLessons}
 								/>
 							</div>
@@ -1035,11 +1196,44 @@
 	{#if completeEditor}{@render editorActions()}{/if}
 </div>
 
+<AlertDialog.Root bind:open={removalOpen}>
+	{#if removal}
+		<AlertDialog.Content
+			onCloseAutoFocus={(event) => {
+				if (!removal) return;
+				event.preventDefault();
+				const target = removal.trigger.isConnected ? removal.trigger : document.getElementById(removal.returnId);
+				removal = null;
+				target?.focus();
+			}}
+		>
+			<AlertDialog.Header>
+				<AlertDialog.Title>{removal.title}</AlertDialog.Title>
+				<AlertDialog.Description>
+					{removal.description}
+					{#if !removal.privateOnly && moduleId}
+						Si la diffusion automatique est activée, la page étudiante sera mise à jour après enregistrement.
+					{/if}
+				</AlertDialog.Description>
+			</AlertDialog.Header>
+			<AlertDialog.Footer>
+				<AlertDialog.Cancel>Annuler</AlertDialog.Cancel>
+				<AlertDialog.Action
+					variant="destructive"
+					disabled={conflict || (pending && !automatic)}
+					onclick={confirmRemoval}
+				>
+					Retirer du cours
+				</AlertDialog.Action>
+			</AlertDialog.Footer>
+		</AlertDialog.Content>
+	{/if}
+</AlertDialog.Root>
+
 <AlertDialog.Root bind:open={confirmOpen}>
 	<AlertDialog.Content class="max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] overflow-y-auto">
 		<AlertDialog.Header>
-			<AlertDialog.Title>{confirmKind === 'reload' ? 'Recharger le module ?' : 'Quitter le module ?'}</AlertDialog.Title
-			>
+			<AlertDialog.Title>{confirmKind === 'reload' ? 'Recharger le cours ?' : 'Quitter le cours ?'}</AlertDialog.Title>
 			<AlertDialog.Description
 				>{confirmKind === 'reload'
 					? 'La version enregistrée remplacera vos saisies actuelles. Les modifications non enregistrées seront perdues.'
@@ -1056,51 +1250,54 @@
 </AlertDialog.Root>
 
 <style>
-	.short-creation {
-		display: grid;
-		gap: 2rem;
-	}
 	.short-save-bar {
 		position: static;
-		align-items: flex-start;
-		gap: 0.75rem;
+		margin-block-start: 0.75rem;
 		border: 0;
-		padding: 0;
+		padding: 0 0 env(safe-area-inset-bottom, 0px);
 		background: transparent;
+		gap: 0.5rem;
 	}
 	.short-save-bar > [role='status'] {
 		order: 1;
 		width: 100%;
 	}
-	.creation-guide {
-		padding-block: 1rem;
-		max-width: 38rem;
-	}
-	.creation-guide h2 {
-		font-size: 1rem;
-		font-weight: 600;
-	}
-	.creation-guide p {
-		margin-top: 1rem;
-		color: var(--muted-foreground);
-		font-size: 0.875rem;
-		line-height: 1.7;
-	}
-	@media (min-width: 64rem) {
-		.short-creation {
-			grid-template-columns: minmax(0, 1.5fr) minmax(14rem, 1fr);
-			gap: 3rem;
-			align-items: start;
+	@media (max-width: 48rem), (any-pointer: coarse) {
+		.short-save-bar > div:last-child {
+			width: 100%;
+		}
+		.short-save-bar :global(button[type='submit']) {
+			flex: 1;
+			min-height: 3.125rem;
 		}
 	}
-
-	.module-heading {
-		padding-block-end: 1.5rem;
-		border-block-end: 1px solid var(--border);
+	@media (max-width: 37rem) and (min-height: 36rem) {
+		.creation-fields:not(:has(details[open])) {
+			min-height: min(27rem, calc(100dvh - 15rem));
+		}
+		.short-save-bar {
+			margin-block-start: auto;
+		}
 	}
-	.module-heading[data-persisted='true'] {
-		padding-block-end: 0;
-		border-block-end: 0;
+	@media (max-height: 32rem) and (min-width: 34rem) {
+		.creation-fields:not(:has(details[open])) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) min(39%, 15rem);
+			align-items: start;
+		}
+		.creation-fields:not(:has(details[open])) > details {
+			grid-row: 2;
+		}
+		.short-save-bar {
+			margin: 0;
+			grid-column: 2;
+			grid-row: 1/4;
+			padding-block-start: 1.75rem;
+		}
+		.short-save-bar > div:last-child {
+			flex-direction: column;
+			align-items: stretch;
+		}
 	}
 	.editor-content {
 		min-width: 0;
@@ -1116,12 +1313,15 @@
 	}
 	@media (min-width: 64rem) {
 		.module-editor :global(.module-layout) {
-			grid-template-columns: clamp(12rem, 19%, 17rem) minmax(0, 1fr);
-			gap: clamp(1.75rem, 4vw, 5.75rem);
+			grid-template-columns: clamp(12.5rem, 21%, 16rem) minmax(0, 1fr);
+			gap: clamp(1.25rem, 2vw, 2.25rem);
 			align-items: start;
 		}
 	}
 
+	.module-heading .section-actions {
+		margin-inline-start: 0;
+	}
 	.editor-document,
 	.creation-fields {
 		min-width: 0;
@@ -1129,7 +1329,7 @@
 		max-width: 62rem;
 	}
 	.editor-document :global(.section-header > .min-w-0 > .section-title) {
-		font: 565 clamp(1.8rem, 2.6vw, 2.9rem)/1.12 var(--font-display, var(--font-ui));
+		font: 630 clamp(1.45rem, 2.1vw, 2.05rem)/1.12 var(--font-display, var(--font-ui));
 		letter-spacing: -0.02em;
 	}
 
@@ -1139,8 +1339,6 @@
 		gap: 0.22rem;
 		flex-wrap: wrap;
 		margin-top: 1rem;
-		border-bottom: 1px solid var(--border);
-		padding-bottom: 0.5rem;
 	}
 	.content-index :global(button) {
 		min-height: 44px;
@@ -1152,19 +1350,7 @@
 		margin-top: 1.35rem;
 	}
 
-	.creation-guide {
-		border-top: 1px solid var(--border);
-	}
-	.creation-guide h2 {
-		font: 500 1.6rem/1.1 var(--font-display, var(--font-ui));
-	}
 	.creation-fields {
-		max-width: 49rem;
-	}
-	@media (min-width: 64rem) {
-		.short-creation {
-			grid-template-columns: minmax(0, 2fr) minmax(13rem, 0.75fr);
-			gap: clamp(2rem, 7vw, 7.5rem);
-		}
+		max-width: 42rem;
 	}
 </style>

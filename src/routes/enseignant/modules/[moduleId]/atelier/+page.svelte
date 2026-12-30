@@ -1,6 +1,7 @@
 <script lang="ts">
+	import XIcon from '@lucide/svelte/icons/x';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -22,10 +23,15 @@
 	import FileText from '@lucide/svelte/icons/file-text';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import { gradingSelectionQuery } from '#lib/domain/grading-selection.js';
-	import { normalizeSearch } from '#lib/teaching/workspace-search.js';
+	import { localSearch } from '#lib/teaching/workspace-search.js';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 	let { data }: PageProps = $props();
 	let query = $state('');
+	let searchInput = $state<HTMLInputElement | null>(null);
+	snapshot({
+		capture: () => query,
+		restore: (value) => (query = value)
+	});
 	let ready = $state(false);
 	onMount(() => {
 		ready = true;
@@ -106,10 +112,19 @@
 			icon: LinkIcon
 		}))
 	]);
-	const selected = $derived(
-		catalogue.filter((item) => normalizeSearch(item.title + ' ' + item.kind).includes(normalizeSearch(query.trim())))
-	);
-	const lesson = $derived(page.url.searchParams.get('seance'));
+	const matches = $derived(localSearch(query));
+	const selected = $derived(catalogue.filter((item) => matches(item.title + ' ' + item.kind)));
+	const lesson = $derived(data.lesson?.id);
+	const associated = $derived.by(() => {
+		const current = data.lesson;
+		if (!current) return [];
+		return catalogue.filter(
+			(row) =>
+				(row.group === 'exercices' && current.exerciseIds.includes(row.id)) ||
+				(row.kind === 'Support et ressource' && current.resourceIds.includes(row.id)) ||
+				(row.kind === 'Quiz préparé' && current.quizIds.includes(row.id))
+		);
+	});
 	const categories = [
 		{
 			id: 'presentation',
@@ -167,7 +182,13 @@
 	const preparedQuizzes = $derived(catalogue.filter((item) => item.kind === 'Quiz préparé'));
 	const quizAssessments = $derived(data.evaluations.filter((item) => item.kind === 'quiz'));
 	const queryActive = $derived(Boolean(query.trim()));
-	const displayed = $derived(queryActive ? selected : active.id === 'supports' ? resources : exerciseRows);
+	const displayed = $derived(
+		queryActive
+			? selected
+			: active.id === 'supports'
+				? resources.filter((row) => !associated.includes(row))
+				: exerciseRows
+	);
 </script>
 
 <PageHead title={data.module.title + ' · Atelier'} description="Préparer, partager et évaluer ce cours." />
@@ -192,7 +213,12 @@
 					</p>
 				</div>
 			</div>
-			<Button variant="outline" href={section('resources', undefined, 'links')}>Préparer le contenu</Button>
+			<div class="workshop-actions flex flex-wrap gap-2">
+				{#if lesson}<Button href={section('planning', lesson + '-title')}
+						>Consulter la séance sélectionnée<ArrowUpRight data-icon="inline-end" /></Button
+					>{/if}
+				<Button variant="outline" href={section('resources', undefined, 'links')}>Préparer le contenu</Button>
+			</div>
 		</header>
 	</ModulePageNavigation>
 	<div class="course-layout">
@@ -237,36 +263,62 @@
 						type="search"
 						disabled={!ready}
 						placeholder="Rechercher un contenu…"
+						bind:ref={searchInput}
 						bind:value={query}
 					/></label
 				>
+				{#if queryActive}
+					<Button
+						variant="ghost"
+						size="icon"
+						aria-label="Effacer la recherche"
+						onclick={() => {
+							query = '';
+							searchInput?.focus();
+						}}><XIcon aria-hidden="true" /></Button
+					>
+				{/if}
+				<p class="sr-only" role="status">
+					{#if queryActive && displayed.length}{displayed.length} résultat{displayed.length > 1 ? 's' : ''}{/if}
+				</p>
 			</div>
 			<section aria-labelledby="workshop-detail" class="active-page">
 				<div class="page-heading">
 					<h2 id="workshop-detail">{queryActive ? 'Résultats de recherche' : active.label}</h2>
-					{#if !queryActive}<Button variant="link" href={editHref}
+					{#if !queryActive}<Button variant="link" class="min-h-11 px-0" href={editHref}
 							>{active.action}<ArrowUpRight aria-hidden="true" data-icon="inline-end" /></Button
 						>{/if}
 				</div>
 				{#if queryActive || active.id === 'supports' || active.id === 'exercices'}
-					{#if displayed.length}{@render rows(displayed)}{:else}<p class="empty-note" role="status">
+					{#if active.id === 'supports' && !queryActive && associated.length && data.lesson}
+						<h3>{data.lesson.title}</h3>
+						{@render rows(associated, true)}
+						{#if displayed.length}<h3 class="mt-6">Autres supports du cours</h3>{/if}
+					{/if}
+					{#if displayed.length}{@render rows(
+							displayed
+						)}{:else if queryActive || active.id !== 'supports' || !associated.length}<p
+							class="empty-note"
+							role="status"
+						>
 							{queryActive
 								? 'Aucun contenu ne correspond à cette recherche.'
 								: active.id === 'supports'
-									? 'Aucun support ni ressource dans ce cours.'
-									: 'Aucun exercice préparé pour ce cours.'}
-						</p>{/if}
+									? 'Aucun support ni ressource.'
+									: 'Aucun exercice préparé.'}
+						</p>
+					{/if}
 				{:else if active.id === 'presentation'}
 					{#if data.module.description}<p class="course-intro">{data.module.description}</p>{/if}
 					{#if data.module.objectives.length}<h3>Objectifs</h3>
 						<ul class="outline-objectives">
 							{#each data.module.objectives as objective, index (index)}<li>{objective}</li>{/each}
 						</ul>{:else if !data.module.description}<p class="empty-note">
-							La présentation et les objectifs du cours sont à compléter.
+							Présentation et objectifs à compléter.
 						</p>{/if}
 					{#if resources.length}<div class="sample-heading">
 							<h3>Supports et ressources</h3>
-							{#if resources.length > 3}<Button variant="link" href={categoryHref('supports')}
+							{#if resources.length > 3}<Button variant="link" class="min-h-11 px-0" href={categoryHref('supports')}
 									>Tout voir ({resources.length})</Button
 								>{/if}
 						</div>
@@ -295,12 +347,12 @@
 						</ul>
 					{:else if !data.module.sourcePath}<p class="empty-note">Aucune référence privée enregistrée.</p>{/if}
 				{:else if active.id === 'consignes'}
-					{#if data.module.instructions}<h3>Consignes du module</h3>
+					{#if data.module.instructions}<h3>Consignes générales</h3>
 						<p class="note-preview">{data.module.instructions}</p>{/if}
 					{#if data.module.projectInstructions}<h3>Consignes du projet</h3>
 						<p class="note-preview">{data.module.projectInstructions}</p>{/if}
 					{#if !data.module.instructions && !data.module.projectInstructions}<p class="empty-note">
-							Aucune consigne générale ni consigne de projet renseignée.
+							Aucune consigne renseignée.
 						</p>{/if}
 				{:else if active.id === 'quiz'}
 					{#if preparedQuizzes.length}{@render rows(preparedQuizzes)}{:else}<p class="empty-note">
@@ -325,16 +377,15 @@
 						: resolve(`/enseignant/classes/annees?annee=${data.context.academicYear}`)}
 					>{data.context.className}<ArrowUpRight aria-hidden="true" /></a
 				>{/if}
-			<a class="detail-action" href={section('planning', lesson ? lesson + '-title' : undefined)}
-				>{lesson
-					? 'Consulter la séance sélectionnée'
-					: data.context
-						? 'Voir le planning'
-						: 'Associer une classe'}<ArrowUpRight aria-hidden="true" /></a
+			<a class="detail-action" href={section('planning')}
+				>{data.context ? 'Voir le planning' : 'Associer une classe'}<ArrowUpRight aria-hidden="true" /></a
 			>
 		</section>
 		<section>
 			<h2 class="panel-title">Évaluations et suivi</h2>
+			<a class="detail-action" href={section('resources', 'course-dossiers', 'instructions')}
+				>Dossiers à remettre<ArrowUpRight aria-hidden="true" /></a
+			>
 			<a
 				class="detail-action"
 				href={resolve(`/enseignant/modules/[moduleId]/quiz?${scope}`, { moduleId: data.module.id })}
@@ -359,7 +410,7 @@
 					class="detail-action"
 					href={resolve(data.publishedPath.slice(1) as `modules/${string}`)}
 					>Lire la page étudiante<ArrowUpRight aria-hidden="true" /></a
-				><CopyLink href={resolve(data.publishedPath.slice(1) as `modules/${string}`)} label="Copier le lien étudiant" />
+				><CopyLink href={resolve(data.publishedPath.slice(1) as `modules/${string}`)} label="Copier le lien du cours" />
 			{:else}<a
 					class="detail-action"
 					href={resolve(`/enseignant/modules/[moduleId]/publication?${scope}`, { moduleId: data.module.id })}
@@ -369,13 +420,24 @@
 	</div>
 </div>
 
-{#snippet rows(items: typeof catalogue)}
+{#snippet rows(items: typeof catalogue, forLesson = false)}
 	<ul class="course-rows">
-		{#each items as item (item.kind + item.id)}<li>
-				<a href={item.href}
-					><item.icon aria-hidden="true" /><span><strong>{item.title}</strong><small>{item.kind}</small></span
-					><ArrowUpRight aria-hidden="true" /></a
-				>
+		{#each items as item (item.kind + item.id)}
+			{@const external = forLesson && 'url' in item && typeof item.url === 'string' ? item.url : undefined}
+			{#snippet label()}
+				<item.icon aria-hidden="true" /><span
+					><strong>{item.title}</strong>{#if external}<small>Ouvrir dans un nouvel onglet</small
+						>{:else if queryActive || (item.kind !== 'Support et ressource' && item.kind !== 'Exercice')}<small
+							>{item.kind}</small
+						>{/if}</span
+				><ArrowUpRight aria-hidden="true" />
+			{/snippet}
+			<li>
+				{#if external}
+					<a href={external} target="_blank" rel="external noopener noreferrer">{@render label()}</a>
+				{:else}
+					<a href={item.href}>{@render label()}</a>
+				{/if}
 			</li>{/each}
 	</ul>
 {/snippet}
@@ -413,18 +475,16 @@
 	}
 	.course-layout {
 		display: grid;
-		grid-template-columns: clamp(12rem, 19%, 17rem) minmax(0, 1fr);
+		grid-template-columns: clamp(12.5rem, 21%, 16rem) minmax(0, 1fr);
 		align-items: start;
-		gap: clamp(1.75rem, 4vw, 4rem);
+		gap: clamp(1.25rem, 2vw, 2.25rem);
 	}
 	.workshop-index {
 		position: sticky;
 		top: 5rem;
 		align-self: start;
-		padding: 0.8rem;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-container);
+		max-height: calc(100dvh - 6rem);
+		overflow-y: auto;
 	}
 	.workshop-index h2,
 	.course-aside h2 {
@@ -433,7 +493,7 @@
 		margin-bottom: 0.75rem;
 	}
 	.workshop-index h2 {
-		padding: 0.2rem 0.6rem;
+		padding-block: 0.2rem;
 	}
 	.category-index {
 		display: grid;
@@ -450,11 +510,13 @@
 		line-height: 1.35;
 		color: var(--muted-foreground);
 	}
-	.category-index a:is([aria-current], :hover, :focus-visible) {
+	.category-index a:is(:hover, :focus-visible) {
 		background: var(--muted);
 		color: var(--foreground);
 	}
-	.category-index [aria-current] {
+	.category-index a[aria-current] {
+		background: var(--accent);
+		color: var(--accent-foreground);
 		font-weight: 650;
 	}
 	.category-index :global(svg),
@@ -482,18 +544,24 @@
 		display: none;
 	}
 	.workshop-toolbar {
-		display: flex;
-		justify-content: flex-end;
-		margin-bottom: 1.45rem;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		max-width: 32rem;
+		gap: 0.25rem;
+		margin-bottom: 1rem;
 	}
 	.workshop-search {
 		position: relative;
 		display: block;
-		width: min(100%, 28rem);
+		width: 100%;
 	}
 	.workshop-search :global(input) {
 		padding-inline-start: 2.5rem;
 		width: 100%;
+	}
+	.workshop-search :global(input::-webkit-search-cancel-button) {
+		appearance: none;
 	}
 	.workshop-search :global(svg) {
 		position: absolute;
@@ -537,6 +605,7 @@
 	}
 	.sample-heading {
 		margin-top: 1.55rem;
+		align-items: center;
 	}
 	.sample-heading h3 {
 		margin-top: 0;
@@ -553,15 +622,10 @@
 		overflow-wrap: anywhere;
 	}
 	.course-rows {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-		gap: 0.5rem;
+		border-top: 1px solid var(--border);
 	}
-	.course-rows li {
-		min-width: 0;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-container);
+	.course-rows li + li {
+		border-top: 1px solid var(--border);
 	}
 	.course-rows li:has(a:is(:hover, :focus-visible)) {
 		background: var(--muted);
@@ -574,23 +638,19 @@
 	}
 	.course-rows a {
 		gap: 0.7rem;
-		height: 100%;
-		padding: 0.8rem 0.85rem;
-		border-radius: inherit;
+		padding: 0.8rem 0.25rem;
 	}
 	.course-rows a > span {
-		display: grid;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
 		flex: 1;
-		align-content: center;
 		min-width: 0;
-		gap: 0.12rem;
+		gap: 0.12rem 1rem;
 	}
 	.course-rows a > :global(svg:first-child) {
-		box-sizing: content-box;
-		padding: 0.6rem;
 		color: var(--primary);
-		background: var(--accent);
-		border-radius: var(--radius-control);
 	}
 	.course-rows a > :global(svg:last-child) {
 		width: 0.8rem;
@@ -610,9 +670,9 @@
 	.quiz-lines li {
 		padding: 0.75rem 0;
 	}
-	.quiz-lines li,
-	.detail-action {
-		border-bottom: 1px solid var(--border);
+	.quiz-lines li + li,
+	.detail-action + .detail-action {
+		border-top: 1px solid var(--border);
 	}
 	.course-aside {
 		display: grid;
@@ -626,6 +686,18 @@
 		gap: 0.6rem;
 		font-size: 0.86rem;
 	}
+	@media (max-width: 39.99rem) {
+		.workshop-actions,
+		.workshop-actions :global([data-slot='button']),
+		.course-aside :global([data-copy]) {
+			width: 100%;
+		}
+		.page-heading :global(a) {
+			flex-grow: 1;
+			justify-content: start;
+			text-align: start;
+		}
+	}
 	@media (max-width: 50rem) {
 		.course-layout {
 			grid-template-columns: 1fr;
@@ -633,9 +705,8 @@
 		}
 		.workshop-index {
 			position: static;
-			padding: 0;
-			border: 0;
-			background: transparent;
+			max-height: none;
+			overflow: visible;
 		}
 		.workshop-index h2 {
 			padding: 0;
@@ -648,11 +719,10 @@
 			display: block;
 		}
 		.workshop-toolbar {
-			justify-content: start;
-			margin-bottom: 1.1rem;
+			margin-bottom: 0.75rem;
 		}
-		.workshop-search {
-			width: 100%;
+		.workshop-toolbar {
+			max-width: none;
 		}
 		.course-aside {
 			grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));

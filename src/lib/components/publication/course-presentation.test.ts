@@ -159,6 +159,9 @@ describe('published course supports', () => {
 			pageCourseSupports(supports, { query: '  EQUIPE  ', scope: 'all', page: 1 }).items.map((item) => item.id)
 		).toEqual(['A1', 'A2', 'A30']);
 		expect(
+			pageCourseSupports(supports, { query: '2 equipe atelier', scope: 'S1', page: 1 }).items.map((item) => item.id)
+		).toEqual(['A2']);
+		expect(
 			pageCourseSupports(supports, { query: 'equipe', scope: 'S2', page: 1 }).items.map((item) => item.id)
 		).toEqual(['A30']);
 		expect(

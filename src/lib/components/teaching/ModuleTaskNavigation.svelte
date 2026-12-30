@@ -5,11 +5,13 @@
 	let {
 		section,
 		sections,
-		onSelect
+		onSelect,
+		retainActionPointer
 	}: {
 		section: string;
 		sections: { value: string; label: string }[];
 		onSelect: (value: string) => Promise<void>;
+		retainActionPointer: (event: PointerEvent) => void;
 	} = $props();
 	const descriptions: Record<string, string> = {
 		information: 'Identité et objectifs',
@@ -22,9 +24,13 @@
 <div class="task-navigation">
 	<div class="desktop-sections">
 		<h2>Préparation</h2>
-		<Tabs.List aria-label="Sections du module" class="w-full gap-1">
+		<Tabs.List aria-label="Sections du cours" class="w-full gap-1">
 			{#each sections as item (item.value)}
-				<Tabs.Trigger value={item.value} class="min-h-16 w-full whitespace-normal text-foreground">
+				<Tabs.Trigger
+					value={item.value}
+					onpointerdown={retainActionPointer}
+					class="min-h-16 w-full whitespace-normal text-foreground"
+				>
 					<span class="task-label">{item.label}<span>{descriptions[item.value]}</span></span>
 				</Tabs.Trigger>
 			{/each}
@@ -33,7 +39,7 @@
 	<div class="mobile-sections">
 		<Field.FieldGroup>
 			<Field.Field>
-				<Field.FieldLabel for="module-section">Section du module</Field.FieldLabel>
+				<Field.FieldLabel for="module-section">Section du cours</Field.FieldLabel>
 				<NativeSelect.Root
 					id="module-section"
 					value={section}
@@ -61,9 +67,12 @@
 		text-align: left;
 	}
 	.task-label > span {
-		font-size: 0.77rem;
+		font-size: 0.8rem;
 		font-weight: 400;
 		color: var(--muted-foreground);
+	}
+	:global([data-state='active']) .task-label > span {
+		color: inherit;
 	}
 	@media (min-width: 64rem) {
 		.task-navigation {
@@ -106,7 +115,8 @@
 		}
 		.desktop-sections :global([data-slot='tabs-trigger'][data-state='active']),
 		.desktop-sections :global([data-slot='tabs-trigger'][data-active]) {
-			background: var(--muted);
+			background: var(--accent);
+			color: var(--accent-foreground);
 			font-weight: 650;
 		}
 		.desktop-sections :global([data-slot='tabs-trigger']:hover) {

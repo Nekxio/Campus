@@ -100,7 +100,7 @@ export const teachingContexts = sqliteTable(
 		className: text('class_name').notNull(),
 		academicYear: text('academic_year').notNull(),
 		preparation: text('preparation', { mode: 'json' })
-			.$type<Preparation>()
+			.$type<Preparation & { lessonSteps?: Record<string, string> }>()
 			.notNull()
 			.$defaultFn(() => ({ framing: '', nextSteps: '', sourceLinks: [] })),
 		archivedAt: timestamp('archived_at'),

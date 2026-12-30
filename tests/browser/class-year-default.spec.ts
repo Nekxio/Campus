@@ -74,6 +74,13 @@ test('daily class choices omit other years and creation uses the server year whi
 		expect(record.name).toBe('Classe fictive année automatique');
 		await expect(selector.locator(`option[value="${created.id}"]`)).toHaveText('Classe fictive année automatique');
 		await page.screenshot({ path: info.outputPath('current-year-class.png'), fullPage: true });
+		const otherClass = page.getByRole('link', { name: 'B2 Demo', exact: true });
+		const newTab = page.context().waitForEvent('page');
+		await otherClass.click({ modifiers: ['ControlOrMeta'] });
+		const tab = await newTab;
+		await expect(tab).toHaveURL(app.origin + '/enseignant/classes?classe=' + app.ids.currentClass);
+		await expect(selector).toHaveValue(created.id);
+		await tab.close();
 	} finally {
 		client.close();
 	}

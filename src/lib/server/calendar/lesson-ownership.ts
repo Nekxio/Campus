@@ -3,9 +3,14 @@ import { eq } from 'drizzle-orm';
 import { calendarLessons, lessons, teachingContexts } from '../db/schema.js';
 import type { CalendarStore } from './state.js';
 import type { ModuleDraft } from '../../teaching/types.js';
-export const guardManagedLessons = async (db: CalendarStore, context: ModuleDraft['contexts'][number]) => {
+export const guardManagedLessons = async (
+	db: CalendarStore,
+	context: ModuleDraft['contexts'][number],
+	changedSteps: ReadonlySet<string>
+) => {
 	const managed = await db
 		.select({
+			status: calendarLessons.status,
 			lesson: {
 				id: lessons.id,
 				title: lessons.title,
@@ -16,7 +21,9 @@ export const guardManagedLessons = async (db: CalendarStore, context: ModuleDraf
 		.from(calendarLessons)
 		.innerJoin(lessons, eq(lessons.id, calendarLessons.lessonId))
 		.where(eq(lessons.contextId, context.id));
-	for (const { lesson } of managed) {
+	for (const { lesson, status } of managed) {
+		if (changedSteps.has(lesson.id) && status !== 'active')
+			error(409, 'Le statut de cette séance ne permet pas de lui associer une progression.');
 		const incoming = context.lessons.find((v) => v.id === lesson.id);
 		if (
 			!incoming ||

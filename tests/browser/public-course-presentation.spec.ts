@@ -189,9 +189,7 @@ async function publish(page: Page, app: BrowserFixture, moduleId: string, contex
 	expect(saved.status()).toBe(200);
 	const receipt = publicationReceiptSchema.parse(await readFormActionReceipt(saved));
 	expect(receipt.contextId).toBe(contextId);
-	await expect(page.locator('.publication-state')).toContainText(
-		'Les contenus destinés aux étudiants sont actualisés à chaque enregistrement.'
-	);
+	await expect(page.locator('.publication-state')).toContainText('Chaque enregistrement actualise la page étudiante.');
 	return receipt.publicPath;
 }
 
@@ -233,7 +231,7 @@ async function reviewNavigation(page: Page, width: number, hasObjectives = true)
 	}
 	for (const section of sections)
 		await expect(navigation.getByRole('link').filter({ hasText: section.label })).toHaveCount(1);
-	await expect(navigation.getByRole('link').filter({ hasText: 'Objectifs du module' })).toHaveCount(
+	await expect(navigation.getByRole('link').filter({ hasText: 'Objectifs du cours' })).toHaveCount(
 		hasObjectives ? 1 : 0
 	);
 	await expect(navigation.getByRole('link')).toHaveCount(sections.length + Number(hasObjectives));
@@ -274,7 +272,7 @@ async function selectPublic(page: Page, contextId: string, section: Section, has
 		for (const required of sections)
 			await expect(navigation.getByRole('button', { name: required.label, exact: true })).toHaveCount(1);
 		await expect(navigation.getByRole('button', { name: 'Quiz', exact: true })).toHaveCount(1);
-		await expect(navigation.getByRole('button', { name: 'Objectifs du module', exact: true })).toHaveCount(
+		await expect(navigation.getByRole('button', { name: 'Objectifs du cours', exact: true })).toHaveCount(
 			hasObjectives ? 1 : 0
 		);
 		await expect(navigation.getByRole('button')).toHaveCount(sections.length + 1 + Number(hasObjectives));
@@ -289,11 +287,11 @@ async function selectPublic(page: Page, contextId: string, section: Section, has
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		return target;
 	}
-	const tabs = page.getByRole('tablist', { name: 'Contenu du module', exact: true });
+	const tabs = page.getByRole('tablist', { name: 'Contenu du cours', exact: true });
 	for (const required of sections)
 		await expect(tabs.getByRole('tab', { name: required.label, exact: true })).toHaveCount(1);
 	await expect(tabs.getByRole('tab', { name: 'Quiz', exact: true })).toHaveCount(1);
-	await expect(tabs.getByRole('tab', { name: 'Objectifs du module', exact: true })).toHaveCount(hasObjectives ? 1 : 0);
+	await expect(tabs.getByRole('tab', { name: 'Objectifs du cours', exact: true })).toHaveCount(hasObjectives ? 1 : 0);
 	await expect(tabs.getByRole('tab')).toHaveCount(sections.length + 1 + Number(hasObjectives));
 	const tab = tabs.getByRole('tab', { name: section.label, exact: true });
 	const readAria = () =>
@@ -394,7 +392,7 @@ const verifyCodeCopy = async (region: Locator, expected: string, exerciseFailure
 			});
 		});
 		await copy.click();
-		await expect(block.getByRole('status')).toContainText('Copie impossible');
+		await expect(block.getByRole('alert')).toContainText('Copie impossible');
 		await expect(region).toBeFocused();
 		expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(expected);
 		await block.screenshot({ path: test.info().outputPath('code-copy-failure.png') });
@@ -412,7 +410,7 @@ const verifyCodeCopy = async (region: Locator, expected: string, exerciseFailure
 	await copy.focus();
 	await page.keyboard.press('Enter');
 	await expect.poll(() => page.evaluate(() => document.body.dataset.copiedCode)).toBe(expected);
-	await expect(block.getByRole('status')).toHaveText('Le code a été copié.');
+	await expect(block.getByRole('status')).toHaveText('Code copié');
 	await expect(copy).toBeFocused();
 	await expect(copy).toHaveAccessibleName('Copier le code');
 	await expect(block.getByRole('status')).toBeEmpty();
@@ -754,12 +752,22 @@ for (const removed of ['grouped resource', 'linked dossier'] as const) {
 			exact: true
 		});
 		await expect(remove).toBeVisible();
+		const dialog = page.getByRole('alertdialog');
 		await expect(async () => {
-			if (await remove.isVisible()) await remove.click();
-			await expect(remove).toHaveCount(0, { timeout: 1000 });
+			if (!(await dialog.isVisible())) await remove.click();
+			await expect(dialog).toBeVisible({ timeout: 1000 });
 		}).toPass({ timeout: 20000 });
-		await page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first().click();
-		await expect(page.getByText('Module enregistré.', { exact: true })).toBeVisible();
+		await expect(dialog).toContainText(removeResource ? 'groupes de ressources' : 'L’évaluation sera conservée');
+		await page.keyboard.press('Escape');
+		await expect(remove).toBeFocused();
+		await remove.press('Enter');
+		await dialog.getByRole('button', { name: 'Retirer du cours' }).click();
+		await expect(remove).toHaveCount(0);
+		await expect(page.locator(removeResource ? '#add-resource' : '#course-dossiers')).toBeFocused();
+		await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
+		await expect(page.locator('.editor-save-bar [role="status"]')).toHaveText(
+			'Toutes les modifications sont enregistrées.'
+		);
 
 		const saved = moduleDetailSchema.parse(await (await page.request.get(endpoint)).json());
 		const expectedResourceIds = removeResource ? [retainedResourceId] : resourceIds;
@@ -776,6 +784,40 @@ for (const removed of ['grouped resource', 'linked dossier'] as const) {
 		});
 	});
 }
+
+test('reference document sections wrap long text and preserve the exact Markdown', async ({ app, page }) => {
+	await activate(page, app);
+	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}?section=resources&contenu=documents`);
+	const title = page.getByLabel('Titre du document', { exact: true }).last();
+	const addDocument = page.getByRole('button', { name: 'Ajouter un document de référence' });
+	await addDocument.click();
+	await expect(title).toBeFocused();
+	const cancel = page.getByRole('button', { name: 'Annuler l’ajout du document' });
+	await cancel.click();
+	await expect(addDocument).toBeFocused();
+	await expect(title).toHaveCount(0);
+	await addDocument.press('Enter');
+	await title.fill('Support fictif');
+	await expect(cancel).toHaveCount(0);
+	const section = page
+		.getByRole('group', { name: 'Support fictif', exact: true })
+		.getByLabel('Section 1', { exact: true });
+	const markdown = '## Référence\n\n[Support](https://example.test/support/'.padEnd(462, 'W') + ')';
+	for (const text of ['W'.repeat(200), 'W'.repeat(2000), markdown]) {
+		await section.fill(text);
+		for (const width of [320, 390, 768, 1440]) {
+			await page.setViewportSize({ width, height: 844 });
+			await expect(section).toHaveValue(text);
+			expect(await section.evaluate((field) => field.scrollWidth - field.clientWidth)).toBe(0);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+		}
+	}
+	await expect(page.getByText('Toutes les modifications sont enregistrées.', { exact: true })).toBeVisible();
+	await page.reload();
+	await expect(section).toHaveValue(markdown);
+	await page.getByRole('button', { name: 'Ajouter une section', exact: true }).click();
+	await expect(page.getByLabel('Section 2', { exact: true })).toBeFocused();
+});
 
 test('a teacher links a dossier and a workshop to their files and the published views preserve the choices', async ({
 	app,
@@ -802,6 +844,7 @@ test('a teacher links a dossier and a workshop to their files and the published 
 	await assessmentChoice.selectOption(assessments[0].id);
 	await expect(page.getByRole('button', { name: 'Ajouter le dossier', exact: true })).toBeEnabled();
 	await page.getByRole('button', { name: 'Ajouter le dossier', exact: true }).click();
+	await expect(page.getByLabel(/^Consignes du dossier/)).toBeFocused();
 	await page.getByLabel(/^Consignes du dossier/).fill('## Pièces à remettre\n\nDéposez le **document final**.');
 	const dossier = page.getByRole('group', { name: assessments[0].title, exact: true });
 	await dossier.getByRole('checkbox', { name: 'Consigne du projet · démo' }).check();
@@ -813,13 +856,15 @@ test('a teacher links a dossier and a workshop to their files and the published 
 		.getByRole('group', { name: 'Exercice non noté 2', exact: true })
 		.getByLabel('Semestre de l’atelier')
 		.selectOption('S1');
-	const save = page.getByRole('button', { name: 'Enregistrer le module', exact: true }).first();
+	const save = page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first();
 	const saved = page.waitForResponse(
 		(response) => response.url() === modulePath + '?/saveModule' && response.request().method() === 'POST'
 	);
 	await save.click();
 	expect((await saved).status()).toBe(200);
-	await expect(page.getByText('Module enregistré.', { exact: true })).toBeVisible();
+	await expect(page.locator('.editor-save-bar [role="status"]')).toHaveText(
+		'Toutes les modifications sont enregistrées.'
+	);
 	const projectDate = new Date('2026-10-26T12:00:00Z');
 	await page.clock.setFixedTime(projectDate);
 	await page.goto(modulePath + '/publication?contexte=' + contextId);
@@ -1225,7 +1270,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 		`${app.origin}/enseignant/modules/${app.ids.secondModule}/publication?contexte=${app.ids.secondContext}`
 	);
 	await expect(page.locator('.publication-state')).toContainText(
-		'Ce module n’a pas encore de page publique pour cette classe.'
+		'Ce cours n’a pas encore de page publique pour cette classe.'
 	);
 	expect((await request.get(`${app.origin}/modules/${app.ids.secondContext}`)).status()).toBe(404);
 	const width = page.viewportSize()!.width;
@@ -1245,7 +1290,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	}
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.currentContext}`);
 	await expect(page.locator('.publication-state')).toContainText(
-		'Ce module n’a pas encore de page publique pour cette classe.'
+		'Ce cours n’a pas encore de page publique pour cette classe.'
 	);
 	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	expect((await request.get(`${app.origin}/modules/${app.ids.currentContext}`)).status()).toBe(404);

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -11,15 +11,19 @@
 	import * as Form from '#lib/components/ui/form/index.js';
 	import type { ClassSummary, EditorData } from '#lib/teaching/types.js';
 	import type { ModuleEditorInput } from './module-editor-input.js';
+	import { getCourseRemoval } from './course-removal.js';
+	import ProgressionEditor from './ProgressionEditor.svelte';
 	import EditorFields from './EditorFields.svelte';
 	import { currentAcademicYear } from '#lib/domain/academic-year.js';
 
+	const requestRemoval = getCourseRemoval();
 	let {
 		form,
 		classes,
 		persistedIds,
 		persistedLessonIds,
 		disabled = false,
+		planQuizzes = [],
 		managedLessons = []
 	}: {
 		form: SuperForm<ModuleEditorInput, string>;
@@ -27,6 +31,7 @@
 		persistedIds: string[];
 		persistedLessonIds: string[];
 		disabled?: boolean;
+		planQuizzes?: EditorData['planQuizzes'];
 		managedLessons?: EditorData['managedLessons'];
 	} = $props();
 	// The keyed editor owns one stable Superform instance for its lifetime.
@@ -49,7 +54,7 @@
 		$formData.contexts.map((context) => ({
 			id: context.id,
 			classId: context.classId,
-			lessons: context.lessons.map(({ id, title }) => ({ id, title }))
+			lessons: context.lessons.map(({ id, title, stepId }) => ({ id, title, stepId }))
 		}))
 	);
 	const availableClasses = $derived(
@@ -62,23 +67,29 @@
 			label: item.name
 		}))
 	]);
-	function addClass() {
+	async function addClass() {
 		if (!availableClasses.some((item) => item.id === $formData.addClassId) || $formData.contexts.length >= 1) return;
+		const id = crypto.randomUUID();
 		formData.update((data) => ({
 			...data,
 			addClassId: '',
-			contexts: [...data.contexts, { id: crypto.randomUUID(), classId: data.addClassId, lessons: [] }]
+			contexts: [...data.contexts, { id, classId: data.addClassId, lessons: [] }]
 		}));
+		await tick();
+		document.getElementById(`${id}-add-lesson`)?.focus();
 	}
-	function removeContext(id: string) {
+	async function removeContext(id: string) {
 		if (persistedIds.includes(id)) return;
 		formData.update((data) => ({
 			...data,
 			contexts: data.contexts.filter((context) => context.id !== id)
 		}));
 		void form.validateForm({ update: true, focusOnError: false });
+		await tick();
+		document.getElementById('module-add-class')?.focus();
 	}
-	function addLesson(contextId: string) {
+	async function addLesson(contextId: string) {
+		const id = crypto.randomUUID();
 		formData.update((data) => ({
 			...data,
 			contexts: data.contexts.map((context) =>
@@ -88,7 +99,7 @@
 							lessons: [
 								...context.lessons,
 								{
-									id: crypto.randomUUID(),
+									id,
 									title: '',
 									startsAt: '',
 									endsAt: '',
@@ -100,8 +111,10 @@
 					: context
 			)
 		}));
+		await tick();
+		document.getElementById(`${id}-title`)?.focus();
 	}
-	function removeLesson(contextId: string, lessonId: string) {
+	async function removeLesson(contextId: string, lessonId: string) {
 		if (managedById.has(lessonId)) return;
 		formData.update((data) => ({
 			...data,
@@ -112,6 +125,10 @@
 			)
 		}));
 		void form.validateForm({ update: true, focusOnError: false });
+		if (!persistedLessonIds.includes(lessonId)) {
+			await tick();
+			document.getElementById(`${contextId}-add-lesson`)?.focus();
+		}
 	}
 	function classLabel(id: string) {
 		const item = classes.find((value) => value.id === id);
@@ -125,11 +142,17 @@
 
 <Form.Fieldset {form} name="contexts" class="planning-editor flex min-w-0 flex-col gap-8">
 	<Form.Legend class="sr-only">Classe et planning</Form.Legend>
+	<ProgressionEditor
+		{form}
+		quizzes={planQuizzes}
+		managed={managedLessons}
+		year={classes.find((c) => c.id === contexts[0]?.classId)?.academicYear}
+	/>
 	{#if managedLessons.length > 0}
 		<p class="max-w-prose text-sm leading-relaxed text-muted-foreground">
-			Ces séances ont été importées du calendrier de l’école.
+			Séances importées du calendrier de l’école.
 			<a
-				class="font-medium text-foreground underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-50"
+				class="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-50"
 				href={disabled ? undefined : resolve('/enseignant/applications#calendrier')}
 				aria-disabled={disabled || undefined}
 				role={disabled ? 'link' : undefined}
@@ -141,17 +164,13 @@
 		<Empty.Root>
 			<Empty.Header
 				><Empty.Title>Aucune classe associée</Empty.Title><Empty.Description
-					>Le brouillon peut être enregistré maintenant. Vous pourrez rattacher une classe et planifier les séances plus
-					tard.</Empty.Description
+					>Vous pouvez enregistrer le cours sans classe et l’associer plus tard.</Empty.Description
 				></Empty.Header
 			>
 			{#if !availableClasses.length}
 				<Empty.Content
 					><p class="text-sm text-muted-foreground">
-						Créez une classe dans <a
-							class="text-primary underline underline-offset-4"
-							href={resolve('/enseignant/classes')}>l’espace Classes</a
-						> pour l’associer à ce module.
+						<Button variant="outline" href={resolve('/enseignant/classes')}>Ouvrir l’espace Classes</Button>
 					</p></Empty.Content
 				>
 			{/if}
@@ -198,13 +217,29 @@
 									size="icon"
 									class="size-11 shrink-0"
 									aria-label={`${persistedLessonIds.includes(lesson.id) ? 'Retirer' : 'Annuler'} ${lesson.title || `la nouvelle séance ${lessonIndex + 1}`}`}
-									onclick={() => removeLesson(context.id, lesson.id)}
+									aria-haspopup={persistedLessonIds.includes(lesson.id) ? 'dialog' : undefined}
+									onclick={(event) => {
+										if (!persistedLessonIds.includes(lesson.id)) {
+											void removeLesson(context.id, lesson.id);
+											return;
+										}
+										requestRemoval({
+											trigger: event.currentTarget,
+											title: lesson.title ? `Retirer « ${lesson.title} » ?` : 'Retirer cette séance ?',
+											description: `La séance, son récapitulatif et le travail à faire seront retirés du planning de ${classLabel(context.classId)}.`,
+											returnId: `${context.id}-add-lesson`,
+											remove: () => removeLesson(context.id, lesson.id)
+										});
+									}}
 									>{#if persistedLessonIds.includes(lesson.id)}<TrashIcon aria-hidden="true" />{:else}<XIcon
 											aria-hidden="true"
 										/>{/if}</Button
 								>
 							{/if}
 						</div>
+						{#if lesson.stepId}<p class="text-sm font-medium text-primary">
+								Progression · {$formData.preparation.progression.find((s) => s.id === lesson.stepId)?.title}
+							</p>{/if}
 						{#if managed}
 							<div class="flex flex-col items-start gap-2">
 								<Badge variant="secondary">{managedLabels[managed.status]}</Badge>
@@ -255,7 +290,8 @@
 			<Button
 				type="button"
 				variant="outline"
-				class="min-h-11 self-start"
+				class="min-h-11 w-full self-start sm:w-fit"
+				id={`${context.id}-add-lesson`}
 				disabled={context.lessons.length >= 200}
 				onclick={() => addLesson(context.id)}
 				><PlusIcon data-icon="inline-start" aria-hidden="true" />Ajouter une séance</Button
@@ -279,13 +315,13 @@
 			<Button
 				type="button"
 				variant="outline"
-				class="min-h-11 self-start"
+				class="min-h-11 w-full self-start sm:w-fit"
 				disabled={!$formData.addClassId}
 				onclick={addClass}><PlusIcon data-icon="inline-start" aria-hidden="true" />Associer cette classe</Button
 			>
 		</div>
 	{:else if $formData.contexts.length > 0}<p class="max-w-prose text-sm text-muted-foreground">
-			Un module est associé à une seule classe. Pour une autre classe, créez une copie pédagogique indépendante.
+			Chaque cours est lié à une seule classe. Pour une autre classe, créez une copie indépendante.
 		</p>
 	{/if}
 </Form.Fieldset>

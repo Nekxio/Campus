@@ -17,7 +17,7 @@ const expectFailureFeedback = async (page: Page, alert: Locator) => {
 	await page.evaluate(
 		() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 	);
-	await expect.poll(() => errorToasts(page).count()).toBeGreaterThan(0);
+	await expect(errorToasts(page)).toHaveCount(0);
 };
 async function malformed(route: Route) {
 	await route.fulfill({ status: 200, json: {} });
@@ -77,23 +77,29 @@ test('class, roster import, edit, deletion and attachment close only after decod
 	await page.unroute('**/enseignant/classes?/removeStudent');
 	await deletion.getByRole('button', { name: 'Supprimer définitivement', exact: true }).click();
 	await expect(deletion).not.toBeVisible();
-	await page.getByRole('button', { name: 'Rattacher un module', exact: true }).click();
-	const attachment = page.getByRole('dialog', { name: 'Rattacher un module', exact: true });
-	await attachment.getByLabel('Module à rattacher').selectOption(app.ids.module);
+	await page.getByRole('button', { name: 'Rattacher un cours', exact: true }).click();
+	const attachment = page.getByRole('dialog', { name: 'Rattacher un cours', exact: true });
+	await attachment.getByLabel('Cours à rattacher').selectOption(app.ids.module);
 	const attachmentEndpoint = '**/enseignant/classes?/attachModule';
 	await page.route(attachmentEndpoint, malformed);
-	await attachment.getByRole('button', { name: 'Rattacher le module', exact: true }).click();
+	await attachment.getByRole('button', { name: 'Rattacher le cours', exact: true }).click();
 	await expectFailureFeedback(page, attachment.getByRole('alert'));
 	await page.unroute(attachmentEndpoint);
 	const attached = page.waitForResponse(
 		(r) => r.url().includes('/enseignant/classes?/attachModule') && r.request().method() === 'POST'
 	);
-	await attachment.getByRole('button', { name: 'Rattacher le module', exact: true }).click();
+	await attachment.getByRole('button', { name: 'Rattacher le cours', exact: true }).click();
 	const receipt = await readFormActionReceipt(await attached);
 	expect(receipt.moduleId).not.toBe(app.ids.module);
 	await expect(attachment).not.toBeVisible();
-	await expect(successes(page).filter({ hasText: 'Le module a été rattaché à la classe.' })).toHaveCount(1);
+	await expect(successes(page).filter({ hasText: 'Le cours a été rattaché à la classe.' })).toHaveCount(1);
 });
+
+async function expectGradingError(page: Page, alert: Locator) {
+	await expect(alert).toBeVisible();
+	await expect(alert).toBeFocused();
+	await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
+}
 
 test('rubric malformed success preserves the draft and local removal is information, not a server success', async ({
 	page,
@@ -108,7 +114,7 @@ test('rubric malformed success preserves the draft and local removal is informat
 	const endpoint = '**/enseignant/modules/' + app.ids.module + '/bareme?/saveRubric';
 	await page.route(endpoint, malformed);
 	await page.getByRole('button', { name: 'Enregistrer le barème', exact: true }).first().click();
-	await expectFailureFeedback(page, page.getByRole('alert').filter({ hasText: 'Vérifiez le barème' }));
+	await expectGradingError(page, page.getByRole('alert').filter({ hasText: 'Vérifiez le barème' }));
 	await expect(title).toHaveValue('Section feedback fictive');
 	await expect(page.getByText('Enregistrement non confirmé. Réessayez.', { exact: true })).toBeVisible();
 	await page.unroute(endpoint);
@@ -144,7 +150,7 @@ test('correction and comment failures preserve independent drafts until their co
 	const correctionEndpoint = '**/enseignant/notation/*/*?/saveAssessment';
 	await page.route(correctionEndpoint, malformed);
 	await page.getByRole('button', { name: 'Enregistrer Projet', exact: true }).click();
-	await expectFailureFeedback(page, page.getByRole('alert').filter({ hasText: 'Vérifiez la correction' }));
+	await expectGradingError(page, page.getByRole('alert').filter({ hasText: 'Vérifiez la correction' }));
 	await expect(points).toHaveValue('1');
 	await page.getByRole('button', { name: 'Commentaire privé du semestre', exact: true }).click();
 	const comment = page.getByRole('textbox', {
@@ -159,20 +165,36 @@ test('correction and comment failures preserve independent drafts until their co
 		await malformed(route);
 	});
 	await page.getByRole('button', { name: 'Enregistrer le commentaire', exact: true }).click();
-	await expectFailureFeedback(page, page.getByRole('alert').filter({ hasText: 'Vérifiez la correction' }));
+	await expectGradingError(page, page.getByRole('alert').filter({ hasText: 'Vérifiez la correction' }));
 	await expect(comment).toHaveValue('Commentaire feedback fictif');
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: async () => {
+					throw new DOMException('Refus', 'NotAllowedError');
+				}
+			}
+		});
+	});
+	const copy = page.getByRole('button', { name: 'Copier', exact: true });
+	await copy.click();
+	await expect(
+		page.getByText('Copie indisponible. Sélectionnez le commentaire pour le copier.', { exact: true })
+	).toBeVisible();
+	await expect(page.getByRole('alert').filter({ hasText: 'Vérifiez la correction' })).toBeVisible();
 	await expect(page.getByText('Commentaire non enregistré', { exact: true })).toBeVisible();
-	await expect(successes(page).filter({ hasText: 'Commentaire privé enregistré.' })).toHaveCount(0);
+	await expect(page.getByRole('status').filter({ hasText: 'Commentaire privé enregistré.' })).toHaveCount(0);
 	await page.unroute(commentEndpoint);
 	const savedComment = page.waitForRequest((r) => r.url().endsWith('?/saveComment') && r.method() === 'POST');
 	await page.getByRole('button', { name: 'Enregistrer le commentaire', exact: true }).click();
 	expect(await readFormActionCommand(await savedComment)).toEqual(commands[0]);
-	await expect(successes(page).filter({ hasText: 'Commentaire privé enregistré.' })).toHaveCount(1);
+	await expect(page.getByRole('status').filter({ hasText: 'Commentaire privé enregistré.' })).toHaveCount(1);
 	await expect(points).toHaveValue('1');
 	await expect(page.getByRole('button', { name: 'Enregistrer Projet', exact: true })).toBeEnabled();
 	await page.unroute(correctionEndpoint);
 	await page.getByRole('button', { name: 'Enregistrer Projet', exact: true }).click();
-	await expect(successes(page).filter({ hasText: 'Projet enregistré.' })).toHaveCount(1);
+	await expect(page.getByRole('status').filter({ hasText: 'Projet enregistré.' })).toHaveCount(1);
 });
 
 test('class and individual PDF failures are actionable and only a validated export downloads', async ({
@@ -208,7 +230,7 @@ test('class and individual PDF failures are actionable and only a validated expo
 		await page.route(endpoint, malformed);
 		await button.click();
 		const feedback = individual ? page : page.getByRole('dialog', { name: 'PDF de la classe', exact: true });
-		await expectFailureFeedback(
+		await expectGradingError(
 			page,
 			feedback.getByRole('alert').filter({ hasText: individual ? 'PDF individuel indisponible' : 'PDF indisponible' })
 		);
@@ -222,7 +244,7 @@ test('class and individual PDF failures are actionable and only a validated expo
 		await button.click();
 		await downloaded;
 		await expect(
-			successes(page).filter({
+			page.getByRole('status').filter({
 				hasText: individual ? 'PDF individuel préparé.' : 'PDF préparé pour les 12 étudiants'
 			})
 		).toHaveCount(1);

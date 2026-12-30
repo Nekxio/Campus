@@ -31,8 +31,39 @@ export const resourceSchema = z.strictObject({
 });
 export type Resource = z.infer<typeof resourceSchema>;
 
+const distinct = (ids: string[]) => new Set(ids).size === ids.length;
+const step = z.strictObject({
+	id: idSchema,
+	title: label,
+	exerciseIds: z.array(idSchema).max(100).refine(distinct),
+	resourceIds: z.array(idSchema).max(200).refine(distinct),
+	quizLineIds: z.array(idSchema).max(100).refine(distinct)
+});
+export type PlanStep = z.infer<typeof step>;
+export const workDraftSchema = z.strictObject({
+	id: idSchema,
+	title: label,
+	instructions: z.string().max(12000),
+	deliverables: z.string().max(10000),
+	criteria: z.string().max(7000),
+	url: z.union([z.literal(''), externalLinkSchema])
+});
 export const preparationSchema = z.strictObject({
-	// Legacy import keys are kept for exact retries. Only source links are saved.
+	progression: z
+		.array(step)
+		.max(200)
+		.refine((rows) => distinct(rows.map((row) => row.id)))
+		.refine(
+			(rows) => distinct(rows.flatMap((row) => row.quizLineIds)),
+			'Associez chaque quiz à une seule séance de la progression.'
+		)
+		.optional(),
+	workDrafts: z
+		.array(workDraftSchema)
+		.max(20)
+		.refine((rows) => distinct(rows.map((row) => row.id)))
+		.optional(),
+	// Keep legacy fields for exact import retries without restoring the retired texts.
 	framing: z.string().max(20000).default(''),
 	nextSteps: z.string().max(20000).default(''),
 	sourceLinks: z
@@ -41,7 +72,12 @@ export const preparationSchema = z.strictObject({
 		.default([])
 });
 export type Preparation = z.infer<typeof preparationSchema>;
-export const preparationReferences = (sourceLinks: Preparation['sourceLinks']): Preparation => ({
+export const preparationReferences = (
+	sourceLinks: Preparation['sourceLinks'],
+	content?: Pick<Preparation, 'progression' | 'workDrafts'>
+): Preparation => ({
+	...(content?.progression?.length && { progression: content.progression }),
+	...(content?.workDrafts?.length && { workDrafts: content.workDrafts }),
 	framing: '',
 	nextSteps: '',
 	sourceLinks

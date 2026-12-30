@@ -36,11 +36,11 @@ test('cancelling historical module preparation returns to its annual dossier and
 		await expect(page.getByLabel('Classe sélectionnée', { exact: true })).toContainText(academicYear);
 		await (await openModulePages(page)).getByRole('link', { name: 'Préparer', exact: true }).click();
 		await expect(page).toHaveURL(new RegExp(`/enseignant/modules/${module.id}\\?`));
-		const title = page.getByLabel('Nom du module', { exact: true });
+		const title = page.getByLabel('Nom du cours', { exact: true });
 		await expect(title).toHaveValue(module.title);
 		await title.fill('Brouillon historique non enregistré');
 		await page.getByRole('button', { name: 'Annuler', exact: true }).click();
-		const confirmation = page.getByRole('alertdialog', { name: 'Quitter le module ?', exact: true });
+		const confirmation = page.getByRole('alertdialog', { name: 'Quitter le cours ?', exact: true });
 		await expect(confirmation).toBeVisible();
 		await confirmation.getByRole('button', { name: 'Continuer à modifier', exact: true }).click();
 		await expect(title).toHaveValue('Brouillon historique non enregistré');

@@ -22,8 +22,8 @@ test('keeps unsent course edits offline and reconciles two teachers’ tabs befo
 	const other = await context.newPage();
 	await other.goto(app.origin + path);
 	await readyModuleEditor(other);
-	const first = page.getByLabel('Nom du module', { exact: true });
-	const second = other.getByLabel('Nom du module', { exact: true });
+	const first = page.getByLabel('Nom du cours', { exact: true });
+	const second = other.getByLabel('Nom du cours', { exact: true });
 	const acknowledged = 'Toutes les modifications sont enregistrées.';
 	await expect(first).toBeVisible();
 	await expect(second).toBeVisible();

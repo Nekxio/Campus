@@ -7,5 +7,7 @@ import { teachingId } from '#lib/server/teaching/http.js';
 export const load: PageServerLoad = ({ locals, params, url }) => {
 	requireTeacherPage(locals);
 	const id = teachingId(params.moduleId);
-	return withTeacherDatabase(locals, (db) => getCourseWorkspace(db, id, url.searchParams.get('contexte')));
+	return withTeacherDatabase(locals, (db) =>
+		getCourseWorkspace(db, id, url.searchParams.get('contexte'), url.searchParams.get('seance'))
+	);
 };

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import * as Form from '#lib/components/ui/form/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -7,16 +7,25 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import type { EditorData } from '#lib/teaching/types.js';
 	import type { ModuleEditorInput } from './module-editor-input.js';
+	import { getCourseRemoval } from './course-removal.js';
 	import EditorFields from './EditorFields.svelte';
+	import PracticeEditor from './PracticeEditor.svelte';
 	import StudentDossiersEditor from './StudentDossiersEditor.svelte';
 	import ReferenceDocumentsEditor from './ReferenceDocumentsEditor.svelte';
 	import StudentResourceChoices from './StudentResourceChoices.svelte';
+	const requestRemoval = getCourseRemoval();
 	let {
 		form,
 		panel = 'all',
+		moduleId,
+		pending,
+		continuous,
 		assessments
 	}: {
 		form: SuperForm<ModuleEditorInput, string>;
+		moduleId: string | null;
+		pending: boolean;
+		continuous: boolean;
 		panel?: 'all' | 'instructions' | 'documents' | 'exercises';
 		assessments: NonNullable<EditorData['dossierAssessments']>;
 	} = $props();
@@ -40,19 +49,21 @@
 	};
 	const removeExercise = (exerciseId: string) => {
 		for (const context of $data.contexts) assignLesson(context.id, exerciseId, '');
+		for (const step of $data.preparation.progression)
+			step.exerciseIds = step.exerciseIds.filter((id) => id !== exerciseId);
 		$data.studentContent.exercises = $data.studentContent.exercises.filter((exercise) => exercise.id !== exerciseId);
 	};
-	function add() {
+	async function add() {
+		const id = crypto.randomUUID();
 		data.update((value) => ({
 			...value,
 			studentContent: {
 				...value.studentContent,
-				exercises: [
-					...value.studentContent.exercises,
-					{ id: crypto.randomUUID(), title: '', instructions: '', solution: '', code: '' }
-				]
+				exercises: [...value.studentContent.exercises, { id, title: '', instructions: '', solution: '', code: '' }]
 			}
 		}));
+		await tick();
+		document.getElementById(`exercise-${id}-title`)?.focus();
 	}
 </script>
 
@@ -72,21 +83,15 @@
 					? 'Consignes du cours'
 					: 'Consignes et exercices'}</Form.Legend
 	>
-	<Form.Description
-		>{panel === 'exercises'
-			? 'Les exercices sont non notés. Vous pouvez les associer à une séance.'
-			: panel === 'documents'
-				? 'Les documents en brouillon restent dans l’espace enseignant.'
-				: panel === 'instructions'
-					? 'Précisez le travail attendu et les modalités des dossiers à remettre.'
-					: 'La page étudiante réunit les consignes, les exercices et leurs corrigés. Les quiz Wayground s’ouvrent sur leur site.'}</Form.Description
-	>
+	{#if panel === 'exercises'}
+		<Form.Description>Vous pouvez rattacher chaque exercice à une séance.</Form.Description>
+	{/if}
 	<Field.FieldGroup class="gap-6">
 		{#if panel === 'all' || panel === 'instructions'}<EditorFields
 				{form}
 				name="studentContent.instructions"
 				id="module-instructions"
-				label="Consignes du module"
+				label="Consignes générales"
 				required={false}
 				multiline
 				maxlength={20000}
@@ -95,12 +100,12 @@
 				{form}
 				name="studentContent.projectInstructions"
 				id="project-instructions"
-				label="Consignes du projet, si pertinent"
+				label="Consignes du projet"
 				required={false}
 				multiline
 				maxlength={20000}
 			/>
-			<StudentDossiersEditor {form} {assessments} />{/if}
+			<StudentDossiersEditor {form} {pending} {assessments} {moduleId} {continuous} />{/if}
 		{#if panel === 'all' || panel === 'documents'}<div id="course-reference-documents" tabindex="-1">
 				<ReferenceDocumentsEditor {form} />
 			</div>{/if}
@@ -118,6 +123,14 @@
 					class="exercise-fields flex min-w-0 flex-col gap-4 border-t pt-6"
 				>
 					<Form.Legend variant="item">Exercice non noté {index + 1}</Form.Legend>
+					<EditorFields
+						{form}
+						name={`studentContent.exercises[${index}].title`}
+						id={`exercise-${exercise.id}-title`}
+						label="Titre de l’exercice"
+						required
+						maxlength={200}
+					/>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<Form.Field {form} name={`studentContent.exercises[${index}].semester`}>
 							<Form.Control id={`exercise-${exercise.id}-semester`}>
@@ -172,14 +185,6 @@
 						<div class="exercise-prompt">
 							<EditorFields
 								{form}
-								name={`studentContent.exercises[${index}].title`}
-								id={`exercise-${exercise.id}-title`}
-								label="Titre de l’exercice"
-								required
-								maxlength={200}
-							/>
-							<EditorFields
-								{form}
 								name={`studentContent.exercises[${index}].instructions`}
 								id={`exercise-${exercise.id}-instructions`}
 								label="Consigne"
@@ -209,6 +214,7 @@
 							/>
 						</div>
 					</div>
+					<PracticeEditor {form} {index} />
 					<StudentResourceChoices
 						{form}
 						name={`studentContent.exercises[${index}].resourceIds`}
@@ -218,13 +224,27 @@
 							$data.studentContent.exercises[index].resourceIds = ids;
 						}}
 					/>
-					<Button type="button" variant="destructive-outline" onclick={() => removeExercise(exercise.id)}
-						>Retirer cet exercice</Button
+					<Button
+						type="button"
+						variant="destructive-outline"
+						aria-haspopup="dialog"
+						onclick={(event) =>
+							requestRemoval({
+								trigger: event.currentTarget,
+								title: exercise.title ? `Retirer « ${exercise.title} » ?` : 'Retirer cet exercice ?',
+								description: 'L’énoncé et le corrigé seront supprimés. L’exercice sera détaché des séances associées.',
+								returnId: 'add-exercise',
+								remove: () => removeExercise(exercise.id)
+							})}>Retirer cet exercice</Button
 					>
 				</Form.Fieldset>
 			{/each}
-			<Button type="button" variant="outline" disabled={$data.studentContent.exercises.length >= 100} onclick={add}
-				>Ajouter un exercice non noté</Button
+			<Button
+				type="button"
+				variant="outline"
+				id="add-exercise"
+				disabled={$data.studentContent.exercises.length >= 100}
+				onclick={add}>Ajouter un exercice non noté</Button
 			>
 		{/if}
 	</Field.FieldGroup>

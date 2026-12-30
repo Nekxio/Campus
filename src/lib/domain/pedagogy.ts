@@ -91,7 +91,27 @@ export const dossierSchema = z.strictObject({
 		.optional(),
 	submission: dossierSubmissionSchema.optional()
 });
+// Only deliberately public exercise material uses this format. Graded questions never enter a course snapshot.
+const practiceAnswer = z.string().trim().min(1).max(500);
+export const practiceQuestionSchema = z
+	.strictObject({
+		id: idSchema,
+		prompt: z.string().trim().min(1).max(2000),
+		answer: practiceAnswer,
+		alternatives: z.array(practiceAnswer).min(1).max(4),
+		explanation: z.string().trim().min(1).max(2000)
+	})
+	.refine((row) => unique([row.answer, ...row.alternatives].map((value) => value.toLocaleLowerCase('fr'))), {
+		path: ['alternatives'],
+		message: 'Proposez des réponses différentes.'
+	});
+export type PracticeQuestion = z.infer<typeof practiceQuestionSchema>;
 export const exerciseSchema = z.strictObject({
+	practice: z
+		.array(practiceQuestionSchema)
+		.max(12)
+		.refine((rows) => unique(rows.map((q) => q.id)))
+		.optional(),
 	id: idSchema,
 	title: z.string().trim().min(1).max(200),
 	instructions: z.string().max(20000),
@@ -115,6 +135,10 @@ export const studentContentSchema = z.strictObject({
 	exercises: z
 		.array(exerciseSchema)
 		.max(100)
+		.refine(
+			(items) => items.reduce((sum, e) => sum + (e.practice?.length ?? 0), 0) <= 100,
+			'Limite de 100 questions d’entraînement par cours.'
+		)
 		.refine(
 			(exercises) => new Set(exercises.map((exercise) => exercise.id)).size === exercises.length,
 			'Chaque exercice doit avoir une identité distincte.'

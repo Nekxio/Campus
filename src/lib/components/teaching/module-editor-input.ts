@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { preparationReferences } from '#lib/domain/contracts.js';
+import { preparationReferences, preparationSchema, type PlanStep, type Preparation } from '#lib/domain/contracts.js';
 import { emptyStudentContent, studentContentSchema } from '#lib/domain/pedagogy.js';
 import { moduleDraftSchema, validationFields } from '#lib/domain/teaching.js';
 import { fromDateInput, toDateInput } from '#lib/teaching/calendar.js';
@@ -12,6 +12,8 @@ export type ModuleEditorInput = Omit<ModuleDraft, 'objectives' | 'preparation' |
 	addClassId: string;
 	preparation: {
 		sourceLinks: { id: string; label: string; url: string }[];
+		progression: PlanStep[];
+		workDrafts: NonNullable<Preparation['workDrafts']>;
 	};
 };
 
@@ -39,6 +41,8 @@ export const toModuleEditorInput = (module: ModuleDetail | null, originClassId =
 	studentContent: structuredClone(module?.studentContent ?? emptyStudentContent()),
 	addClassId: module ? '' : originClassId,
 	preparation: {
+		progression: structuredClone(module?.preparation.progression ?? []),
+		workDrafts: structuredClone(module?.preparation.workDrafts ?? []),
 		sourceLinks: (module?.preparation.sourceLinks ?? []).map((link, index) => ({
 			...link,
 			id: `private-source-${index}`
@@ -73,7 +77,11 @@ export const toModuleDraft = (
 		input.readerSettings.hiddenResourceIds.length) && {
 		reader: readerDraft(input.readerSettings, input, issue)
 	}),
-	preparation: preparationReferences(input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))),
+	preparation: {
+		...preparationReferences(input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))),
+		progression: input.preparation.progression,
+		workDrafts: input.preparation.workDrafts
+	},
 	resources: input.resources.map((row) => ({ ...row })),
 	contexts: input.contexts.map((context, contextIndex) => ({
 		...context,
@@ -103,6 +111,7 @@ export const moduleEditorFingerprint = (input: ModuleEditorInput) => {
 	const comparable = {
 		...input,
 		preparation: {
+			...input.preparation,
 			// Private reference IDs are UI keys, absent from the saved domain payload.
 			sourceLinks: input.preparation.sourceLinks.map(({ label, url }) => ({ label, url }))
 		},
@@ -145,6 +154,7 @@ const lessonInputSchema = z.strictObject({
 	endsAt: z.string(),
 	recap: z.string(),
 	toDo: z.string(),
+	stepId: z.string().nullish(),
 	exerciseIds: z.array(z.string()).optional()
 });
 
@@ -157,6 +167,8 @@ export const createModuleEditorSchema = (getSavedDates: () => SavedModuleDates) 
 			sourcePath: z.string(),
 			addClassId: z.string(),
 			preparation: z.strictObject({
+				progression: preparationSchema.shape.progression.unwrap(),
+				workDrafts: preparationSchema.shape.workDrafts.unwrap(),
 				sourceLinks: z.array(z.strictObject({ id: z.string(), label: z.string(), url: z.string() }))
 			}),
 			studentContent: studentContentSchema,

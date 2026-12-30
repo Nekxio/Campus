@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { notify } from '#lib/client/notifications.js';
+
 	import { focusFirstInvalidField } from '#lib/client/form-feedback.js';
 	import { z } from 'zod';
 	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4Client } from 'sveltekit-superforms/adapters';
+	import { zodClient as zod4Client } from 'sveltekit-superforms/adapters/zod4';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -18,6 +18,7 @@
 	import { identityResponse } from '#lib/teaching/action-responses.js';
 	import type { ClassSummary } from '#lib/teaching/types.js';
 	import ClassMutationFeedback from './ClassMutationFeedback.svelte';
+	import { nameLimit } from './EditorFields.svelte';
 
 	let {
 		record,
@@ -76,7 +77,6 @@
 		try {
 			const validated = await classForm.validateForm({ update: true });
 			if (!validated.valid) {
-				notify('Vérifiez les champs indiqués. Vos saisies sont conservées.', 'error');
 				await focusFirstInvalidField(formElement);
 				return;
 			}
@@ -121,7 +121,8 @@
 	let discardOpen = $state(false);
 	const dirty = $derived($classData.name !== (original?.name ?? '') || $classData.academicYear !== initialYear);
 	const unsaved = $derived(dirty || saveUnconfirmed);
-	const canSave = $derived(!original || unsaved);
+	const limit = $derived(nameLimit($classData.name));
+	const canSave = $derived(!limit.exceeded && (!original || unsaved));
 	function requestClose() {
 		if (pending) return;
 		if (unsaved) discardOpen = true;
@@ -168,7 +169,7 @@
 			aria-busy={pending}
 		>
 			<Field.FieldGroup>
-				<Field.Field data-invalid={!!$classErrors.name?.length} data-disabled={pending}>
+				<Field.Field data-invalid={limit.exceeded || !!$classErrors.name?.length} data-disabled={pending}>
 					<Form.Field form={classForm} name="name">
 						<Form.Control id="class-name">
 							{#snippet children({ props })}
@@ -179,7 +180,7 @@
 									aria-required="true"
 									required
 									class="min-h-11"
-									maxlength={200}
+									aria-invalid={limit.exceeded || props['aria-invalid']}
 									disabled={pending}
 									oninput={(event) => {
 										if ($classErrors.name?.length)
@@ -193,6 +194,7 @@
 								/>
 							{/snippet}
 						</Form.Control>
+						<Form.Description class={limit.className}>{limit.hint}</Form.Description>
 						<Form.FieldErrors aria-live="polite" />
 					</Form.Field>
 				</Field.Field>
@@ -221,7 +223,7 @@
 	><AlertDialog.Content
 		><AlertDialog.Header
 			><AlertDialog.Title>Abandonner les modifications ?</AlertDialog.Title><AlertDialog.Description
-				>Votre saisie n’est pas enregistrée. Vous pouvez continuer à modifier ou l’abandonner explicitement.</AlertDialog.Description
+				>Vous perdrez vos modifications.</AlertDialog.Description
 			></AlertDialog.Header
 		><AlertDialog.Footer
 			><AlertDialog.Cancel>Continuer à modifier</AlertDialog.Cancel><AlertDialog.Action onclick={onClose}

@@ -2,9 +2,10 @@ import type { Actions, PageServerLoad } from './$types';
 import { moduleUpdateSchema } from '#lib/domain/teaching.js';
 import { requireTeacherPage } from '#lib/server/auth/page-access.js';
 import { withTeacherDatabase } from '#lib/server/teaching/database.js';
-import { listClasses, getModule, listDossierAssessments, updateModule } from '#lib/server/teaching/service.js';
+import { listClasses, getModule, getEditorAssociations, updateModule } from '#lib/server/teaching/service.js';
 import { teachingId } from '#lib/server/teaching/http.js';
-import { getPublishedModulePath } from '#lib/server/teaching/student-views.js';
+import { getEditorPublication } from '#lib/server/teaching/publications.js';
+import { currentAcademicYear } from '#lib/domain/academic-year.js';
 import { getManagedLessons } from '#lib/server/calendar/lesson-ownership.js';
 import { teacherFormAction } from '#lib/server/teaching/form-actions.js';
 
@@ -16,17 +17,21 @@ export const actions = {
 		{ id: 'module-draft' }
 	)
 } satisfies Actions;
-export const load: PageServerLoad = ({ locals, params }) => {
+export const load: PageServerLoad = ({ locals, params, url, depends }) => {
 	requireTeacherPage(locals);
 	const id = teachingId(params.moduleId);
+	const contextId = url.searchParams.has('contexte') ? teachingId(url.searchParams.get('contexte')!) : null;
+	const classId = url.searchParams.has('classe') ? teachingId(url.searchParams.get('classe')!) : null;
+	const academicYear = url.searchParams.get('annee') ?? (contextId || classId ? null : currentAcademicYear());
+	depends('campus:editor-publication');
 	return withTeacherDatabase(locals, async (db) => {
-		const [classes, module, managedLessons, publishedPath, dossierAssessments] = await Promise.all([
+		const [classes, module, managedLessons, publication, associations] = await Promise.all([
 			listClasses(db),
 			getModule(db, id),
 			getManagedLessons(db, id),
-			getPublishedModulePath(db, id),
-			listDossierAssessments(db, id)
+			getEditorPublication(db, id, { contextId, classId, academicYear }),
+			getEditorAssociations(db, id)
 		]);
-		return { classes, module, managedLessons, publishedPath, dossierAssessments };
+		return { classes, module, managedLessons, publication, ...associations };
 	});
 };

@@ -192,13 +192,13 @@ const directTeamsLink = (text: string | undefined): string | undefined => {
 		: undefined;
 };
 
-const configuredSubmission = (submission: Submission, hasLayout: boolean): Submission => ({
-	...submission,
-	body: hasLayout ? linkPdfLayout(submission.body) : submission.body,
-	assignmentUrl: /^(?:microsoft )?teams$/i.test(submission.platform ?? '')
+const configuredSubmission = (submission: Submission, hasLayout: boolean): Submission | undefined => {
+	const assignmentUrl = /^(?:microsoft )?teams$/i.test(submission.platform ?? '')
 		? directTeamsLink(submission.assignmentUrl)
-		: submission.assignmentUrl
-});
+		: submission.assignmentUrl;
+	if (!submission.body.trim() && !submission.assignmentLabel && !assignmentUrl) return;
+	return { ...submission, body: hasLayout ? linkPdfLayout(submission.body) : submission.body, assignmentUrl };
+};
 
 const submissionFor = (deadline: Deadline, semester: string | undefined, commonItems: string[], hasLayout: boolean) => {
 	const readDetails = readDocument(deadline.submissionInstructions);

@@ -43,6 +43,7 @@ export type LessonDraft = {
 	recap: string;
 	toDo: string;
 	exerciseIds?: string[];
+	stepId?: string | null;
 };
 export type ContextDraft = {
 	id: string;
@@ -71,18 +72,37 @@ export type ModuleDetail = ModuleDraft & {
 export type EditorData = {
 	classes: ClassSummary[];
 	module: ModuleDetail | null;
-	publishedPath?: string | null;
-	dossierAssessments?: { id: string; title: string }[];
+	publication?: {
+		context: import('../domain/publication.js').PublicationContext;
+		publicPath: string | null;
+		continuous: boolean;
+		changes: number | null;
+	} | null;
+	planQuizzes?: { id: string; title: string; lessonId: string | null }[];
+	dossierAssessments?: { id: string; title: string; contextId: string | null; dueAt: string | null }[];
 	managedLessons?: {
 		id: string;
 		status: 'active' | 'cancelled' | 'missing' | 'disconnected';
 	}[];
 };
+export type HomeTask = {
+	kind: 'correction' | 'retake' | 'proposal' | 'check';
+	count: number;
+	moduleId: string;
+	moduleTitle: string;
+	className: string;
+	year?: string;
+	title: string;
+	href: string;
+};
 export type HomeData = {
+	tasks?: HomeTask[];
+	inProgress?: boolean;
 	modules: (Pick<ModuleSummary, 'id' | 'title' | 'paused'> & { classes: { name: string }[] })[];
 	classes?: { id: string; name: string }[];
 	upcomingDeadlines?: {
 		id: string;
+		assessmentId?: string;
 		title: string;
 		dueAt: string;
 		contextId: string;

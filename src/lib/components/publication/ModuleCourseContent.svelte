@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PracticeQuiz from './PracticeQuiz.svelte';
 	import CourseMarkdown from './CourseMarkdown.svelte';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import CourseAssignments from './CourseAssignments.svelte';
@@ -241,9 +242,9 @@
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					{#if link.description}<p class="text-sm text-muted-foreground">{link.description}</p>{/if}
 				{:else}
-					<div class="flex w-full flex-wrap items-center justify-between gap-x-4">
+					<div class="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2">
 						<span class="font-medium">{link.label}</span>
-						<Button href={link.url} target="_blank" rel="noreferrer" variant="outline" class="min-h-11">
+						<Button href={link.url} target="_blank" rel="noreferrer" variant="outline" class="min-h-11 max-sm:w-full">
 							{resourceAction(link)}<ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
 							<span class="sr-only"> · {link.label} · lien externe, nouvel onglet</span>
 						</Button>
@@ -494,6 +495,17 @@
 {/snippet}
 
 {#snippet moduleInstructions()}
+	{#each standaloneRubrics.filter(({ kind }) => kind !== 'quiz') as assessment, index (assessment.assessmentId ?? index)}
+		{@render rubricSection(assessment)}
+	{/each}
+	{#if standaloneDeadlines.length}
+		<div class="deadlines">
+			<h3 id={anchorId(otherDeadlinesAnchor)} tabindex="-1" class="scroll-mt-6 item-title">Autres échéances</h3>
+			{#each standaloneDeadlines as deadline (deadline)}
+				<article class="deadline">{@render deadlineDetails(deadline)}</article>
+			{/each}
+		</div>
+	{/if}
 	{#if assignmentLinks.length}{@render resourceLinks(assignmentLinks)}{/if}
 	{#if course.standaloneInstructions.length}
 		<div class="instruction-block instruction-copy">
@@ -510,17 +522,6 @@
 		<div class="instruction-block">
 			<h3 class="item-title">Consignes du projet</h3>
 			<CourseMarkdown document={course.projectInstructions} {anchorId} {resolveLink} {onCourseLink} />
-		</div>
-	{/if}
-	{#each standaloneRubrics.filter(({ kind }) => kind !== 'quiz') as assessment, index (assessment.assessmentId ?? index)}
-		{@render rubricSection(assessment)}
-	{/each}
-	{#if standaloneDeadlines.length}
-		<div class="deadlines">
-			<h3 id={anchorId(otherDeadlinesAnchor)} tabindex="-1" class="scroll-mt-6 item-title">Autres échéances</h3>
-			{#each standaloneDeadlines as deadline (deadline)}
-				<article class="deadline">{@render deadlineDetails(deadline)}</article>
-			{/each}
 		</div>
 	{/if}
 	{#if !assignmentLinks.length && !course.instructions.length && !course.projectInstructions.length && !snapshot.rubric.length && !course.dossiers.length && !standaloneDeadlines.length && !course.guidance}
@@ -608,6 +609,9 @@
 						<CourseMarkdown document={exerciseDocument} {anchorId} {resolveLink} {onCourseLink} />
 					</div>
 				{/if}
+				{#if selectedExercise.practice?.length}
+					{#key selectedExercise.practice}<PracticeQuiz questions={selectedExercise.practice} />{/key}
+				{/if}
 				{#if exerciseLinks.length}
 					<section class="exercise-block flex flex-col gap-2" aria-label="Ressources de l’atelier">
 						<h4 class="item-title">Ressources de l’atelier</h4>
@@ -642,7 +646,7 @@
 						{onCourseLink}
 					/>
 				{:else}
-					<p class="empty-copy">Aucun support de cours n’est indiqué pour le moment.</p>
+					<p class="empty-copy">Aucun support de cours pour le moment.</p>
 				{/if}
 			</div>
 			{#if showSupportPanel}
@@ -735,8 +739,7 @@
 			<AlertDialog.Header>
 				<AlertDialog.Title>Voir le corrigé ?</AlertDialog.Title>
 				<AlertDialog.Description>
-					Prenez le temps de chercher par vous-même avant de consulter le corrigé. Vous pourrez revenir à l’énoncé
-					ensuite.
+					Essayez d’abord de résoudre l’exercice. Vous pourrez revenir à l’énoncé.
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<AlertDialog.Footer>
@@ -980,6 +983,7 @@
 		padding: 0.5rem 0;
 	}
 	.inline-resource {
+		width: 100%;
 		color: var(--primary);
 		font-size: 1rem;
 	}

@@ -4,7 +4,7 @@ import type { CourseReaderReferences } from '#lib/domain/course-reader-config.js
 import { formatCourseDeadline } from './course-presentation.js';
 import { courseLocation, courseUrl } from './course-navigation.js';
 import { parseCourseMarkdown, parseInlineExerciseText } from './exercise-instructions.js';
-import { prepareDossier, projectCourseReader } from './course-reader.js';
+import { buildCourseReader, prepareDossier, projectCourseReader } from './course-reader.js';
 
 describe('course dates', () => {
 	it('shows the Paris date and time without changing either deadline instant', () => {
@@ -130,6 +130,30 @@ describe('course links', () => {
 });
 
 describe('dossier documents', () => {
+	it('keeps the existing deadline instructions when the optional dossier submission was left empty', () => {
+		const assessmentId = crypto.randomUUID();
+		const snapshot = publicationSnapshotSchema.parse({
+			version: 2,
+			title: 'Course',
+			description: '',
+			className: 'Demo',
+			academicYear: '2026-2027',
+			objectives: [],
+			resources: [],
+			recap: '',
+			toDo: '',
+			lessonNotes: [],
+			deadlines: [
+				{ assessmentId, label: 'Projet', dueAt: '2026-12-01T08:00:00Z', submissionInstructions: 'Remise sur Teams.' }
+			],
+			rubric: [{ assessmentId, title: 'Projet', kind: 'project', groups: [] }],
+			studentContent: { dossiers: [{ assessmentId, instructions: '', resourceIds: [], submission: { body: ' ' } }] }
+		});
+		const [deadline] = buildCourseReader(snapshot, {}).deadlines;
+		expect(deadline.dossier).toBeDefined();
+		expect(deadline.dossier?.submission).toBeUndefined();
+		expect(deadline.submission.details).toMatchObject([{ text: 'Remise sur Teams.' }]);
+	});
 	const instructions = [
 		'## Demande {#brief}',
 		'Le brief et ses données.',

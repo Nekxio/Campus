@@ -53,8 +53,11 @@ test('opens the right course, searches its private objects and restores keyboard
 	const zoomClose = zoomDialog.getByRole('button', { name: 'Fermer la fenêtre' });
 	await expect(zoomInput).toBeFocused();
 	const closeAtZoom = (await zoomClose.boundingBox())!;
-	const closeToFieldGap = (await zoomInput.boundingBox())!.y - closeAtZoom.y - closeAtZoom.height;
+	const fieldAtZoom = (await zoomInput.boundingBox())!;
+	const closeToFieldGap = closeAtZoom.x - (fieldAtZoom.x + fieldAtZoom.width);
 	expect(closeToFieldGap).toBeGreaterThanOrEqual(0);
+	await expect(zoomInput).toBeInViewport({ ratio: 1 });
+	await expect(zoomClose).toBeInViewport({ ratio: 1 });
 	await page.screenshot({ path: info.outputPath('couleurs-forcees.png') });
 	await writeFile(
 		info.outputPath('zoom-200.json'),
@@ -70,14 +73,42 @@ test('opens the right course, searches its private objects and restores keyboard
 	await page.keyboard.press('Control+k');
 	const input = page.getByRole('searchbox', { name: 'Rechercher dans l’espace enseignant' });
 	await expect(input).toBeFocused();
+	const results = page.getByRole('dialog').locator('.command-results');
+	await input.fill("fin d'année");
+	await expect(results.getByRole('link', { name: /Années scolaires/ })).toHaveAttribute(
+		'href',
+		'/enseignant/classes/annees'
+	);
+	await input.fill('calendrier école');
+	await expect(results.getByRole('status')).toHaveText('1 action rapide disponible.');
+	await expect(results.getByRole('link', { name: /Calendrier de l’école/ })).toHaveAttribute(
+		'href',
+		'/enseignant/applications#school-calendar-heading'
+	);
+	if (info.project.name === 'mobile') {
+		await page.setViewportSize({ width: 320, height: 844 });
+		await expect(input).toHaveAttribute('maxlength', '100');
+		for (const query of ['https://example.invalid/' + 'a'.repeat(70), 'X'.repeat(100)]) {
+			await input.fill(query);
+			await expect(input).toHaveValue(query);
+			const status = results.getByRole('status');
+			await expect(status).toHaveText('Aucun résultat. Essayez un cours, une classe ou un nom.');
+			await expect(status).toBeVisible();
+			expect(await results.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+		}
+	}
 	await input.fill('diaporama');
 	const result = page.getByRole('dialog').getByRole('link', { name: /Diaporama du module/ });
 	await expect(result).toBeVisible();
 	await page.screenshot({ path: info.outputPath('palette-enseignante.png') });
 	await page.keyboard.press('ArrowDown');
 	await expect(result).toBeFocused();
+	await input.press('ArrowUp');
+	await expect(results.getByRole('link').last()).toBeFocused();
 	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toBeHidden();
 	await expect(trigger).toBeFocused();
+	await page.setViewportSize(regularViewport);
 	await trigger.click();
 	await input.fill('diaporama');
 	await result.click();
@@ -112,11 +143,29 @@ test('links the calendar to the exact lesson and copies both stable student addr
 	const next = page.getByRole('region', { name: 'Prochaine séance' });
 	await expect(next).toContainText('Relecture du parcours');
 	await expect(next).toContainText('B2 Demo');
+	const tasks = page.getByRole('region', { name: 'À traiter' });
+	const proposals = tasks.locator('details').filter({ hasText: 'Propositions à examiner' });
+	const retakes = tasks.locator('details').filter({ hasText: 'Passages à organiser' });
+	await proposals.locator('summary').click();
+	await expect(proposals.locator('summary')).toContainText('6');
+	await retakes.locator('summary').click();
 	await page.screenshot({ path: info.outputPath('accueil.png') });
-	await next.getByRole('link', { name: 'Ouvrir la préparation' }).click();
+	await proposals.getByRole('link', { name: /Projet/ }).click();
+	await expect(page.locator('#proposal-points-form')).toBeVisible();
+	expect(new URL(page.url()).searchParams.get('contexte')).toBe(app.ids.currentContext);
+	await page.goto(app.origin + '/');
+	if (!(await retakes.getByRole('link', { name: /Soutenance/ }).isVisible())) await retakes.locator('summary').click();
+	await retakes.getByRole('link', { name: /Soutenance/ }).click();
+	await expect(page.getByRole('button', { name: 'Enregistrer Soutenance', exact: true })).toBeVisible();
+	await expect(page).toHaveURL(
+		new RegExp('/' + app.ids.currentContext + '/' + app.ids.students[2] + '\\?evaluation=' + app.ids.oral)
+	);
+	await page.goto(app.origin + '/');
+	await next.getByRole('link', { name: 'Ouvrir les contenus' }).click();
 	await expect(page).toHaveURL(new RegExp('/' + app.ids.publicationModule + '/atelier'));
 	expect(new URL(page.url()).searchParams.get('seance')).toBe(id);
-	const planning = page.getByRole('link', { name: 'Consulter la séance sélectionnée' });
+	const planning = page.locator('.workshop-heading').getByRole('link', { name: 'Consulter la séance sélectionnée' });
+	await expect(planning).toBeInViewport();
 	await expect(planning).toHaveAttribute('href', new RegExp(id + '-title$'));
 	await expect(page.getByRole('link', { name: 'Bibliothèque de quiz' })).toHaveJSProperty(
 		'href',
@@ -134,11 +183,13 @@ test('links the calendar to the exact lesson and copies both stable student addr
 		await expect(link).toHaveJSProperty('href', app.origin + path);
 		await classRow.getByRole('button', { name: button }).click();
 		await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(app.origin + path);
+		await expect(classRow.getByRole('button', { name: 'Copié', exact: true })).toHaveCount(1);
 		const popup = page.waitForEvent('popup');
 		await link.click();
 		const studentPage = await popup;
 		await expect(studentPage).toHaveURL(app.origin + path);
 		await studentPage.close();
+		await expect(classRow.getByRole('button', { name: 'Copié', exact: true })).toHaveCount(0);
 	}
 	await page.screenshot({ path: info.outputPath('liens-etudiants.png') });
 	await page.evaluate(() => {
@@ -158,8 +209,9 @@ test('links the calendar to the exact lesson and copies both stable student addr
 		)
 	).toEqual([0, (await manualLink.inputValue()).length]);
 	await page.goto(app.origin + '/enseignant/applications');
-	await expect(page.getByRole('region', { name: 'Vos autorisations' })).toBeVisible();
-	await expect(page.locator('main aside.applications-guidance')).toHaveCount(0);
+	const permissions = page.getByRole('region', { name: 'Aucune application autorisée' });
+	await page.getByRole('link', { name: 'Autorisations', exact: true }).click();
+	await expect(permissions.getByRole('heading')).toBeFocused();
 	if (info.project.name === 'mobile') await page.getByRole('button', { name: 'Ouvrir la navigation' }).click();
 	await expect(
 		page.getByRole('navigation', { name: 'Accueil de Campus' }).getByRole('link', { name: 'Campus', exact: true })
@@ -211,10 +263,7 @@ test('the public reader searches only content available in the student reader wi
 	await expect(trigger).toHaveCount(0);
 });
 
-test('reads the teaching outline, switches workshop materials and opens the exact editor field', async ({
-	app,
-	page
-}) => {
+test('workshop links focus the exact field in the editor and on direct entry @mobile', async ({ app, page }) => {
 	await activate(page, app);
 	const path = '/enseignant/modules/' + app.ids.publicationModule + '/atelier';
 	await page.goto(app.origin + path);
@@ -234,11 +283,16 @@ test('reads the teaching outline, switches workshop materials and opens the exac
 	await expect(material).toBeVisible();
 	await material.click();
 	await expect(page).toHaveURL(/section=resources#/);
-	const field = page.locator('[id="' + new URL(page.url()).hash.slice(1) + '"]');
+	const direct = new URL(page.url());
+	const field = page.locator('[id="' + direct.hash.slice(1) + '"]');
 	await expect(field).toHaveValue(/Diaporama/);
+	await expect(field).toBeFocused();
 	const content = page.getByRole('group', { name: 'Afficher les contenus étudiants' });
 	await expect(content.getByRole('button', { name: 'Liens', exact: true })).toHaveAttribute('aria-pressed', 'true');
-	await content.getByRole('button', { name: 'Consignes', exact: true }).click();
+	await content.getByRole('button', { name: 'Consignes et dossiers', exact: true }).click();
 	await expect(page.locator('#module-instructions')).toBeVisible();
 	await expect(field).toHaveCount(0);
+	await page.goto(direct.href);
+	await expect(field).toBeFocused();
+	await expect(field).toBeInViewport({ ratio: 1 });
 });

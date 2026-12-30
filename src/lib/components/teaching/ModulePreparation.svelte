@@ -19,7 +19,7 @@
 	} = $props();
 </script>
 
-<SectionHeader title="Références privées" description="Réservées à l’espace enseignant." />
+<SectionHeader title="Références privées" />
 <Field.FieldGroup class="mt-6 gap-6">
 	<details bind:open={referencesOpen} class="group min-w-0">
 		<summary
@@ -45,7 +45,7 @@
 				{form}
 				name="sourcePath"
 				maxlength={2000}
-				description="Une référence textuelle privée vers votre dossier de travail. Campus n’ouvre pas les fichiers de votre ordinateur."
+				description="Le chemin reste privé. Campus n’accède pas à vos fichiers."
 			/>
 			<LinkEditor {form} />
 		</Field.FieldGroup>
