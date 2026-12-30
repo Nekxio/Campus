@@ -108,12 +108,24 @@ _Avoid_: Lesson, student account
 One student's shuffled question order, saved answers and effective deadline in a room. Submission, expiry or teacher interruption locks its answers.
 _Avoid_: Whole assessment, rubric line
 
+**Module progression**:
+An ordered set of reusable, undated teaching sessions. An annual teaching context assigns each session to at most one calendar slot.
+
+**Work draft**:
+A private assignment brief that can be prepared before the assessment exists. Attaching it to an assessment creates an editable course dossier.
+
+**Practice quiz**:
+Public exercise questions with answers and explanations. The student can retry locally as often as needed. No assessed attempt is created.
+
+**Quiz deferral**:
+A closure decision that leaves an unstarted or unanswered sitting ungraded and makes it eligible for a later room. Existing marks remain untouched.
+
 **Quiz absence result**:
-The default zero recorded for an expected student who did not take that quiz. Only this provenance permits an authorized retake to replace the zero automatically.
+The zero the teacher explicitly confirms for an expected student who never started the quiz. Only this provenance permits an authorized retake to replace the zero automatically.
 _Avoid_: Genuine scored zero, manually entered score, whole-assessment absence
 
 **Quiz retake**:
-A separate room using the frozen quiz for explicitly selected absentees. It can replace their untouched absence results without overwriting other students' marks. The same follow-up room may also include a first sitting for selected newcomers with no mark and no prior cohort for that quiz; those students are not taking a retake.
+A separate room using the frozen quiz for explicitly selected absentees or deferred participants. It can replace their untouched absence results without overwriting other students' marks. The same follow-up room may also include a first sitting for selected newcomers with no mark and no prior cohort for that quiz; those students are not taking a retake.
 _Avoid_: Practice attempt, unrestricted retry
 
 **Ephemeral quiz review**:

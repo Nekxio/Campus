@@ -7,7 +7,13 @@ import { createDatabase, type Database } from '../db/index.js';
 import { instrumentDatabaseClient } from '../db/timing.js';
 import { createServerTiming } from '../server-timing.js';
 import { seedPublicationFixtures } from '../db/testing/publication-fixtures.js';
-import { getPublicationReview, getPublicClass, getPublicModule, getPublicModulePage } from './publications.js';
+import {
+	getPublicationReview,
+	getPublicClassPage,
+	getPublicClass,
+	getPublicModule,
+	getPublicModulePage
+} from './publications.js';
 import { listPublishedClasses } from './student-views.js';
 
 let client: Client;
@@ -21,6 +27,20 @@ beforeEach(async () => {
 afterEach(() => client.close());
 
 const journeys = [
+	{
+		name: 'class home including open quizzes and future deadlines',
+		budget: 6,
+		read: (db: Database) => db.transaction((tx) => getPublicClassPage(tx, ids.currentClass, 0)),
+		check: (value: unknown) =>
+			expect(value).toMatchObject({
+				classId: ids.currentClass,
+				activities: [],
+				deadlines: [
+					{ contextId: ids.publicationContext, label: 'Projet', dueAt: '2026-10-27T22:59:00.000Z', dossier: null }
+				],
+				modules: [{ contextId: ids.publicationContext, hasSupports: true, hasResources: true }]
+			})
+	},
 	{
 		name: 'public directory',
 		budget: 6,

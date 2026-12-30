@@ -1,3 +1,5 @@
+import { getCourseWorkspace } from './course-workspace.js';
+import { getTeacherHome } from './home.js';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -47,6 +49,54 @@ it('replays a legacy module creation without restoring private note text', async
 		preparation: { framing: '', nextSteps: '', sourceLinks }
 	});
 	expect(await createModule(db, draft, id)).toEqual(saved);
+});
+
+it('keeps the reusable plan apart from annual dates, with scoped assignments and optimistic concurrency', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(new Date('2026-10-01T10:00:00Z'));
+	try {
+		const id = crypto.randomUUID();
+		const module = await getModule(db, ids.module);
+		const draft = editableModule(module);
+		const step = { id, title: 'Private progression', exerciseIds: [], quizLineIds: [], resourceIds: [] };
+		draft.preparation.progression = [step];
+		const slot = {
+			id: crypto.randomUUID(),
+			title: 'Calendar title',
+			startsAt: '2026-11-05T08:00:00Z',
+			endsAt: '2026-11-05T10:00:00Z',
+			recap: 'Keep',
+			toDo: 'Read',
+			stepId: id
+		};
+		draft.contexts[0].lessons = [slot];
+		const saved = await updateModule(db, module.id, { ...draft, expectedRevision: module.revision });
+		expect(saved.contexts[0].lessons[0]).toMatchObject({ stepId: id, recap: slot.recap, title: slot.title });
+		expect(saved.preparation.progression).toEqual([step]);
+		expect((await getCourseWorkspace(db, module.id, ids.currentContext, slot.id)).lesson?.title).toBe(step.title);
+		await expect(updateModule(db, module.id, { ...draft, expectedRevision: module.revision })).rejects.toMatchObject({
+			status: 409
+		});
+		const legacy = editableModule(saved);
+		delete legacy.preparation.progression;
+		delete legacy.contexts[0].lessons[0].stepId;
+		const merged = await updateModule(db, module.id, { ...legacy, expectedRevision: saved.revision });
+		expect(merged.contexts[0].lessons[0].stepId).toBe(id);
+		expect(merged.preparation.progression).toEqual([step]);
+		const change = editableModule(merged);
+		change.contexts[0].lessons[0].stepId = crypto.randomUUID();
+		await expect(updateModule(db, module.id, { ...change, expectedRevision: merged.revision })).rejects.toMatchObject({
+			status: 422
+		});
+		vi.setSystemTime(new Date('2026-11-06T10:00:00Z'));
+		change.contexts[0].lessons[0].stepId = null;
+		await expect(updateModule(db, module.id, { ...change, expectedRevision: merged.revision })).rejects.toMatchObject({
+			status: 409
+		});
+		expect((await getModule(db, module.id)).contexts[0].lessons[0].stepId).toBe(id);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it('creates only reviewed homonym lines and preserves the import receipt on an identical retry', async () => {
@@ -111,6 +161,57 @@ describe('current-year class choices', () => {
 		expect(home.calendar.lessonDates).toEqual(['2026-11-05']);
 	});
 });
+it('summarizes incomplete assessments and undecided proposals privately with one batch', async () => {
+	const now = new Date('2026-11-05T09:00:00Z');
+	const home = () => getTeacherHome(db, ids.teacher, now);
+	expect((await home()).tasks).toEqual([]);
+	const [previous] = await db.select().from(tables.correctionProposals);
+	await db.insert(tables.correctionProposals).values({
+		contextId: ids.currentContext,
+		studentId: ids.students[0],
+		teacherId: ids.teacher,
+		payload: { ...previous.payload, studentId: ids.students[0], contextId: ids.currentContext },
+		commentState: 'pending'
+	});
+	await db.insert(tables.assessmentDeadlines).values({
+		moduleId: ids.module,
+		contextId: ids.currentContext,
+		assessmentId: ids.project,
+		dueAt: new Date(now.getTime() - 1000)
+	});
+	await db.insert(tables.corrections).values({
+		contextId: ids.currentContext,
+		moduleId: ids.module,
+		assessmentId: ids.project,
+		studentId: ids.students[1],
+		status: 'absent_justified'
+	});
+	const batches = vi.spyOn(client, 'batch');
+	const result = await home();
+	expect(batches).toHaveBeenCalledTimes(1);
+	batches.mockRestore();
+	expect(result.tasks?.map((row) => [row.kind, row.count])).toEqual([
+		['correction', 1],
+		['retake', 1],
+		['check', 10],
+		['proposal', 1]
+	]);
+	expect(result.tasks?.[0].href).toBe(
+		`/enseignant/notation/${ids.currentContext}/${ids.students[0]}?evaluation=${ids.project}&file=evaluations`
+	);
+	expect(result.tasks?.[1].href).toContain(`/${ids.students[1]}?evaluation=${ids.project}`);
+	expect(result.tasks?.[2].href).toContain('/enseignant/notation?');
+	expect(JSON.stringify(result.tasks)).not.toMatch(/Private proposal|Student Demo|demo-repository/);
+	expect(await getHomeData(db, now)).not.toHaveProperty('tasks');
+	await db.update(tables.correctionProposals).set({ state: 'accepted' });
+	expect((await home()).tasks?.find((t) => t.kind === 'proposal')?.count).toBe(1);
+	await db.update(tables.correctionProposals).set({ commentState: 'kept' });
+	await db.update(tables.corrections).set({ status: 'absent_unjustified' });
+	expect((await home()).tasks?.map((t) => t.kind)).toEqual(['check']);
+	await db.update(tables.modules).set({ pausedAt: now });
+	expect((await home()).tasks).toEqual([]);
+});
+
 describe('module library read budget', () => {
 	it('keeps the same summaries without reading large private and public documents', async () => {
 		await db

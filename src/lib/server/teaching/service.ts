@@ -1168,7 +1168,12 @@ export async function updateModule(
 		return getModule(tx, id);
 	});
 }
-export async function getHomeData(db: Store, now = new Date(), requestedMonth?: string | null): Promise<HomeData> {
+export async function getHomeData(
+	db: Store,
+	now = new Date(),
+	requestedMonth?: string | null,
+	includeTargets = false
+): Promise<HomeData> {
 	const academicYear = currentAcademicYear(now);
 	const eventFields = {
 		id: lessons.id,
@@ -1216,6 +1221,7 @@ export async function getHomeData(db: Store, now = new Date(), requestedMonth?: 
 		db
 			.select({
 				id: assessmentDeadlines.id,
+				...(includeTargets && { assessmentId: assessments.id }),
 				title: assessments.title,
 				dueAt: assessmentDeadlines.dueAt,
 				contextId: teachingContexts.id,
@@ -1238,7 +1244,7 @@ export async function getHomeData(db: Store, now = new Date(), requestedMonth?: 
 			.innerJoin(teachingContexts, eq(lessons.contextId, teachingContexts.id))
 			.innerJoin(classes, eq(teachingContexts.classId, classes.id))
 			.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
-			.where(and(activeYear, activeLessonFilter, gte(lessons.endsAt, now)))
+			.where(and(activeYear, activeLessonFilter, gt(lessons.endsAt, now)))
 			.orderBy(asc(lessons.startsAt))
 			.limit(1)
 	]);
