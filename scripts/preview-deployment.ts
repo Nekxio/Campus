@@ -28,10 +28,9 @@ export const validatePreview = (settings: ProductionEnvironment, checkout: strin
 		!settings.GITHUB_SHA?.match(/^[a-f0-9]{40}$/) ||
 		checkout !== settings.GITHUB_SHA ||
 		settings.COURSELY_CHECKED_SHA !== checkout ||
-		settings.COURSELY_QUALITY_RESULT !== 'success' ||
-		settings.CAMPUS_PREVIEW_ENABLED !== 'true'
+		settings.COURSELY_QUALITY_RESULT !== 'success'
 	) {
-		throw new Error('Preview requires an enabled, successfully checked develop or release commit.');
+		throw new Error('Preview requires a successfully checked develop or release commit.');
 	}
 };
 

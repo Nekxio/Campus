@@ -164,7 +164,7 @@ describe('isolated preview target', () => {
 			'CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET'
 		);
 	});
-	it('only deploys checked develop or release commits, with an explicit enable flag', () => {
+	it('only accepts checked develop or release commits without requiring a toggle', () => {
 		const settings = {
 			GITHUB_EVENT_NAME: 'push',
 			GITHUB_REF_PROTECTED: 'true',
@@ -172,8 +172,7 @@ describe('isolated preview target', () => {
 			GITHUB_REPOSITORY: 'Nekxio/Campus',
 			GITHUB_SHA: sha,
 			COURSELY_CHECKED_SHA: sha,
-			COURSELY_QUALITY_RESULT: 'success',
-			CAMPUS_PREVIEW_ENABLED: 'true'
+			COURSELY_QUALITY_RESULT: 'success'
 		};
 		expect(() => validatePreview(settings, sha)).not.toThrow();
 		expect(() => validatePreview({ ...settings, GITHUB_REF: 'refs/heads/release/1.0.0' }, sha)).not.toThrow();
@@ -185,7 +184,7 @@ describe('isolated preview target', () => {
 				{ GITHUB_EVENT_NAME: 'workflow_dispatch' },
 				{ GITHUB_REPOSITORY: 'someone/fork' },
 				{ COURSELY_CHECKED_SHA: releaseSha },
-				{ CAMPUS_PREVIEW_ENABLED: 'false' }
+				{ COURSELY_QUALITY_RESULT: 'failure' }
 			])
 				expect(() => validatePreview({ ...release, ...override }, sha)).toThrow();
 		}
@@ -196,7 +195,7 @@ describe('isolated preview target', () => {
 			{ GITHUB_REF: 'refs/heads/main' },
 			{ GITHUB_EVENT_NAME: 'pull_request' },
 			{ GITHUB_REF: 'refs/heads/feature/test' },
-			{ CAMPUS_PREVIEW_ENABLED: 'false' },
+			{ COURSELY_QUALITY_RESULT: 'failure' },
 			{ COURSELY_CHECKED_SHA: releaseSha }
 		]) {
 			expect(() => validatePreview({ ...settings, ...override }, sha)).toThrow();
@@ -244,6 +243,20 @@ describe('current preview check before deployment', () => {
 const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
 const qualityJob = workflow.split('  quality:')[1].split('\n  deploy:')[0];
 const previewJob = workflow.split('  deploy-preview:')[1].split('\n  gitflow:')[0];
+
+it('reuses the checked Worker and deploys a validated main push without a manual switch', () => {
+	const deployment = workflow.split('\n  deploy:\n')[1].split('\n  deploy-preview:')[0];
+	const github = { repository: 'Nekxio/Campus', event_name: 'push', ref: 'refs/heads/main', sha };
+	const needs = { quality: { result: 'success', outputs: { commit: sha } } };
+	const condition = deployment.match(/^ {4}if: (.+)$/m)![1];
+	expect(runInNewContext(condition, { github, needs })).toBe(true);
+	expect(runInNewContext(condition, { github: { ...github, ref: 'refs/heads/develop' }, needs })).toBe(false);
+	expect(workflow.match(/run: pnpm build$/gm)).toHaveLength(1);
+	expect(qualityJob).toContain('run: pnpm build');
+	expect(qualityJob).toContain('run: pnpm exec tsx scripts/release-flow.ts inspect');
+	expect(deployment).toContain('name: campus-worker-${{ needs.quality.outputs.worker }}');
+	expect(previewJob).toContain('- *tested-worker');
+});
 
 describe('preview HTTPS verification', () => {
 	const origin = 'https://campus-preview.leohilaire-1f7.workers.dev';
@@ -379,15 +392,17 @@ describe('preview workflow trust boundary', () => {
 			sha,
 			ref_protected: true
 		};
-		const permits = (overrides = {}, commit = sha, expected = sha) =>
+		const permits = (overrides = {}, commit = sha, expected = sha, variables = {}) =>
 			runInNewContext(condition, {
 				github: { ...github, ...overrides },
 				needs: { quality: { result: 'success', outputs: { commit } } },
-				vars: { CAMPUS_PREVIEW_ENABLED: 'true' },
+				vars: { CAMPUS_PREVIEW_ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev', ...variables },
 				inputs: { expected_sha: expected },
 				startsWith: (value: string, prefix: string) => value.startsWith(prefix)
 			});
 		expect(permits()).toBe(true);
+		expect(permits({}, sha, sha, { CAMPUS_PREVIEW_ENABLED: 'false' })).toBe(false);
+		expect(permits({}, sha, sha, { CAMPUS_PREVIEW_ORIGIN: '' })).toBe(false);
 		expect(permits({}, releaseSha)).toBe(false);
 		expect(permits({}, sha, releaseSha)).toBe(false);
 		for (const override of [
@@ -420,8 +435,7 @@ describe('preview workflow trust boundary', () => {
 					GITHUB_REF_PROTECTED: 'true',
 					GITHUB_REPOSITORY: 'Nekxio/Campus',
 					COURSELY_CHECKED_SHA: checkout,
-					COURSELY_QUALITY_RESULT: 'success',
-					CAMPUS_PREVIEW_ENABLED: 'true'
+					COURSELY_QUALITY_RESULT: 'success'
 				},
 				encoding: 'utf8'
 			});

@@ -7,6 +7,22 @@ import { checkedProductionSha, productionOrigin, type ProductionEnvironment } fr
 const attempts = 3;
 const timeoutMs = 5000;
 const transientStatuses = new Set([404, 502, 503, 504]);
+const hasDirective = (response: Response, header: string, value: string) =>
+	response.headers
+		.get(header)
+		?.split(',')
+		.some((directive) => directive.trim().toLowerCase() === value);
+const protectedResponse = (response: Response) =>
+	hasDirective(response, 'cache-control', 'no-store') && hasDirective(response, 'x-robots-tag', 'noindex');
+const hasPagePolicy = (response: Response) => {
+	const policy = response.headers.get('content-security-policy') ?? '';
+	const directives = policy.split(/[;,]/).map((part) => part.trim());
+	return (
+		directives.includes("frame-ancestors 'self'") &&
+		directives.includes("default-src 'self'") &&
+		directives.some((part) => /^script-src 'self' 'nonce-[^']+'$/.test(part))
+	);
+};
 
 export const verifyProductionDeployment = async (
 	settings: ProductionEnvironment,
@@ -29,6 +45,7 @@ export const verifyProductionDeployment = async (
 			requestOptions: { method: 'HEAD' },
 			matches: (response: Response) =>
 				response.status === 200 &&
+				hasDirective(response, 'x-robots-tag', 'noindex') &&
 				response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'image/png'
 		},
 		{
@@ -38,10 +55,32 @@ export const verifyProductionDeployment = async (
 			matches: (response: Response) =>
 				response.status === 204 &&
 				response.headers.get(releaseShaHeader) === sha &&
-				response.headers
-					.get('cache-control')
-					?.split(',')
-					.some((directive) => directive.trim().toLowerCase() === 'no-store')
+				hasDirective(response, 'cache-control', 'no-store')
+		},
+		{
+			name: 'sign-in page',
+			path: '/connexion',
+			requestOptions: { method: 'GET' },
+			matches: (response: Response) =>
+				response.status === 200 &&
+				protectedResponse(response) &&
+				response.headers.get('content-type')?.split(';', 1)[0].trim() === 'text/html' &&
+				hasPagePolicy(response)
+		},
+		{
+			name: 'anonymous home',
+			path: '/',
+			requestOptions: { method: 'GET' },
+			matches: (response: Response) =>
+				response.status === 303 &&
+				protectedResponse(response) &&
+				['/connexion', origin + '/connexion'].includes(response.headers.get('location') ?? '')
+		},
+		{
+			name: 'anonymous session',
+			path: '/api/session',
+			requestOptions: { method: 'GET' },
+			matches: (response: Response) => response.status === 401 && protectedResponse(response)
 		}
 	];
 	for (const check of checks) {

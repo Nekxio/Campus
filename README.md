@@ -50,7 +50,7 @@ For mutation diagnostics, run `pnpm test:mutation` or target a business module w
 
 ### Dependency maintenance
 
-Review `pnpm audit --prod` and `pnpm audit` on dependency changes. Keep the security floors in [`pnpm-workspace.yaml`](pnpm-workspace.yaml) until parent dependencies resolve patched versions. Stryker uses the [minimatch resource-limit backport](https://github.com/isaacs/minimatch/commit/77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8) while its declared range requires 10.2.x. Version-based audits may still flag it. Recheck the resolved package and dependency tests before changing the override.
+Review `pnpm audit --prod` and `pnpm audit` on dependency changes. Keep the security floors in [`pnpm-workspace.yaml`](pnpm-workspace.yaml) until parent dependencies resolve patched versions. The scoped Stryker override selects minimatch 11 for its expansion limits and escaping fixes. When changing it, run the dependency distribution tests and `pnpm test:mutation --dryRunOnly --mutate src/lib/domain/grade-calculation.ts`.
 
 ## Project map
 
@@ -98,7 +98,11 @@ Copy the [fictional example](examples/mcp-module/) into a new ignored folder suc
 
 ## Deployment and operations
 
-The [CI workflow](.github/workflows/ci.yml) validates pull requests and releases. With `CAMPUS_PREVIEW_ENABLED=true`, validated pushes to protected `develop` and release branches deploy to a separate shared preview Worker with scoped credentials and a development database. Keep preview data fictional and apply its migrations through an explicit operator action.
+Use the [production checklist](docs/production-readiness.md) to record release evidence and decide when real student data can be used.
+
+The [CI workflow](.github/workflows/ci.yml) builds the Worker once and reuses the tested output from the same commit and run attempt. Deployment jobs validate their own target configuration. If the seven-day build artifact has expired, rerun the full workflow.
+
+Configuring `CAMPUS_PREVIEW_ORIGIN` enables automatic preview deployment on validated pushes to protected `develop` and release branches. An explicit `CAMPUS_PREVIEW_ENABLED=false` still suspends previews. The preview uses a separate Worker, scoped credentials and a development database. Keep preview data fictional and apply its migrations through an explicit operator action.
 
 ### Releases
 

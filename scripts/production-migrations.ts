@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { developmentDatabaseUrl } from '../src/lib/server/db/targets.js';
 import { backupStatements, decryptBackupToFile, hashBackup, writeVerifiedBackup } from './production-backup.js';
 import {
 	parseProductionDatabaseUrl,
@@ -19,6 +20,8 @@ export const productionMigrationSettings = (settings: ProductionEnvironment) => 
 	const secrets = productionDatabaseSecrets(settings);
 	const selected = parseProductionDatabaseUrl(settings.CAMPUS_PRODUCTION_DATABASE_URL);
 	const connected = parseProductionDatabaseUrl(secrets.TURSO_DATABASE_URL);
+	if (connected.hostname === new URL(developmentDatabaseUrl).hostname)
+		throw new Error('Production cannot use the development database.');
 	if (selected.hostname !== connected.hostname)
 		throw new Error('Production database does not match CAMPUS_PRODUCTION_DATABASE_URL.');
 	return { url: connected.url, authToken: secrets.TURSO_AUTH_TOKEN };
