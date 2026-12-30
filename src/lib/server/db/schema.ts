@@ -28,3 +28,5 @@ export * from './mcp-approval.schema.js';
 export * from './teacher-activity.schema.js';
 
 export * from './grading-finalization.schema.js';
+
+export * from './quiz-email.schema.js';

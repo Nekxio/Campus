@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import type { Snippet } from 'svelte';
 	import { cn } from '#lib/utils.js';
-	let { class: className }: { class?: string } = $props();
+	let { class: className, action }: { class?: string; action?: Snippet } = $props();
 </script>
 
 <footer class={cn('legal-footer', className)}>
+	{@render action?.()}
 	<nav aria-label="Informations légales">
 		<a href={resolve('/mentions-legales')}>Mentions légales</a>
 		<a href={resolve('/confidentialite')}>Confidentialité</a>
@@ -16,6 +18,11 @@
 
 <style>
 	.legal-footer {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		column-gap: 1.5rem;
+		row-gap: 0.25rem;
 		border-top: 1px solid var(--border);
 		padding: 1rem max(1rem, env(safe-area-inset-right, 0px)) calc(1rem + env(safe-area-inset-bottom, 0px))
 			max(1rem, env(safe-area-inset-left, 0px));

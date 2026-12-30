@@ -191,6 +191,20 @@ it.each([
 		'DATABASE_AUTH'
 	],
 	[new Error('SQLITE_ERROR: no such table: auth_rate_limit'), 'AUTH_RATE_LIMIT_SCHEMA_MISSING'],
+	[
+		new Error('PRIVATE_QUERY_MARKER', {
+			cause: Object.assign(new Error('SQLITE_UNKNOWN: SQLite error: no such table: quiz_email_contact'), {
+				code: 'SQLITE_UNKNOWN'
+			})
+		}),
+		'QUIZ_EMAIL_SCHEMA_MISSING'
+	],
+	[
+		Object.assign(new Error('SQLITE_UNKNOWN: SQLite error: no such column: quiz_email_consent.suppressed_at'), {
+			code: 'SQLITE_UNKNOWN'
+		}),
+		'QUIZ_EMAIL_SCHEMA_MISSING'
+	],
 	[new Error('CAMPUS_RATE_LIMIT_FAILED', { cause: new Error('PRIVATE_DRIVER_MARKER') }), 'AUTH_RATE_LIMIT'],
 	[Object.assign(new Error('PRIVATE_NETWORK_MARKER'), { code: 'HRANA_CLOSED_ERROR' }), 'HRANA_CLOSED_ERROR'],
 	[new APIError('FORBIDDEN', { message: 'PRIVATE_ORIGIN_MARKER' }), 'AUTH_FORBIDDEN'],

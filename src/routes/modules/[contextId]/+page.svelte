@@ -11,5 +11,5 @@
 	publicContent
 />
 {#key data.contextId}
-	<PublicCourse {data} />
+	<PublicCourse {data} quizEmail={data.quizEmail} />
 {/key}

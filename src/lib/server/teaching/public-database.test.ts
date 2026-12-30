@@ -13,6 +13,7 @@ import { seedPublicationFixtures } from '../db/testing/publication-fixtures.js';
 import { createServerTiming } from '../server-timing.js';
 
 vi.mock('$app/env/private', () => ({ TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '' }));
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 vi.mock('../db/index.js', async (original) => ({
 	...(await original<typeof import('../db/index.js')>()),
 	createTursoClient: vi.fn()
@@ -61,6 +62,7 @@ describe('Public read transactions', () => {
 				await readClassName(tx);
 				const request = {
 					params: { contextId: ids.publicationContext, classId: ids.currentClass },
+					url: new URL('https://campus.example'),
 					locals: {},
 					setHeaders: vi.fn()
 				} as unknown as Parameters<typeof moduleLoad>[0] & Parameters<typeof classLoad>[0];

@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { publicationSnapshotSchema, type PublicModuleData } from '../../domain/publication.js';
+vi.mock('cloudflare:workers', () => ({ env: { QUIZ_EMAIL_SCHOOL_DOMAINS: 'school.example,legacy.example' } }));
+vi.mock('$app/env/private', () => ({
+	TURSO_DATABASE_URL: '',
+	TURSO_AUTH_TOKEN: '',
+	ORIGIN: '',
+	BETTER_AUTH_SECRET: ''
+}));
 vi.mock('./database.js', () => ({ withTeacherDatabase: vi.fn() }));
 vi.mock('./public-database.js', () => ({ withPublicDatabase: vi.fn() }));
 vi.mock('./publications.js', async (original) => ({
@@ -101,11 +108,22 @@ describe('Publication route boundaries', () => {
 		vi.mocked(withPublicDatabase).mockResolvedValue({ published, classId: id });
 		const moduleEvent = event();
 		const classEvent = event();
-		expect(await moduleLoad(moduleEvent as unknown as Parameters<typeof moduleLoad>[0])).toEqual(published);
+		const quizEmail = { classId: id, enabled: false, domain: 'school.example' };
+		expect(await moduleLoad(moduleEvent as unknown as Parameters<typeof moduleLoad>[0])).toEqual({
+			...published,
+			quizEmail
+		});
 		expect(moduleEvent.locals.publicClassId).toBe(id);
-		vi.mocked(withPublicDatabase).mockResolvedValue({ publicOnly: true });
+		const directory = {
+			classId: id,
+			className: 'B3 Demo',
+			academicYear: '2026-2027',
+			modules: [{ title: 'Public fixture' }]
+		};
+		vi.mocked(withPublicDatabase).mockResolvedValue(directory);
 		expect(await classLoad(classEvent as unknown as Parameters<typeof classLoad>[0])).toEqual({
-			publicOnly: true
+			...directory,
+			quizEmail
 		});
 		expect(moduleEvent.setHeaders).toHaveBeenCalledWith({
 			'Cache-Control': 'no-store',
@@ -117,15 +135,16 @@ describe('Publication route boundaries', () => {
 		});
 		expect(withTeacherDatabase).not.toHaveBeenCalled();
 	});
-	it('acquires evidence in one read and returns only the public module DTO', async () => {
+	it('acquires evidence in one read and returns the public module DTO with signup availability', async () => {
 		vi.mocked(withPublicDatabase).mockImplementation((operation) => operation(database));
 		const request = event();
 		request.locals.publicClassId = null;
-		expect(await moduleLoad(request as unknown as Parameters<typeof moduleLoad>[0])).toBe(published);
+		const result = await moduleLoad(request as unknown as Parameters<typeof moduleLoad>[0]);
+		expect(result).toEqual({ ...published, quizEmail: { classId: id, enabled: false, domain: 'school.example' } });
 		expect(database.transaction).not.toHaveBeenCalled();
 		expect(getPublicModulePage).toHaveBeenCalledExactlyOnceWith(database, id);
 		expect(request.locals.publicClassId).toBe(id);
-		expect(published).not.toHaveProperty('publicClassId');
+		expect(result).not.toHaveProperty('publicClassId');
 	});
 	it.each([404, 503])('does not assign evidence when the read fails with %s', async (status) => {
 		vi.mocked(withPublicDatabase).mockImplementation((operation) => operation(database));

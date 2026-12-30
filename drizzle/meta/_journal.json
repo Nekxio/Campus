@@ -197,6 +197,41 @@
       "when": 1796826935644,
       "tag": "0027_remove_preparation_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1797000839211,
+      "tag": "0028_little_vector",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797001416232,
+      "tag": "0029_sharp_oracle",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1797003714999,
+      "tag": "0030_quiz_email_suppression",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797003810433,
+      "tag": "0031_public_module_link_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797089166689,
+      "tag": "0032_quiz_email_signup_requests",
+      "breakpoints": true
     }
   ]
 }

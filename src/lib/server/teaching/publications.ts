@@ -632,9 +632,21 @@ const readPublicModules = async (db: Store, publicIds: string[]): Promise<Map<st
 			})
 			.from(publicModuleLinks)
 			.innerJoin(modulePublications, eq(modulePublications.contextId, publicModuleLinks.publishedContextId))
-			.innerJoin(teachingContexts, eq(modulePublications.contextId, teachingContexts.id))
+			.innerJoin(
+				teachingContexts,
+				and(
+					eq(modulePublications.contextId, teachingContexts.id),
+					eq(teachingContexts.moduleId, publicModuleLinks.moduleId)
+				)
+			)
 			.innerJoin(modules, eq(teachingContexts.moduleId, modules.id))
-			.leftJoin(currentPublicContext, eq(currentPublicContext.id, publicModuleLinks.contextId))
+			.innerJoin(
+				currentPublicContext,
+				and(
+					eq(currentPublicContext.id, publicModuleLinks.contextId),
+					eq(currentPublicContext.moduleId, publicModuleLinks.moduleId)
+				)
+			)
 			.leftJoin(classes, eq(classes.id, currentPublicContext.classId))
 			.leftJoin(publicClassLinks, eq(publicClassLinks.classId, classes.id))
 			.leftJoin(reservedClassLink, and(isNull(publicClassLinks.id), eq(reservedClassLink.id, classes.id)))
@@ -709,7 +721,10 @@ const directoryModuleIds = (rows: Awaited<ReturnType<typeof readClassDirectoryRo
 };
 
 const readClassDirectories = async (db: Store, publicIds: string[]) => {
-	const directories = new Map<string, { className: string; academicYear: string; courses: PublicModuleData[] }>();
+	const directories = new Map<
+		string,
+		{ classId: string; className: string; academicYear: string; courses: PublicModuleData[] }
+	>();
 	for (const ids of batches([...new Set(publicIds)], 200)) {
 		const links = await db.select().from(publicClassLinks).where(inArray(publicClassLinks.id, ids));
 		const classIdByLink = new Map(links.map((link) => [link.id, link.classId]));
@@ -732,10 +747,17 @@ const readClassDirectories = async (db: Store, publicIds: string[]) => {
 				const course = modules.get(moduleId);
 				return course ? [course.published] : [];
 			});
-			directories.set(id, { className: identity.className, academicYear: identity.academicYear, courses });
+			directories.set(id, { classId, className: identity.className, academicYear: identity.academicYear, courses });
 		}
 	}
 	return directories;
+};
+
+export const readPublicEnrollmentClassId = async (db: Store, publicId: string) => {
+	const directory = (await readClassDirectories(db, [publicId])).get(publicId);
+	return directory?.courses.some(({ classPath }) => classPath === publicClassPath(publicId))
+		? directory.classId
+		: undefined;
 };
 
 export const readPublishedClassSummaries = async (db: Store, publicIds: string[]) => {

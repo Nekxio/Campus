@@ -62,6 +62,36 @@ describe('production target and automatic release gates', () => {
 		expect(config.secrets.required).toHaveLength(3);
 	});
 
+	it('keeps the quiz email queue off until the production opt-in is configured', () => {
+		const settings = {
+			...target,
+			QUIZ_EMAIL_ENABLED: 'true',
+			QUIZ_EMAIL_SCHOOL_DOMAINS: ' School.Example, legacy.example ',
+			QUIZ_EMAIL_QUEUE_NAME: 'fictional-quiz-email',
+			QUIZ_EMAIL_FROM: 'quiz@example.invalid',
+			QUIZ_EMAIL_TEMPLATE_ID: ' fictional-quiz-invitation ',
+			QUIZ_EMAIL_SENDER_ADDRESS: 'Fictional mailing address'
+		};
+		const disabled = productionConfig(source, { ...settings, QUIZ_EMAIL_ENABLED: '' }, '/tmp');
+		expect(disabled).not.toHaveProperty('queues');
+		expect(disabled.vars).not.toHaveProperty('QUIZ_EMAIL_TEMPLATE_ID');
+		expect(() => productionConfig(source, { ...settings, QUIZ_EMAIL_QUEUE_NAME: undefined }, '/tmp')).toThrow('queue');
+		expect(() => productionConfig(source, { ...settings, QUIZ_EMAIL_TEMPLATE_ID: ' ' }, '/tmp')).toThrow(
+			'QUIZ_EMAIL_TEMPLATE_ID'
+		);
+		const config = productionConfig(source, settings, '/tmp');
+		expect(config.vars).toHaveProperty('QUIZ_EMAIL_SCHOOL_DOMAINS', 'school.example,legacy.example');
+		expect(config.vars).toHaveProperty('QUIZ_EMAIL_TEMPLATE_ID', 'fictional-quiz-invitation');
+		expect(() =>
+			productionConfig(source, { ...settings, QUIZ_EMAIL_SCHOOL_DOMAINS: 'https://school.example' }, '/tmp')
+		).toThrow('QUIZ_EMAIL_SCHOOL_DOMAINS');
+		expect(config.queues).toMatchObject({
+			producers: [{ binding: 'QUIZ_EMAIL_QUEUE', queue: settings.QUIZ_EMAIL_QUEUE_NAME }],
+			consumers: [{ queue: settings.QUIZ_EMAIL_QUEUE_NAME, max_concurrency: 1, max_batch_size: 1 }]
+		});
+		expect(config.secrets.required).toContain('QUIZ_EMAIL_UNSUBSCRIBE_SECRET');
+	});
+
 	it('uses the configured production Worker independently of a local Worker name', () => {
 		expect(source.name).toBe('campus-mds');
 		expect(productionConfig({ ...source, name: 'campus-local' }, target, '/tmp').name).toBe('campus-mds');

@@ -3,6 +3,7 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
+import { parseQuizEmailSchoolDomains } from '../src/lib/domain/quiz-email.js';
 
 export type ProductionEnvironment = Readonly<Record<string, string | undefined>>;
 
@@ -113,6 +114,8 @@ export async function checkCurrentMain(settings: ProductionEnvironment, request 
 	return parsed.data.object.sha === settings.GITHUB_SHA;
 }
 
+const emailSecrets = ['RESEND_API_KEY', 'RESEND_WEBHOOK_SECRET', 'QUIZ_EMAIL_UNSUBSCRIBE_SECRET'] as const;
+
 export const productionConfig = (source: unknown, settings: ProductionEnvironment, root: string) => {
 	const parsed = sourceConfig.safeParse(source);
 	if (!parsed.success) throw new Error('wrangler.jsonc a changé : revoir la projection de production.');
@@ -121,6 +124,17 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 		throw new Error('Renseigner CLOUDFLARE_ACCOUNT_ID avec le compte vérifié.');
 	}
 	const origin = productionOrigin(settings);
+	const emailEnabled = settings.QUIZ_EMAIL_ENABLED === 'true';
+	const queue = settings.QUIZ_EMAIL_QUEUE_NAME;
+	const mailFrom = settings.QUIZ_EMAIL_FROM?.trim();
+	const templateId = settings.QUIZ_EMAIL_TEMPLATE_ID?.trim();
+	const senderAddress = settings.QUIZ_EMAIL_SENDER_ADDRESS?.trim();
+	const schoolDomains = parseQuizEmailSchoolDomains(settings.QUIZ_EMAIL_SCHOOL_DOMAINS).join(',');
+	if (emailEnabled && (!queue?.match(/^[a-z0-9-]{1,63}$/) || !mailFrom || !senderAddress))
+		throw new Error('Production quiz email requires a queue, sender and postal address.');
+	if (emailEnabled && !templateId) throw new Error('Production quiz email requires QUIZ_EMAIL_TEMPLATE_ID.');
+	if (settings.QUIZ_EMAIL_SCHOOL_DOMAINS && !schoolDomains)
+		throw new Error('QUIZ_EMAIL_SCHOOL_DOMAINS must list valid domain names separated by commas.');
 	return {
 		name: productionWorkerName,
 		account_id: account,
@@ -134,8 +148,29 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 		workers_dev: true,
 		preview_urls: false,
 		keep_vars: false,
-		vars: { ORIGIN: origin },
-		secrets: { required: ['BETTER_AUTH_SECRET', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'] },
+		...(emailEnabled
+			? {
+					queues: {
+						producers: [{ binding: 'QUIZ_EMAIL_QUEUE', queue }],
+						consumers: [{ queue, max_batch_size: 1, max_batch_timeout: 1, max_concurrency: 1, max_retries: 3 }]
+					}
+				}
+			: {}),
+		vars: {
+			ORIGIN: origin,
+			...(schoolDomains ? { QUIZ_EMAIL_SCHOOL_DOMAINS: schoolDomains } : {}),
+			...(emailEnabled
+				? {
+						QUIZ_EMAIL_ENABLED: 'true',
+						QUIZ_EMAIL_FROM: mailFrom,
+						QUIZ_EMAIL_TEMPLATE_ID: templateId,
+						QUIZ_EMAIL_SENDER_ADDRESS: senderAddress
+					}
+				: {})
+		},
+		secrets: {
+			required: ['BETTER_AUTH_SECRET', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', ...(emailEnabled ? emailSecrets : [])]
+		},
 		observability: {
 			enabled: true,
 			redact_query_string: true,
@@ -156,7 +191,20 @@ export const productionSecrets = (settings: ProductionEnvironment) => {
 	if (!settings.BETTER_AUTH_SECRET || settings.BETTER_AUTH_SECRET.length < 32) {
 		throw new Error('BETTER_AUTH_SECRET manque ou fait moins de 32 caractères.');
 	}
-	return { BETTER_AUTH_SECRET: settings.BETTER_AUTH_SECRET, ...productionDatabaseSecrets(settings) };
+	const optionalEmailSecrets = emailSecrets.flatMap((name) => {
+		const value = settings[name];
+		if (
+			settings.QUIZ_EMAIL_ENABLED === 'true' &&
+			(!value || (name === 'QUIZ_EMAIL_UNSUBSCRIBE_SECRET' && value.length < 32))
+		)
+			throw new Error(name + ' is required to enable quiz emails.');
+		return value ? [[name, value]] : [];
+	});
+	return {
+		BETTER_AUTH_SECRET: settings.BETTER_AUTH_SECRET,
+		...productionDatabaseSecrets(settings),
+		...Object.fromEntries(optionalEmailSecrets)
+	};
 };
 
 export const parseProductionDatabaseUrl = (value: string | undefined) => {

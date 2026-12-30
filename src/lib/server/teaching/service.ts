@@ -1,4 +1,5 @@
 import { copyCourseQuizzes } from './quiz-library.js';
+import { attachQuizEmailRequest } from '../quiz-email/consent.js';
 import { prepareCourseDelivery, type CourseDelivery } from './publications.js';
 import { finishTeacherActivityCleanup, recordTeacherActivity, recordBrowserTeacherActivity } from '../mcp/activity.js';
 import type { ApprovalGuard } from '../mcp/confirmation.js';
@@ -245,16 +246,16 @@ export async function updateClass(
 		return { id };
 	});
 }
-type RosterCommand = z.infer<typeof rosterInputSchema>;
+type RosterInput = z.infer<typeof rosterInputSchema>;
 type IdentifiedStudent = { id: string; name: string; allowHomonym?: true };
-type ReviewedRosterImport = Extract<RosterCommand, { kind: 'import' }> & {
-	review: NonNullable<Extract<RosterCommand, { kind: 'import' }>['review']>;
+type ReviewedRosterImport = Extract<RosterInput, { kind: 'import' }> & {
+	review: NonNullable<Extract<RosterInput, { kind: 'import' }>['review']>;
 };
 
 export const addStudentRecords = async (
 	tx: Store,
 	classId: string,
-	input: RosterCommand | { kind: 'identified'; students: IdentifiedStudent[]; expectedRevision: number }
+	input: RosterInput | { kind: 'identified'; students: IdentifiedStudent[]; expectedRevision: number }
 ) => {
 	await claimClass(tx, classId, input.expectedRevision);
 	if (input.kind === 'identified')
@@ -291,7 +292,7 @@ export const addStudentRecords = async (
 	for (let i = 0; i < preview.names.length; i += 100)
 		await tx.insert(students).values(
 			preview.names.slice(i, i + 100).map((name, offset) => ({
-				...(input.kind === 'identified' ? { id: input.students[i + offset].id } : {}),
+				id: input.kind === 'identified' ? input.students[i + offset].id : undefined,
 				classId,
 				name,
 				position: firstPosition + i + offset
@@ -350,7 +351,7 @@ const applyReviewedRosterImport = async (tx: Store, classId: string, input: Revi
 	return result;
 };
 
-export const addStudents = (db: Database, classId: string, input: RosterCommand) =>
+export const addStudents = (db: Database, classId: string, input: RosterInput) =>
 	db.transaction((tx) =>
 		input.kind === 'import' && input.review
 			? applyReviewedRosterImport(tx, classId, { ...input, review: input.review })
@@ -405,7 +406,13 @@ export const changeStudent = async (
 	db: Database,
 	classId: string,
 	studentId: string,
-	input: { expectedRevision: number; classRevision: number; name?: string; confirm?: true },
+	input: {
+		expectedRevision: number;
+		classRevision: number;
+		name?: string;
+		confirm?: true;
+		emailRequestId?: string;
+	},
 	cleanup?: QuizParticipantCleanup,
 	approval?: ApprovalGuard
 ) => {
@@ -455,6 +462,7 @@ export const changeStudent = async (
 			.where(filter)
 			.returning({ id: students.id });
 		if (!changed.length) conflict();
+		if (input.emailRequestId) await attachQuizEmailRequest(tx, classId, studentId, input.emailRequestId);
 		await recordTeacherActivity(tx, 'update_student');
 		return { id: studentId };
 	});

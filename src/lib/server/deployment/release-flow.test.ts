@@ -104,12 +104,18 @@ describe('isolated preview target', () => {
 			source,
 			{
 				CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-				CAMPUS_PREVIEW_ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev'
+				CAMPUS_PREVIEW_ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev',
+				QUIZ_EMAIL_ENABLED: 'true',
+				QUIZ_EMAIL_QUEUE_NAME: 'fictional-production-queue'
 			},
 			'/tmp'
 		);
 		expect(config.name).toBe('campus-preview');
-		expect(config.vars.ORIGIN).toBe('https://campus-preview.leohilaire-1f7.workers.dev');
+		expect(config.vars).toEqual({
+			ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev',
+			QUIZ_EMAIL_SIGNUP_ENABLED: 'true'
+		});
+		expect(config).not.toHaveProperty('queues');
 		expect(config.durable_objects.bindings[0]).not.toHaveProperty('script_name');
 		expect(() =>
 			previewConfig(
@@ -135,6 +141,28 @@ describe('isolated preview target', () => {
 				CAMPUS_PREVIEW_TURSO_URL: 'libsql://campus-prod-mds-nekxio.aws-eu-west-1.turso.io'
 			})
 		).toThrow();
+	});
+	it('forwards only the dedicated withdrawal secret for preview signups', () => {
+		const settings = {
+			CAMPUS_PREVIEW_AUTH_SECRET: 'fictional-preview-secret-'.repeat(3),
+			CAMPUS_PREVIEW_TURSO_TOKEN: 'fictional-token',
+			CAMPUS_PREVIEW_TURSO_URL: 'libsql://campus-dev-nekxio.aws-eu-west-1.turso.io',
+			QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 'fictional-production-withdrawal-'.repeat(2),
+			RESEND_API_KEY: 'fictional-provider-key',
+			RESEND_WEBHOOK_SECRET: 'fictional-provider-webhook'
+		};
+		const withdrawalSecret = 'fictional-preview-withdrawal-'.repeat(2);
+		const base = previewSecrets(settings);
+		expect(base).not.toHaveProperty('QUIZ_EMAIL_UNSUBSCRIBE_SECRET');
+		expect(base).not.toHaveProperty('RESEND_API_KEY');
+		expect(base).not.toHaveProperty('RESEND_WEBHOOK_SECRET');
+		expect(previewSecrets({ ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: withdrawalSecret })).toEqual({
+			...base,
+			QUIZ_EMAIL_UNSUBSCRIBE_SECRET: withdrawalSecret
+		});
+		expect(() => previewSecrets({ ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 'short' })).toThrow(
+			'CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET'
+		);
 	});
 	it('only deploys checked develop or release commits, with an explicit enable flag', () => {
 		const settings = {

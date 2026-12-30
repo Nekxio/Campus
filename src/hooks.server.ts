@@ -7,7 +7,7 @@ import { legalPaths } from '#lib/legal.js';
 import { createServerTiming, measureServerTiming } from '#lib/server/server-timing.js';
 
 const isStudentRoute = (pathname: string) =>
-	['/classes', '/modules'].some((path) => pathname === path || pathname.startsWith(path + '/'));
+	['/classes', '/modules', '/notifications'].some((path) => pathname === path || pathname.startsWith(path + '/'));
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	if (isStudentRoute(event.url.pathname)) event.locals.publicClassId = null;

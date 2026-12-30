@@ -103,6 +103,10 @@ and confirms the displayed group with one start action. The teacher’s private 
 confirmation requires a fresh review. A disconnect, reconnect with the same credential, or
 focus incident preserves the review. Deselected and late arrivals require individual admission.
 The full eligible cohort still drives absences and follow-up eligibility.
+See the [quiz invitation email pilot](#quiz-invitation-email-pilot) for the signup and sending
+workflow. The `pnpm dev:quiz-email` demo opens a published course on a loopback server backed
+by a fresh fictional SQLite fixture. It accepts both school and personal addresses and displays
+a confirmation followed by a withdrawal link in the footer. Stop the demo with Ctrl+C.
 The class import preview skips duplicate names by default. An explicit selection creates a separate
 identity for that line, and an identical retry preserves its receipt without adding another student.
 Archiving a native quiz retains its teacher history and grades and removes it from student room
@@ -222,3 +226,57 @@ See [README.md](README.md#acceptance-boundaries) for the validation boundary.
 
 Responsive desktop and mobile web; target WCAG 2.2 AA as required by the project guidelines.
 Preserve keyboard access, clear labels, readable content and reduced-motion preferences.
+
+## Quiz invitation email pilot
+
+This approved workflow covers optional quiz access emails for the current academic year.
+
+### Signup and matching
+
+When signup is available, students can open the form from the published class or course footer
+before their first quiz. The publication resolves the active class and year, including when a link
+continues into a new year. Students enter one school or personal address and explicitly opt in to
+quiz invitations with an initially unchecked checkbox. Submitting the form records a request and
+displays a confirmation. The withdrawal link is available in the footer after closing the
+confirmation. Public feedback is the same regardless of roster matches.
+
+Each student has one optional destination address supplied through the student signup form. Within
+the class, Campus first checks for an address already linked to a roster entry. It can otherwise
+use the verified school naming convention for an institutional address. Automatic attachment
+requires an unambiguous match. The optional `QUIZ_EMAIL_SCHOOL_DOMAINS` setting accepts a
+comma-separated list of exact school domains. The first domain supplies the form example and the
+automatic name match. The teacher can attach an unmatched request to a student from the private view of the
+class identified by the signup link. The roster shows which students have an address and their
+separate agreement status.
+
+### Attendance and sending
+
+Only the teacher can send invitations, while the room is open and before the quiz starts. The
+invitation dialog lists students with a current agreement for an attached address. It opens with
+eligible recipients selected. The teacher deselects absentees.
+The private consent record captures the student, annual class, address, consent text version and
+request timestamp. The teacher can review and export consent evidence for that annual class.
+Sending requires a current agreement for that exact address. A replacement address requires its
+own agreement.
+
+The teacher explicitly sends to selected, eligible students who still need an invitation. Newly
+eligible students can receive an additional send before the start using the same dialog. Campus
+rechecks the room, roster, agreement and known delivery exclusions before dispatch. Repeated clicks
+and retries use the same delivery identity per room and student to avoid sending and spending quota
+twice. Each email contains the existing personal code and quiz link, with a withdrawal link in the
+footer. The teacher can share the personal code or link directly at any time, including as a
+fallback after about 30 seconds in the pilot. The start action requires its own review of claimed
+identities. After the start, use manual distribution and the existing individual admission flow.
+
+### Withdrawal and annual closure
+
+Withdrawal takes effect on POST and stops future sends. A student who leaves the roster loses
+eligibility. Resend applies its complaint and hard-bounce suppression. Campus shows provider
+rejections and suppression in the current year's delivery history. Annual closure erases the
+selected year's addresses, signup requests (including unmatched ones), agreement records and
+delivery history in Campus. Returning students sign up again for the new year.
+
+Real sending is disabled by default. Activation requires data-controller approval, verified
+provider configuration and review of the processing agreement, retention and any international
+transfers. The privacy notice reflects the pilot's signup, withdrawal and retention practices. The
+teacher controls when the available daily and monthly sending quota is used.

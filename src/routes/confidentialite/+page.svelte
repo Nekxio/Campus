@@ -44,6 +44,14 @@
 				'Intérêt légitime de l’enseignant à organiser les quiz en présentiel, enregistrer les réponses et établir les résultats des participants (article 6, paragraphe 1, point f du RGPD).'
 		},
 		{
+			title: 'E-mails d’accès aux quiz',
+			data: ['Adresse scolaire ou personnelle, état et historique de l’accord, informations techniques d’envoi.'],
+			purpose:
+				'Rattacher une adresse à l’étudiant de la classe concernée et lui envoyer ses codes et liens individuels de quiz à sa demande.',
+			legalBasis:
+				'L’envoi est facultatif et repose sur l’accord donné par l’étudiant pour l’année scolaire (article 6, paragraphe 1, point a du RGPD). Le lien de retrait est accessible en pied de page après fermeture de la confirmation et figure dans chaque invitation.'
+		},
+		{
 			title: 'Événements de navigation des quiz',
 			data: ['Nombre de sorties du mode plein écran et de pertes de focus de la fenêtre.'],
 			purpose:
@@ -75,6 +83,11 @@
 			category: 'Participations, réponses, résultats et événements de navigation des quiz',
 			criterion:
 				'L’effacement individuel et la purge de l’année s’appliquent aussi aux données des quiz, dans la base principale et dans les salles de quiz.'
+		},
+		{
+			category: 'Adresses, accords et envois des e-mails de quiz',
+			criterion:
+				'Campus efface les demandes, adresses, accords et historiques d’envoi lors de la purge de l’année concernée. L’effacement individuel retire les données rattachées à l’étudiant. Resend applique une liste d’exclusion en cas de plainte ou de rejet définitif.'
 		},
 		{
 			category: 'Activité récente des opérations sensibles',
@@ -209,6 +222,10 @@
 			règle notamment la durée et les éventuelles prolongations. Les décomptes de navigation sont consultables par
 			l’enseignant, sans effet automatique sur les notes.
 		</p>
+		<p>
+			Recevoir les codes de quiz par e-mail est facultatif. En cas de refus ou de désinscription, l’enseignant peut
+			remettre le code directement en classe.
+		</p>
 	</section>
 	<section id="destinataires">
 		<h2>Destinataires des données</h2>
@@ -236,6 +253,11 @@
 			</li>
 			<li>
 				<strong>Turso</strong> : stockage des classes, évaluations, commentaires et propositions de correction.
+			</li>
+			<li>
+				Lorsque les e-mails de quiz sont activés, <strong>Resend</strong> reçoit l’adresse scolaire ou personnelle choisie
+				par l’étudiant pour lui envoyer son code individuel et les liens d’accès au quiz et de retrait de l’accord. Resend
+				suit la remise et les rejets des e-mails.
 			</li>
 		</ul>
 		<h3 id="assistants-ia">Applications connectées</h3>
@@ -316,6 +338,12 @@
 		<p>
 			Les informations publiées par Turso sur le traitement des données figurent dans ses
 			<a href="https://trust.turso.tech/">documents de confiance</a>.
+		</p>
+		<p>
+			La région prévue pour l’envoi des e-mails de quiz est l’Irlande. L’<a href="https://resend.com/legal/dpa"
+				>accord de traitement de Resend</a
+			>
+			décrit les garanties applicables aux transferts internationaux.
 		</p>
 	</section>
 	<section id="conservation">

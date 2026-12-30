@@ -194,6 +194,7 @@ The following interaction contracts remain in force across the responsive compos
   and data processing.
 - **Quizzes:** keep visible library actions, contextual drawers, acknowledged autosaves with reconciliation, an explicit room opening and a visible frozen state,
   eligible-student selection with loading/error/empty states, and factual incident wording.
+  See the [quiz email pilot workflow](#quiz-email-pilot-workflow) for signup and attendance review.
   Library actions keep their column positions across quiz states. On narrow screens, the
   room or results action sits on a second line within the same cell.
   Wide monitoring retains its nonmodal 24rem inspector below the measured header; mobile uses a
@@ -207,6 +208,31 @@ The following interaction contracts remain in force across the responsive compos
   independent comments, HTTP 409 drafts, field-error focus and action toasts. Save bars stay in
   flow on narrow/coarse-pointer layouts; keep safe areas. Preserve French/Paris dates, seconds
   through 60 seconds and existing quiz-duration steps/bounds.
+
+## Quiz email pilot workflow
+
+The published class and course footers open one compact signup dialog with one email field, an
+initially unchecked consent checkbox and one submit action. The confirmation shows the form title,
+a check icon and a neutral receipt. Return focus to the footer trigger when the dialog closes and
+show the withdrawal link alongside it. Keep the withdrawal link in each email's footer discreet
+and legible, with a clear action on the withdrawal page.
+
+In the private class roster, show the student's attached address or a missing-address label.
+Show withdrawn and suspended states where applicable. Show the identity marker beside the name
+only for homonyms. The envelope icon beside the edit action opens a picker of unmatched requests
+from the class. The add and edit forms collect the student's name.
+
+Group student access actions in one row of labelled icon buttons in the room sidebar. Email
+invitations and individual codes appear in the lobby beside the copy and open actions for the
+student link. Keep attendance labels on the selection controls. The email action opens a dialog
+listing students whose attached addresses have current agreements. Preselect the participants
+eligible for an invitation and let the teacher uncheck absentees. Show the
+recipient count and close or submit the review with Cancel and Send invitations. Keep the
+personal codes accessible from the lobby for direct sharing. The teacher can reopen the dialog to
+invite late signups before the start.
+
+The invitation uses a warm neutral card with one coral button to open the quiz. Show the
+personal code below the button and place the withdrawal link and sender address in the footer.
 
 ## Verification
 

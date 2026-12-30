@@ -145,14 +145,16 @@ test('the teacher distributes private individual codes and the public room shows
 	});
 	expect(opened.status()).toBe(200);
 	await page.goto(app.origin + '/enseignant/quiz/' + source.runId);
-	const distribution = page.getByRole('dialog', { name: 'Distribuer les codes individuels' });
+	const distribution = page.getByRole('dialog', { name: 'Codes individuels', exact: true });
+	const showCodes = page.getByRole('button', { name: 'Afficher les codes individuels', exact: true });
 	await expect(async () => {
-		await page.getByRole('button', { name: 'Distribuer les codes', exact: true }).click();
+		await showCodes.click();
 		await expect(distribution).toBeVisible({ timeout: 500 });
 	}).toPass({ timeout: 20000 });
 	await expect(distribution.getByRole('listitem')).toHaveCount(source.roster.length);
 	await page.screenshot({ path: info.outputPath('quiz-private-codes.png') });
 	await distribution.getByRole('button', { name: 'Fermer', exact: true }).last().click();
+	await expect(showCodes).toBeFocused();
 	const rosterSearch = page.getByRole('searchbox', { name: 'Rechercher un étudiant' });
 	await rosterSearch.fill(source.roster[0].name);
 	const table = page.getByRole('table', { name: /Suivi individuel/ });

@@ -35,14 +35,17 @@
 	import LegalFooter from '#lib/components/legal/LegalFooter.svelte';
 	import ModuleCourseContent from '#lib/components/publication/ModuleCourseContent.svelte';
 	import QuizCourseRooms from '#lib/components/quizzes/QuizCourseRooms.svelte';
+	import QuizEmailSignupDialog from '#lib/components/quizzes/QuizEmailSignupDialog.svelte';
 	import { publicationSections, type PublicModuleData } from '#lib/domain/publication.js';
 	let {
 		data,
+		quizEmail,
 		preview = false,
 		navigation = 'tabs',
 		activeSection = $bindable()
 	}: {
 		data: PublicModuleData;
+		quizEmail?: { classId: string; enabled: boolean; domain?: string } | null;
 		preview?: boolean;
 		navigation?: 'tabs' | 'external';
 		activeSection?: string;
@@ -566,9 +569,15 @@
 			{/snippet}
 		</PublicHeader>
 		{@render content()}
-		<LegalFooter />
+		<LegalFooter action={quizEmail ? quizEmailSignup : undefined} />
 	</div>
 {/if}
+
+{#snippet quizEmailSignup()}
+	{#if quizEmail}
+		<QuizEmailSignupDialog {...quizEmail} />
+	{/if}
+{/snippet}
 
 <style>
 	.public-course {

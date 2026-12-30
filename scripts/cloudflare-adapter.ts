@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { ServerResponse, type IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
 import { join, relative, resolve } from 'node:path';
@@ -381,10 +381,19 @@ export const quizCloudflareAdapter = (): Adapter => {
 			const authorization = relative(directory, resolve('src/lib/server/quizzes/authorization-worker.ts'))
 				.split('\\')
 				.join('/');
-			// Adapter 8 emits only fetch; Wrangler bundles the explicit Durable Object export.
+			const queue = relative(directory, resolve('src/lib/server/quiz-email/delivery.ts')).split('\\').join('/');
+			const worker = resolve(directory, '_worker.js');
+			const workerSource = await readFile(worker, 'utf8');
+			if (!workerSource.includes('export default {')) throw new Error('Review the Cloudflare Worker entry template.');
+			await writeFile(
+				worker,
+				workerSource.replace('export default {', 'export default { queue: processQuizEmailQueue,')
+			);
+			// Adapter 8 emits only fetch; Wrangler bundles the explicit Durable Object exports and queue handler.
 			await appendFile(
-				resolve(directory, '_worker.js'),
-				`\nimport { prepareRoutes } from ${JSON.stringify(server.startsWith('.') ? server : './' + server)};\n` +
+				worker,
+				`\nimport { processQuizEmailQueue } from ${JSON.stringify(queue.startsWith('.') ? queue : './' + queue)};\n` +
+					`\nimport { prepareRoutes } from ${JSON.stringify(server.startsWith('.') ? server : './' + server)};\n` +
 					`await initialized;\nawait prepareRoutes();\n` +
 					`export { QuizRoom } from ${JSON.stringify(source.startsWith('.') ? source : './' + source)};\n` +
 					`export { QuizAuthorization } from ${JSON.stringify(authorization.startsWith('.') ? authorization : './' + authorization)};\n`
