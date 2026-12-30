@@ -1,3 +1,4 @@
+import { confirmQuizZeros } from '../../domain/testing/quiz-close.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -173,11 +174,8 @@ it('opens and starts a graded quiz without a lesson, and refuses an unbound quiz
 	).rejects.toMatchObject({ status: 422 });
 	expect(await db.select().from(t.quizRuns).where(eq(t.quizRuns.quizId, separate.id))).toHaveLength(0);
 });
-const close = (id: string) =>
-	commandQuizRoom(db, roomFor, ids.teacher, id, {
-		type: 'close',
-		requestId: crypto.randomUUID()
-	});
+const gradeZeros = (id: string) => confirmQuizZeros(projectQuizSessionForTeacher(states.get(id)!, now));
+const close = (id: string) => commandQuizRoom(db, roomFor, ids.teacher, id, gradeZeros(id));
 
 it.each([false, true])('retires an emptied room after initialization fails (retake: %s)', async (retake) => {
 	const source = retake ? await finishFirstRoom() : undefined;
@@ -394,10 +392,7 @@ describe('quiz room orchestration', () => {
 				}
 			}
 		});
-		const result = await commandQuizRoom(parent.database, budgetedRoomFor, ids.teacher, input.id, {
-			type: 'close',
-			requestId: crypto.randomUUID()
-		});
+		const result = await commandQuizRoom(parent.database, budgetedRoomFor, ids.teacher, input.id, gradeZeros(input.id));
 		expect(result.grades).toEqual({ reported: 12, conflicts: [] });
 		expect(parent.operations()).toBeGreaterThan(0);
 		expect(parent.operations()).toBeLessThanOrEqual(50);
@@ -418,10 +413,7 @@ describe('quiz room orchestration', () => {
 		});
 		const attemptClose = (runId: string, grantId: string) =>
 			withTeacherActivity({ kind: 'oauth', teacherId: ids.teacher, grantId, clientId: 'fictional-assistant' }, () =>
-				commandQuizRoom(db, interruptedRoomFor, ids.teacher, runId, {
-					type: 'close',
-					requestId: crypto.randomUUID()
-				})
+				commandQuizRoom(db, interruptedRoomFor, ids.teacher, runId, gradeZeros(runId))
 			);
 		const history = (grantId: string) => listTeacherActivity(db, ids.teacher, { grantId });
 		await expect(attemptClose(input.id, 'first-grant')).rejects.toThrow('interrupted grade transfer');
@@ -439,7 +431,7 @@ describe('quiz room orchestration', () => {
 
 	it('completes an ungrouped close replay without creating a duplicate activity', async () => {
 		const input = await startRoom(opening());
-		const command = { type: 'close' as const, requestId: crypto.randomUUID() };
+		const command = gradeZeros(input.id);
 		const { receipt } = await roomFor(input.id).command({ kind: 'teacher' }, command);
 		await recordTeacherActivity(db, 'command_quiz_room', {
 			teacherId: ids.teacher,
@@ -480,7 +472,7 @@ describe('quiz room orchestration', () => {
 				return receipt;
 			}
 		});
-		const command = { type: 'close' as const, requestId: crypto.randomUUID() };
+		const command = gradeZeros(input.id);
 		await expect(commandQuizRoom(db, interruptedRoomFor, ids.teacher, input.id, command)).rejects.toThrow(
 			'lost response after committed grade transfer'
 		);
@@ -1225,7 +1217,10 @@ describe('quiz room orchestration', () => {
 		async (erased) => {
 			const room = await openQuizRoom(db, roomFor, ids.teacher, opening(), now);
 			const command = (type: 'start' | 'close') =>
-				roomFor(room.id).command({ kind: 'teacher' }, { type, requestId: crypto.randomUUID() });
+				roomFor(room.id).command(
+					{ kind: 'teacher' },
+					type === 'close' ? gradeZeros(room.id) : { type, requestId: crypto.randomUUID() }
+				);
 			await command('start');
 			await command('close');
 			const view = await roomFor(room.id).teacherState();

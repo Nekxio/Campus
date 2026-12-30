@@ -107,7 +107,18 @@ const addTimeCommand = z.strictObject({
 	expectedExtraSeconds: z.int().nonnegative().max(14400)
 });
 const interruptCommand = z.strictObject({ ...commandFields, type: z.literal('interrupt'), participantId: idSchema });
-const closeCommand = z.strictObject({ ...commandFields, type: z.literal('close') });
+const closeDecision = z.enum(['absence', 'blank', 'defer']);
+export type QuizCloseDecision = z.infer<typeof closeDecision>;
+const closeCommand = z.strictObject({
+	...commandFields,
+	type: z.literal('close'),
+	review: z
+		.strictObject({
+			revision: z.int().nonnegative(),
+			decisions: z.array(z.strictObject({ participantId: idSchema, decision: closeDecision })).max(quizRosterLimit)
+		})
+		.optional()
+});
 
 export const quizDelegatedRoomCommandSchema = z.discriminatedUnion('type', [
 	startCommand.extend({
@@ -185,9 +196,39 @@ export const quizParticipantStatusSchema = z.enum([
 	'expired',
 	'interrupted',
 	'absent',
+	'deferred',
 	'closed'
 ]);
 export type QuizParticipantStatus = z.infer<typeof quizParticipantStatusSchema>;
+type ClosingParticipant = {
+	id: string;
+	startedAt: number | null;
+	status: QuizParticipantStatus;
+	answeredCount: number;
+};
+
+export const quizCloseReason = (participant: ClosingParticipant) => {
+	if (participant.startedAt === null) return 'absence';
+	if (['active', 'expired'].includes(participant.status) && participant.answeredCount === 0) return 'blank';
+	return null;
+};
+
+export const reviewedQuizDecisions = (
+	room: { revision: number; participants: ClosingParticipant[] },
+	review: z.infer<typeof closeCommand>['review']
+) => {
+	if (review && review.revision !== room.revision) return null;
+	const decisions = new Map(review?.decisions.map(({ participantId, decision }) => [participantId, decision]));
+	let required = 0;
+	for (const participant of room.participants) {
+		const reason = quizCloseReason(participant);
+		if (!reason) continue;
+		required++;
+		const decision = decisions.get(participant.id);
+		if (decision !== reason && decision !== 'defer') return null;
+	}
+	return required === (review?.decisions.length ?? 0) ? decisions : null;
+};
 export const canReportQuizIncident = (roomStatus: QuizSessionStatus, participantStatus: QuizParticipantStatus) =>
 	(roomStatus === 'lobby' && participantStatus === 'lobby') ||
 	(roomStatus === 'running' && ['active', 'awaiting_admission'].includes(participantStatus));
@@ -601,12 +642,14 @@ export const eraseQuizParticipant = (state: QuizSessionState, participantId: str
 		!entry.signature.includes(JSON.stringify(participantId));
 	const receipts = state.receipts.filter(keepsReceipt);
 	const delegatedReceipts = state.delegatedReceipts?.filter(keepsReceipt);
+	const eraseClosingReceipt = state.delegatedClosingReceipt && !keepsReceipt(state.delegatedClosingReceipt);
 	const revokedCredentialHashes = state.revokedCredentialHashes.filter((hash) => !credentials.has(hash));
 	if (
 		participants.length === state.participants.length &&
 		excludedParticipants.length === state.excludedParticipants.length &&
 		receipts.length === state.receipts.length &&
 		delegatedReceipts?.length === state.delegatedReceipts?.length &&
+		!eraseClosingReceipt &&
 		revokedCredentialHashes.length === state.revokedCredentialHashes.length
 	)
 		return state;
@@ -618,6 +661,7 @@ export const eraseQuizParticipant = (state: QuizSessionState, participantId: str
 		excludedParticipants,
 		receipts,
 		...(delegatedReceipts ? { delegatedReceipts } : {}),
+		...(eraseClosingReceipt ? { delegatedClosingReceipt: undefined } : {}),
 		revokedCredentialHashes
 	};
 };
@@ -756,14 +800,25 @@ const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionComman
 			participant.points = 0;
 			return;
 		}
-		case 'close':
+		case 'close': {
 			if (state.status === 'closed') return;
 			requireStatus(state, 'running');
+			const decisions = reviewedQuizDecisions(projectQuizSessionForTeacher(state, now), command.review);
+			if (!decisions)
+				return fail(
+					'version_conflict',
+					'Vérifiez le bilan et choisissez une décision pour chaque situation en attente.'
+				);
 			state.status = 'closed';
 			state.closedAt = now;
 			for (const participant of state.participants) {
+				if (decisions.get(participant.id) === 'defer') {
+					participant.status = 'deferred';
+					participant.points = null;
+					continue;
+				}
 				if (participant.status === 'active') finishParticipant(state, participant, 'closed', now);
-				if (participant.startedAt === null) {
+				if (decisions.get(participant.id) === 'absence') {
 					participant.status = 'absent';
 					participant.points = 0;
 				}
@@ -771,6 +826,7 @@ const applyTeacherCommand = (state: QuizSessionState, command: QuizSessionComman
 					participant.review = { connectionId: participant.connectionId, status: 'available' };
 			}
 			return;
+		}
 		case 'abandon_lobby':
 			if (state.status === 'closed' && state.startedAt === null) return;
 			requireStatus(state, 'lobby');
@@ -1088,8 +1144,11 @@ export const createQuizRetakeSession = (source: QuizSessionState, value: QuizRet
 		const newcomer = newcomers.find((entry) => entry.id === id);
 		if (newcomer) return newcomer;
 		const participant = requireParticipant(source, id);
-		if (participant.status !== 'absent' || participant.points !== 0)
-			return fail('retake_not_allowed', 'Seule une absence à zéro sans note protégée peut être rattrapée.');
+		if (
+			!(participant.status === 'absent' && participant.points === 0) &&
+			!(participant.status === 'deferred' && participant.points === null)
+		)
+			return fail('retake_not_allowed', 'Seuls un report ou une absence confirmée permettent un nouveau passage.');
 		return { id: participant.id, name: participant.name };
 	});
 	return {

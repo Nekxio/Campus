@@ -26,10 +26,12 @@ describe('teacher quiz room confirmations', () => {
 				receivedAt: 10000,
 				participantId: null
 			},
-			view,
+			view: { ...view, status: 'closed', closedAt: 10000 },
 			grades: { reported: 3, conflicts: [] }
 		};
 		expect(confirmQuizRoomCommand(view.id, command, payload).grades?.reported).toBe(3);
+		expect(() => confirmQuizRoomCommand(view.id, command, { ...payload, grades: undefined })).toThrow();
+		expect(() => confirmQuizRoomCommand(view.id, command, { ...payload, view })).toThrow();
 		expect(() => confirmQuizRoomCommand(crypto.randomUUID(), command, payload)).toThrow();
 		expect(() => confirmQuizRoomCommand(view.id, { ...command, requestId: crypto.randomUUID() }, payload)).toThrow();
 		expect(() => confirmQuizRoomCommand(view.id, { ...command, type: 'start' }, payload)).toThrow();

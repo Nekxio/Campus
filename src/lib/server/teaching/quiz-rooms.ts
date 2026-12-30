@@ -47,8 +47,8 @@ type QuizRoomPort = {
 };
 export type QuizRoomResolver = (id: string) => QuizRoomPort;
 type QuizRun = typeof quizRuns.$inferSelect;
-type GradeBaseline = Awaited<ReturnType<typeof getQuizGradeBaselines>>[number];
-type FollowUpCandidate = { baseline: GradeBaseline; kind: 'ungraded' | 'absence' };
+type GradeBaseline = Awaited<ReturnType<typeof getQuizGradeBaselines>>[number] & { absenceRunId?: string };
+type FollowUpCandidate = { baseline: GradeBaseline; kind: 'ungraded' | 'absence' | 'deferred' };
 const conflict: () => never = () => error(409, 'La salle ou les notes ont changé. Actualisez avant de réessayer.');
 
 const requireQuizRosterCapacity = (size: number) => {
@@ -78,23 +78,38 @@ const followUpCandidates = async (
 ) => {
 	const reports = await db.select().from(quizGradeReports).where(eq(quizGradeReports.quizId, source.quizId));
 	const runs = await db
-		.select({ gradeBaselines: quizRuns.gradeBaselines })
+		.select({ id: quizRuns.id, sourceRunId: quizRuns.sourceRunId, gradeBaselines: quizRuns.gradeBaselines })
 		.from(quizRuns)
 		.where(and(eq(quizRuns.quizId, source.quizId), excludedRunId ? ne(quizRuns.id, excludedRunId) : undefined));
 	const previousStudents = new Set(runs.flatMap((run) => run.gradeBaselines.map((entry) => entry.studentId)));
+	const reportsByStudent = new Map(reports.map((report) => [report.studentId, report]));
+	const sourceEntries = new Map(
+		runs.find((run) => run.id === source.id)?.gradeBaselines.map((entry) => [entry.studentId, entry])
+	);
+	const laterAttempts = new Set(
+		runs
+			.filter((run) => run.sourceRunId === source.id)
+			.flatMap((run) => run.gradeBaselines.map((entry) => entry.studentId))
+	);
 	return baselines.flatMap<FollowUpCandidate>((baseline) => {
-		if (baseline.correctionStatus?.startsWith('absent_')) return [];
-		const report = reports.find((entry) => entry.studentId === baseline.studentId);
-		if (baseline.points === null && !report && !previousStudents.has(baseline.studentId))
-			return [{ baseline, kind: 'ungraded' as const }];
+		if (baseline.correctionStatus?.startsWith('absent_') || laterAttempts.has(baseline.studentId)) return [];
+		const report = reportsByStudent.get(baseline.studentId);
+		const sourceEntry = sourceEntries.get(baseline.studentId);
+		if (!report && baseline.points === null) {
+			if (sourceEntry?.deferred && !sourceEntry.absenceRunId) return [{ baseline, kind: 'deferred' }];
+			if (!previousStudents.has(baseline.studentId)) return [{ baseline, kind: 'ungraded' }];
+		}
 		if (
-			report?.runId === source.id &&
+			report &&
+			report.runId === (sourceEntry?.deferred ? sourceEntry.absenceRunId : source.id) &&
 			report.source === 'absence' &&
 			report.points === 0 &&
 			report.correctionRevision === baseline.correctionRevision &&
 			baseline.points === 0
 		)
-			return [{ baseline, kind: 'absence' as const }];
+			return [
+				{ baseline: { ...baseline, absenceRunId: report.runId }, kind: sourceEntry?.deferred ? 'deferred' : 'absence' }
+			];
 		return [];
 	});
 };
@@ -112,11 +127,8 @@ const selectRetakeBaselines = async (
 		baselines,
 		excludedRunId
 	);
-	return participantIds.map((id) => {
-		const candidate = candidates.find((entry) => entry.baseline.studentId === id);
-		if (!candidate) conflict();
-		return candidate.baseline;
-	});
+	const eligible = new Map(candidates.map(({ baseline }) => [baseline.studentId, baseline]));
+	return participantIds.map((id) => eligible.get(id) ?? conflict());
 };
 
 export const requireQuizRunWithContext = async (db: Pick<Database, 'select'>, runId: string, teacherId?: string) => {
@@ -219,7 +231,7 @@ export const openQuizRoom = async (
 			.limit(1);
 		if (active) conflict();
 		if (!baselines.length) error(422, 'Ajoutez les étudiants de cette classe avant d’ouvrir la salle.');
-		let selected = baselines;
+		let selected: GradeBaseline[] = baselines;
 		if (input.sourceRunId) {
 			const source = await requireQuizRun(tx, input.sourceRunId, teacherId);
 			if (source.quizId !== quiz.id || source.status !== 'closed') conflict();
@@ -250,6 +262,7 @@ export const openQuizRoom = async (
 				shuffleSeed: crypto.randomUUID(),
 				gradeBaselines: selected.map((entry) => ({
 					studentId: entry.studentId,
+					...(entry.absenceRunId && { absenceRunId: entry.absenceRunId }),
 					name: entry.name,
 					correctionRevision: entry.correctionRevision,
 					requestId: crypto.randomUUID()
@@ -373,8 +386,13 @@ export const synchronizeQuizGrades = async (
 	const view = await roomFor(run.id).teacherState();
 	if (view.status !== 'closed') conflict();
 	const conflicts: string[] = [];
+	const deferred = new Set<string>();
 	let reported = 0;
 	for (const participant of view.participants) {
+		if (participant.status === 'deferred') {
+			deferred.add(participant.id);
+			continue;
+		}
 		const input = participantGrade(run, participant);
 		if (!input) {
 			if (!(await wasStudentErased(db, run.contextId, participant.id))) conflicts.push(participant.id);
@@ -392,7 +410,17 @@ export const synchronizeQuizGrades = async (
 		}
 	}
 	await db.transaction(async (tx) => {
-		await tx.update(quizRuns).set({ status: 'closed' }).where(eq(quizRuns.id, run.id));
+		// Read inside the transaction so a retried transfer cannot reinsert an erased student.
+		const entries = deferred.size ? (await requireQuizRun(tx, run.id, teacherId)).gradeBaselines : undefined;
+		await tx
+			.update(quizRuns)
+			.set({
+				status: 'closed',
+				gradeBaselines: entries?.map((entry) =>
+					deferred.has(entry.studentId) ? { ...entry, deferred: true as const } : entry
+				)
+			})
+			.where(eq(quizRuns.id, run.id));
 		await finishTeacherActivityCleanupScope(tx, teacherId, 'command_quiz_room', run.id, legacyCloseReceiptKey);
 	});
 	return { reported, conflicts };
@@ -429,7 +457,7 @@ const freezeStartingCohort = async (
 		const quiz = await getQuizDraft(tx, run.quizId);
 		if (quiz.revision !== run.quizRevision || quiz.archived || quiz.needsReview) conflict();
 		const baselines = await getQuizGradeBaselines(tx, run.quizId);
-		const expected = run.sourceRunId
+		const expected: GradeBaseline[] = run.sourceRunId
 			? await selectRetakeBaselines(
 					tx,
 					run,
@@ -449,6 +477,7 @@ const freezeStartingCohort = async (
 				status: 'running',
 				gradeBaselines: expected.map((entry) => ({
 					studentId: entry.studentId,
+					...(entry.absenceRunId && { absenceRunId: entry.absenceRunId }),
 					name: entry.name,
 					correctionRevision: entry.correctionRevision,
 					requestId:

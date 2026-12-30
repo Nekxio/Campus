@@ -1,3 +1,4 @@
+import { confirmQuizZeros } from './testing/quiz-close.js';
 import { describe, expect, it } from 'vitest';
 import { Buffer } from 'node:buffer';
 import { cpuUsage } from 'node:process';
@@ -86,6 +87,8 @@ const command = <Input extends CommandInput>(input: Input): Input & { requestId:
 });
 const apply = (state: QuizSessionState, actor: QuizSessionActor, input: CommandInput, now = 1000) =>
 	applyQuizSessionCommand(state, actor, command(input), now);
+const closeWithZeros = (state: QuizSessionState, now: number) =>
+	applyQuizSessionCommand(state, teacher, confirmQuizZeros(projectQuizSessionForTeacher(state, now)), now);
 const joined = () => apply(session(), student(), { type: 'join' }).state;
 const started = () => apply(joined(), teacher, { type: 'start' }, 10000).state;
 
@@ -438,7 +441,7 @@ describe('Authoritative graded quiz sessions', () => {
 		});
 		expect(() => projectQuizSessionForParticipant(removed, student(), 12000)).toThrow();
 		expect(() => apply(removed, student(), { type: 'reconnect' }, 12000)).toThrow();
-		const closed = apply(removed, teacher, { type: 'close' }, 13000).state;
+		const closed = closeWithZeros(removed, 13000).state;
 		expect(closed.participants.map(({ id, points }) => ({ id, points }))).toEqual([{ id: id(2), points: 0 }]);
 		expect(() => apply(joined(), teacher, { type: 'remove_expected', participantId: id(1) })).toThrow();
 		expect(session().participants).toHaveLength(2);
@@ -1018,7 +1021,7 @@ describe('Authoritative graded quiz sessions', () => {
 			apply(saved(), student(), { type: 'submit', answerVersion: 1 }, 12000).state,
 			apply(saved(), teacher, { type: 'interrupt', participantId: id(1) }, 12000).state,
 			expireQuizSession(saved(), 70000),
-			apply(saved(), teacher, { type: 'close' }, 12000).state
+			closeWithZeros(saved(), 12000).state
 		];
 		for (const state of ended)
 			expect(() =>
@@ -1059,8 +1062,66 @@ describe('Authoritative graded quiz sessions', () => {
 		expect(participant(interrupted, id(2)).points).toBeNull();
 	});
 
-	it('closes early, scores saved work and assigns absence zero only to participants who never started', () => {
-		const state = apply(saved([{ questionId: id(10), optionIds: [id(11)] }]), teacher, { type: 'close' }, 20000).state;
+	it('requires a current decision for every blank attempt and student still awaiting admission', () => {
+		const running = apply(started(), student(id(2), id(101)), { type: 'join' }, 12000).state;
+		const blank = { participantId: id(1), decision: 'blank' as const };
+		const absence = { participantId: id(2), decision: 'absence' as const };
+		const revision = running.revision;
+		for (const review of [
+			undefined,
+			{ revision, decisions: [blank] },
+			{ revision, decisions: [absence, absence] },
+			{ revision, decisions: [blank, absence, absence] },
+			{ revision, decisions: [{ ...blank, decision: 'absence' as const }, absence] },
+			{ revision: revision - 1, decisions: [blank, absence] }
+		]) {
+			expect(() => apply(running, teacher, { type: 'close', review }, 13000)).toThrow(
+				expect.objectContaining({ code: 'version_conflict' })
+			);
+		}
+		expect(running.participants.map((p) => p.points)).toEqual([null, null]);
+	});
+
+	it.each([13000, 70000])('keeps deferrals ungraded and eligible before or after expiry at %i', (now) => {
+		const running = apply(started(), student(id(2), id(101)), { type: 'join' }, 12000).state;
+		const view = projectQuizSessionForTeacher(running, now);
+		const close = command({
+			type: 'close',
+			review: {
+				revision: view.revision,
+				decisions: view.participants.map(({ id }) => ({ participantId: id, decision: 'defer' as const }))
+			}
+		});
+		const result = applyQuizSessionCommand(running, teacher, close, now);
+		const state = result.state;
+		expect(state.participants.map(({ status, points, review }) => [status, points, review])).toEqual([
+			['deferred', null, null],
+			['deferred', null, null]
+		]);
+		expect(applyQuizSessionCommand(state, teacher, close, now + 1).receipt).toEqual(result.receipt);
+		expect(() => apply(state, student(), { type: 'consume_review' }, now + 1)).toThrow();
+		expect(
+			createQuizRetakeSession(state, {
+				id: id(201),
+				participantIds: [id(1), id(2)],
+				protectedParticipantIds: [],
+				shuffleSeed: 'next',
+				createdAt: now + 1
+			}).participants
+		).toHaveLength(2);
+	});
+
+	it('preserves an explicitly submitted blank as an attempt and rejects a stale review', () => {
+		const running = started();
+		const old = confirmQuizZeros(projectQuizSessionForTeacher(running, 12000));
+		const submitted = apply(running, student(), { type: 'submit', answerVersion: 0 }, 13000).state;
+		expect(() => applyQuizSessionCommand(submitted, teacher, old, 14000)).toThrow();
+		const closed = closeWithZeros(submitted, 14000).state;
+		expect(participant(closed)).toMatchObject({ status: 'submitted', points: 0 });
+	});
+
+	it('closes early, scores saved work and assigns an explicitly confirmed absence zero', () => {
+		const state = closeWithZeros(saved([{ questionId: id(10), optionIds: [id(11)] }]), 20000).state;
 		expect(state).toMatchObject({ status: 'closed', closedAt: 20000 });
 		expect(participant(state)).toMatchObject({ status: 'closed', points: 1, submittedAt: 20000 });
 		expect(participant(state, id(2))).toMatchObject({ status: 'absent', points: 0 });
@@ -1081,7 +1142,7 @@ describe('Authoritative graded quiz sessions', () => {
 			action === 'submit'
 				? apply(answered, student(), { type: 'submit', answerVersion: 1 }, 12000).state
 				: apply(answered, teacher, { type: 'interrupt', participantId: id(1) }, 12000).state;
-		const closed = apply(finished, teacher, { type: 'close' }, 13000).state;
+		const closed = closeWithZeros(finished, 13000).state;
 		expect(participant(closed)).toEqual({
 			...participant(finished),
 			review: { connectionId: id(100), status: 'available' }
@@ -1090,7 +1151,7 @@ describe('Authoritative graded quiz sessions', () => {
 	});
 
 	it('issues the personal correction once to the connection present at closure and never caches it in state', () => {
-		const closed = apply(saved(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(saved(), 20000).state;
 		const projection = projectQuizSessionForParticipant(closed, student(), 21000);
 		expect(projection).toMatchObject({
 			questions: [],
@@ -1122,14 +1183,14 @@ describe('Authoritative graded quiz sessions', () => {
 			points: { [id(10)]: 0, [id(20)]: 1 }
 		}
 	])('returns the earned points for each reviewed question with $name', ({ answers, points }) => {
-		const closed = apply(saved(answers), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(saved(answers), 20000).state;
 		const reviewed = apply(closed, student(), { type: 'consume_review' }, 21000);
 		expect(reviewed.review).toMatchObject({ points: 1, maxPoints: 2 });
 		expect(Object.fromEntries(reviewed.review!.questions.map(({ id, points }) => [id, points]))).toEqual(points);
 	});
 
 	it('allows a fresh close retry without changing final results or restoring a consumed correction', () => {
-		const closed = apply(saved(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(saved(), 20000).state;
 		const reviewed = apply(closed, student(), { type: 'consume_review' }, 21000).state;
 		const repeated = apply(reviewed, teacher, { type: 'close' }, 22000).state;
 		expect(repeated.closedAt).toBe(20000);
@@ -1138,7 +1199,7 @@ describe('Authoritative graded quiz sessions', () => {
 	});
 
 	it('revokes the correction on disconnect or a new connection after closure', () => {
-		const closed = apply(saved(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(saved(), 20000).state;
 		const disconnected = apply(closed, student(), { type: 'disconnect' }, 21000).state;
 		expect(() => apply(disconnected, student(), { type: 'consume_review' }, 22000)).toThrow();
 		const reconnected = apply(closed, student(id(1), id(102)), { type: 'reconnect' }, 21000).state;
@@ -1148,13 +1209,13 @@ describe('Authoritative graded quiz sessions', () => {
 
 	it('does not grant a correction to a disconnected participant when the teacher closes', () => {
 		const disconnected = apply(saved(), student(), { type: 'disconnect' }, 19000).state;
-		const closed = apply(disconnected, teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(disconnected, 20000).state;
 		const reconnected = apply(closed, student(id(1), id(102)), { type: 'reconnect' }, 21000).state;
 		expect(projectQuizSessionForParticipant(reconnected, student(id(1), id(102)), 22000).reviewAvailable).toBe(false);
 	});
 
 	it('permits a fresh retake only for explicit absence zero and rejects genuine zero or externally protected grades', () => {
-		const closed = apply(started(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(started(), 20000).state;
 		const input = {
 			id: id(201),
 			participantIds: [id(2)],
@@ -1176,7 +1237,7 @@ describe('Authoritative graded quiz sessions', () => {
 		expect(() => createQuizRetakeSession(started(), input)).toThrow();
 	});
 	it('admits server-verified newcomers alongside absentees using the frozen source content', () => {
-		const closed = apply(started(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(started(), 20000).state;
 		const original = structuredClone(closed);
 		const input = {
 			id: id(201),
@@ -1205,7 +1266,7 @@ describe('Authoritative graded quiz sessions', () => {
 		{ name: 'source identity', id: id(200), createdAt: 20000 },
 		{ name: 'instant before closure', id: id(201), createdAt: 19999 }
 	])('rejects a retake with the $name independently of student eligibility', ({ id: retakeId, createdAt }) => {
-		const closed = apply(started(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(started(), 20000).state;
 		const original = structuredClone(closed);
 		expect(() =>
 			createQuizRetakeSession(closed, {
@@ -1219,7 +1280,7 @@ describe('Authoritative graded quiz sessions', () => {
 		expect(closed).toEqual(original);
 	});
 	it('opens a distinct retake at the exact source closure instant with fresh private attempt data', () => {
-		const closed = apply(saved(), teacher, { type: 'close' }, 20000).state;
+		const closed = closeWithZeros(saved(), 20000).state;
 		const original = structuredClone(closed);
 		const retake = createQuizRetakeSession(closed, {
 			id: id(201),

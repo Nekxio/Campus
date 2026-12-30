@@ -726,6 +726,31 @@ test('the durable alarm expires a quiz without a student request and refuses lat
 	}
 });
 
+test('an unchecked claim cannot receive an automatic zero and stays deferred after restart', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-room-'));
+	let runtime = await createRoomRuntime(directory);
+	try {
+		await callRoom(runtime, 'initialize', input);
+		await issue(runtime, teacher, { type: 'start' });
+		await issue(runtime, actor, { type: 'join' });
+		const { revision, participants } = await callRoom(runtime, 'teacher', {});
+		assert.equal(participants[0].status, 'awaiting_admission');
+		const command = { type: 'close', requestId: crypto.randomUUID() };
+		const denied = await callRoom(runtime, 'rpc', { method: 'command', actor: teacher, command });
+		assert.equal(denied.error.code, 'version_conflict');
+		const review = { revision, decisions: [{ participantId, decision: 'defer' }] };
+		await issue(runtime, teacher, { ...command, review });
+		await runtime.dispose();
+		runtime = await createRoomRuntime(directory);
+		const restored = await callRoom(runtime, 'participant', actor);
+		assert.equal(restored.participant.status, 'deferred');
+		assert.equal(restored.reviewAvailable, false);
+		assert.equal((await callRoom(runtime, 'teacher', {})).participants[0].points, null);
+	} finally {
+		await runtime.dispose();
+	}
+});
+
 test('quiz initialization is immutable and an absent-only retake gets a separate durable room', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'campus-quiz-room-'));
 	const runtime = await createRoomRuntime(directory);
@@ -738,7 +763,11 @@ test('quiz initialization is immutable and an absent-only retake gets a separate
 		});
 		assert.equal(changed.status, 422);
 		await issue(runtime, teacher, { type: 'start' });
-		await issue(runtime, teacher, { type: 'close' });
+		const running = await callRoom(runtime, 'teacher', {});
+		await issue(runtime, teacher, {
+			type: 'close',
+			review: { revision: running.revision, decisions: [{ participantId, decision: 'absence' }] }
+		});
 		const retakeId = crypto.randomUUID();
 		const retakeInput = {
 			id: retakeId,
@@ -915,7 +944,13 @@ test('individual erasure removes active and excluded room identities without dis
 		await run(actor, { type: 'join' });
 		await run(teacher, { type: 'start' });
 		await run(teacher, { type: 'remove_expected', participantId });
-		await run(teacher, { type: 'close' });
+		await run(teacher, {
+			type: 'close',
+			review: {
+				revision: (await callRoom(runtime, path('teacher'), {})).revision,
+				decisions: [{ participantId: peer.participantId, decision: 'absence' }]
+			}
+		});
 		assert.equal((await erase(path('rpc'))).ok, true);
 		const historical = JSON.stringify(await callRoom(runtime, path('storage-for-test'), {}));
 		assert.ok(!historical.includes(participantId));
@@ -1037,7 +1072,11 @@ test('purging a closed quiz removes durable answers, closes sockets and permanen
 		await issue(runtime, actor, { type: 'join' });
 		await issue(runtime, teacher, { type: 'start' });
 		const socket = await openSocket(runtime, actor);
-		await issue(runtime, teacher, { type: 'close' });
+		const reviewed = await callRoom(runtime, 'teacher', {});
+		await issue(runtime, teacher, {
+			type: 'close',
+			review: { revision: reviewed.revision, decisions: [{ participantId, decision: 'blank' }] }
+		});
 		const closed = new Promise((resolve) => socket.addEventListener('close', resolve, { once: true }));
 		await callRoom(runtime, 'purge', {});
 		await closed;
@@ -1093,7 +1132,15 @@ test('annual SQL persists room acknowledgements and resumes against the real dur
 			await callRoom(runtime, path('initialize', id), { ...input, id });
 			await command(id, actor, 'join');
 			await command(id, teacher, 'start');
-			await command(id, teacher, 'close');
+			const { revision } = await callRoom(runtime, path('teacher', id), {});
+			await callRoom(runtime, path('command', id), {
+				actor: teacher,
+				command: {
+					type: 'close',
+					requestId: crypto.randomUUID(),
+					review: { revision, decisions: [{ participantId, decision: 'defer' }] }
+				}
+			});
 		}
 		await db.insert(quizRuns).values(
 			rooms.map((id) => ({

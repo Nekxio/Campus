@@ -1,5 +1,6 @@
 import {
 	quizSessionCommandSchema,
+	reviewedQuizDecisions,
 	type QuizSessionCommand,
 	type QuizTeacherProjection
 } from '../../domain/quiz-session.js';
@@ -17,6 +18,8 @@ export const reviewQuizRoomCommand = (state: QuizTeacherProjection, value: QuizS
 	if (command.type === 'close') {
 		if (room.status === 'closed') return null;
 		if (room.status !== 'running') return staleImpact();
+		const decisions = reviewedQuizDecisions(state, command.review);
+		if (!decisions) return staleImpact();
 		const participants = byImpactId(state.participants);
 		return projectApprovalImpact({
 			operation: 'quiz-room-close',
@@ -27,6 +30,16 @@ export const reviewQuizRoomCommand = (state: QuizTeacherProjection, value: QuizS
 			items: [
 				affected('quiz-room', state.id, state.title, 'salle clôturée et transfert des résultats déclenché'),
 				...participants.flatMap((participant) => {
+					const decision = decisions.get(participant.id);
+					if (decision === 'defer' || decision === 'blank')
+						return [
+							affected(
+								'quiz-room-participant',
+								participant.id,
+								label(participant),
+								decision === 'defer' ? 'passage reporté sans nouvelle note ni corrigé' : 'copie vide notée zéro'
+							)
+						];
 					if (participant.status === 'active')
 						return [
 							affected(

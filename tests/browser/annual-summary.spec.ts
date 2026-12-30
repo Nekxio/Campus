@@ -1,3 +1,4 @@
+import { confirmQuizZeros } from '../../src/lib/domain/testing/quiz-close.js';
 import { fulfillFormAction, readFormActionCommand, readFormActionReceipt } from './support/form-actions.js';
 import { createClient } from '@libsql/client';
 import { eq } from 'drizzle-orm';
@@ -154,7 +155,9 @@ test('annual quiz cleanup stays readable after a lost acknowledgement and resume
 		review: { revision: roster.rosterRevision, participantIds: [participantId] }
 	});
 	expect(start.status()).toBe(200);
-	expect((await post(teacher, { type: 'close', requestId: crypto.randomUUID() })).status()).toBe(200);
+	expect(
+		(await post(teacher, confirmQuizZeros(quizTeacherProjectionSchema.parse((await start.json()).view)))).status()
+	).toBe(200);
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	try {
 		await client.execute(
@@ -292,8 +295,8 @@ test('annual summary retains archive, PDF, purge and empty-year lifecycle states
 	const errors: string[] = [];
 	page.on('pageerror', (error) => errors.push(error.message));
 	await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-	await activate(page, app);
 	await app.call('complete-class');
+	await activate(page, app);
 	// Only the harness-owned, newly allocated fictional SQLite file is opened here.
 	const client = createClient({ url: pathToFileURL(app.manifest.databasePath).href });
 	const db = createDatabase(client);

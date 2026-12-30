@@ -1,3 +1,4 @@
+import { confirmQuizZeros } from '../../domain/testing/quiz-close.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Client } from '@libsql/client';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -175,7 +176,7 @@ const fixture = async (closed = true) => {
 			answers: [{ questionId: content.questions[0].id, optionIds: [correctId] }]
 		});
 		await room.command(actor, { type: 'submit', requestId: crypto.randomUUID(), answerVersion: 1 });
-		await room.command({ kind: 'teacher' }, { type: 'close', requestId: crypto.randomUUID() });
+		await room.command({ kind: 'teacher' }, confirmQuizZeros(await room.teacherState()));
 	}
 	const view = await room.teacherState();
 	const inputFor = (studentId = ids.students[0]): QuizGradeWrite => {
