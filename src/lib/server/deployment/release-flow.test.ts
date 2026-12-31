@@ -105,15 +105,13 @@ describe('isolated preview target', () => {
 			{
 				CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
 				CAMPUS_PREVIEW_ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev',
-				QUIZ_EMAIL_ENABLED: 'true',
 				QUIZ_EMAIL_QUEUE_NAME: 'fictional-production-queue'
 			},
 			'/tmp'
 		);
 		expect(config.name).toBe('campus-preview');
 		expect(config.vars).toEqual({
-			ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev',
-			QUIZ_EMAIL_SIGNUP_ENABLED: 'true'
+			ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev'
 		});
 		expect(config).not.toHaveProperty('queues');
 		expect(config.durable_objects.bindings[0]).not.toHaveProperty('script_name');
@@ -128,6 +126,45 @@ describe('isolated preview target', () => {
 			)
 		).toThrow('CAMPUS_PREVIEW_ORIGIN');
 	});
+	it('configures preview email with its own queue, sender, and provider credentials', () => {
+		const settings = {
+			CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+			CAMPUS_PREVIEW_ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev',
+			CAMPUS_PREVIEW_AUTH_SECRET: 'fictional-preview-secret-'.repeat(3),
+			CAMPUS_PREVIEW_TURSO_TOKEN: 'fictional-token',
+			CAMPUS_PREVIEW_TURSO_URL: 'libsql://campus-dev-nekxio.aws-eu-west-1.turso.io',
+			CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME: 'campus-preview-quiz-email',
+			CAMPUS_PREVIEW_QUIZ_EMAIL_FROM: 'preview@example.test',
+			CAMPUS_PREVIEW_QUIZ_EMAIL_TEMPLATE_ID: 'preview-template',
+			CAMPUS_PREVIEW_QUIZ_EMAIL_SENDER_ADDRESS: 'Fictional mailing address',
+			CAMPUS_PREVIEW_QUIZ_EMAIL_SCHOOL_DOMAINS: 'school.example',
+			CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 'fictional-preview-withdrawal-'.repeat(2),
+			CAMPUS_PREVIEW_RESEND_API_KEY: 'fictional-preview-provider-key',
+			CAMPUS_PREVIEW_RESEND_WEBHOOK_SECRET: 'fictional-preview-webhook'
+		};
+		const config = previewConfig(source, settings, '/tmp');
+		expect(config.queues).toMatchObject({
+			producers: [{ binding: 'QUIZ_EMAIL_QUEUE', queue: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME }],
+			consumers: [{ queue: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME }]
+		});
+		expect(config.vars).toMatchObject({
+			ORIGIN: settings.CAMPUS_PREVIEW_ORIGIN,
+			QUIZ_EMAIL_FROM: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_FROM,
+			QUIZ_EMAIL_TEMPLATE_ID: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_TEMPLATE_ID,
+			QUIZ_EMAIL_SCHOOL_DOMAINS: 'school.example'
+		});
+		expect(previewSecrets(settings)).toMatchObject({
+			RESEND_API_KEY: settings.CAMPUS_PREVIEW_RESEND_API_KEY,
+			RESEND_WEBHOOK_SECRET: settings.CAMPUS_PREVIEW_RESEND_WEBHOOK_SECRET
+		});
+		expect(() =>
+			previewSecrets({ ...settings, CAMPUS_PREVIEW_RESEND_API_KEY: '', RESEND_API_KEY: 'production' })
+		).toThrow('RESEND_API_KEY');
+		expect(() =>
+			previewConfig(source, { ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME: 'production' }, '/tmp')
+		).toThrow('dedicated campus-preview- queue');
+	});
+
 	it('never accepts production database credentials for preview', () => {
 		const settings = {
 			CAMPUS_PREVIEW_AUTH_SECRET: 'fictional-preview-secret-'.repeat(3),
@@ -160,9 +197,12 @@ describe('isolated preview target', () => {
 			...base,
 			QUIZ_EMAIL_UNSUBSCRIBE_SECRET: withdrawalSecret
 		});
-		expect(() => previewSecrets({ ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 'short' })).toThrow(
-			'CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET'
+		expect(() => previewSecrets({ ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 's'.repeat(31) })).toThrow(
+			'QUIZ_EMAIL_UNSUBSCRIBE_SECRET must be at least 32 characters.'
 		);
+		expect(
+			previewSecrets({ ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 's'.repeat(32) })
+		).toHaveProperty('QUIZ_EMAIL_UNSUBSCRIBE_SECRET', 's'.repeat(32));
 	});
 	it('only accepts checked develop or release commits without requiring a toggle', () => {
 		const settings = {
@@ -255,6 +295,8 @@ it('reuses the checked Worker and deploys a validated main push without a manual
 	expect(qualityJob).toContain('run: pnpm build');
 	expect(qualityJob).toContain('run: pnpm exec tsx scripts/release-flow.ts inspect');
 	expect(deployment).toContain('name: campus-worker-${{ needs.quality.outputs.worker }}');
+	expect(deployment.split('vars.CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME')).toHaveLength(3);
+	expect(deployment).not.toContain('vars.QUIZ_EMAIL_QUEUE_NAME');
 	expect(previewJob).toContain('- *tested-worker');
 });
 
@@ -401,7 +443,6 @@ describe('preview workflow trust boundary', () => {
 				startsWith: (value: string, prefix: string) => value.startsWith(prefix)
 			});
 		expect(permits()).toBe(true);
-		expect(permits({}, sha, sha, { CAMPUS_PREVIEW_ENABLED: 'false' })).toBe(false);
 		expect(permits({}, sha, sha, { CAMPUS_PREVIEW_ORIGIN: '' })).toBe(false);
 		expect(permits({}, releaseSha)).toBe(false);
 		expect(permits({}, sha, releaseSha)).toBe(false);

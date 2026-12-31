@@ -430,7 +430,7 @@ describe('production migration safety', () => {
 		for (const overrides of [
 			{ CLOUDFLARE_API_TOKEN: '' },
 			{ BETTER_AUTH_SECRET: 'fictional' },
-			{ QUIZ_EMAIL_ENABLED: 'true' }
+			{ QUIZ_EMAIL_QUEUE_NAME: 'fictional-quiz-email' }
 		]) {
 			const invalid = validate(overrides);
 			expect(invalid.status).toBe(1);

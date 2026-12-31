@@ -248,7 +248,7 @@ jobs:
           exit 1
 
       - name: Save the tested Worker for this release or preview
-        if: github.repository == 'Nekxio/Campus' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (vars.CAMPUS_PREVIEW_ORIGIN != '' && vars.CAMPUS_PREVIEW_ENABLED != 'false' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))))
+        if: github.repository == 'Nekxio/Campus' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (vars.CAMPUS_PREVIEW_ORIGIN != '' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: campus-worker-${{ github.sha }}-${{ github.run_attempt }}
@@ -307,8 +307,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           COURSELY_PRODUCTION_ORIGIN: ${{ vars.COURSELY_PRODUCTION_ORIGIN }}
-          QUIZ_EMAIL_ENABLED: ${{ vars.QUIZ_EMAIL_ENABLED }}
-          QUIZ_EMAIL_QUEUE_NAME: ${{ vars.QUIZ_EMAIL_QUEUE_NAME }}
+          QUIZ_EMAIL_QUEUE_NAME: ${{ vars.CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME }}
           QUIZ_EMAIL_SCHOOL_DOMAINS: ${{ vars.QUIZ_EMAIL_SCHOOL_DOMAINS }}
           QUIZ_EMAIL_FROM: ${{ vars.QUIZ_EMAIL_FROM || 'Campus <quiz@leohilaire.com>' }}
           QUIZ_EMAIL_TEMPLATE_ID: ${{ vars.QUIZ_EMAIL_TEMPLATE_ID || '81a0384c-8c43-4d94-a13c-22eda2340dc9' }}
@@ -358,7 +357,7 @@ jobs:
         if: steps.migration-current.outputs.current == 'true'
         run: pnpm exec tsx scripts/production.ts validate-secrets
         env: &production-credentials
-          QUIZ_EMAIL_ENABLED: ${{ vars.QUIZ_EMAIL_ENABLED }}
+          QUIZ_EMAIL_QUEUE_NAME: ${{ vars.CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME }}
           QUIZ_EMAIL_UNSUBSCRIBE_SECRET: ${{ secrets.QUIZ_EMAIL_UNSUBSCRIBE_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
@@ -410,7 +409,7 @@ jobs:
   deploy-preview:
     name: Deploy preview
     needs: quality
-    if: needs.quality.result == 'success' && needs.quality.outputs.commit == github.sha && (github.ref_protected == true || startsWith(github.ref, 'refs/heads/release/')) && github.repository == 'Nekxio/Campus' && vars.CAMPUS_PREVIEW_ORIGIN != '' && vars.CAMPUS_PREVIEW_ENABLED != 'false' && ((github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.expected_sha == github.sha))
+    if: needs.quality.result == 'success' && needs.quality.outputs.commit == github.sha && (github.ref_protected == true || startsWith(github.ref, 'refs/heads/release/')) && github.repository == 'Nekxio/Campus' && vars.CAMPUS_PREVIEW_ORIGIN != '' && ((github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.expected_sha == github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -437,6 +436,11 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CAMPUS_PREVIEW_ORIGIN: ${{ vars.CAMPUS_PREVIEW_ORIGIN }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME: ${{ vars.CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_SCHOOL_DOMAINS: ${{ vars.CAMPUS_PREVIEW_QUIZ_EMAIL_SCHOOL_DOMAINS }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_FROM: ${{ vars.CAMPUS_PREVIEW_QUIZ_EMAIL_FROM }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_TEMPLATE_ID: ${{ vars.CAMPUS_PREVIEW_QUIZ_EMAIL_TEMPLATE_ID }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_SENDER_ADDRESS: ${{ vars.CAMPUS_PREVIEW_QUIZ_EMAIL_SENDER_ADDRESS }}
       - name: Validate preview packaging without uploading
         run: pnpm worker:dry-run .wrangler/preview/wrangler.json
       - name: Skip superseded branch commits
@@ -449,6 +453,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CAMPUS_PREVIEW_CLOUDFLARE_API_TOKEN }}
           CAMPUS_PREVIEW_AUTH_SECRET: ${{ secrets.CAMPUS_PREVIEW_AUTH_SECRET }}
+          CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME: ${{ vars.CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME }}
+          CAMPUS_PREVIEW_RESEND_API_KEY: ${{ secrets.CAMPUS_PREVIEW_RESEND_API_KEY }}
+          CAMPUS_PREVIEW_RESEND_WEBHOOK_SECRET: ${{ secrets.CAMPUS_PREVIEW_RESEND_WEBHOOK_SECRET }}
           CAMPUS_PREVIEW_TURSO_URL: ${{ secrets.CAMPUS_PREVIEW_TURSO_URL }}
           CAMPUS_PREVIEW_TURSO_TOKEN: ${{ secrets.CAMPUS_PREVIEW_TURSO_TOKEN }}
           CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: ${{ secrets.CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET }}

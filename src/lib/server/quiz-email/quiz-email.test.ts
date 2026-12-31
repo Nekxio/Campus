@@ -7,8 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { bindings, development, rpc, runtime } = vi.hoisted(() => ({
 	bindings: {
-		QUIZ_EMAIL_ENABLED: 'true',
-		QUIZ_EMAIL_SIGNUP_ENABLED: '',
+		QUIZ_EMAIL_QUEUE: {} as object | undefined,
 		QUIZ_EMAIL_SCHOOL_DOMAINS: 'school.example,legacy.example',
 		RESEND_API_KEY: 'test-placeholder',
 		QUIZ_EMAIL_FROM: 'Campus <quiz@example.invalid>',
@@ -143,30 +142,25 @@ describe('quiz email consent', () => {
 		expect(await readQuizEmailRequests(db, ids.currentClass)).toEqual([]);
 	});
 
-	it('accepts preview signups with delivery disabled and preserves withdrawal when signup closes', async () => {
-		const previous = { ...bindings };
-		bindings.QUIZ_EMAIL_ENABLED = 'false';
-		bindings.RESEND_API_KEY = '';
-		bindings.QUIZ_EMAIL_SIGNUP_ENABLED = 'true';
-		try {
+	it.each(['QUIZ_EMAIL_QUEUE', 'RESEND_API_KEY'] as const)(
+		'closes signups without %s and keeps withdrawal usable',
+		async (missing) => {
+			const previous = { ...bindings };
 			const email = 'personal@example.test';
-			bindings.QUIZ_EMAIL_UNSUBSCRIBE_SECRET = '';
-			expect(await subscribe(email)).toMatchObject({ status: 503 });
-			bindings.QUIZ_EMAIL_UNSUBSCRIBE_SECRET = previous.QUIZ_EMAIL_UNSUBSCRIBE_SECRET;
 			const receipt = receiptFields(await subscribe(email));
-			expect(await readQuizEmailRequests(db, ids.currentClass)).toMatchObject([{ email }]);
-			expect(await readQuizEmailRoom(db, bindings, crypto.randomUUID(), ids.teacher)).toMatchObject({
-				enabled: false
-			});
-			bindings.QUIZ_EMAIL_SIGNUP_ENABLED = '';
-			expect(await subscribe('another@example.test')).toMatchObject({ status: 503 });
-			expect(await httpAction('unsubscribe', receipt)).toMatchObject({ success: true });
-			expect(await readQuizEmailRequests(db, ids.currentClass)).toEqual([]);
-			expect(fetchMail).not.toHaveBeenCalled();
-		} finally {
-			Object.assign(bindings, previous);
+			try {
+				if (missing === 'QUIZ_EMAIL_QUEUE') bindings.QUIZ_EMAIL_QUEUE = undefined;
+				else bindings.RESEND_API_KEY = '';
+				expect(await subscribe('another@example.test')).toMatchObject({ status: 503 });
+				expect(await readQuizEmailRequests(db, ids.currentClass)).toMatchObject([{ email }]);
+				expect(await httpAction('unsubscribe', receipt)).toMatchObject({ success: true });
+				expect(await readQuizEmailRequests(db, ids.currentClass)).toEqual([]);
+				expect(fetchMail).not.toHaveBeenCalled();
+			} finally {
+				Object.assign(bindings, previous);
+			}
 		}
-	});
+	);
 
 	it('accepts local Vite signups on the dedicated development database without delivery settings', async () => {
 		const previous = { ...bindings };
@@ -177,7 +171,7 @@ describe('quiz email consent', () => {
 			TURSO_AUTH_TOKEN: 'fictional-token',
 			BETTER_AUTH_SECRET: 'fictional-development-key-'.repeat(2)
 		});
-		Object.assign(bindings, { QUIZ_EMAIL_ENABLED: '', QUIZ_EMAIL_UNSUBSCRIBE_SECRET: '' });
+		Object.assign(bindings, { QUIZ_EMAIL_UNSUBSCRIBE_SECRET: '' });
 		try {
 			const email = 'personal@example.test';
 			const receipt = receiptFields(await subscribe(email));
@@ -217,17 +211,18 @@ describe('quiz email consent', () => {
 		{ DEV: true, TURSO_DATABASE_URL: 'libsql://db.example.test', ORIGIN: 'http://localhost:5199' },
 		{ DEV: true, TURSO_DATABASE_URL: 'file:///tmp/fictional.db', ORIGIN: 'https://campus.example.test' }
 	])(
-		'keeps the production flag effective outside a loopback fixture ($DEV, $TURSO_DATABASE_URL, $ORIGIN)',
+		'ignores the local fixture secret outside a loopback fixture ($DEV, $TURSO_DATABASE_URL, $ORIGIN)',
 		async (settings) => {
-			vi.stubEnv('QUIZ_EMAIL_LOCAL_PREVIEW', 'true');
+			vi.stubEnv('QUIZ_EMAIL_UNSUBSCRIBE_SECRET', 'fictional-withdrawal-'.repeat(2));
 			vi.stubEnv('DEV', settings.DEV);
 			vi.stubEnv('TURSO_DATABASE_URL', settings.TURSO_DATABASE_URL);
 			vi.stubEnv('ORIGIN', settings.ORIGIN);
-			bindings.QUIZ_EMAIL_ENABLED = 'false';
+			const previousSecret = bindings.QUIZ_EMAIL_UNSUBSCRIBE_SECRET;
+			bindings.QUIZ_EMAIL_UNSUBSCRIBE_SECRET = '';
 			try {
 				expect(await subscribe('student@example.test')).toMatchObject({ status: 503 });
 			} finally {
-				bindings.QUIZ_EMAIL_ENABLED = 'true';
+				bindings.QUIZ_EMAIL_UNSUBSCRIBE_SECRET = previousSecret;
 			}
 			expect(fetchMail).not.toHaveBeenCalled();
 		}

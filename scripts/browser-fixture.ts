@@ -121,9 +121,7 @@ async function main() {
 		TURSO_DATABASE_URL: url,
 		TURSO_AUTH_TOKEN: randomBytes(32).toString('hex'),
 		QUIZ_EMAIL_SCHOOL_DOMAINS: 'school.example',
-		...(quizEmailDemo
-			? { QUIZ_EMAIL_LOCAL_PREVIEW: 'true', QUIZ_EMAIL_UNSUBSCRIBE_SECRET: randomBytes(32).toString('hex') }
-			: {}),
+		...(quizEmailDemo ? { QUIZ_EMAIL_UNSUBSCRIBE_SECRET: randomBytes(32).toString('hex') } : {}),
 		WRANGLER_SEND_METRICS: 'false',
 		WRANGLER_LOG_PATH: join(manifest.directory, 'wrangler.log')
 	});

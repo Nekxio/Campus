@@ -102,7 +102,7 @@ Use the [production checklist](docs/production-readiness.md) to record release e
 
 The [CI workflow](.github/workflows/ci.yml) builds the Worker once and reuses the tested output from the same commit and run attempt. Deployment jobs validate their own target configuration. If the seven-day build artifact has expired, rerun the full workflow.
 
-Configuring `CAMPUS_PREVIEW_ORIGIN` enables automatic preview deployment on validated pushes to protected `develop` and release branches. An explicit `CAMPUS_PREVIEW_ENABLED=false` still suspends previews. The preview uses a separate Worker, scoped credentials and a development database. Keep preview data fictional and apply its migrations through an explicit operator action.
+Configuring `CAMPUS_PREVIEW_ORIGIN` enables automatic preview deployment on validated pushes to protected `develop` and release branches. The preview uses a separate Worker, scoped credentials and a development database. Keep preview data fictional and apply its migrations through an explicit operator action.
 
 ### Releases
 
@@ -145,7 +145,7 @@ agreement and delivery exclusions. Planned dispatches expire after three minutes
 purge clears the selected year's addresses, requests, proofs and delivery records in Campus.
 Returning students sign up again.
 
-1. Deploy the first release with `QUIZ_EMAIL_ENABLED` unset. Follow the [production migration
+1. Deploy the first release without a configured `CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME`. Follow the [production migration
    checks](#production-database-migrations-in-ci) through `0032_quiz_email_signup_requests` and
    verify the release over HTTPS. Check an existing public link after the `0031` scope migration.
 2. Obtain the data controller's approval for the matching, notices, legal basis, retention and
@@ -157,26 +157,37 @@ Returning students sign up again.
    `SENDER_POSTAL_ADDRESS` as string variables. Check a test message with fictional values
    before activation. Use a new template ID for incompatible variable changes and let any queued
    invitations finish before switching templates.
-3. Create a dedicated Cloudflare queue. Set `QUIZ_EMAIL_QUEUE_NAME` and
+3. Create a dedicated Cloudflare queue. Set `CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME` and
    `QUIZ_EMAIL_SENDER_ADDRESS` (sender postal address) as GitHub repository variables. The
    production workflow supplies the verified sender and published template by default.
    Override them for a different sender or template with `QUIZ_EMAIL_FROM` and
    `QUIZ_EMAIL_TEMPLATE_ID`. Set the repository secrets `RESEND_API_KEY`,
    `RESEND_WEBHOOK_SECRET` and a stable `QUIZ_EMAIL_UNSUBSCRIBE_SECRET` of at least 32
-   characters. Enable with `QUIZ_EMAIL_ENABLED=true` on the next approved production deployment.
+   characters. The workflow ignores the legacy repository variable `QUIZ_EMAIL_QUEUE_NAME`.
+   Copy its queue name into `CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME` only after all settings
+   are ready and production sending has been approved.
 4. With operator authorization, exercise the full flow with provider-approved test recipients
    before a real class. Check remaining daily and monthly quota and receipt of signed webhook
    events. Campus flags recorded quiz invitation complaints and a bounce rate of 2% or higher
    over the last 30 days.
 
-Preview and local development can accept signup forms while email delivery stays disabled:
+Preview uses the same delivery, webhook and withdrawal flows as production. Apply migration
+`0032_quiz_email_signup_requests` to the preview database before testing. Use fictional classes
+and addresses you control. Configure a separate sender, sending-only Resend key and webhook
+pointing to the preview origin at `/api/webhooks/resend`. The Resend Free plan allows one
+webhook per account. Use the available endpoint for preview while production email is inactive.
+If production already uses that endpoint, use a separate Resend account for preview so each
+webhook receives events for its own environment. [Resend plan limits](https://resend.com/pricing).
 
-- In preview, verify that the dedicated database has migration `0032_quiz_email_signup_requests`
-  before configuring a stable preview withdrawal secret of at least 32 characters. Set
-  `CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET` for preview CI or bind
-  `QUIZ_EMAIL_UNSUBSCRIBE_SECRET` on a manual preview deployment with
-  `QUIZ_EMAIL_SIGNUP_ENABLED=true`. Keep that secret across deployments so withdrawal links
-  continue to work. To close signups, remove the signup variable and retain the secret.
+- Set the GitHub variables `CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME` (an existing queue named
+  `campus-preview-quiz-email` or another name starting with `campus-preview-`),
+  `CAMPUS_PREVIEW_QUIZ_EMAIL_FROM`, `CAMPUS_PREVIEW_QUIZ_EMAIL_TEMPLATE_ID` and
+  `CAMPUS_PREVIEW_QUIZ_EMAIL_SENDER_ADDRESS`. Optionally set
+  `CAMPUS_PREVIEW_QUIZ_EMAIL_SCHOOL_DOMAINS` for automatic matching.
+- Set the GitHub secrets `CAMPUS_PREVIEW_RESEND_API_KEY`, `CAMPUS_PREVIEW_RESEND_WEBHOOK_SECRET`
+  and a stable `CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET` of at least 32 characters.
+  Keep the withdrawal secret across deployments so existing links continue to work.
+  Removing the queue closes hosted signups. Existing withdrawal links remain usable.
 - With `pnpm dev`, the footer form is enabled on the loopback origin when using the dedicated
   development Turso database from `.env.example` with migration `0032` and the existing
   development authentication settings. Submissions use that database. Local withdrawal links
@@ -185,8 +196,8 @@ Preview and local development can accept signup forms while email delivery stays
   the terminal. Submit an address such as `personal@example.test` using the footer form. The
   fixture starts with a fresh local database each time.
 
-To stop production sending, clear the activation variable and redeploy. Keep the withdrawal and
-webhook secrets available for messages already delivered.
+To stop sending, remove the queue setting for the relevant environment and redeploy. Keep the
+withdrawal and webhook secrets available for messages already delivered.
 
 ## Acceptance boundaries
 
