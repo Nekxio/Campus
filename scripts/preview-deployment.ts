@@ -14,23 +14,20 @@ import {
 
 export const previewWorkerName = 'campus-preview';
 export const expectedPreviewOrigin = `https://${previewWorkerName}.leohilaire-1f7.workers.dev`;
+const previewRef = 'refs/heads/develop';
 
 export const validatePreview = (settings: ProductionEnvironment, checkout: string) => {
 	if (
 		settings.GITHUB_REPOSITORY?.toLowerCase() !== 'nekxio/campus' ||
-		(settings.GITHUB_REF === 'refs/heads/develop' && settings.GITHUB_REF_PROTECTED !== 'true') ||
+		settings.GITHUB_REF !== previewRef ||
+		settings.GITHUB_REF_PROTECTED !== 'true' ||
 		!['push', 'workflow_dispatch'].includes(settings.GITHUB_EVENT_NAME ?? '') ||
-		(settings.GITHUB_EVENT_NAME === 'workflow_dispatch' && settings.GITHUB_REF !== 'refs/heads/develop') ||
-		!(
-			settings.GITHUB_REF === 'refs/heads/develop' ||
-			/^refs\/heads\/release\/\d+\.\d+\.\d+$/.test(settings.GITHUB_REF ?? '')
-		) ||
 		!settings.GITHUB_SHA?.match(/^[a-f0-9]{40}$/) ||
 		checkout !== settings.GITHUB_SHA ||
 		settings.COURSELY_CHECKED_SHA !== checkout ||
 		settings.COURSELY_QUALITY_RESULT !== 'success'
 	) {
-		throw new Error('Preview requires a successfully checked develop or release commit.');
+		throw new Error('Preview requires a successfully checked commit from protected develop.');
 	}
 };
 
@@ -81,15 +78,14 @@ export const previewSecrets = (settings: ProductionEnvironment) => {
 };
 
 export const checkCurrentPreview = async (settings: ProductionEnvironment, request = fetch) => {
-	const branch = settings.GITHUB_REF?.replace('refs/heads/', '');
 	if (
 		settings.GITHUB_REPOSITORY?.toLowerCase() !== 'nekxio/campus' ||
 		!settings.GITHUB_TOKEN ||
 		!settings.GITHUB_SHA?.match(/^[a-f0-9]{40}$/) ||
-		!(branch === 'develop' || /^release\/\d+\.\d+\.\d+$/.test(branch ?? ''))
+		settings.GITHUB_REF !== previewRef
 	)
 		throw new Error('Invalid preview reference.');
-	const response = await request(`https://api.github.com/repos/Nekxio/Campus/git/ref/heads/${branch}`, {
+	const response = await request('https://api.github.com/repos/Nekxio/Campus/git/ref/heads/develop', {
 		headers: {
 			Authorization: `Bearer ${settings.GITHUB_TOKEN}`,
 			Accept: 'application/vnd.github+json',
@@ -100,7 +96,7 @@ export const checkCurrentPreview = async (settings: ProductionEnvironment, reque
 	});
 	if (!response.ok) throw new Error('Preview reference unavailable; deployment blocked.');
 	const reference = z
-		.object({ ref: z.literal(`refs/heads/${branch}`), object: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }) })
+		.object({ ref: z.literal(previewRef), object: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }) })
 		.parse(await response.json());
 	return reference.object.sha === settings.GITHUB_SHA;
 };

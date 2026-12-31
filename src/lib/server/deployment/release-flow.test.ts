@@ -204,7 +204,7 @@ describe('isolated preview target', () => {
 			previewSecrets({ ...settings, CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET: 's'.repeat(32) })
 		).toHaveProperty('QUIZ_EMAIL_UNSUBSCRIBE_SECRET', 's'.repeat(32));
 	});
-	it('only accepts checked develop or release commits without requiring a toggle', () => {
+	it('only accepts checked protected develop commits', () => {
 		const settings = {
 			GITHUB_EVENT_NAME: 'push',
 			GITHUB_REF_PROTECTED: 'true',
@@ -215,24 +215,13 @@ describe('isolated preview target', () => {
 			COURSELY_QUALITY_RESULT: 'success'
 		};
 		expect(() => validatePreview(settings, sha)).not.toThrow();
-		expect(() => validatePreview({ ...settings, GITHUB_REF: 'refs/heads/release/1.0.0' }, sha)).not.toThrow();
-		for (const version of ['1.0.0', '2.3.4']) {
-			const release = { ...settings, GITHUB_REF: `refs/heads/release/${version}`, GITHUB_REF_PROTECTED: 'false' };
-			expect(() => validatePreview(release, sha)).not.toThrow();
-			for (const override of [
-				{ GITHUB_EVENT_NAME: 'pull_request' },
-				{ GITHUB_EVENT_NAME: 'workflow_dispatch' },
-				{ GITHUB_REPOSITORY: 'someone/fork' },
-				{ COURSELY_CHECKED_SHA: releaseSha },
-				{ COURSELY_QUALITY_RESULT: 'failure' }
-			])
-				expect(() => validatePreview({ ...release, ...override }, sha)).toThrow();
-		}
+		expect(() => validatePreview({ ...settings, GITHUB_EVENT_NAME: 'workflow_dispatch' }, sha)).not.toThrow();
 		for (const override of [
 			{ GITHUB_REF_PROTECTED: 'false' },
 			{ GITHUB_REPOSITORY: 'someone/fork' },
 			{ GITHUB_REPOSITORY: 'Nekxio/Coursely' },
 			{ GITHUB_REF: 'refs/heads/main' },
+			{ GITHUB_REF: 'refs/heads/release/1.0.0' },
 			{ GITHUB_EVENT_NAME: 'pull_request' },
 			{ GITHUB_REF: 'refs/heads/feature/test' },
 			{ COURSELY_QUALITY_RESULT: 'failure' },
@@ -251,14 +240,23 @@ describe('current preview check before deployment', () => {
 		GITHUB_TOKEN: 'fictional-actions-token'
 	};
 
-	it.each(['develop', 'release/1.0.0'])('checks the fixed Campus endpoint for %s without redirects', async (branch) => {
-		const reference = { ref: `refs/heads/${branch}`, object: { sha } };
-		const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(reference));
-		await expect(checkCurrentPreview({ ...settings, GITHUB_REF: reference.ref }, request)).resolves.toBe(true);
+	it('checks the fixed Campus develop endpoint without redirects', async () => {
+		const request = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(Response.json({ ref: settings.GITHUB_REF, object: { sha } }));
+		await expect(checkCurrentPreview(settings, request)).resolves.toBe(true);
 		expect(request).toHaveBeenCalledWith(
-			`https://api.github.com/repos/Nekxio/Campus/git/ref/heads/${branch}`,
+			'https://api.github.com/repos/Nekxio/Campus/git/ref/heads/develop',
 			expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) })
 		);
+	});
+
+	it('rejects release branches before sending the job token', async () => {
+		const request = vi.fn<typeof fetch>();
+		await expect(checkCurrentPreview({ ...settings, GITHUB_REF: 'refs/heads/release/1.0.0' }, request)).rejects.toThrow(
+			'Invalid preview reference'
+		);
+		expect(request).not.toHaveBeenCalled();
 	});
 
 	it('skips an old preview commit after the branch advances', async () => {
@@ -281,7 +279,7 @@ describe('current preview check before deployment', () => {
 });
 
 const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
-const qualityJob = workflow.split('  quality:')[1].split('\n  deploy:')[0];
+const qualityJob = workflow.split('  quality:')[1].split('\n  lint:')[0];
 const previewJob = workflow.split('  deploy-preview:')[1].split('\n  gitflow:')[0];
 
 it('reuses the checked Worker and deploys a validated main push without a manual switch', () => {
@@ -298,6 +296,38 @@ it('reuses the checked Worker and deploys a validated main push without a manual
 	expect(deployment.split('vars.CAMPUS_PRODUCTION_QUIZ_EMAIL_QUEUE_NAME')).toHaveLength(3);
 	expect(deployment).not.toContain('vars.QUIZ_EMAIL_QUEUE_NAME');
 	expect(previewJob).toContain('- *tested-worker');
+});
+
+it('runs the three check jobs independently and requires all three before publishing', () => {
+	const lint = workflow.split('\n  lint:\n')[1].split('\n  browser:')[0];
+	const browser = workflow.split('\n  browser:\n')[1].split('\n  deploy:')[0];
+	for (const job of [qualityJob, lint, browser]) expect(job).not.toMatch(/^ {4}needs:/m);
+	for (const job of [lint, browser]) {
+		expect(job).toContain('- *validate-dispatch-commit\n      - *checkout-checked-commit');
+	}
+	expect(lint).toContain('run: pnpm lint');
+	expect(qualityJob).not.toContain('run: pnpm lint');
+	expect(browser).toContain('run: pnpm check:browser');
+	expect(browser).toContain('pnpm test:browser --project=desktop --project=mobile');
+	expect(qualityJob).not.toContain('pnpm test:browser');
+	for (const job of ['deploy', 'deploy-preview']) {
+		const steps = workflow.split('\n  ' + job + ':\n')[1].split(/\n {2}[\w-]+:\n/)[0];
+		expect(steps).toContain('needs: [quality, lint, browser]');
+	}
+});
+
+it('runs Gitflow only after the production HTTPS check succeeds', () => {
+	const deployment = workflow.split('\n  deploy:\n')[1].split('\n  deploy-preview:')[0];
+	const gitflow = workflow.split('\n  gitflow:\n')[1];
+	const condition = gitflow.match(/^ {4}if: (.+)$/m)![1];
+	expect(gitflow).toContain('needs: [quality, deploy]');
+	expect(deployment).toContain('smoke: ${{ steps.smoke.outcome }}');
+	expect(deployment).toContain(
+		"id: smoke\n        if: steps.deployment.outcome == 'success'\n        run: pnpm exec tsx scripts/production-smoke.ts"
+	);
+	for (const smoke of ['success', 'failure', 'cancelled', 'skipped', '']) {
+		expect(runInNewContext(condition, { needs: { deploy: { outputs: { smoke } } } })).toBe(smoke === 'success');
+	}
 });
 
 describe('preview HTTPS verification', () => {
@@ -387,7 +417,7 @@ describe('preview workflow trust boundary', () => {
 		EXPECTED_SHA: sha
 	};
 	const dispatchGuard = () => {
-		const match = qualityJob.match(/- name: Validate dispatch commit\n[\s\S]*? {8}run: \|\n((?: {10}.*\n|\n)+)/);
+		const match = qualityJob.match(/name: Validate dispatch commit\n[\s\S]*? {8}run: \|\n((?: {10}.*\n|\n)+)/);
 		expect(match, 'dispatch guard must execute before checkout').not.toBeNull();
 		expect(qualityJob.indexOf('Validate dispatch commit')).toBeLessThan(qualityJob.indexOf('Check out source'));
 		return match![1].replace(/^ {10}/gm, '');
@@ -439,8 +469,7 @@ describe('preview workflow trust boundary', () => {
 				github: { ...github, ...overrides },
 				needs: { quality: { result: 'success', outputs: { commit } } },
 				vars: { CAMPUS_PREVIEW_ORIGIN: 'https://campus-preview.leohilaire-1f7.workers.dev', ...variables },
-				inputs: { expected_sha: expected },
-				startsWith: (value: string, prefix: string) => value.startsWith(prefix)
+				inputs: { expected_sha: expected }
 			});
 		expect(permits()).toBe(true);
 		expect(permits({}, sha, sha, { CAMPUS_PREVIEW_ORIGIN: '' })).toBe(false);
@@ -453,15 +482,9 @@ describe('preview workflow trust boundary', () => {
 			{ ref: 'refs/heads/feat/unreviewed' }
 		])
 			expect(permits(override)).toBe(false);
-		for (const ref of ['refs/heads/develop', 'refs/heads/release/1.0.0'])
-			expect(permits({ event_name: 'push', ref }, sha, '')).toBe(true);
-		for (const version of ['1.0.0', '2.3.4']) {
-			const release = { event_name: 'push', ref: `refs/heads/release/${version}`, ref_protected: false };
-			expect(permits(release)).toBe(true);
-			expect(permits(release, releaseSha)).toBe(false);
-			expect(permits({ ...release, repository: 'someone/fork' })).toBe(false);
-			expect(permits({ ...release, event_name: 'pull_request' })).toBe(false);
-			expect(permits({ ...release, event_name: 'workflow_dispatch' })).toBe(false);
+		expect(permits({ event_name: 'push' }, sha, '')).toBe(true);
+		for (const event_name of ['push', 'workflow_dispatch']) {
+			expect(permits({ event_name, ref: 'refs/heads/release/1.0.0' })).toBe(false);
 		}
 		expect(previewJob).toContain('secrets.CAMPUS_PREVIEW_CLOUDFLARE_API_TOKEN');
 		expect(previewJob).not.toContain('secrets.CLOUDFLARE_API_TOKEN');
