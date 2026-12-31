@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [develop, main, 'release/**']
+    branches: [develop, main]
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -36,7 +36,8 @@ jobs:
       worker: ${{ steps.commit.outputs.sha }}-${{ github.run_attempt }}
     steps:
       # This guard runs before any code selected by the dispatch can execute.
-      - name: Validate dispatch commit
+      - &validate-dispatch-commit
+        name: Validate dispatch commit
         shell: bash
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -48,7 +49,8 @@ jobs:
             fi
           fi
 
-      - name: Check out source
+      - &checkout-checked-commit
+        name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -65,7 +67,8 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
 
-      - name: Set up pnpm
+      - &setup-pnpm-cache
+        name: Set up pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           cache: true
@@ -74,9 +77,6 @@ jobs:
       - &install-dependencies
         name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Check formatting and lint
-        run: pnpm lint
 
       - name: Check types
         run: pnpm check
@@ -99,28 +99,6 @@ jobs:
       - name: Run Worker tests
         if: env.CAMPUS_EXTENDED_CHECKS == 'true'
         run: pnpm test:worker
-
-      - name: Check browser test types
-        run: pnpm check:browser
-
-      - name: Install Playwright Chromium
-        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: '0'
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Run critical browser workflows
-        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        timeout-minutes: 8
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: '0'
-        run: >-
-          pnpm test:browser --project=desktop --project=mobile --reporter=list --forbid-only
-          tests/browser/native-application-actions.spec.ts
-          tests/browser/metadata.spec.ts
-          tests/browser/module-short-creation.spec.ts
-          tests/browser/pdf.spec.ts
-          tests/browser/quiz-runtime.spec.ts
 
       - name: Build for Cloudflare Workers
         if: env.CAMPUS_EXTENDED_CHECKS == 'true'
@@ -248,7 +226,7 @@ jobs:
           exit 1
 
       - name: Save the tested Worker for this release or preview
-        if: github.repository == 'Nekxio/Campus' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (vars.CAMPUS_PREVIEW_ORIGIN != '' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))))
+        if: github.repository == 'Nekxio/Campus' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.ref == 'refs/heads/develop' && github.ref_protected == true && vars.CAMPUS_PREVIEW_ORIGIN != '' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.expected_sha == github.sha))))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: campus-worker-${{ github.sha }}-${{ github.run_attempt }}
@@ -260,9 +238,60 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  lint:
+    name: Formatting and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: ci-lint-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - *validate-dispatch-commit
+      - *checkout-checked-commit
+      - *setup-node
+      - *setup-pnpm-cache
+      - *install-dependencies
+      - name: Check formatting and lint
+        run: pnpm lint
+
+  browser:
+    name: Browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: ci-browser-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - *validate-dispatch-commit
+      - *checkout-checked-commit
+      - *setup-node
+      - *setup-pnpm-cache
+      - *install-dependencies
+      - name: Check browser test types
+        run: pnpm check:browser
+
+      - name: Install Playwright Chromium
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: '0'
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run critical browser workflows
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        timeout-minutes: 8
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: '0'
+        run: >-
+          pnpm test:browser --project=desktop --project=mobile --reporter=list --forbid-only
+          tests/browser/native-application-actions.spec.ts
+          tests/browser/metadata.spec.ts
+          tests/browser/module-short-creation.spec.ts
+          tests/browser/pdf.spec.ts
+          tests/browser/quiz-runtime.spec.ts
+
   deploy:
     name: Deploy production
-    needs: quality
+    needs: [quality, lint, browser]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Nekxio/Campus' && needs.quality.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -271,6 +300,8 @@ jobs:
     concurrency:
       group: campus-production
       cancel-in-progress: false
+    outputs:
+      smoke: ${{ steps.smoke.outcome }}
     env:
       CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: false
       WRANGLER_LOG_PATH: /tmp/campus-wrangler.log
@@ -396,6 +427,7 @@ jobs:
           pnpm exec wrangler deploy --config .wrangler/production/wrangler.json --secrets-file "$RUNNER_TEMP/campus-production-secrets.json"
 
       - name: Verify the deployed production release over HTTPS
+        id: smoke
         if: steps.deployment.outcome == 'success'
         run: pnpm exec tsx scripts/production-smoke.ts
         env:
@@ -408,8 +440,8 @@ jobs:
 
   deploy-preview:
     name: Deploy preview
-    needs: quality
-    if: needs.quality.result == 'success' && needs.quality.outputs.commit == github.sha && (github.ref_protected == true || startsWith(github.ref, 'refs/heads/release/')) && github.repository == 'Nekxio/Campus' && vars.CAMPUS_PREVIEW_ORIGIN != '' && ((github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.expected_sha == github.sha))
+    needs: [quality, lint, browser]
+    if: needs.quality.result == 'success' && needs.quality.outputs.commit == github.sha && github.repository == 'Nekxio/Campus' && github.ref == 'refs/heads/develop' && github.ref_protected == true && vars.CAMPUS_PREVIEW_ORIGIN != '' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.expected_sha == github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -474,8 +506,8 @@ jobs:
 
   gitflow:
     name: Tag release and synchronize develop
-    needs: quality
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Nekxio/Campus'
+    needs: [quality, deploy]
+    if: needs.deploy.outputs.smoke == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

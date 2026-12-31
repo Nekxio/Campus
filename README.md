@@ -102,13 +102,13 @@ Use the [production checklist](docs/production-readiness.md) to record release e
 
 The [CI workflow](.github/workflows/ci.yml) builds the Worker once and reuses the tested output from the same commit and run attempt. Deployment jobs validate their own target configuration. If the seven-day build artifact has expired, rerun the full workflow.
 
-Configuring `CAMPUS_PREVIEW_ORIGIN` enables automatic preview deployment on validated pushes to protected `develop` and release branches. The preview uses a separate Worker, scoped credentials and a development database. Keep preview data fictional and apply its migrations through an explicit operator action.
+Configuring `CAMPUS_PREVIEW_ORIGIN` enables automatic preview deployment from protected `develop` after a validated push or an exact-commit check dispatched by Gitflow. The preview uses a separate Worker, scoped credentials and a development database. Keep preview data fictional and apply its migrations through an explicit operator action.
 
 ### Releases
 
 1. Branch `release/<version>` from `develop` and run `pnpm release:prepare <version> <next-version>-SNAPSHOT`. Commit `package.json` and `.github/release-plan.json` together.
 2. Merge the release PR into `main` with a merge commit. Validated release merges trigger production deployment automatically.
-3. Check the deployment and HTTPS smoke results in CI. The Gitflow job tags the release commit and merges it back into `develop` with the selected next development version.
+3. After the production deployment passes its HTTPS smoke check, Gitflow tags the release commit and merges it back into `develop` with the selected next development version.
 
 Keep deployment configuration in the [production](scripts/production.ts) and [preview](scripts/preview-deployment.ts) tooling and supply environment settings through CI. Preserve the production origin, passkey relying-party ID and Better Auth secret across releases.
 
