@@ -124,8 +124,8 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 		throw new Error('Renseigner CLOUDFLARE_ACCOUNT_ID avec le compte vérifié.');
 	}
 	const origin = productionOrigin(settings);
-	const emailEnabled = settings.QUIZ_EMAIL_ENABLED === 'true';
 	const queue = settings.QUIZ_EMAIL_QUEUE_NAME;
+	const emailEnabled = Boolean(queue);
 	const mailFrom = settings.QUIZ_EMAIL_FROM?.trim();
 	const templateId = settings.QUIZ_EMAIL_TEMPLATE_ID?.trim();
 	const senderAddress = settings.QUIZ_EMAIL_SENDER_ADDRESS?.trim();
@@ -161,7 +161,6 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 			...(schoolDomains ? { QUIZ_EMAIL_SCHOOL_DOMAINS: schoolDomains } : {}),
 			...(emailEnabled
 				? {
-						QUIZ_EMAIL_ENABLED: 'true',
 						QUIZ_EMAIL_FROM: mailFrom,
 						QUIZ_EMAIL_TEMPLATE_ID: templateId,
 						QUIZ_EMAIL_SENDER_ADDRESS: senderAddress
@@ -181,6 +180,8 @@ export const productionConfig = (source: unknown, settings: ProductionEnvironmen
 };
 
 export const productionDeploymentConfig = (source: unknown, settings: ProductionEnvironment, root: string) => {
+	if (settings.QUIZ_EMAIL_QUEUE_NAME?.startsWith('campus-preview-'))
+		throw new Error('Production requires its own quiz email queue.');
 	const config = productionConfig(source, settings, root);
 	if (settings.GITHUB_SHA === undefined && settings.COURSELY_CHECKED_SHA === undefined) return config;
 	return { ...config, vars: { ...config.vars, CAMPUS_RELEASE_SHA: checkedProductionSha(settings) } };
@@ -193,11 +194,9 @@ export const productionSecrets = (settings: ProductionEnvironment) => {
 	}
 	const optionalEmailSecrets = emailSecrets.flatMap((name) => {
 		const value = settings[name];
-		if (
-			settings.QUIZ_EMAIL_ENABLED === 'true' &&
-			(!value || (name === 'QUIZ_EMAIL_UNSUBSCRIBE_SECRET' && value.length < 32))
-		)
-			throw new Error(name + ' is required to enable quiz emails.');
+		if (name === 'QUIZ_EMAIL_UNSUBSCRIBE_SECRET' && value && value.length < 32)
+			throw new Error(name + ' must be at least 32 characters.');
+		if (settings.QUIZ_EMAIL_QUEUE_NAME && !value) throw new Error(name + ' is required to enable quiz emails.');
 		return value ? [[name, value]] : [];
 	});
 	return {

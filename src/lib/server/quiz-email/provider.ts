@@ -3,8 +3,7 @@ import { parseQuizEmailSchoolDomains } from '../../domain/quiz-email.js';
 import { isLoopbackHostname } from '../auth/config.js';
 
 export type EmailBindings = {
-	QUIZ_EMAIL_ENABLED?: string;
-	QUIZ_EMAIL_SIGNUP_ENABLED?: string;
+	QUIZ_EMAIL_QUEUE?: unknown;
 	QUIZ_EMAIL_SCHOOL_DOMAINS?: string;
 	RESEND_API_KEY?: string;
 	QUIZ_EMAIL_FROM?: string;
@@ -19,21 +18,15 @@ export const quizEmailSchoolDomains = (env: EmailBindings | undefined) =>
 	parseQuizEmailSchoolDomains(env?.QUIZ_EMAIL_SCHOOL_DOMAINS ?? process.env.QUIZ_EMAIL_SCHOOL_DOMAINS);
 
 const localQuizEmailPreview = () => {
-	if (
-		!import.meta.env?.DEV ||
-		process.env.QUIZ_EMAIL_LOCAL_PREVIEW !== 'true' ||
-		!process.env.TURSO_DATABASE_URL?.startsWith('file:')
-	)
-		return false;
+	if (!import.meta.env?.DEV || !process.env.TURSO_DATABASE_URL?.startsWith('file:')) return false;
 	const origin = URL.parse(process.env.ORIGIN ?? '');
 	return origin?.protocol === 'http:' && isLoopbackHostname(origin.hostname);
 };
 
 export const emailEnabled = (env: EmailBindings | undefined) =>
 	!import.meta.env?.DEV &&
-	env?.QUIZ_EMAIL_ENABLED === 'true' &&
 	Boolean(
-		env.RESEND_API_KEY &&
+		env?.RESEND_API_KEY &&
 		env.QUIZ_EMAIL_FROM &&
 		env.QUIZ_EMAIL_TEMPLATE_ID?.trim() &&
 		env.QUIZ_EMAIL_SENDER_ADDRESS &&
@@ -46,7 +39,7 @@ export const quizEmailWithdrawalSecret = (env: EmailBindings) =>
 	(localQuizEmailPreview() ? process.env.QUIZ_EMAIL_UNSUBSCRIBE_SECRET : undefined);
 
 export const quizEmailSignupSecret = (env: EmailBindings) => {
-	if (env.QUIZ_EMAIL_SIGNUP_ENABLED !== 'true' && !emailEnabled(env) && !localQuizEmailPreview()) return undefined;
+	if (!(env.QUIZ_EMAIL_QUEUE && emailEnabled(env)) && !localQuizEmailPreview()) return undefined;
 	const secret = quizEmailWithdrawalSecret(env);
 	return secret && secret.length >= 32 ? secret : undefined;
 };

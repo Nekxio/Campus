@@ -34,32 +34,49 @@ export const validatePreview = (settings: ProductionEnvironment, checkout: strin
 	}
 };
 
+const previewEmailSettings = (settings: ProductionEnvironment) => {
+	const queue = settings.CAMPUS_PREVIEW_QUIZ_EMAIL_QUEUE_NAME;
+	if (queue && !queue.startsWith('campus-preview-'))
+		throw new Error('Quiz email requires a dedicated campus-preview- queue.');
+	return {
+		QUIZ_EMAIL_QUEUE_NAME: queue,
+		QUIZ_EMAIL_SCHOOL_DOMAINS: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_SCHOOL_DOMAINS,
+		QUIZ_EMAIL_FROM: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_FROM,
+		QUIZ_EMAIL_TEMPLATE_ID: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_TEMPLATE_ID,
+		QUIZ_EMAIL_SENDER_ADDRESS: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_SENDER_ADDRESS,
+		QUIZ_EMAIL_UNSUBSCRIBE_SECRET: settings.CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET,
+		RESEND_API_KEY: settings.CAMPUS_PREVIEW_RESEND_API_KEY,
+		RESEND_WEBHOOK_SECRET: settings.CAMPUS_PREVIEW_RESEND_WEBHOOK_SECRET
+	};
+};
+
 export const previewConfig = (source: unknown, settings: ProductionEnvironment, root: string) => {
 	if (settings.CAMPUS_PREVIEW_ORIGIN !== expectedPreviewOrigin)
 		throw new Error('CAMPUS_PREVIEW_ORIGIN must match the dedicated preview Worker.');
 	const config = productionConfig(
 		source,
-		{ ...settings, QUIZ_EMAIL_ENABLED: undefined, COURSELY_PRODUCTION_ORIGIN: expectedProductionOrigin },
+		{
+			CLOUDFLARE_ACCOUNT_ID: settings.CLOUDFLARE_ACCOUNT_ID,
+			COURSELY_PRODUCTION_ORIGIN: expectedProductionOrigin,
+			...previewEmailSettings(settings)
+		},
 		root
 	);
 	return {
 		...config,
 		name: previewWorkerName,
-		vars: { ORIGIN: expectedPreviewOrigin, QUIZ_EMAIL_SIGNUP_ENABLED: 'true' }
+		vars: { ...config.vars, ORIGIN: expectedPreviewOrigin }
 	};
 };
 
 export const previewSecrets = (settings: ProductionEnvironment) => {
 	if (settings.CAMPUS_PREVIEW_TURSO_URL !== developmentDatabaseUrl)
 		throw new Error('Preview requires its dedicated development database.');
-	const withdrawalSecret = settings.CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET;
-	if (withdrawalSecret && withdrawalSecret.length < 32)
-		throw new Error('CAMPUS_PREVIEW_QUIZ_EMAIL_UNSUBSCRIBE_SECRET must be at least 32 characters.');
 	return productionSecrets({
 		BETTER_AUTH_SECRET: settings.CAMPUS_PREVIEW_AUTH_SECRET,
 		TURSO_DATABASE_URL: settings.CAMPUS_PREVIEW_TURSO_URL,
 		TURSO_AUTH_TOKEN: settings.CAMPUS_PREVIEW_TURSO_TOKEN,
-		QUIZ_EMAIL_UNSUBSCRIBE_SECRET: withdrawalSecret
+		...previewEmailSettings(settings)
 	});
 };
 
