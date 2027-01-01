@@ -1,9 +1,9 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { buffer } from 'node:stream/consumers';
 import { Transform } from 'node:stream';
 import { z } from 'zod';
-import { gradePdfDefinition } from '../src/lib/client/grade-pdf.js';
-import { studentGradePdfDefinition } from '../src/lib/client/student-grade-pdf.js';
+import { renderGradePdf } from '../src/lib/client/grade-pdf.js';
+import { renderStudentGradePdf } from '../src/lib/client/student-grade-pdf.js';
 import { finalGradeExportSchema } from '../src/lib/domain/grade-export.js';
 import { studentGradeExportSchema } from '../src/lib/domain/student-export.js';
 import { remoteMcpResponseBytes } from '../src/lib/mcp/limits.js';
@@ -28,17 +28,15 @@ const renderPdf = async () => {
 		const value: unknown = JSON.parse(
 			new TextDecoder('utf-8', { fatal: true }).decode(await buffer(process.stdin.pipe(limited)))
 		);
-		const definition =
-			kind === 'class'
-				? gradePdfDefinition(z.strictObject({ document: finalGradeExportSchema }).parse(value).document)
-				: studentGradePdfDefinition(z.strictObject({ document: studentGradeExportSchema }).parse(value).document);
-		const [{ default: pdfMake }, { default: fonts }] = await Promise.all([
-			import('pdfmake/build/pdfmake.js'),
-			import('pdfmake/build/vfs_fonts.js')
+		const [regular, bold] = await Promise.all([
+			readFile(new URL(import.meta.resolve('pdfmake/fonts/Roboto/Roboto-Regular.ttf'))),
+			readFile(new URL(import.meta.resolve('pdfmake/fonts/Roboto/Roboto-Medium.ttf')))
 		]);
-		pdfMake.addVirtualFileSystem(fonts);
-		const pdf = await pdfMake.createPdf(definition).getBuffer();
-		await writeFile(path, pdf, { flag: 'wx', mode: 0o600 });
+		const fonts = { regular, bold };
+		const chunks = await (kind === 'class'
+			? renderGradePdf(z.strictObject({ document: finalGradeExportSchema }).parse(value).document, fonts)
+			: renderStudentGradePdf(z.strictObject({ document: studentGradeExportSchema }).parse(value).document, fonts));
+		await writeFile(path, Buffer.concat(chunks), { flag: 'wx', mode: 0o600 });
 		return 0;
 	} catch {
 		process.stderr.write(

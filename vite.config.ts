@@ -7,9 +7,9 @@ export default defineConfig({
 	// Calendar values must share constructor identities with linked UI dependencies.
 	resolve: { dedupe: ['@internationalized/date'] },
 	// Prepare the PDF engine before the first export so dev does not reload mid-download.
-	optimizeDeps: { include: ['pdfmake/build/pdfmake.js'] },
+	optimizeDeps: { include: ['pdfkit'] },
 	build: {
-		// pdfmake ships as a single browser bundle. Vite warns above 800 kB for all chunks.
+		// Vite warns above 800 kB for all chunks, including the deferred PDF engine.
 		chunkSizeWarningLimit: 800
 	},
 	plugins: [

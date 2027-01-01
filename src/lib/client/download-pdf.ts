@@ -1,13 +1,22 @@
-import pdfMake from 'pdfmake/build/pdfmake.js';
 import regular from 'pdfmake/fonts/Roboto/Roboto-Regular.ttf?url';
 import medium from 'pdfmake/fonts/Roboto/Roboto-Medium.ttf?url';
 
-// Both reports use only regular and bold. Resolve the local assets lazily on the first export.
-pdfMake.setFonts({
-	Roboto: {
-		normal: new URL(regular, location.href).href,
-		bold: new URL(medium, location.href).href
-	}
-});
+const fontBytes = async (url: string) => {
+	const response = await fetch(url);
+	if (!response.ok) throw new Error('Unable to load the PDF font.');
+	return new Uint8Array(await response.arrayBuffer());
+};
 
-export default pdfMake;
+export async function loadGradePdfFonts() {
+	const [normal, bold] = await Promise.all([fontBytes(regular), fontBytes(medium)]);
+	return { regular: normal, bold };
+}
+
+export function downloadPdf(chunks: Uint8Array<ArrayBuffer>[], filename: string) {
+	const url = URL.createObjectURL(new Blob(chunks, { type: 'application/pdf' }));
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = filename;
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(url), 40_000);
+}
