@@ -11,13 +11,15 @@ Use one record per release. Keep tests fictional through HTTPS acceptance. Recor
 
 ## On the intended HTTPS origin
 
-- [ ] Check TLS, canonical origin, passkey relying-party ID and redirects. Confirm the deployment job actually ran. The [smoke check](../scripts/production-smoke.ts) verifies the static icon, SHA-bound database probe, sign-in page, anonymous home redirect and unauthenticated session refusal. Check the Worker version separately from the release tag.
+- [ ] Check TLS, canonical origin, passkey relying-party ID and redirects. Confirm the deployment job actually ran. The [smoke check](../scripts/production-smoke.ts) verifies the HTTP sign-in redirect, static icon headers, SHA-bound database probe, HTTPS sign-in page, anonymous home redirect and unauthenticated session refusal. Check the Worker version separately from the release tag.
 - [ ] Test a fresh invitation, sign-in, session expiry, sign-out, OAuth consent and revocation. Open the public class, course, calendar and quiz without a teacher session. Check 404 and 500 recovery, download links, expired links, cache headers, framing and cross-origin form refusal.
 - [ ] Rehearse a class-sized quiz, a disconnected participant and a reconnect. Compare confirmed answers with the recovered room. Keep manual code distribution available. Distinguish blank marks from zero and confirm incomplete grading blocks the final PDF. Apply a roster filter to a complete class and verify the PDF includes every student and excludes private comments.
 - [ ] Exercise keyboard focus, a screen reader, reduced motion and zoom. Try both orientations on physical phones and tablets, including with the keyboard open. Check external course links with their intended permissions.
 - [ ] Confirm legal notices, data controller approval, retention, access and erasure. Follow the [separate email approval](../README.md#optional-quiz-invitation-email) before enabling real delivery. Verify sending, bounce handling and withdrawal with approved test recipients only.
 
 ## Sharing and crawling
+
+The Worker redirects HTTP application requests on its configured HTTPS host. Cloudflare serves matching static assets directly on `workers.dev`, which is covered by browser HSTS preload on `.dev`. An edge redirect for static traffic outside browsers requires a managed zone or Worker-first asset routing, which counts asset requests against the Worker quota.
 
 The [robots file](../static/robots.txt) requests no crawling, search, AI input or training. HTML includes a robots meta tag. Worker responses and [static assets](../_headers) request no indexing. Verify both at the edge, including the delivered robots file if the provider manages it. Keep authenticated content protected independently of these signals.
 

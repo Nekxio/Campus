@@ -122,7 +122,7 @@ export const load = () => ({ initialization });`
 				modules: true,
 				compatibilityDate: '2026-10-11',
 				compatibilityFlags: ['nodejs_compat'],
-				bindings: { FIXTURE_STARTUP: 'initialized-environment' },
+				bindings: { FIXTURE_STARTUP: 'initialized-environment', ORIGIN: 'https://campus.example.test' },
 				script: bundled,
 				cf: false,
 				durableObjects: { QUIZ_ROOMS: { className: 'QuizRoom', useSQLite: true } },
@@ -133,6 +133,14 @@ export const load = () => ({ initialization });`
 			})
 		);
 		try {
+			const redirect = await runtime.dispatchFetch('http://campus.example.test/course?from=class', {
+				redirect: 'manual'
+			});
+			assert.equal(redirect.status, 308);
+			assert.equal(redirect.headers.get('location'), 'https://campus.example.test/course?from=class');
+			assert.equal(redirect.headers.get('cache-control'), 'no-store');
+			const securePage = await runtime.dispatchFetch('https://campus.example.test/course?from=class');
+			assert.equal(securePage.status, 200);
 			const response = await runtime.dispatchFetch('http://localhost/');
 			assert.equal(response.status, 200, await response.clone().text());
 			assert.equal(await response.text(), 'quiz-adapter-proof');
