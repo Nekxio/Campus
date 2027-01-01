@@ -19,7 +19,7 @@ Use one record per release. Keep tests fictional through HTTPS acceptance. Recor
 
 ## Sharing and crawling
 
-The Worker redirects HTTP application requests on its configured HTTPS host. Cloudflare serves matching static assets directly on `workers.dev`, which is covered by browser HSTS preload on `.dev`. An edge redirect for static traffic outside browsers requires a managed zone or Worker-first asset routing, which counts asset requests against the Worker quota.
+On a configured HTTPS origin, the Worker redirects HTTP GET and HEAD requests without an `Authorization` header. It rejects other HTTP application requests with `400`. Local development on `http://localhost` can still send authenticated requests and writes. Cloudflare serves matching static assets directly on `workers.dev`, which is covered by browser HSTS preload on `.dev`. An edge redirect for static traffic outside browsers requires a managed zone or Worker-first asset routing, which counts asset requests against the Worker quota.
 
 The [robots file](../static/robots.txt) requests no crawling, search, AI input or training. HTML includes a robots meta tag. Worker responses and [static assets](../_headers) request no indexing. Verify both at the edge, including the delivered robots file if the provider manages it. Keep authenticated content protected independently of these signals.
 

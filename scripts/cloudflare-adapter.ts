@@ -394,6 +394,12 @@ export const quizCloudflareAdapter = (): Adapter => {
 					`${fetchEntry}
 		const requestUrl = new URL(req.url);
 		if (requestUrl.protocol === 'http:' && env.ORIGIN === 'https://' + requestUrl.host) {
+			if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.has('Authorization')) {
+				return new Response('HTTPS is required.', {
+					status: 400,
+					headers: { 'Cache-Control': 'no-store' }
+				});
+			}
 			requestUrl.protocol = 'https:';
 			return new Response(null, {
 				status: 308,

@@ -68,7 +68,8 @@ const binding = FIXTURE_STARTUP;
 const initialization = globalThis.fixtureRequestActive ? 'request' : 'startup';
 export const GET = () => new Response('quiz-adapter-proof', {
 	headers: { 'x-fixture-initialization': initialization, 'x-fixture-binding': binding }
-});`
+});
+export const POST = GET;`
 		);
 		await writeFile(
 			join(directory, 'src/hooks.server.ts'),
@@ -139,6 +140,17 @@ export const load = () => ({ initialization });`
 			assert.equal(redirect.status, 308);
 			assert.equal(redirect.headers.get('location'), 'https://campus.example.test/course?from=class');
 			assert.equal(redirect.headers.get('cache-control'), 'no-store');
+			for (const options of [
+				{ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+				{ headers: { Authorization: 'Bearer fictional' } }
+			]) {
+				const insecure = await runtime.dispatchFetch('http://campus.example.test/', { ...options, redirect: 'manual' });
+				assert.equal(insecure.status, 400);
+				assert.equal(insecure.headers.get('location'), null);
+				assert.equal(insecure.headers.get('cache-control'), 'no-store');
+				assert.equal((await runtime.dispatchFetch('https://campus.example.test/', options)).status, 200);
+				assert.equal((await runtime.dispatchFetch('http://localhost/', options)).status, 200);
+			}
 			const securePage = await runtime.dispatchFetch('https://campus.example.test/course?from=class');
 			assert.equal(securePage.status, 200);
 			const response = await runtime.dispatchFetch('http://localhost/');
