@@ -8,7 +8,7 @@ test.describe('public course without JavaScript', () => {
 		const classUrl = `${app.origin}/classes/${app.ids.currentClass}`;
 		const courseUrl = `${app.origin}/modules/${app.ids.publicationContext}`;
 		await page.goto(classUrl);
-		await page.getByRole('link', { name: /Application web · publication démo/ }).click();
+		await page.getByRole('link', { name: 'Ouvrir le cours Application web · publication démo', exact: true }).click();
 		await expect(page).toHaveURL(courseUrl);
 		const navigation = page.getByRole('navigation', { name: 'Rubriques du cours', exact: true });
 

@@ -28,10 +28,8 @@ test('rubric simulation preserves the layout and keeps fictional scores when clo
 	await page.locator('#rubric-calculation').click();
 	const trigger = page.getByRole('button', { name: 'Simuler un résultat', exact: true });
 	const deadlines = page.locator('#echeances');
-	const description = page.getByText(/^Essayez des points fictifs/);
-	await openWithoutMoving(page, trigger, description, deadlines, info);
 	const panel = page.getByRole('dialog', { name: 'Simuler un résultat', exact: true });
-	await expect(panel).toBeVisible({ timeout: 4000 });
+	await openWithoutMoving(page, trigger, panel, deadlines, info);
 	const project = panel.locator('summary').filter({ hasText: 'Projet' });
 	await project.click();
 	const points = panel.getByLabel(/^Navigation/);

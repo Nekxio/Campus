@@ -288,7 +288,11 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 	expect((await directoryData).status()).toBe(200);
 	await expect(page).toHaveURL(app.origin + classPath);
 	await expect(page.getByRole('main')).toHaveCount(1);
-	await expect(page.getByRole('link', { name: /Application web · publication démo/ })).toHaveCount(1);
+	const courseLink = page.getByRole('link', {
+		name: 'Ouvrir le cours Application web · publication démo',
+		exact: true
+	});
+	await expect(courseLink).toHaveCount(1);
 	expect(network.slice(controlStart).filter((response) => response.resourceType === 'document')).toEqual([]);
 	await collectRecoveryEvidence('valid-module-to-class-spa');
 	await check('/missing-error-page', 404, 'Cette page est introuvable', 'root-404');
@@ -352,8 +356,7 @@ ${['loader', 'client'].map((failure) => `<a data-sveltekit-preload-data="off" hr
 		publicHeaders(recovered);
 		await expect(page).toHaveURL(app.origin + classPath);
 		await expect(page.getByRole('main')).toHaveCount(1);
-		await expect(page.getByRole('link', { name: /Application web · publication démo/ })).toHaveCount(1);
-		await expect(page.getByRole('link', { name: /Application web · publication démo/ })).toBeVisible();
+		await expect(courseLink).toBeVisible();
 	} finally {
 		await collectRecoveryEvidence('after-ssr-recovery');
 		page.off('console', onConsole);

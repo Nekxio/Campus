@@ -42,7 +42,9 @@ test('cross-site direct navigation preserves session checks, reloads and interna
 		await expect(page.getByText('La vérification de votre session a échoué.', { exact: false })).toHaveCount(0);
 	}
 	expect(navigationStatuses).toEqual([307, 200, 200, 200, 200, 200]);
-	const link = page.getByRole('link', { name: 'Notation', exact: true });
+	const link = page
+		.getByRole('navigation', { name: 'Navigation principale' })
+		.getByRole('link', { name: 'Notation', exact: true });
 	if (!(await link.isVisible())) {
 		await page.getByRole('button', { name: 'Ouvrir la navigation', exact: true }).click();
 	}

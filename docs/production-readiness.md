@@ -4,7 +4,7 @@ Use one record per release. Keep tests fictional through HTTPS acceptance. Recor
 
 ## Before merging a release
 
-- [ ] Check the protected branch, reviewed release plan and exact commit that passed [CI](../.github/workflows/ci.yml). Keep the preview database, authentication keys and Cloudflare permissions separate. Restrict preview access and verify that public fixtures contain only fictional content.
+- [ ] Check the protected branch, reviewed release plan and exact commit that passed [CI](../.github/workflows/ci.yml). Preview is publicly reachable for testing. Keep its database, authentication keys and Cloudflare permissions separate from production. Use only fictional data throughout preview and verify that anonymous visitors cannot enter its teacher workspace.
 - [ ] Run the [repository checks](../README.md#validation), both dependency audits and `pnpm worker:dry-run`. Inspect warnings and test the compiled Worker. Check mobile transfer size on a cold course visit. The PDF generator should load only when needed. Verify CPU, storage, request limits and cost alerts with the operator.
 - [ ] Review the migration for compatibility with the serving Worker. Check the target against the independently configured database URL. CI refuses the development host and validates deployment settings before applying SQL. Only a provider check can confirm the actual permissions.
 - [ ] For pending SQL, confirm the verified encrypted backup, its retention and separate access to the recovery key. Check the date of the last independent backup and rehearse a restore against isolated storage. Record acceptable data loss and recovery time for both SQL and room storage.
