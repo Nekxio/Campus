@@ -1,4 +1,4 @@
-import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces.js';
+import { GradePdf, type GradePdfFonts } from './grade-pdf-renderer.js';
 import type { FinalGradeExport } from '../domain/grade-export.js';
 import { formatMark } from '../domain/grade-calculation.js';
 
@@ -14,96 +14,46 @@ export function gradePdfFilename(document: FinalGradeExport) {
 	return `notes-${slug || 'module'}-${document.exportedAt.slice(0, 10)}.pdf`;
 }
 
-export function gradePdfDefinition(document: FinalGradeExport): TDocumentDefinitions {
-	const content: Content[] = [];
+export function renderGradePdf(document: FinalGradeExport, fonts: GradePdfFonts) {
+	const pdf = new GradePdf(
+		fonts,
+		`${document.moduleTitle} · Grille de résultats`,
+		`${document.moduleTitle} · ${document.className} · ${document.academicYear}`
+	);
 	const headers = [
 		...(document.sections ?? []).map((section) => `${section.title} /20\n${section.weight}`),
 		...document.results.map((title) => `${title} /20`)
 	];
+	const roster = document.students.map((student) => ({
+		name: student.name,
+		marks: [...(student.sectionMarks ?? []), ...student.marks].map((mark) =>
+			mark === null ? 'En attente' : formatMark(mark)
+		)
+	}));
+	const finalized = document.finalizedAt
+		? ' · Résultats finalisés le ' +
+			new Date(document.finalizedAt).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })
+		: '';
 	// Repeat the full roster for each group of columns rather than shrink 100 results to illegibility.
 	const columnsPerTable = 5;
 	for (let start = 0; start < headers.length; start += columnsPerTable) {
-		const titles = headers.slice(start, start + columnsPerTable);
-		content.push(
-			{
-				text: document.moduleTitle,
-				fontSize: 18,
-				bold: true,
-				margin: [0, 0, 0, 6],
-				...(start ? { pageBreak: 'before' as const } : {})
-			},
-			{
-				text: `${document.className} · ${document.academicYear}`,
-				fontSize: 11,
-				margin: [0, 0, 0, 4]
-			},
-			{
-				text: `Grille complète · ${document.students.length} étudiants${document.finalizedAt ? ' · Résultats finalisés le ' + new Date(document.finalizedAt).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' }) : ''}`,
-				color: '#525252',
-				margin: [0, 0, 0, 16]
-			},
-			{
-				table: {
-					headerRows: 1,
-					dontBreakRows: true,
-					widths: [180, ...titles.map(() => '*')],
-					body: [
-						[
-							{ text: 'Étudiant', bold: true },
-							...titles.map((title) => ({
-								text: title,
-								bold: true,
-								alignment: 'right' as const
-							}))
-						],
-						...document.students.map((student) => [
-							{ text: student.name },
-							...[...(student.sectionMarks ?? []), ...student.marks]
-								.slice(start, start + columnsPerTable)
-								.map((mark) => ({
-									text: mark === null ? 'En attente' : formatMark(mark),
-									alignment: 'right' as const
-								}))
-						])
-					]
-				},
-				layout: {
-					hLineWidth: () => 0.5,
-					vLineWidth: () => 0,
-					hLineColor: () => '#d4d4d4',
-					fillColor: (row) => (row === 0 ? '#f5f5f5' : null),
-					paddingTop: () => 8,
-					paddingBottom: () => 8,
-					paddingLeft: () => 8,
-					paddingRight: () => 8
-				}
-			}
+		if (start) pdf.newPage();
+		const end = start + columnsPerTable;
+		const titles = headers.slice(start, end);
+		pdf.text(document.moduleTitle, start ? 'H2' : 'H1', 18, 6);
+		pdf.text(`${document.className} · ${document.academicYear}`, 'P', 11, 4);
+		pdf.text(`Grille complète · ${document.students.length} étudiants${finalized}`, 'P', 10, 16);
+		pdf.table(
+			['Étudiant', ...titles],
+			roster.map(({ name, marks }) => [name, ...marks.slice(start, end)]),
+			[180, ...titles.map(() => 0)],
+			8
 		);
 	}
-	return {
-		pageSize: 'A4',
-		pageOrientation: 'landscape',
-		pageMargins: [32, 40, 32, 40],
-		defaultStyle: { font: 'Roboto', fontSize: 10, color: '#171717' },
-		info: { title: `${document.moduleTitle} · Grille de résultats`, creator: 'Campus' },
-		content,
-		header: {
-			text: `${document.moduleTitle} · ${document.className} · ${document.academicYear}`,
-			margin: [32, 16, 32, 0],
-			fontSize: 8,
-			color: '#525252'
-		},
-		footer: (page, pages) => ({
-			text: `Campus · Page ${page} / ${pages}`,
-			alignment: 'right',
-			margin: [32, 12, 32, 0],
-			fontSize: 8,
-			color: '#525252'
-		})
-	};
+	return pdf.finish();
 }
 
 export async function downloadGradePdf(document: FinalGradeExport) {
-	const { default: pdfMake } = await import('./download-pdf.js');
-	await pdfMake.createPdf(gradePdfDefinition(document)).download(gradePdfFilename(document));
+	const { downloadPdf, loadGradePdfFonts } = await import('./download-pdf.js');
+	downloadPdf(await renderGradePdf(document, await loadGradePdfFonts()), gradePdfFilename(document));
 }

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { createClient } from '@libsql/client';
 import { pathToFileURL } from 'node:url';
 import { test, expect } from './fixtures.js';
@@ -13,7 +15,14 @@ for (const hydrateConflict of [false, true]) {
 		request
 	}) => {
 		await activate(page, app);
-		const callback = 'http://127.0.0.1:47913/callback';
+		await using server = createServer((_request, response) => {
+			response.writeHead(200, { 'Content-Type': 'text/html' });
+			response.end('<p>Callback</p>');
+		});
+		await once(server.listen(0, '127.0.0.1'), 'listening');
+		const address = server.address();
+		if (!address || typeof address === 'string') throw new Error('Expected an IPv4 callback fixture.');
+		const callback = `http://127.0.0.1:${address.port}/callback`;
 		const registered = await request.post(app.origin + '/api/auth/oauth2/register', {
 			data: {
 				client_name: 'Native fixture',
@@ -48,9 +57,10 @@ for (const hydrateConflict of [false, true]) {
 			storageState: await context.storageState(),
 			javaScriptEnabled: false
 		});
-		await native.route(callback + '**', (route) =>
-			route.fulfill({ contentType: 'text/html', body: '<p>Callback</p>' })
-		);
+		await native.route('**/*', (route) => {
+			const url = new URL(route.request().url());
+			return url.origin === app.origin || url.origin + url.pathname === callback ? route.continue() : route.abort();
+		});
 		const nativePage = await native.newPage();
 		try {
 			await nativePage.goto(app.origin);
@@ -58,7 +68,7 @@ for (const hydrateConflict of [false, true]) {
 			await expect(nativePage.getByRole('heading', { name: 'Autoriser Native fixture', exact: true })).toBeVisible();
 			await expect(nativePage.getByText('Identifiant : ' + clientId, { exact: true })).toHaveCount(0);
 			await nativePage.getByRole('button', { name: 'Refuser', exact: true }).click();
-			await expect(nativePage).toHaveURL(/^http:\/\/127\.0\.0\.1:47913\/callback\?/);
+			await expect(nativePage).toHaveURL((url) => url.origin + url.pathname === callback);
 			expect(new URL(nativePage.url()).searchParams.get('error')).toBe('access_denied');
 			await nativePage.goto(app.origin);
 			await nativePage.goto(await pending());
@@ -94,7 +104,7 @@ for (const hydrateConflict of [false, true]) {
 			).not.toBeChecked();
 			await proposalScope.uncheck();
 			await nativePage.getByRole('button', { name: 'Autoriser Native fixture', exact: true }).click();
-			await expect(nativePage).toHaveURL(/^http:\/\/127\.0\.0\.1:47913\/callback\?/);
+			await expect(nativePage).toHaveURL((url) => url.origin + url.pathname === callback);
 			expect(new URL(nativePage.url()).searchParams.get('code')).toBeTruthy();
 			await nativePage.goto(app.origin);
 			const grantPage = hydrateConflict ? page : nativePage;

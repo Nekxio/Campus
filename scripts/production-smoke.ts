@@ -37,20 +37,22 @@ export const verifyProductionDeployment = async (
 	} = {}
 ) => {
 	const origin = productionOrigin(settings);
+	const httpOrigin = origin.replace(/^https:/, 'http:');
 	const sha = checkedProductionSha(settings);
 	const checks = [
 		{
 			name: 'static asset',
-			path: '/icons/campus-32.png',
+			url: origin + '/icons/campus-32.png',
 			requestOptions: { method: 'HEAD' },
 			matches: (response: Response) =>
 				response.status === 200 &&
 				hasDirective(response, 'x-robots-tag', 'noindex') &&
+				hasDirective(response, 'x-content-type-options', 'nosniff') &&
 				response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'image/png'
 		},
 		{
 			name: 'database readiness',
-			path: deploymentReadinessPath,
+			url: origin + deploymentReadinessPath,
 			requestOptions: { method: 'GET', headers: { [releaseShaHeader]: sha } },
 			matches: (response: Response) =>
 				response.status === 204 &&
@@ -59,7 +61,7 @@ export const verifyProductionDeployment = async (
 		},
 		{
 			name: 'sign-in page',
-			path: '/connexion',
+			url: origin + '/connexion',
 			requestOptions: { method: 'GET' },
 			matches: (response: Response) =>
 				response.status === 200 &&
@@ -69,7 +71,7 @@ export const verifyProductionDeployment = async (
 		},
 		{
 			name: 'anonymous home',
-			path: '/',
+			url: origin + '/',
 			requestOptions: { method: 'GET' },
 			matches: (response: Response) =>
 				response.status === 303 &&
@@ -78,15 +80,22 @@ export const verifyProductionDeployment = async (
 		},
 		{
 			name: 'anonymous session',
-			path: '/api/session',
+			url: origin + '/api/session',
 			requestOptions: { method: 'GET' },
 			matches: (response: Response) => response.status === 401 && protectedResponse(response)
+		},
+		{
+			name: 'HTTP-to-HTTPS redirect',
+			url: httpOrigin + '/connexion',
+			requestOptions: { method: 'GET' },
+			matches: (response: Response) =>
+				[301, 308].includes(response.status) && response.headers.get('location') === origin + '/connexion'
 		}
 	];
 	for (const check of checks) {
 		const stage = `Production HTTPS ${check.name}`;
 		for (let attempt = 1; attempt <= attempts; attempt++) {
-			const response = await request(origin + check.path, {
+			const response = await request(check.url, {
 				...check.requestOptions,
 				credentials: 'omit',
 				redirect: 'manual',

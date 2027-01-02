@@ -14,7 +14,6 @@ import { patchModule } from '../agent/patch.js';
 import { getPublicationReview, decidePublication, getPublicModule, getPublicClass } from './publications.js';
 import { getAnnualData, decideAnnualYear } from './annual.js';
 import { getFinalGradeExport, getStudentGradeExport } from './grade-export.js';
-import { studentGradePdfDefinition } from '../../client/student-grade-pdf.js';
 import { patchModuleImportSchema } from '../../domain/module-patch.js';
 import { localModuleUpdateSchema } from '../../domain/local-module.js';
 
@@ -430,7 +429,6 @@ describe('Confirmed teacher workflows', () => {
 		expect(document.sections.find((section) => section.title === 'Projet')?.contributions[0].weight).toBe(25);
 		expect(JSON.stringify(document)).not.toContain('comment');
 		expect(JSON.stringify(document)).not.toContain('Camille Demo');
-		expect(JSON.stringify(studentGradePdfDefinition(document))).toContain('Maximum');
 		await expect(getFinalGradeExport(db, ids.currentContext)).rejects.toMatchObject({
 			status: 409
 		});

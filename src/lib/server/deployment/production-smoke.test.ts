@@ -8,7 +8,10 @@ const settings = {
 	COURSELY_CHECKED_SHA: sha,
 	GITHUB_SHA: sha
 };
-const asset = () => new Response(null, { headers: { 'Content-Type': 'image/png', 'X-Robots-Tag': 'noindex' } });
+const asset = () =>
+	new Response(null, {
+		headers: { 'Content-Type': 'image/png', 'X-Robots-Tag': 'noindex', 'X-Content-Type-Options': 'nosniff' }
+	});
 const ready = (revision = sha) =>
 	new Response(null, {
 		status: 204,
@@ -31,16 +34,19 @@ const home = (location = '/connexion') =>
 		headers: { ...privateHeaders, Location: location }
 	});
 const session = () => new Response(null, { status: 401, headers: privateHeaders });
+const httpRedirect = (location = expectedProductionOrigin + '/connexion') =>
+	new Response(null, { status: 308, headers: { Location: location } });
 
 describe('Production post-deployment checks', () => {
-	it('checks the static PNG, release and anonymous access without forwarding credentials', async () => {
+	it('checks the static PNG, release, anonymous access and HTTPS redirect without forwarding credentials', async () => {
 		const transport = setup();
 		transport.request
 			.mockResolvedValueOnce(asset())
 			.mockResolvedValueOnce(ready())
 			.mockResolvedValueOnce(signIn())
 			.mockResolvedValueOnce(home())
-			.mockResolvedValueOnce(session());
+			.mockResolvedValueOnce(session())
+			.mockResolvedValueOnce(httpRedirect());
 		await verifyProductionDeployment(settings, transport);
 		expect(transport.request.mock.calls).toEqual([
 			[
@@ -60,7 +66,11 @@ describe('Production post-deployment checks', () => {
 			...['/connexion', '/', '/api/session'].map((path) => [
 				expectedProductionOrigin + path,
 				{ method: 'GET', credentials: 'omit', redirect: 'manual', signal: expect.any(AbortSignal) }
-			])
+			]),
+			[
+				expectedProductionOrigin.replace(/^https:/, 'http:') + '/connexion',
+				{ method: 'GET', credentials: 'omit', redirect: 'manual', signal: expect.any(AbortSignal) }
+			]
 		]);
 		expect(transport.pause).not.toHaveBeenCalled();
 		expect(transport.report).toHaveBeenLastCalledWith('Production HTTPS readiness checks passed.');
@@ -89,9 +99,10 @@ describe('Production post-deployment checks', () => {
 			.mockResolvedValueOnce(ready())
 			.mockResolvedValueOnce(signIn())
 			.mockResolvedValueOnce(home())
-			.mockResolvedValueOnce(session());
+			.mockResolvedValueOnce(session())
+			.mockResolvedValueOnce(httpRedirect());
 		await verifyProductionDeployment(settings, transport);
-		expect(transport.request).toHaveBeenCalledTimes(7);
+		expect(transport.request).toHaveBeenCalledTimes(8);
 		expect(transport.pause.mock.calls).toEqual([[1000], [2000]]);
 	});
 
@@ -110,6 +121,11 @@ describe('Production post-deployment checks', () => {
 		['static asset', () => new Response(null, { status: 302, headers: { Location: 'https://other.example' } }), 1],
 		['static asset', () => new Response(null, { headers: { 'Content-Type': 'text/html' } }), 1],
 		['static asset', () => new Response(null, { headers: { 'Content-Type': 'image/png' } }), 1],
+		[
+			'static asset',
+			() => new Response(null, { headers: { 'Content-Type': 'image/png', 'X-Robots-Tag': 'noindex' } }),
+			1
+		],
 		['database readiness', () => ready('b'.repeat(40)), 2],
 		['database readiness', () => new Response(null, { status: 204, headers: { 'X-Campus-Release-SHA': sha } }), 2],
 		['sign-in page', () => new Response(null, { headers: { ...privateHeaders, 'Content-Type': 'text/html' } }), 3],
@@ -118,10 +134,12 @@ describe('Production post-deployment checks', () => {
 		['anonymous home', () => home('https://other.example/connexion'), 4],
 		['anonymous session', () => new Response(null, { status: 200, headers: privateHeaders }), 5],
 		['anonymous session', () => new Response(null, { status: 401, headers: { 'Cache-Control': 'no-store' } }), 5],
-		['anonymous session', () => new Response(null, { status: 401, headers: { 'X-Robots-Tag': 'noindex' } }), 5]
+		['anonymous session', () => new Response(null, { status: 401, headers: { 'X-Robots-Tag': 'noindex' } }), 5],
+		['HTTP-to-HTTPS redirect', () => new Response(null, { status: 200 }), 6],
+		['HTTP-to-HTTPS redirect', () => httpRedirect('/connexion'), 6]
 	] as const)('rejects an unexpected %s response immediately', async (stage, response, check) => {
 		const transport = setup();
-		for (const fixture of [asset, ready, signIn, home].slice(0, check - 1))
+		for (const fixture of [asset, ready, signIn, home, session].slice(0, check - 1))
 			transport.request.mockResolvedValueOnce(fixture());
 		transport.request.mockResolvedValueOnce(response());
 		await expect(verifyProductionDeployment(settings, transport)).rejects.toThrow(stage);

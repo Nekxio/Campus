@@ -27,6 +27,7 @@ test('blocks third-party frames, permits same-origin previews and protects error
 		const response = await page.request.get(app.origin + path);
 		expect(response.status()).toBe(status);
 		expect(response.headers()['x-frame-options']).toBe('SAMEORIGIN');
+		expect(response.headers()['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
 		const policy = response.headers()['content-security-policy'];
 		expect(policy).toContain("frame-ancestors 'self'");
 		if (path === '/connexion') {

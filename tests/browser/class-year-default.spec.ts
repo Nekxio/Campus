@@ -23,11 +23,9 @@ test('daily class choices omit other years and creation uses the server year whi
 		await activate(page, app);
 		await page.clock.setFixedTime(new Date(`${clientStartYear}-11-12T12:00:00Z`));
 		await page.goto(`${app.origin}/enseignant/classes?classe=${app.ids.currentClass}`);
-		const selector = page.getByLabel('Classe', { exact: true });
-		await expect(selector).toHaveValue(app.ids.currentClass);
-		await expect(selector.locator(`option[value="${app.ids.oldClass}"]`)).toHaveCount(0);
-		await expect(selector.locator(`option[value="${futureClass.id}"]`)).toHaveCount(0);
-		await expect(selector.locator('option')).toHaveText(['B2 Demo']);
+		const directory = page.getByRole('navigation', { name: 'Classes', exact: true });
+		await expect(page.getByRole('heading', { name: 'B2 Demo', exact: true })).toBeVisible();
+		await expect(directory).toHaveCount(0);
 		await expect(page.getByRole('navigation', { name: 'Classes par année' })).toHaveCount(0);
 
 		const dialog = page.getByRole('dialog', { name: 'Nouvelle classe', exact: true });
@@ -72,14 +70,18 @@ test('daily class choices omit other years and creation uses the server year whi
 		const record = (await getClassesData(db, created.id)).selected!;
 		expect(record.academicYear).toBe(serverYear);
 		expect(record.name).toBe('Classe fictive année automatique');
-		await expect(selector.locator(`option[value="${created.id}"]`)).toHaveText('Classe fictive année automatique');
+		await expect(directory.getByRole('link')).toHaveCount(2);
+		await expect(directory.locator(`a[href$="?classe=${app.ids.oldClass}"]`)).toHaveCount(0);
+		await expect(directory.locator(`a[href$="?classe=${futureClass.id}"]`)).toHaveCount(0);
+		const selected = directory.getByRole('link', { name: record.name, exact: true });
+		await expect(selected).toHaveAttribute('aria-current', 'page');
 		await page.screenshot({ path: info.outputPath('current-year-class.png'), fullPage: true });
-		const otherClass = page.getByRole('link', { name: 'B2 Demo', exact: true });
+		const otherClass = directory.getByRole('link', { name: 'B2 Demo', exact: true });
 		const newTab = page.context().waitForEvent('page');
 		await otherClass.click({ modifiers: ['ControlOrMeta'] });
 		const tab = await newTab;
 		await expect(tab).toHaveURL(app.origin + '/enseignant/classes?classe=' + app.ids.currentClass);
-		await expect(selector).toHaveValue(created.id);
+		await expect(selected).toHaveAttribute('aria-current', 'page');
 		await tab.close();
 	} finally {
 		client.close();

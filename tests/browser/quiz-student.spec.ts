@@ -1348,9 +1348,9 @@ for (const ending of ['online', 'offline', 'after suspension'] as const) {
 			questions: fixture.content.questions.map((question) => ({ ...question, selectedOptionIds: [], points: 0 }))
 		};
 		await page.clock.install({ time: new Date('2030-01-01T12:00:00Z') });
-		await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
 		await page.goto(`${app.origin}/modules/${fixture.contextId}/quiz/${fixture.runId}`);
 		await expect.poll(() => room.commands.filter((command) => command.type === 'consume_review').length).toBe(1);
+		await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 100));
 		const consume = room.commands.find((command) => command.type === 'consume_review')!;
 		room.acknowledge(consume, {}, review);
 		const region = page.getByRole('region', { name: 'Votre correction', exact: true });

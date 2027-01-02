@@ -384,10 +384,29 @@ export const quizCloudflareAdapter = (): Adapter => {
 			const queue = relative(directory, resolve('src/lib/server/quiz-email/delivery.ts')).split('\\').join('/');
 			const worker = resolve(directory, '_worker.js');
 			const workerSource = await readFile(worker, 'utf8');
-			if (!workerSource.includes('export default {')) throw new Error('Review the Cloudflare Worker entry template.');
+			const fetchEntry = 'async fetch(req, env) {';
+			if (!workerSource.includes('export default {') || !workerSource.includes(fetchEntry))
+				throw new Error('Review the Cloudflare Worker entry template.');
 			await writeFile(
 				worker,
-				workerSource.replace('export default {', 'export default { queue: processQuizEmailQueue,')
+				workerSource.replace('export default {', 'export default { queue: processQuizEmailQueue,').replace(
+					fetchEntry,
+					`${fetchEntry}
+		const requestUrl = new URL(req.url);
+		if (requestUrl.protocol === 'http:' && env.ORIGIN === 'https://' + requestUrl.host) {
+			if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.has('Authorization')) {
+				return new Response('HTTPS is required.', {
+					status: 400,
+					headers: { 'Cache-Control': 'no-store' }
+				});
+			}
+			requestUrl.protocol = 'https:';
+			return new Response(null, {
+				status: 308,
+				headers: { Location: requestUrl.href, 'Cache-Control': 'no-store' }
+			});
+		}`
+				)
 			);
 			// Adapter 8 emits only fetch; Wrangler bundles the explicit Durable Object exports and queue handler.
 			await appendFile(

@@ -20,7 +20,9 @@ const showGradingContext = async (page: Page) => {
 		await page.keyboard.press('Escape');
 	} else {
 		await expect(async () => {
-			const link = page.getByRole('link', { name: 'Notation', exact: true });
+			const link = page
+				.getByRole('navigation', { name: 'Navigation principale' })
+				.getByRole('link', { name: 'Notation', exact: true });
 			if (!(await link.isVisible()))
 				await page.getByRole('button', { name: 'Ouvrir la navigation', exact: true }).click();
 			await expect(link).toBeVisible({ timeout: 1000 });
@@ -37,15 +39,18 @@ const showGradingContext = async (page: Page) => {
 
 const openGradingFromMenu = async (page: Page) => {
 	const menu = page.getByRole('button', { name: /^(Ouvrir|Afficher) la navigation$/ });
+	const link = page
+		.getByRole('navigation', { name: 'Navigation principale' })
+		.getByRole('link', { name: 'Notation', exact: true });
 	if ((page.viewportSize()?.width ?? 1440) < 768) {
 		await expect(async () => {
 			await menu.click();
-			await expect(page.getByRole('link', { name: 'Notation', exact: true })).toBeVisible({
+			await expect(link).toBeVisible({
 				timeout: 1000
 			});
 		}).toPass({ timeout: 60000 });
 	}
-	await page.getByRole('link', { name: 'Notation', exact: true }).click();
+	await link.click();
 	await showGradingContext(page);
 };
 

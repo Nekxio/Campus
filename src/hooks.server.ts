@@ -98,6 +98,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	if (timing && (!annualDecision || event.locals.user?.role === 'teacher'))
 		response.headers.append('Server-Timing', timing.header());
 	response.headers.set('Referrer-Policy', 'no-referrer');
+	response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 	response.headers.set('X-Content-Type-Options', 'nosniff');
 	response.headers.set('X-Frame-Options', 'SAMEORIGIN');
 	// An additional policy intersects with an existing CSP instead of replacing it.

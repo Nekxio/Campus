@@ -765,7 +765,7 @@ for (const removed of ['grouped resource', 'linked dossier'] as const) {
 		await expect(remove).toHaveCount(0);
 		await expect(page.locator(removeResource ? '#add-resource' : '#course-dossiers')).toBeFocused();
 		await page.getByRole('button', { name: 'Enregistrer le cours', exact: true }).first().click();
-		await expect(page.locator('.editor-save-bar [role="status"]')).toHaveText(
+		await expect(page.locator('.editor-save-bar').getByRole('status')).toHaveText(
 			'Toutes les modifications sont enregistrées.'
 		);
 
@@ -862,7 +862,7 @@ test('a teacher links a dossier and a workshop to their files and the published 
 	);
 	await save.click();
 	expect((await saved).status()).toBe(200);
-	await expect(page.locator('.editor-save-bar [role="status"]')).toHaveText(
+	await expect(page.locator('.editor-save-bar').getByRole('status')).toHaveText(
 		'Toutes les modifications sont enregistrées.'
 	);
 	const projectDate = new Date('2026-10-26T12:00:00Z');
@@ -1269,9 +1269,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 	await page.goto(
 		`${app.origin}/enseignant/modules/${app.ids.secondModule}/publication?contexte=${app.ids.secondContext}`
 	);
-	await expect(page.locator('.publication-state')).toContainText(
-		'Ce cours n’a pas encore de page publique pour cette classe.'
-	);
+	await expect(page.locator('.publication-state')).toContainText('Le cours est privé.');
 	expect((await request.get(`${app.origin}/modules/${app.ids.secondContext}`)).status()).toBe(404);
 	const width = page.viewportSize()!.width;
 	const preview = page.locator(`#review-${app.ids.secondContext}`);
@@ -1289,9 +1287,7 @@ test('unpublished drafts, empty deadlines and an archived legacy context keep ho
 		await expect(page.getByRole('heading', { name: 'Autres échéances', exact: true })).toHaveCount(0);
 	}
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.currentContext}`);
-	await expect(page.locator('.publication-state')).toContainText(
-		'Ce cours n’a pas encore de page publique pour cette classe.'
-	);
+	await expect(page.locator('.publication-state')).toContainText('Le cours est privé.');
 	await expect(page.getByRole('button', { name: 'Activer le partage étudiant', exact: true }).first()).toBeEnabled();
 	expect((await request.get(`${app.origin}/modules/${app.ids.currentContext}`)).status()).toBe(404);
 	await page.goto(`${app.origin}/enseignant/modules/${app.ids.module}/publication?contexte=${app.ids.oldContext}`);
